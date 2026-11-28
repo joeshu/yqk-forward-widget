@@ -2037,11 +2037,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     self.cicadaControlsBuilder.seekSlider.enabled=seekable;self.cicadaControlsBuilder.rewindButton.enabled=seekable;self.cicadaControlsBuilder.forwardButton.enabled=seekable;
     if(!self.cicadaScrubbing){self.cicadaControlsBuilder.seekSlider.value=seekable?(float)MIN(1,MAX(0,position/duration)):0;self.cicadaControlsBuilder.elapsedLabel.text=[self formatMediaTime:isfinite(position)?MAX(0,position):0];}
     self.cicadaControlsBuilder.durationLabel.text=seekable?[self formatMediaTime:duration]:(ready?@"直播":@"--:--");
-    if(!self.cicadaControlsBuilder.rateButton.menu)self.cicadaControlsBuilder.rateButton.menu=[self.settingsCoordinator playbackRateMenu];[self.cicadaControlsBuilder.rateButton setTitle:[NSString stringWithFormat:@"%.2g×",self.cicadaAdapter.rate] forState:UIControlStateNormal];self.cicadaControlsBuilder.rateButton.accessibilityValue=[NSString stringWithFormat:@"%.2g×",self.cicadaAdapter.rate];UIMenu *optionsMenu=self.playbackOptionsItem.menu;if(!optionsMenu)optionsMenu=[self.settingsCoordinator playbackOptionsMenu];
-    // Position updates arrive several times a second. Reassigning the same menu
-    // during an active UIMenu presentation resets UIKit's submenu navigation, so
-    // keep the current presentation intact unless the menu object actually changed.
-    if(self.cicadaControlsBuilder.optionsButton.menu!=optionsMenu)self.cicadaControlsBuilder.optionsButton.menu=optionsMenu;
+    if(!self.cicadaControlsBuilder.rateButton.menu)self.cicadaControlsBuilder.rateButton.menu=[self.settingsCoordinator playbackRateMenu];[self.cicadaControlsBuilder.rateButton setTitle:[NSString stringWithFormat:@"%.2g×",self.cicadaAdapter.rate] forState:UIControlStateNormal];self.cicadaControlsBuilder.rateButton.accessibilityValue=[NSString stringWithFormat:@"%.2g×",self.cicadaAdapter.rate];UIMenu *optionsMenu=self.playbackOptionsItem.menu;if(!optionsMenu)optionsMenu=[self.settingsCoordinator playbackOptionsMenu];if(self.cicadaControlsBuilder.optionsButton.menu!=optionsMenu)self.cicadaControlsBuilder.optionsButton.menu=optionsMenu; // Avoid resetting an active submenu during playback refresh.
     self.cicadaControlsBuilder.seekSlider.accessibilityValue=[NSString stringWithFormat:@"%@ / %@",self.cicadaControlsBuilder.elapsedLabel.text,self.cicadaControlsBuilder.durationLabel.text];
 }
 - (void)toggleCicadaPlayback {
