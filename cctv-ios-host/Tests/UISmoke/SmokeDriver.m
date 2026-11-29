@@ -1601,6 +1601,18 @@ static void next(NSArray *steps, NSUInteger index) {
           ^{
             UIViewController *host=[mpvFullscreenProbe valueForKey:@"cicadaFullscreenHost"];
             check(host&&mpvSurfaceAdapter.playerView.superview==host.view,@"MPV fullscreen can reopen after exit");
+            MediaPlaybackCicadaControls *controls=[mpvFullscreenProbe valueForKey:@"cicadaControlsBuilder"];
+            [controls.fullscreenButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+          },
+          ^{
+            UIView *inlineHost=[mpvFullscreenProbe valueForKey:@"videoView"];
+            check(![mpvFullscreenProbe valueForKey:@"cicadaFullscreenHost"]&&mpvSurfaceAdapter.playerView.superview==inlineHost,@"MPV fullscreen exits when its own button is tapped after entry settles");
+            MediaPlaybackCicadaControls *controls=[mpvFullscreenProbe valueForKey:@"cicadaControlsBuilder"];
+            [controls.fullscreenButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+          },
+          ^{
+            UIViewController *host=[mpvFullscreenProbe valueForKey:@"cicadaFullscreenHost"];
+            check(host&&mpvSurfaceAdapter.playerView.superview==host.view,@"MPV fullscreen can reopen after button exit");
             [mpvFullscreenProbe teardownCicadaAdapter];
           },
           ^{

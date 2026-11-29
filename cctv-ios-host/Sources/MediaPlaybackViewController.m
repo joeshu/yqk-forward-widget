@@ -267,6 +267,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
 @property(nonatomic) BOOL cicadaScrubbing;
 @property(nonatomic) BOOL cicadaScrubWasPlaying;
 @property(nonatomic,strong) MediaPlaybackFullscreenHost *cicadaFullscreenHost;
+@property(nonatomic) BOOL cicadaFullscreenEntrySettling;
 @property(nonatomic,copy) NSArray<NSLayoutConstraint *> *cicadaRenderConstraints;
 @property(nonatomic,strong) UILabel *throughputLabel;
 @property(nonatomic,strong) UIView *gestureSurface;
@@ -2090,9 +2091,19 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     return ![self.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class]||self.videoFrameReady;
 }
 - (void)toggleCicadaFullscreen {
-    // Ignore duplicate entry taps while UIKit presents the host. The close
-    // button owns exit so a double tap cannot immediately dismiss it again.
-    if(self.cicadaFullscreenHost){return;}if(![self canEnterCicadaFullscreen])return;
+    if(self.cicadaFullscreenHost){
+        // The button's label already reads 退出全屏 once the host is up, so a
+        // settled tap exits through the same restore path the close button
+        // uses. Only the entry window is ignored: a duplicate tap in the same
+        // runloop turn as entry (or while UIKit is still presenting) must not
+        // dismiss the host right after it opened (1.93 double-tap fix).
+        if(self.cicadaFullscreenEntrySettling)return;
+        MediaPlaybackFullscreenHost *host=self.cicadaFullscreenHost;
+        if(host.isBeingPresented||host.isBeingDismissed)return;
+        [self restoreVideoFromCicadaFullscreen];
+        return;
+    }
+    if(![self canEnterCicadaFullscreen])return;
     UIView *renderView=self.cicadaAdapter.playerView;
     UIWindow *window=self.videoView.window;
     if(!window||!renderView||renderView.superview!=self.videoView)return;
@@ -2103,6 +2114,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     MediaPlaybackFullscreenHost *host=[MediaPlaybackFullscreenHost new];
     host.modalPresentationStyle=UIModalPresentationOverFullScreen;
     self.cicadaFullscreenHost=host;
+    self.cicadaFullscreenEntrySettling=YES;
     NSString *engine=[self.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class]?@"mpv":@"cicada";
     NSDictionary *diagnosticFields=@{@"player":engine,@"playback_attempt_id":self.playbackAttemptID?:@"",@"embedded":@(self.embeddedMode)};
     __weak typeof(self) weakSelf=self;
@@ -2114,6 +2126,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     [self presentViewController:host animated:NO completion:^{
         MediaPlaybackViewController *owner=weakSelf;
         if(owner.cicadaFullscreenHost!=host){
+            owner.cicadaFullscreenEntrySettling=NO;
             if(host.presentingViewController&&!host.isBeingDismissed)[host dismissViewControllerAnimated:NO completion:nil];
             return;
         }
@@ -2130,6 +2143,9 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
         [host attachControls:owner.cicadaControlsBuilder];[RuntimeDiagnostics.shared recordEvent:@"playback_fullscreen_attached" category:@"playback" fields:diagnosticFields];
         UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification,host.closeButton);
         if(owner.videoAspectRatio>=1.0)[host requestLandscapeIfPortrait];
+        // Entry is settled one runloop turn after attach, so a duplicate tap
+        // in the same turn as entry is still ignored above.
+        dispatch_async(dispatch_get_main_queue(),^{owner.cicadaFullscreenEntrySettling=NO;});
     }];
 }
 - (void)restoreVideoFromCicadaFullscreen {
@@ -2138,6 +2154,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     host.onClose=nil;
     host.onTogglePlayPause=nil;
     self.cicadaFullscreenHost=nil;
+    self.cicadaFullscreenEntrySettling=NO;
     [host detachControlsToContainer:self.videoView];
 
     UIView *renderView=self.cicadaAdapter.playerView;
