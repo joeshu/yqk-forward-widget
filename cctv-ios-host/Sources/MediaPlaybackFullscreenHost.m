@@ -278,7 +278,6 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     if(self.pipButton&&!self.pipButton.hidden)[hud addObject:self.pipButton];
     HostAnimateHUDVisibility(hud, self.controlsHidden);
 }
-}
 
 - (void)detachControlsToContainer:(UIView *)inlineContainer {
     MediaPlaybackCicadaControls *controls = self.attachedControls;

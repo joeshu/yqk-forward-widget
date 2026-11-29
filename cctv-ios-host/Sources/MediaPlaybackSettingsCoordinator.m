@@ -364,7 +364,7 @@
     UIMenu *playbackGroup=[UIMenu menuWithTitle:@"音画与解码" image:nil identifier:@"media.playback.menu.av" options:0 children:avChildren];
     NSMutableArray<UIMenuElement *> *controlsChildren=[NSMutableArray arrayWithObjects:gravityMenu,[owner playbackSleepTimerMenu],nil];
     if(AVPictureInPictureController.isPictureInPictureSupported&&[owner respondsToSelector:@selector(togglePictureInPicture)]){
-        BOOL pipActive=([owner respondsToSelector:@selector(isPictureInPictureActive)]&&[owner isPictureInPictureActive])||([owner respondsToSelector:@selector(pictureInPictureActive)]&&[[owner valueForKey:@"pictureInPictureActive"] boolValue]);
+        BOOL pipActive=([owner respondsToSelector:@selector(isPictureInPictureActive)]&&[owner isPictureInPictureActive])||([owner respondsToSelector:@selector(pictureInPictureActive)]&&[[(NSObject *)owner valueForKey:@"pictureInPictureActive"] boolValue]);
         UIAction *pipAction=[UIAction actionWithTitle:(pipActive?@"退出画中画":@"画中画") image:[UIImage systemImageNamed:(pipActive?@"pip.exit":@"pip.enter")] identifier:@"media.playback.menu.pip" handler:^(__unused UIAction *a){[weakSelf.owner togglePictureInPicture];}];
         [controlsChildren insertObject:pipAction atIndex:0];
     }
