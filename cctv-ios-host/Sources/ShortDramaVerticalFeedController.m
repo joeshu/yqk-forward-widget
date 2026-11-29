@@ -959,7 +959,9 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     }
     if (self.screenLocked) {
         self.subtitleButton.hidden = YES;
+        self.pipButton.hidden = YES;
     } else {
+        self.pipButton.hidden = !AVPictureInPictureController.isPictureInPictureSupported;
         [self refreshSubtitleButtonVisibilityForSlot:self.playerPool[@(self.activeIndex)]];
     }
     [self showFeedback:self.screenLocked ? @"已锁定画面与滑动" : @"已解锁"];

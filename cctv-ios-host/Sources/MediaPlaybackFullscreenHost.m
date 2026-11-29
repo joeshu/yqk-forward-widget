@@ -293,11 +293,13 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     if (self.controlsLocked) {
         self.closeButton.alpha = 0.0;
         self.playPauseButton.alpha = 0.0;
+        self.pipButton.alpha = 0.0;
         self.attachedControls.view.hidden = YES;
         self.lockButton.alpha = visible ? 1.0 : 0.35;
         return;
     }
     NSMutableArray<UIView *> *targets = [NSMutableArray arrayWithObjects:self.closeButton, self.lockButton, nil];
+    if (self.pipButton && !self.pipButton.hidden) [targets addObject:self.pipButton];
     if (self.attachedControls) {
         self.attachedControls.view.hidden = !visible;
         self.attachedControls.view.alpha = 1.0;
@@ -322,6 +324,7 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
         self.closeButton.alpha = 0.0;
         self.attachedControls.view.hidden = YES;
         self.playPauseButton.alpha = 0.0;
+        self.pipButton.alpha = 0.0;
         self.lockButton.alpha = 1.0;
         [self showFeedback:@"全屏手势已锁定"];
     } else {
