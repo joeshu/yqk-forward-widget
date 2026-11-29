@@ -51,7 +51,7 @@ p.pop('UIRequiredDeviceCapabilities',None)
 with open(sys.argv[1],'wb') as f:plistlib.dump(p,f)
 PY
 codesign --force --sign - "$APP"
-SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,os,sys; d=json.load(sys.stdin); devices=[v for k,vs in d["devices"].items() if "iOS" in k for v in vs if v["name"].startswith("iPhone")]; requested=os.environ.get("CCTV_UI_DEVICE_NAME",""); selected=next((v for v in devices if v["name"]==requested),None) if requested else (devices[0] if devices else None); selected or sys.exit("Requested iOS simulator is unavailable: "+requested); print(selected["udid"])')
+SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,os,sys; d=json.load(sys.stdin); devices=[v for k,vs in d["devices"].items() if "iOS" in k for v in vs if v["name"].startswith("iPhone")]; requested=os.environ.get("CCTV_UI_DEVICE_NAME",""); selected=next((v for v in devices if v["name"]==requested),None) if requested else None; (requested and selected is None and devices) and print("WARNING: requested simulator \""+requested+"\" not available, using \""+devices[0]["name"]+"\" instead", file=sys.stderr); selected=selected or (devices[0] if devices else None); selected is None and sys.exit("Requested iOS simulator is unavailable: "+requested); print(selected["udid"])')
 xcrun simctl boot "$SIM" || true
 xcrun simctl bootstatus "$SIM" -b
 xcrun simctl ui "$SIM" appearance "${CCTV_UI_APPEARANCE:-dark}"

@@ -25,7 +25,7 @@ PY
 cp Tests/MPVSmoke/video_fixture.mp4 "$APP/fixture.mp4"
 codesign --force --sign - "$APP/Frameworks/CCTVMPVCore.framework"
 codesign --force --sign - "$APP"
-SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(v["udid"] for k,vs in d["devices"].items() if "iOS" in k for v in vs if v["name"]=="iPhone 16"))')
+SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); devices=[v for k,vs in d["devices"].items() if "iOS" in k for v in vs if v["name"].startswith("iPhone")]; selected=next((v for v in devices if v["name"]=="iPhone 17"),None) or (devices[0] if devices else None); selected is None and sys.exit("No iPhone simulator available"); (selected["name"]!="iPhone 17") and print("WARNING: iPhone 17 simulator not available, using \""+selected["name"]+"\" instead", file=sys.stderr); print(selected["udid"])')
 xcrun simctl boot "$SIM" || true
 xcrun simctl bootstatus "$SIM" -b
 xcrun simctl uninstall "$SIM" com.example.cctvhost.mpvsmoke || true
