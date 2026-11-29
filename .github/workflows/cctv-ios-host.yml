@@ -35,7 +35,7 @@ concurrency:
 jobs:
   mpv-simulator:
     if: github.event_name == 'workflow_dispatch' && inputs.run_mpv_simulator == true
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -57,7 +57,7 @@ jobs:
           if-no-files-found: warn
 
   source-audit:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -88,7 +88,7 @@ jobs:
 
   jar-runtime:
     name: JAR runtime (${{ matrix.target }})
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -180,7 +180,7 @@ jobs:
     env:
       PY_DISABLE: ${{ matrix.variant != 'full' && '1' || '' }}
       CCTV_BASELINE: ${{ matrix.variant == 'baseline09' && '1' || '' }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -402,7 +402,7 @@ jobs:
 
   jar-smoke:
     needs: jar-runtime
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -426,7 +426,7 @@ jobs:
           if-no-files-found: ignore
 
   ui-preview:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 15
     strategy:
       fail-fast: false
