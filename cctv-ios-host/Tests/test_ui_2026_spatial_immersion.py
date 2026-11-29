@@ -36,7 +36,7 @@ class SpatialImmersion2026Tests(unittest.TestCase):
         palette = read_source("HostThemePalette.m")
         self.assertIn('@"glassAlpha":@0.62', palette)
         self.assertIn('@"glassAlpha":@0.64', palette)
-        self.assertIn('@"glassAlpha":@0.82', palette)
+        self.assertIn('@"glassAlpha":@0.80', palette)
         self.assertNotIn('@"glassAlpha":@0.91', palette)
 
         theme_h = read_source("HostTheme.h")
@@ -116,8 +116,10 @@ class SpatialImmersion2026Tests(unittest.TestCase):
         self.assertIn("c.protocolBadge.text=", cc)
 
         riw = read_source("ResourceImportWorkflowViewController.m")
-        self.assertIn("sheet.prefersGrabberVisible=YES;", riw)
-        self.assertIn("sheet.preferredCornerRadius=26;", riw)
+        self.assertIn("HostConfigureLiquidSheet(self.navigationController?:self,nil,YES)", riw)
+        design = read_source("HostDesignSystem.m")
+        self.assertIn("sp.prefersGrabberVisible = showGrabber;", design)
+        self.assertIn("sp.preferredCornerRadius = kHostRadiusSheet;", design)
 
         pres = CATPAW_PRESENTATION.read_text(encoding="utf-8")
         self.assertIn("badge:remarks||text(v.type_name).slice(0,12)", pres)

@@ -24,7 +24,7 @@ class Round35PlaybackControlsRedesignTests(unittest.TestCase):
         more = pb.split("- (void)showMorePlaybackActions {", 1)[1].split("\n- (void)beginPlaybackPriority", 1)[0]
         self.assertIn("CCTVLiveControlSheetViewController *sheet = [CCTVLiveControlSheetViewController new];", more)
         self.assertIn("sp.prefersGrabberVisible = YES;", more)
-        self.assertIn("sp.preferredCornerRadius = 28.0;", more)
+        self.assertIn("sp.preferredCornerRadius = kHostRadiusSheet;", more)
         self.assertNotIn("UIAlertControllerStyleActionSheet", more)
 
     def test_02_vod_playback_menu_has_aligned_sf_symbols_live_subtitles_and_navigable_groups(self):

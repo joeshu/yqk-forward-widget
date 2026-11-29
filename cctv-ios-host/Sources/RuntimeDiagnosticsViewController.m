@@ -78,8 +78,7 @@
         self.eventSearchBar.accessibilityIdentifier = @"diagnostic.event.search";
         self.diagnosticSummaryCard = [[UIView alloc] initWithFrame:CGRectMake(16, 86, 288, 64)];
         self.diagnosticSummaryCard.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-        HostStyleGlassCard(self.diagnosticSummaryCard, 15);
-        self.diagnosticSummaryCard.layer.cornerRadius = 15;
+        HostStyleGlassCard(self.diagnosticSummaryCard, kHostRadiusStatusCard);
         self.diagnosticSummaryCard.layer.cornerCurve = kCACornerCurveContinuous;
         self.diagnosticSummaryCard.layer.borderWidth = 0.6;
         HostSetLayerBorderColor(self.diagnosticSummaryCard, HostBorder());

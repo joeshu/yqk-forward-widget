@@ -60,9 +60,7 @@
         [items addObject:act];
     }
     UIMenu *menu=[UIMenu menuWithTitle:@"睡眠定时" image:[UIImage systemImageNamed:@"moon.zzz"] identifier:nil options:0 children:items];
-    if(@available(iOS 16.0,*)){
-        menu.subtitle=self.mediaSleepMinutes>0?[NSString stringWithFormat:@"%ld 分钟后暂停",(long)self.mediaSleepMinutes]:@"已关闭";
-    }
+    menu.subtitle=self.mediaSleepMinutes>0?[NSString stringWithFormat:@"%ld 分钟后暂停",(long)self.mediaSleepMinutes]:@"已关闭";
     return menu;
 }
 
@@ -159,7 +157,7 @@
         }
         if(!actions.count)return nil;
         UIMenu *menu=[UIMenu menuWithTitle:title image:icon identifier:nil options:0 children:actions];
-        if(@available(iOS 16.0,*))menu.subtitle=selectionKnown?(currentName?:@"关闭"):[NSString stringWithFormat:@"%lu 个可选轨道 · 选中状态未确认",(unsigned long)kindTrackCount];
+        menu.subtitle=selectionKnown?(currentName?:@"关闭"):[NSString stringWithFormat:@"%lu 个可选轨道 · 选中状态未确认",(unsigned long)kindTrackCount];
         return menu;
     }
 
@@ -172,7 +170,7 @@
     if(group.allowsEmptySelection){UIAction *off=[UIAction actionWithTitle:@"关闭" image:nil identifier:nil handler:^(UIAction *action){MediaPlaybackSettingsCoordinator *coordinator=weakSelf;if(!coordinator)return;id<MediaPlaybackSettingsCoordinatorOwner> host=coordinator.owner;if(!host)return;if([coordinator menuSessionChangedSinceAdapter:nil item:builtItem episode:builtEpisode line:builtLine]){[coordinator refuseStaleMenuAction];return;}AVPlayerItem *current=host.player.currentItem;AVMediaSelectionGroup *currentGroup=current?[current.asset mediaSelectionGroupForMediaCharacteristic:characteristic]:nil;if(current&&currentGroup)[current selectMediaOption:nil inMediaSelectionGroup:currentGroup];[RuntimeDiagnostics.shared recordEvent:@"playback_track_selected" category:@"playback" fields:@{@"track_kind":kind,@"track_index":@(-1),@"track_name":@"off",@"engine_selectable":@(YES),@"selection_succeeded":@(YES),@"correlation_id":host.diagnosticTraceID?:@"",@"line_index":@(host.lineIndex),@"episode_index":@(host.episodeIndex)}];[coordinator refreshMenus];}];off.state=selected?UIMenuElementStateOff:UIMenuElementStateOn;[actions addObject:off];}
     for(AVMediaSelectionOption *option in group.options){NSString *name=option.displayName.length?option.displayName:@"默认";UIAction *optAct=[UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *action){MediaPlaybackSettingsCoordinator *coordinator=weakSelf;if(!coordinator)return;id<MediaPlaybackSettingsCoordinatorOwner> host=coordinator.owner;if(!host)return;if([coordinator menuSessionChangedSinceAdapter:nil item:builtItem episode:builtEpisode line:builtLine]){[coordinator refuseStaleMenuAction];return;}AVPlayerItem *current=host.player.currentItem;AVMediaSelectionGroup *currentGroup=current?[current.asset mediaSelectionGroupForMediaCharacteristic:characteristic]:nil;BOOL ok=NO;if(current&&currentGroup){[current selectMediaOption:option inMediaSelectionGroup:currentGroup];ok=YES;}[RuntimeDiagnostics.shared recordEvent:@"playback_track_selected" category:@"playback" fields:@{@"track_kind":kind,@"track_name":name,@"engine_selectable":@(YES),@"selection_succeeded":@(ok),@"correlation_id":host.diagnosticTraceID?:@"",@"line_index":@(host.lineIndex),@"episode_index":@(host.episodeIndex)}];[coordinator refreshMenus];}];optAct.state=[selected isEqual:option]?UIMenuElementStateOn:UIMenuElementStateOff;[actions addObject:optAct];}
     UIMenu *menu=[UIMenu menuWithTitle:title image:icon identifier:nil options:0 children:actions];
-    if(@available(iOS 16.0,*))menu.subtitle=selected?(selected.displayName.length?selected.displayName:@"默认"):(group.allowsEmptySelection?@"关闭":@"默认");
+    menu.subtitle=selected?(selected.displayName.length?selected.displayName:@"默认"):(group.allowsEmptySelection?@"关闭":@"默认");
     return menu;
 }
 
@@ -187,7 +185,7 @@
     NSArray<NSNumber *> *rates=@[@0.5,@0.75,@1.0,@1.25,@1.5,@2.0,@3.0];double currentRate=[NSUserDefaults.standardUserDefaults objectForKey:@"cctv.mediaPlaybackRate"]?[[NSUserDefaults.standardUserDefaults objectForKey:@"cctv.mediaPlaybackRate"] doubleValue]:1.0;
     for(NSNumber *candidate in rates){double rate=candidate.doubleValue;NSString *title=rate==1.0?@"正常速度 (1.0×)":[NSString stringWithFormat:@"%.2g×",rate];UIAction *rateAct=[UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *action){[weakSelf.owner setPlaybackRate:rate];}];rateAct.state=fabs(currentRate-rate)<0.01?UIMenuElementStateOn:UIMenuElementStateOff;[rateActions addObject:rateAct];}
     UIMenu *menu=[UIMenu menuWithTitle:@"播放速度" image:[UIImage systemImageNamed:@"gauge.with.needle"] identifier:nil options:0 children:rateActions];
-    if(@available(iOS 16.0,*))menu.subtitle=fabs(currentRate-1.0)<0.01?@"正常 1.0×":[NSString stringWithFormat:@"%.2g×",currentRate];
+    menu.subtitle=fabs(currentRate-1.0)<0.01?@"正常 1.0×":[NSString stringWithFormat:@"%.2g×",currentRate];
     return menu;
 }
 
@@ -222,7 +220,7 @@
     UIAction *offPlus=[UIAction actionWithTitle:@"时间轴 · 延后 0.5 秒" image:nil identifier:nil handler:^(__unused UIAction *a){[weakSelf.owner ensureSubtitleOverlayInstalled];weakSelf.owner.subtitleOverlay.timeOffset+=0.5;}];
     UIMenu *menu=[UIMenu menuWithTitle:@"外挂字幕调节" image:[UIImage systemImageNamed:@"captions.bubble"] identifier:@"media.playback.menu.extsub" options:0 children:@[toggle,scaleStd,scaleLg,scaleXl,offMinus,offZero,offPlus]];
     // T09：overlay 只做纯文本渲染（ASS/VTT 的复杂样式已去除），菜单上明确标注。
-    if(@available(iOS 16.0,*))menu.subtitle=@"仅显示纯文本（复杂样式已去除）";
+    menu.subtitle=@"仅显示纯文本（复杂样式已去除）";
     return menu;
 }
 
@@ -240,14 +238,14 @@
     NSString *currentGravityTitle=@"画面适应";
     for(NSDictionary *option in gravityValues){NSString *value=option[@"value"];BOOL active=[currentGravity isEqual:value];if(active)currentGravityTitle=option[@"title"];UIAction *gravAct=[UIAction actionWithTitle:option[@"title"] image:nil identifier:nil handler:^(UIAction *action){[weakSelf.owner setVideoGravity:value];}];gravAct.state=active?UIMenuElementStateOn:UIMenuElementStateOff;[gravityActions addObject:gravAct];}
     UIMenu *gravityMenu=[UIMenu menuWithTitle:@"画面比例" image:[UIImage systemImageNamed:@"aspectratio"] identifier:nil options:0 children:gravityActions];
-    if(@available(iOS 16.0,*))gravityMenu.subtitle=currentGravityTitle;
+    gravityMenu.subtitle=currentGravityTitle;
 
     UIAction *intro=[UIAction actionWithTitle:@"将当前时间记为片头结束" image:[UIImage systemImageNamed:@"forward.end"] identifier:nil handler:^(UIAction *action){[weakSelf.owner rememberIntroEnd];}];
     UIAction *outro=[UIAction actionWithTitle:@"将剩余时间记为片尾" image:[UIImage systemImageNamed:@"forward.end.fill"] identifier:nil handler:^(UIAction *action){[weakSelf.owner rememberOutroSkip];}];
     UIAction *clear=[UIAction actionWithTitle:@"清除本片跳过位置" image:[UIImage systemImageNamed:@"eraser"] identifier:nil handler:^(UIAction *action){id<MediaPlaybackSettingsCoordinatorOwner> host=weakSelf.owner;[MediaPlaybackStateStore clearSkipPointsForContext:host.context?:@{}];[host updateSkipButtonForCurrentPosition];host.status.text=@"已清除本片的片头片尾位置";}];
     clear.attributes=UIMenuElementAttributesDestructive;
     UIMenu *skipMenu=[UIMenu menuWithTitle:@"片头片尾跳过" image:[UIImage systemImageNamed:@"forward.end.alt"] identifier:@"media.playback.menu.skip" options:0 children:@[intro,outro,clear]];
-    if(@available(iOS 16.0,*))skipMenu.subtitle=@"设置片头 / 片尾 / 清除";
+    skipMenu.subtitle=@"设置片头 / 片尾 / 清除";
 
     BOOL keepAwake=[NSUserDefaults.standardUserDefaults objectForKey:@"cctv.mediaKeepScreenAwake"]?[NSUserDefaults.standardUserDefaults boolForKey:@"cctv.mediaKeepScreenAwake"]:YES;
     UIAction *awake=[UIAction actionWithTitle:@"保持屏幕常亮" image:[UIImage systemImageNamed:@"sun.max"] identifier:nil handler:^(UIAction *action){[weakSelf.owner setKeepScreenAwake:!keepAwake];}];

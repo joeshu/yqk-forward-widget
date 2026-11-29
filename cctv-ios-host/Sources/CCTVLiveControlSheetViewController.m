@@ -36,7 +36,7 @@
 
     self.tintOverlay = [UIView new];
     self.tintOverlay.translatesAutoresizingMaskIntoConstraints = NO;
-    self.tintOverlay.backgroundColor = [HostBackground() colorWithAlphaComponent:0.84];
+    self.tintOverlay.backgroundColor = [HostBackground() colorWithAlphaComponent:UIAccessibilityIsReduceTransparencyEnabled() ? 0.96 : 0.46];
     self.tintOverlay.userInteractionEnabled = NO;
     [self.view addSubview:self.tintOverlay];
 
@@ -203,10 +203,12 @@
 }
 
 - (void)dismissSheet {
+    HostHapticImpactLight();
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
 - (void)runRowAction:(UIControl *)sender {
+    HostHapticImpactLight();
     NSInteger idx = sender.tag;
     if (idx < 0 || (NSUInteger)idx >= self.rowHandlers.count) return;
     dispatch_block_t block = self.rowHandlers[(NSUInteger)idx];
@@ -560,6 +562,7 @@
     // U02：已选中的 chip 再点按不重复回调（单次触发）；选中态只由
     // updateSleepChipSelection 统一写，同一时刻只有一个 selected。
     if (sender.tag == self.sleepMinutes) return;
+    HostHapticSelection();
     self.sleepMinutes = sender.tag;
     [self updateSleepChipSelection];
     if (self.onSelectSleepMinutes) self.onSelectSleepMinutes(sender.tag);

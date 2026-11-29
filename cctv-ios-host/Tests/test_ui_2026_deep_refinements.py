@@ -10,7 +10,7 @@ class UI2026DeepRefinementsTests(unittest.TestCase):
     def test_ref1_settings_theme_palette_preview_dots_and_cards(self):
         settings = (SOURCES / "SettingsViewController.m").read_text(encoding="utf-8")
         self.assertIn('[HostGlassSheetSection sectionWithTitle:@"浅色主题（默认）" actions:lightActions]', settings)
-        self.assertIn("cell.layer.cornerRadius=14; cell.layer.cornerCurve=kCACornerCurveContinuous;", settings)
+        self.assertIn("HostStyleSolidContentCard(cell, kHostRadiusCard)", settings)
 
     def test_ref2_root_channel_list_cell_card_rounding_and_border(self):
         root = "\n".join((p.read_text(encoding="utf-8").split("\n- (BOOL)sessionHasContent;", 1)[0] if p.name.endswith(".h") else p.read_text(encoding="utf-8")) for p in ([SOURCES / "RootViewController_Internal.h", *sorted(SOURCES.glob("RootViewController*.m"))]))

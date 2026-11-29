@@ -40,13 +40,15 @@ class HostEmptyStateViewApiContracts(unittest.TestCase):
         self.assertIn("- (void)reloadThemeAppearance;", H_TEXT)
 
     def test_implementation_conforms_to_host_theme_palette(self):
-        # 颜色必须走动态颜色提供者，而非固定色值，保证深浅主题一致。
+        # 颜色必须走动态颜色提供者 / 主题 helper，而非固定色值，保证深浅主题一致。
+        # iOS 26 G04：空态 CTA 的背景/边框改由 HostStylePillButton 统一提供，
+        # 圆角改由 HostApplyContinuousCorners，标题字体改由 HostDesignRoundedFont。
         self.assertIn("HostSecondaryText()", M_TEXT)
         self.assertIn("HostText()", M_TEXT)
-        self.assertIn("HostRaisedSurface()", M_TEXT)
-        self.assertIn("HostBorder()", M_TEXT)
+        self.assertIn("HostStylePillButton(_actionButton, YES)", M_TEXT)
+        self.assertIn("HostApplyContinuousCorners(_actionButton, 22.0)", M_TEXT)
         self.assertIn("HostSelectedInterfaceStyle()", M_TEXT)
-        self.assertIn("HostSetLayerBorderColor(_actionButton, HostBorder())", M_TEXT)
+        self.assertIn("HostDesignRoundedFont(20.0, UIFontWeightBold, UIFontTextStyleTitle3)", M_TEXT)
 
 
 class HostEmptyStateViewDynamicTypeContracts(unittest.TestCase):
@@ -54,8 +56,11 @@ class HostEmptyStateViewDynamicTypeContracts(unittest.TestCase):
 
     def test_all_text_uses_preferred_font_with_content_size_category(self):
         # 标题、副标题、动作按钮、占位标签 四处文字都必须缩放。
-        self.assertIn("preferredFontForTextStyle:UIFontTextStyleHeadline", M_TEXT)
-        self.assertIn("preferredFontForTextStyle:UIFontTextStyleSubheadline", M_TEXT)
+        # iOS 26 G04：标题改 Title3 圆角体（HostDesignRoundedFont 经 UIFontMetrics
+        # 按 Title3 缩放），副标题改 Body，动作按钮字体由 HostStylePillButton
+        # 统一给 Subheadline 动态字体。
+        self.assertIn("HostDesignRoundedFont(20.0, UIFontWeightBold, UIFontTextStyleTitle3)", M_TEXT)
+        self.assertIn("HostStylePillButton(_actionButton, YES)", M_TEXT)
         self.assertIn("preferredFontForTextStyle:UIFontTextStyleBody", M_TEXT)
         # 每个 adaptive label/button.titleLabel 上必须开启 adjustsFontForContentSizeCategory。
         self.assertGreaterEqual(

@@ -1,5 +1,6 @@
 #import "ServiceEditorViewController.h"
 #import "HostTheme.h"
+#import "HostToolbar.h"
 #import "PyHost.h"
 #import "ServiceStore.h"
 #import <JavaScriptCore/JavaScriptCore.h>
@@ -148,7 +149,7 @@
     _editor.delegate = self;
     _editor.backgroundColor = HostCard();
     _editor.textColor = HostText();
-    _editor.layer.cornerRadius = 14;
+    HostApplyContinuousCorners(_editor, kHostRadiusCard);
     _editor.layer.cornerCurve = kCACornerCurveContinuous;
     _editor.layer.borderWidth = 0.6;
     HostSetLayerBorderColor(_editor, HostBorder());
@@ -223,15 +224,25 @@
             [toolActions addObject:resetBundled];
         }
     }
-    UIBarButtonItem *toolsItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"wand.and.stars"] menu:[UIMenu menuWithTitle:@"代码工具" children:toolActions]];
-    toolsItem.accessibilityIdentifier = @"service.code.tools";
-    toolsItem.accessibilityLabel=@"代码工具";
-    toolsItem.accessibilityHint=@"搜索、跳行、预检、格式化、复制或插入代码模板";
+    UIMenu *toolsMenu = [UIMenu menuWithTitle:@"代码工具" children:toolActions];
+    NSMutableArray<NSDictionary *> *barActions = [NSMutableArray array];
+    [barActions addObject:@{@"icon":@"wand.and.stars", @"title":@"代码工具", @"identifier":@"service.code.tools", @"menu":toolsMenu}];
     if (!self.readOnly) {
-        UIBarButtonItem *saveItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemSave target:self action:@selector(save)];
+        UIButton *saveBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+        [saveBtn setTitle:@"保存" forState:UIControlStateNormal];
+        HostStylePillButton(saveBtn, YES);
+        HostApplyContinuousCorners(saveBtn, kHostRadiusChip);
+        saveBtn.contentEdgeInsets = UIEdgeInsetsMake(6, 12, 6, 12);
+        saveBtn.accessibilityIdentifier = @"service.code.save";
+        [saveBtn addTarget:self action:@selector(save) forControlEvents:UIControlEventTouchUpInside];
+        UIBarButtonItem *saveItem = [[UIBarButtonItem alloc] initWithCustomView:saveBtn];
+        UIBarButtonItem *toolsItem = HostToolbar(barActions);
+        toolsItem.accessibilityIdentifier = @"service.code.tools";
+        toolsItem.accessibilityLabel=@"代码工具";
+        toolsItem.accessibilityHint=@"搜索、跳行、预检、格式化、复制或插入代码模板";
         self.navigationItem.rightBarButtonItems = @[saveItem, toolsItem];
     } else {
-        self.navigationItem.rightBarButtonItem = toolsItem;
+        self.navigationItem.rightBarButtonItem = HostToolbar(barActions);
     }
 }
 

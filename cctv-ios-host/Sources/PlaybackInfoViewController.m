@@ -80,11 +80,7 @@
 
     UIView *card = [UIView new];
     card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.backgroundColor = HostCard();
-    card.layer.cornerRadius = 16;
-    card.layer.cornerCurve = kCACornerCurveContinuous;
-    card.layer.borderWidth = 0.8;
-    HostSetLayerBorderColor(card, HostBorder());
+    HostStyleGlassCard(card, kHostRadiusCard);
     card.accessibilityIdentifier = @"playback.info.summary-card";
     [container addSubview:card];
 
@@ -99,7 +95,7 @@
     liveToggle.translatesAutoresizingMaskIntoConstraints = NO;
     liveToggle.titleLabel.font = HostMonospacedDigitFont(10.5, UIFontWeightSemibold, UIFontTextStyleCaption2);
     liveToggle.contentEdgeInsets = UIEdgeInsetsMake(3, 8, 3, 8);
-    liveToggle.layer.cornerRadius = 8;
+    HostApplyContinuousCorners(liveToggle, kHostRadiusChip);HostInstallPressFeedback(liveToggle);
     liveToggle.layer.cornerCurve = kCACornerCurveContinuous;
     liveToggle.layer.borderWidth = 0.55;
     liveToggle.accessibilityIdentifier = @"playback.info.live-toggle";
@@ -126,7 +122,7 @@
     engineBadge.textColor = HostAccent();
     engineBadge.backgroundColor = HostSelectedSurface();
     engineBadge.textAlignment = NSTextAlignmentCenter;
-    engineBadge.layer.cornerRadius = 8;
+    HostStyleGlassBadge(engineBadge, HostAccent(), kHostRadiusBadge);
     engineBadge.layer.cornerCurve = kCACornerCurveContinuous;
     engineBadge.clipsToBounds = YES;
     [engineBadge setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];

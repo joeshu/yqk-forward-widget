@@ -79,9 +79,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         _episodeBadge.translatesAutoresizingMaskIntoConstraints = NO;
         _episodeBadge.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
         _episodeBadge.textColor = UIColor.whiteColor;
-        _episodeBadge.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
-        _episodeBadge.layer.cornerRadius = 10;
-        _episodeBadge.clipsToBounds = YES;
+        HostStyleVideoOverlayGlassContainer(_episodeBadge, kHostRadiusChip);
         [self.contentView addSubview:_episodeBadge];
 
         _titleLabel = [UILabel new];
@@ -105,9 +103,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
         _failureView = [UIView new];
         _failureView.translatesAutoresizingMaskIntoConstraints = NO;
-        _failureView.backgroundColor = [UIColor colorWithWhite:0 alpha:0.65];
-        _failureView.layer.cornerRadius = 14;
-        _failureView.clipsToBounds = YES;
+        HostStyleVideoOverlayGlassContainer(_failureView, kHostRadiusCard);
         _failureView.hidden = YES;
         [self.contentView addSubview:_failureView];
 
@@ -125,8 +121,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         _failureRetryButton.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
         [_failureRetryButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         _failureRetryButton.backgroundColor = HostAccent();
-        _failureRetryButton.layer.cornerRadius = 10;
-        _failureRetryButton.layer.cornerCurve = kCACornerCurveContinuous;
+        HostApplyContinuousCorners(_failureRetryButton, kHostRadiusChip);
+        HostInstallPressFeedback(_failureRetryButton);
         _failureRetryButton.accessibilityLabel = @"重试播放此集";
         [_failureView addSubview:_failureRetryButton];
 
@@ -136,8 +132,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         _failureStandardButton.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
         [_failureStandardButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         _failureStandardButton.backgroundColor = [UIColor colorWithWhite:1 alpha:0.16];
-        _failureStandardButton.layer.cornerRadius = 10;
-        _failureStandardButton.layer.cornerCurve = kCACornerCurveContinuous;
+        HostApplyContinuousCorners(_failureStandardButton, kHostRadiusChip);
+        HostInstallPressFeedback(_failureStandardButton);
         _failureStandardButton.accessibilityLabel = @"用标准播放器打开此集";
         [_failureView addSubview:_failureStandardButton];
 
@@ -290,9 +286,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
     UIButton *closeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     closeBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    closeBtn.tintColor = UIColor.whiteColor;
-    closeBtn.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
-    closeBtn.layer.cornerRadius = 20;
+    HostStyleVideoOverlayGlassButton(closeBtn, 22.0);
+    HostInstallPressFeedback(closeBtn);
     [closeBtn setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
     closeBtn.accessibilityLabel = @"退出短剧沉浸模式";
     [closeBtn addTarget:self action:@selector(closeFeed) forControlEvents:UIControlEventTouchUpInside];
@@ -300,9 +295,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
     UIButton *gravityBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     gravityBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    gravityBtn.tintColor = UIColor.whiteColor;
-    gravityBtn.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
-    gravityBtn.layer.cornerRadius = 20;
+    HostStyleVideoOverlayGlassButton(gravityBtn, 22.0);
+    HostInstallPressFeedback(gravityBtn);
     [gravityBtn setImage:[UIImage systemImageNamed:@"aspectratio"] forState:UIControlStateNormal];
     gravityBtn.accessibilityLabel = @"切换画面适应或铺满";
     [gravityBtn addTarget:self action:@selector(toggleVideoGravity) forControlEvents:UIControlEventTouchUpInside];
@@ -311,9 +305,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
     UIButton *drawerBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     drawerBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    drawerBtn.tintColor = UIColor.whiteColor;
-    drawerBtn.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
-    drawerBtn.layer.cornerRadius = 20;
+    HostStyleVideoOverlayGlassButton(drawerBtn, 22.0);
+    HostInstallPressFeedback(drawerBtn);
     [drawerBtn setImage:[UIImage systemImageNamed:@"list.bullet"] forState:UIControlStateNormal];
     drawerBtn.accessibilityLabel = @"选集抽屉";
     [drawerBtn addTarget:self action:@selector(showEpisodeDrawer) forControlEvents:UIControlEventTouchUpInside];
@@ -322,16 +315,16 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     [NSLayoutConstraint activateConstraints:@[
         [closeBtn.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:16],
         [closeBtn.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:10],
-        [closeBtn.widthAnchor constraintEqualToConstant:40],
-        [closeBtn.heightAnchor constraintEqualToConstant:40],
+        [closeBtn.widthAnchor constraintEqualToConstant:kHostMinTouchTarget],
+        [closeBtn.heightAnchor constraintEqualToConstant:kHostMinTouchTarget],
         [gravityBtn.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],
         [gravityBtn.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:10],
-        [gravityBtn.widthAnchor constraintEqualToConstant:40],
-        [gravityBtn.heightAnchor constraintEqualToConstant:40],
+        [gravityBtn.widthAnchor constraintEqualToConstant:kHostMinTouchTarget],
+        [gravityBtn.heightAnchor constraintEqualToConstant:kHostMinTouchTarget],
         [drawerBtn.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],
         [drawerBtn.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-32],
-        [drawerBtn.widthAnchor constraintEqualToConstant:40],
-        [drawerBtn.heightAnchor constraintEqualToConstant:40],
+        [drawerBtn.widthAnchor constraintEqualToConstant:kHostMinTouchTarget],
+        [drawerBtn.heightAnchor constraintEqualToConstant:kHostMinTouchTarget],
     ]];
 
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handlePlaybackEnded:) name:AVPlayerItemDidPlayToEndTimeNotification object:nil];

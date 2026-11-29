@@ -42,7 +42,7 @@ static NSArray<NSDictionary *> *HostThemePaletteDefinitions(void) {
         @{@"id":@"snow", @"name":@"雪原白", @"tagline":@"纯白通透", @"dark":@NO,
           @"background":@"#FFFFFF", @"card":@"#F6F7FA", @"raised":@"#ECEEF2",
           @"text":@"#111318", @"secondary":@"#565B66", @"accent":@"#2E5BFF", @"onAccent":@"#FFFFFF", @"muted":@"#5A5E68",
-          @"glass":@"#FFFFFF", @"glassAlpha":@0.82, @"borderAlpha":@0.10, @"separatorAlpha":@0.08,
+          @"glass":@"#FFFFFF", @"glassAlpha":@0.80, @"borderAlpha":@0.10, @"separatorAlpha":@0.08,
           @"neutral":@"#ECECF0", @"selectedAlpha":@0.11, @"highlightedAlpha":@0.04, @"success":@"#E2F3E9"},
     ];
 }

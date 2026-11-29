@@ -170,7 +170,7 @@ class ResourceInteractionContracts(unittest.TestCase):
 
     def test_five_tab_navigation_is_clear_and_pages_scroll_under_it(self):
         self.assertIn('self.bottomBarBackdrop.backgroundColor=UIColor.clearColor', self.root)
-        self.assertIn('stack.backgroundColor=UIColor.clearColor', (ROOT / 'Sources/HostTabBarController.m').read_text())
+        self.assertIn('stack.backgroundColor = UIColor.clearColor', (ROOT / 'Sources/HostTabBarController.m').read_text())
         self.assertIn('self.bottomBar=self.hostTabController.stackView', self.root)
         self.assertIn('CGFloat contentY=y+6+segmentHeight+4;CGFloat contentBottom=height', self.root)
         self.assertIn('tabContentInset=MAX(8,height-tabY+8)', self.root)
@@ -912,7 +912,7 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertIn('- (void)chooseResource', self.detail)
         self.assertIn('- (void)chooseProvider', self.detail)
         self.assertIn('UIModalPresentationPageSheet', self.detail)
-        self.assertIn('mediumDetent', self.detail)
+        self.assertIn('HostConfigureLiquidSheet(navigation,nil,YES)', self.detail)
         self.assertIn('UITableViewCellAccessoryCheckmark', self.detail)
         self.assertIn('scopeStack', self.detail)
         self.assertIn('NSString *url=[source[@"url"] isKindOfClass:NSString.class]', self.detail)

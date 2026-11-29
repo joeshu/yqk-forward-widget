@@ -174,7 +174,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(searchHistoryCleared:) name:@"MediaGlobalSearchHistoryDidChange" object:nil];
 
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, MAX(1, self.tableView.bounds.size.width), 104)];
-    header.backgroundColor = HostBackground();
+    HostStyleGlassCard(header, kHostRadiusCard);
     self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectZero];
     self.searchBar.translatesAutoresizingMaskIntoConstraints = NO;
     self.searchBar.delegate = self;
@@ -203,7 +203,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
     self.scopeControl.accessibilityIdentifier=@"media-search-scope";
     self.scopeControl.accessibilityLabel=@"影视搜索范围";
     self.scopeControl.accessibilityHint=self.currentCatalogID.length?@"当前站点只搜索合集内已选站点，不会下载其他站点；未运行插件需要手动启动":@"当前站点只搜索顶部已选站点；可用来源保留独立进度，未运行插件需要手动启动";
-    [self.scopeControl addTarget:self action:@selector(changeSearchScope:) forControlEvents:UIControlEventValueChanged];
+    HostStyleGlassSegmentedControl(self.scopeControl, kHostRadiusChip);[self.scopeControl addTarget:self action:@selector(changeSearchScope:) forControlEvents:UIControlEventValueChanged];
     [header addSubview:self.scopeControl];
     self.progressLabel = [UILabel new];
     self.progressLabel.translatesAutoresizingMaskIntoConstraints = NO;

@@ -2,6 +2,8 @@
 #import <objc/runtime.h>
 #import "HostGlassBackdropView.h"
 #import "HostThemePalette.h"
+#import "HostDesignSystem.h"
+#import "HostLiquidGlass.h"
 
 static NSString * const HostDarkThemePreferenceKey = @"hostDarkTheme";
 static NSString * const HostThemeModePreferenceKey = @"hostThemeMode";
@@ -91,15 +93,22 @@ static inline UIColor *HostSuccessSurface(void) {
 static inline UIColor *HostAccentFill(void) {
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits){return [HostThemePalette effectivePaletteForDark:traits.userInterfaceStyle==UIUserInterfaceStyleDark].accentFill;}];
 }
-static inline UIBlurEffect *HostGlassBlur(void) { return UIAccessibilityIsReduceTransparencyEnabled()?nil:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]; }
+
+// iOS 26+ Native Liquid Glass Effect (UIGlassEffectStyleRegular, zero iOS 17/18 UIBlurEffect fallback).
+static inline UIVisualEffect *HostGlassBlur(void) {
+    return HostCreateLiquidGlassEffect(NO, NO, HostGlassTint());
+}
+
+static inline UIVisualEffect *HostInteractiveGlass(void) {
+    return HostCreateLiquidGlassEffect(NO, YES, HostGlassTint());
+}
+
 static inline void HostSetLayerBorderColor(UIView *view, UIColor *color);
 
 static inline void HostRegisterGlassEffectView(UIVisualEffectView *effectView) {
     if(!effectView)return;
-    // Mark the view itself for appearance refresh without retaining itself.
     objc_setAssociatedObject(effectView,&HostGlassEffectAssociationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    effectView.effect=HostGlassBlur();
-    effectView.contentView.backgroundColor=UIAccessibilityIsReduceTransparencyEnabled()?HostCard():UIColor.clearColor;
+    HostApplyLiquidGlassToEffectView(effectView, NO, NO, HostGlassTint());
 }
 
 static inline void HostInstallGlassBackdrop(UIView *target) {
@@ -117,23 +126,20 @@ static inline void HostInstallGlassBackdrop(UIView *target) {
 
 static inline void HostStyleGlassCard(UIView *view, CGFloat radius) {
     if(!view)return;
+    BOOL interactive=[view isKindOfClass:UIControl.class];
+    UIVisualEffect *glassEffect=HostCreateLiquidGlassEffect(NO,interactive,HostGlassTint());
     id association=objc_getAssociatedObject(view,&HostGlassEffectAssociationKey);
     UIVisualEffectView *glass=[association isKindOfClass:UIVisualEffectView.class]?(UIVisualEffectView *)association:nil;
     if(!glass){
-        glass=[[UIVisualEffectView alloc] initWithEffect:HostGlassBlur()];
+        glass=[[UIVisualEffectView alloc] initWithEffect:glassEffect];
         glass.frame=view.bounds;
         glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
         glass.userInteractionEnabled=NO;
         glass.clipsToBounds=YES;
-        UIView *tint=[[UIView alloc] initWithFrame:glass.contentView.bounds];
-        tint.backgroundColor=HostGlassTint();
-        tint.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-        tint.userInteractionEnabled=NO;
-        [glass.contentView addSubview:tint];
         [view insertSubview:glass atIndex:0];
         objc_setAssociatedObject(view,&HostGlassEffectAssociationKey,glass,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    glass.effect=HostGlassBlur();
+    glass.effect=glassEffect;
     glass.contentView.backgroundColor=UIAccessibilityIsReduceTransparencyEnabled()?HostCard():UIColor.clearColor;
     [view sendSubviewToBack:glass];
     if([view isKindOfClass:UIButton.class]){
@@ -141,8 +147,7 @@ static inline void HostStyleGlassCard(UIView *view, CGFloat radius) {
         if(btn.imageView)[btn bringSubviewToFront:btn.imageView];
         if(btn.titleLabel)[btn bringSubviewToFront:btn.titleLabel];
     }
-    glass.layer.cornerRadius=radius;
-    glass.layer.cornerCurve=kCACornerCurveContinuous;
+    HostApplyContinuousCorners(glass,radius);
     CAGradientLayer *specularRim=objc_getAssociatedObject(view,&HostSpecularRimAssociationKey);
     if(!specularRim){
         specularRim=[CAGradientLayer layer];
@@ -153,13 +158,12 @@ static inline void HostStyleGlassCard(UIView *view, CGFloat radius) {
         objc_setAssociatedObject(view,&HostSpecularRimAssociationKey,specularRim,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     specularRim.colors=!HostIsDarkThemeSelected()
-        ? @[(id)[UIColor colorWithWhite:1 alpha:0.62].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.12].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.32].CGColor]
-        : @[(id)[UIColor colorWithWhite:1 alpha:0.22].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.05].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.12].CGColor];
-    specularRim.frame=CGRectMake(0,0,CGRectGetWidth(view.bounds),MIN(1.2,CGRectGetHeight(view.bounds)));
+        ? @[(id)[UIColor colorWithWhite:1 alpha:0.56].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.10].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.28].CGColor]
+        : @[(id)[UIColor colorWithWhite:1 alpha:0.20].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.04].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.12].CGColor];
+    specularRim.frame=CGRectMake(0,0,CGRectGetWidth(view.bounds),MIN(1.0,CGRectGetHeight(view.bounds)));
     view.backgroundColor=UIColor.clearColor;
-    view.layer.cornerRadius=radius;
-    view.layer.cornerCurve=kCACornerCurveContinuous;
-    view.layer.borderWidth=UIAccessibilityDarkerSystemColorsEnabled()?1.5:.85;
+    HostApplyContinuousCorners(view,radius);
+    view.layer.borderWidth=UIAccessibilityDarkerSystemColorsEnabled()?1.5:.75;
     HostSetLayerBorderColor(view,HostBorder());
     view.clipsToBounds=YES;
 }
@@ -167,9 +171,8 @@ static inline void HostStyleGlassCard(UIView *view, CGFloat radius) {
 static inline void HostStyleSurfaceCard(UIView *view, CGFloat radius) {
     if(!view)return;
     view.backgroundColor=HostCard();
-    view.layer.cornerRadius=radius;
-    view.layer.cornerCurve=kCACornerCurveContinuous;
-    view.layer.borderWidth=.75;
+    HostApplyContinuousCorners(view,radius);
+    view.layer.borderWidth=UIAccessibilityDarkerSystemColorsEnabled()?1.4:.75;
     HostSetLayerBorderColor(view,HostBorder());
     view.clipsToBounds=YES;
 }
@@ -185,7 +188,7 @@ static inline void HostInstallPressFeedback(UIControl *button) {
     UIAction *releaseAction=[UIAction actionWithHandler:^(UIAction *action){
         UIControl *target=weakButton;
         if(!target||UIAccessibilityIsReduceMotionEnabled())return;
-        [UIView animateWithDuration:.22 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:.25 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{target.transform=CGAffineTransformIdentity;} completion:nil];
+        HostAnimateSpring(.24,.76,.28,^{target.transform=CGAffineTransformIdentity;},nil);
     }];
     [button addAction:press forControlEvents:UIControlEventTouchDown|UIControlEventTouchDragEnter];
     [button addAction:releaseAction forControlEvents:UIControlEventTouchDragExit|UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
@@ -193,9 +196,7 @@ static inline void HostInstallPressFeedback(UIControl *button) {
 }
 
 static inline void HostAnimateSelection(UIView *view) {
-    if(!view||UIAccessibilityIsReduceMotionEnabled())return;
-    view.transform=CGAffineTransformMakeScale(.96,.96);
-    [UIView animateWithDuration:.34 delay:0 usingSpringWithDamping:.58 initialSpringVelocity:.25 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{view.transform=CGAffineTransformIdentity;} completion:nil];
+    HostAnimateTabSelection(view);
 }
 
 static inline void HostSetLayerBorderColor(UIView *view, UIColor *color) {
@@ -203,17 +204,21 @@ static inline void HostSetLayerBorderColor(UIView *view, UIColor *color) {
     objc_setAssociatedObject(view,&HostLayerBorderColorAssociationKey,color,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     view.layer.borderColor=[[color resolvedColorWithTraitCollection:view.traitCollection] CGColor];
 }
+
 static inline void HostRefreshAppearanceLayers(UIView *view) {
     if(!view)return;
     id association=objc_getAssociatedObject(view,&HostGlassEffectAssociationKey);
     UIVisualEffectView *effect=[association isKindOfClass:UIVisualEffectView.class]?(UIVisualEffectView *)association:([view isKindOfClass:UIVisualEffectView.class]&&[association isEqual:@YES]?(UIVisualEffectView *)view:nil);
-    if(effect){effect.effect=HostGlassBlur();effect.contentView.backgroundColor=UIAccessibilityIsReduceTransparencyEnabled()?HostCard():UIColor.clearColor;}
+    if(effect){
+        BOOL interactive=[view isKindOfClass:UIControl.class];
+        HostApplyLiquidGlassToEffectView(effect, NO, interactive, HostGlassTint());
+    }
     HostGlassBackdropView *backdrop=objc_getAssociatedObject(view,&HostAppearanceRefreshAssociationKey);if(backdrop)[backdrop refreshAppearance];
     CAGradientLayer *specularRim=objc_getAssociatedObject(view,&HostSpecularRimAssociationKey);
-    if(specularRim)specularRim.frame=CGRectMake(0,0,CGRectGetWidth(view.bounds),MIN(1.2,CGRectGetHeight(view.bounds)));
+    if(specularRim)specularRim.frame=CGRectMake(0,0,CGRectGetWidth(view.bounds),MIN(1.0,CGRectGetHeight(view.bounds)));
     if(specularRim)specularRim.colors=!HostIsDarkThemeSelected()
-        ? @[(id)[UIColor colorWithWhite:1 alpha:0.62].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.12].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.32].CGColor]
-        : @[(id)[UIColor colorWithWhite:1 alpha:0.22].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.05].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.12].CGColor];
+        ? @[(id)[UIColor colorWithWhite:1 alpha:0.56].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.10].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.28].CGColor]
+        : @[(id)[UIColor colorWithWhite:1 alpha:0.20].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.04].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.12].CGColor];
     UIColor *border=objc_getAssociatedObject(view,&HostLayerBorderColorAssociationKey);
     if(border)view.layer.borderColor=[[border resolvedColorWithTraitCollection:view.traitCollection] CGColor];
     for(UIView *child in view.subviews)HostRefreshAppearanceLayers(child);
@@ -221,16 +226,12 @@ static inline void HostRefreshAppearanceLayers(UIView *view) {
 
 static inline UIFont *HostRoundedFont(CGFloat size, UIFontWeight weight, UIFontTextStyle textStyle) {
     CGFloat refinedSize = MAX(9.5, size - 1.0);
-    UIFont *base = [UIFont systemFontOfSize:refinedSize weight:weight];
-    UIFontDescriptor *roundedDesc = [base.fontDescriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
-    UIFont *rounded = roundedDesc ? [UIFont fontWithDescriptor:roundedDesc size:refinedSize] : base;
-    return textStyle ? [[UIFontMetrics metricsForTextStyle:textStyle] scaledFontForFont:rounded] : rounded;
+    return HostDesignRoundedFont(refinedSize, weight, textStyle);
 }
 
 static inline UIFont *HostMonospacedDigitFont(CGFloat size, UIFontWeight weight, UIFontTextStyle textStyle) {
     CGFloat refinedSize = MAX(9.5, size - 0.75);
-    UIFont *mono = [UIFont monospacedDigitSystemFontOfSize:refinedSize weight:weight];
-    return textStyle ? [[UIFontMetrics metricsForTextStyle:textStyle] scaledFontForFont:mono] : mono;
+    return HostTabularDigitFont(refinedSize, weight, textStyle);
 }
 
 static inline void HostStyleSectionHeaderView(UIView *view) {
@@ -252,9 +253,8 @@ static inline void HostStyleSectionFooterView(UIView *view) {
 static inline void HostStylePillButton(UIButton *button, BOOL primary) {
     HostInstallPressFeedback(button);
     button.contentEdgeInsets = UIEdgeInsetsMake(10, 16, 10, 16);
-    button.layer.cornerRadius = 15;
-    button.layer.cornerCurve = kCACornerCurveContinuous;
-    button.layer.borderWidth = primary ? 0.5 : 0.75;
+    HostApplyContinuousCorners(button, 15.0);
+    button.layer.borderWidth = UIAccessibilityDarkerSystemColorsEnabled() ? 1.2 : (primary ? 0.5 : 0.75);
     HostSetLayerBorderColor(button,primary?[HostOnAccent() colorWithAlphaComponent:0.24]:HostBorder());
     button.backgroundColor = primary ? HostAccentFill() : HostNeutralSurface();
     [button setTitleColor:primary?HostOnAccent():HostText() forState:UIControlStateNormal];
@@ -267,6 +267,7 @@ static inline void HostStylePillButton(UIButton *button, BOOL primary) {
     button.titleLabel.layer.shadowOpacity = primary ? 1.0 : 0;
     button.accessibilityTraits |= UIAccessibilityTraitButton;
 }
+
 static inline void HostStyleNavigation(UINavigationController *nav) {
     if (!nav) return;
     UIUserInterfaceStyle targetStyle = HostSelectedInterfaceStyle();
@@ -274,8 +275,9 @@ static inline void HostStyleNavigation(UINavigationController *nav) {
     nav.navigationBar.overrideUserInterfaceStyle = targetStyle;
     UINavigationBarAppearance *a = [UINavigationBarAppearance new];
     [a configureWithDefaultBackground];
-    a.backgroundEffect = HostGlassBlur();
-    a.backgroundColor = HostGlassTint();
+    // iOS 26 navigation bars render native Liquid Glass automatically when backgroundEffect is nil.
+    a.backgroundEffect = nil;
+    a.backgroundColor = UIAccessibilityIsReduceTransparencyEnabled() ? HostCard() : [HostGlassTint() colorWithAlphaComponent:0.42];
     a.titleTextAttributes = @{NSForegroundColorAttributeName : HostText(),
                               NSFontAttributeName : HostRoundedFont(16.5, UIFontWeightSemibold, nil),
                               NSKernAttributeName : @(-0.15)};
@@ -292,7 +294,7 @@ static inline void HostStyleNavigation(UINavigationController *nav) {
     nav.navigationBar.standardAppearance = a;
     nav.navigationBar.scrollEdgeAppearance = edge;
     nav.navigationBar.compactAppearance = a;
-    if (@available(iOS 15.0, *)) nav.navigationBar.compactScrollEdgeAppearance = edge;
+    nav.navigationBar.compactScrollEdgeAppearance = edge;
     nav.navigationBar.translucent = YES;
     nav.navigationBar.prefersLargeTitles = YES;
     nav.navigationBar.tintColor = HostAccent();
@@ -302,8 +304,6 @@ static inline void HostStyleNavigation(UINavigationController *nav) {
 // overrideUserInterfaceStyle；同深浅换主题时（深色→深色），动态颜色本身不会
 // 重新解析，因此先把 override 切到相反深浅并用 layoutIfNeeded 冲掉中间态，
 // 再切回目标深浅——两次切换在同一 runloop 内完成，不产生可见闪烁。
-// 调用方随后仍需重刷导航栏与图层边框（HostStyleNavigation /
-// HostRefreshAppearanceLayers），并重载可见的列表（cellForRow 会重新取色）。
 static inline void HostApplyThemeToWindow(UIWindow *window) {
     UIUserInterfaceStyle target=HostSelectedInterfaceStyle();
     NSMutableArray<UIWindow *> *windows=[NSMutableArray array];
@@ -354,7 +354,7 @@ static inline CGFloat HostStatusBarSafeTop(UIView *view, CGFloat fallbackSafeTop
     return safeTop;
 }
 
-// 2026 Spatial Glass 统一顶部渐进式沉浸遮罩：五个一级导航页与影视详情页共用，
+// iOS 26 Liquid Glass 统一顶部渐进式沉浸遮罩：五个一级导航页与影视详情页共用，
 // 保证顶部状态栏与悬浮胶囊在海报/列表滚动时始终清晰可读且无生硬分割线。
 static inline void HostUpdateImmersiveTopScrim(UIView *scrimView, CAGradientLayer *gradientLayer, CGRect frame, CGFloat scrollProgress, BOOL hasHeroBackdrop) {
     if (!scrimView || !gradientLayer) return;
@@ -387,4 +387,3 @@ static inline void HostSizeTableHeaderToFit(UITableView *tableView, CGFloat minH
         tableView.tableHeaderView = header;
     }
 }
-

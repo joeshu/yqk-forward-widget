@@ -781,11 +781,8 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     tile.tag=tag;
     tile.accessibilityIdentifier=identifier;
     tile.accessibilityLabel=[NSString stringWithFormat:@"%@，当前%@",title,subtitle];
+    HostStyleSolidContentCard(tile, kHostRadiusChip);
     tile.backgroundColor=[HostText() colorWithAlphaComponent:isDark?0.055:0.04];
-    tile.layer.cornerRadius=12;
-    tile.layer.cornerCurve=kCACornerCurveContinuous;
-    tile.layer.borderWidth=0.6;
-    HostSetLayerBorderColor(tile,HostBorder());
     tile.clipsToBounds=YES;
     HostInstallPressFeedback(tile);
     [tile addTarget:self action:@selector(handleHeroQuickTileTap:) forControlEvents:UIControlEventTouchUpInside];
@@ -891,12 +888,10 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     moreBtn.accessibilityIdentifier=@"settings.hero.more";
     moreBtn.accessibilityLabel=@"设置页快捷操作菜单";
     [moreBtn setImage:[UIImage systemImageNamed:@"slider.horizontal.3" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
+    HostStyleGlassCard(moreBtn, 17.0);
     moreBtn.tintColor=HostAccent();
-    moreBtn.backgroundColor=[HostAccent() colorWithAlphaComponent:0.14];
-    moreBtn.layer.cornerRadius=17;
-    moreBtn.layer.cornerCurve=kCACornerCurveContinuous;
-    moreBtn.layer.borderWidth=0.6;
     HostSetLayerBorderColor(moreBtn,[HostAccent() colorWithAlphaComponent:0.32]);
+    HostInstallPressFeedback(moreBtn);
     HostInstallPressFeedback(moreBtn);
     [moreBtn addTarget:self action:@selector(presentHeroQuickActionsSheet:) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:moreBtn];
@@ -926,11 +921,8 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         chip.titleLabel.font=HostRoundedFont(11,UIFontWeightSemibold,UIFontTextStyleCaption2);
         chip.titleLabel.adjustsFontForContentSizeCategory=YES;
         [chip setTitleColor:HostSecondaryText() forState:UIControlStateNormal];
-        chip.backgroundColor=[HostText() colorWithAlphaComponent:0.06];
-        chip.layer.cornerRadius=8;
-        chip.layer.cornerCurve=kCACornerCurveContinuous;
-        chip.layer.borderWidth=0.5;
-        HostSetLayerBorderColor(chip,HostBorder());
+        HostStyleGlassCard(chip, kHostRadiusChip);
+        HostInstallPressFeedback(chip);
         chip.clipsToBounds=YES;
         [chip.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
         [chip addTarget:self action:@selector(handleHeroSummaryChipTap:) forControlEvents:UIControlEventTouchUpInside];
@@ -970,8 +962,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     searchField.textColor=HostText();
     searchField.tintColor=HostAccent();
     searchField.backgroundColor=[HostText() colorWithAlphaComponent:0.06];
-    searchField.layer.cornerRadius=10;
-    searchField.layer.cornerCurve=kCACornerCurveContinuous;
+    HostApplyContinuousCorners(searchField, kHostRadiusChip);
     searchField.layer.borderWidth=0.6;
     HostSetLayerBorderColor(searchField,HostBorder());
     searchField.clearButtonMode=UITextFieldViewModeWhileEditing;
@@ -988,9 +979,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
 
     UILabel *matchBadge=[[UILabel alloc] initWithFrame:CGRectMake(0,0,50,20)];
     matchBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightBold,UIFontTextStyleCaption2);
-    matchBadge.layer.cornerRadius=10;
-    matchBadge.layer.cornerCurve=kCACornerCurveContinuous;
-    matchBadge.clipsToBounds=YES;
+    HostStyleGlassBadge(matchBadge, HostAccent(), kHostRadiusBadge);
     matchBadge.textAlignment=NSTextAlignmentCenter;
     matchBadge.hidden=YES;
     self.searchMatchCountBadge=matchBadge;
@@ -1035,11 +1024,8 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         pill.titleLabel.font=HostRoundedFont(12.5,selected?UIFontWeightBold:UIFontWeightMedium,UIFontTextStyleCaption1);
         pill.tintColor=selected?HostOnAccent():HostSecondaryText();
         [pill setTitleColor:selected?HostOnAccent():HostText() forState:UIControlStateNormal];
-        pill.backgroundColor=selected?HostAccent():HostCard();
-        pill.layer.cornerRadius=17;
-        pill.layer.cornerCurve=kCACornerCurveContinuous;
-        pill.layer.borderWidth=0.6;
-        HostSetLayerBorderColor(pill,selected?HostAccent():HostBorder());
+        if(selected){pill.backgroundColor=HostAccent();HostApplyContinuousCorners(pill,17.0);pill.layer.borderWidth=0.6;HostSetLayerBorderColor(pill,HostAccent());}else{HostStyleGlassCard(pill,17.0);}
+        HostInstallPressFeedback(pill);
         pill.contentEdgeInsets=UIEdgeInsetsMake(7,12,7,12);
         [pill.heightAnchor constraintGreaterThanOrEqualToConstant:34].active=YES;
         HostInstallPressFeedback(pill);
@@ -1340,10 +1326,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     countBadge.text=[NSString stringWithFormat:@"  %lu 项  ",(unsigned long)rowCount];
     countBadge.font=HostMonospacedDigitFont(11.0,UIFontWeightSemibold,UIFontTextStyleCaption2);
     countBadge.textColor=domainTint;
-    countBadge.backgroundColor=[domainTint colorWithAlphaComponent:isDark?0.16:0.10];
-    countBadge.layer.cornerRadius=9;
-    countBadge.layer.cornerCurve=kCACornerCurveContinuous;
-    countBadge.clipsToBounds=YES;
+    HostStyleGlassBadge(countBadge, domainTint, kHostRadiusBadge);
     [container addSubview:countBadge];
 
     UIImageView *chevron=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:collapsed?@"chevron.right":@"chevron.down" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightBold]]];
@@ -1488,8 +1471,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     }else if(badgeText.length){
         UIView *pill=[[UIView alloc] initWithFrame:CGRectZero];
         pill.backgroundColor=isDestructive?[tint colorWithAlphaComponent:isDark?0.18:0.12]:[HostText() colorWithAlphaComponent:isDark?0.07:0.05];
-        pill.layer.cornerRadius=11;
-        pill.layer.cornerCurve=kCACornerCurveContinuous;
+        HostApplyContinuousCorners(pill, kHostRadiusChip);
         pill.layer.borderWidth=0.5;
         HostSetLayerBorderColor(pill,isDestructive?[tint colorWithAlphaComponent:0.35]:HostBorder());
 
@@ -1589,7 +1571,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     cell.imageView.image=SettingsSquircleBadgeImage(iconName,semanticTint,isDark,34);
     cell.imageView.tintColor=semanticTint;
 
-    cell.backgroundColor=HostCard(); cell.layer.cornerRadius=14; cell.layer.cornerCurve=kCACornerCurveContinuous; cell.clipsToBounds=YES; cell.layer.borderWidth=0.6; HostSetLayerBorderColor(cell,HostBorder());
+    HostStyleSolidContentCard(cell, kHostRadiusCard);
     cell.accessoryView=nil;
     cell.accessoryType=UITableViewCellAccessoryNone;
     cell.selectionStyle=UITableViewCellSelectionStyleNone;

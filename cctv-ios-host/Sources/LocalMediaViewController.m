@@ -51,11 +51,7 @@
     container.backgroundColor=UIColor.clearColor;
     UIView *card=[UIView new];
     card.translatesAutoresizingMaskIntoConstraints=NO;
-    card.backgroundColor=HostCard();
-    card.layer.cornerRadius=15;
-    card.layer.cornerCurve=kCACornerCurveContinuous;
-    card.layer.borderWidth=0.7;
-    HostSetLayerBorderColor(card,HostBorder());
+    HostStyleGlassCard(card, kHostRadiusCard);
     card.accessibilityIdentifier=@"local.media.summary-card";
     [container addSubview:card];
 
@@ -80,7 +76,7 @@
     btn.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
     btn.tintColor=HostAccent();
     btn.backgroundColor=HostSelectedSurface();
-    btn.layer.cornerRadius=10;
+    HostApplyContinuousCorners(btn, kHostRadiusChip);HostInstallPressFeedback(btn);
     btn.layer.cornerCurve=kCACornerCurveContinuous;
     btn.contentEdgeInsets=UIEdgeInsetsMake(6,10,6,10);
     btn.accessibilityIdentifier=@"local.media.summary-import";
@@ -164,7 +160,7 @@
     self.sortBarButton.accessibilityLabel=@"筛选与排序本地媒体";
     self.navigationItem.rightBarButtonItems=@[addItem,self.sortBarButton];
     [self buildSummaryHeaderView];
-    self.progressHeader=[UIView new];self.progressHeader.backgroundColor=HostCard();self.progressHeader.layer.cornerRadius=14;self.progressHeader.layer.cornerCurve=kCACornerCurveContinuous;self.progressHeader.layer.borderWidth=0.6;HostSetLayerBorderColor(self.progressHeader,HostBorder());self.progressLabel=[UILabel new];self.progressLabel.translatesAutoresizingMaskIntoConstraints=NO;self.progressLabel.numberOfLines=0;self.progressLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];self.progressLabel.adjustsFontForContentSizeCategory=YES;self.progressLabel.textColor=HostText();
+    self.progressHeader=[UIView new];HostStyleGlassCard(self.progressHeader,kHostRadiusCard);self.progressLabel=[UILabel new];self.progressLabel.translatesAutoresizingMaskIntoConstraints=NO;self.progressLabel.numberOfLines=0;self.progressLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];self.progressLabel.adjustsFontForContentSizeCategory=YES;self.progressLabel.textColor=HostText();
     self.stopButton=[UIButton buttonWithType:UIButtonTypeSystem];self.stopButton.translatesAutoresizingMaskIntoConstraints=NO;[self.stopButton setTitle:@"停止" forState:UIControlStateNormal];self.stopButton.accessibilityLabel=@"停止后续导入";self.stopButton.accessibilityHint=@"当前文件完成后结束导入任务";self.stopButton.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];self.stopButton.titleLabel.adjustsFontForContentSizeCategory=YES;[self.stopButton addTarget:self action:@selector(stopImport) forControlEvents:UIControlEventTouchUpInside];[self.progressHeader addSubview:self.progressLabel];[self.progressHeader addSubview:self.stopButton];[NSLayoutConstraint activateConstraints:@[[self.progressLabel.leadingAnchor constraintEqualToAnchor:self.progressHeader.leadingAnchor constant:14],[self.progressLabel.topAnchor constraintEqualToAnchor:self.progressHeader.topAnchor constant:10],[self.progressLabel.bottomAnchor constraintEqualToAnchor:self.progressHeader.bottomAnchor constant:-10],[self.progressLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.stopButton.leadingAnchor constant:-8],[self.stopButton.widthAnchor constraintGreaterThanOrEqualToConstant:44],[self.stopButton.trailingAnchor constraintEqualToAnchor:self.progressHeader.trailingAnchor constant:-10],[self.stopButton.centerYAnchor constraintEqualToAnchor:self.progressHeader.centerYAnchor],[self.stopButton.heightAnchor constraintGreaterThanOrEqualToConstant:44]]];
     self.emptyLabel=[UILabel new];self.emptyLabel.text=@"暂无本地媒体文件\n点右上角「+」导入视频或音频到本机播放";self.emptyLabel.numberOfLines=0;self.emptyLabel.textAlignment=NSTextAlignmentCenter;self.emptyLabel.textColor=HostSecondaryText();self.emptyLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];self.emptyLabel.adjustsFontForContentSizeCategory=YES;self.tableView.backgroundView=self.emptyLabel;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(storeDidChange:) name:LocalMediaStoreDidChangeNotification object:self.store];[self updateFromStore];

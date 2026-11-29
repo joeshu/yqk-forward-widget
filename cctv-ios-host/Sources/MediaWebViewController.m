@@ -43,21 +43,14 @@ static BOOL MediaWebIsOfficialWatchPageURL(NSURL *url) {
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(close)];
     UIBarButtonItem *refresh=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(refresh)];
     __weak typeof(self) weakSelf=self;
-    UIMenuElement *navElement=nil;
-    if(@available(iOS 15.0,*)){
-        navElement=[UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)){
-            MediaWebViewController *owner=weakSelf;
-            UIAction *backAction=[UIAction actionWithTitle:@"后退上一页" image:[UIImage systemImageNamed:@"chevron.backward"] identifier:nil handler:^(__unused UIAction *a){if(weakSelf.web.canGoBack)[weakSelf.web goBack];}];
-            if(!owner||!owner.web.canGoBack)backAction.attributes=UIMenuElementAttributesDisabled;
-            UIAction *forwardAction=[UIAction actionWithTitle:@"前进下一页" image:[UIImage systemImageNamed:@"chevron.forward"] identifier:nil handler:^(__unused UIAction *a){if(weakSelf.web.canGoForward)[weakSelf.web goForward];}];
-            if(!owner||!owner.web.canGoForward)forwardAction.attributes=UIMenuElementAttributesDisabled;
-            completion(@[backAction,forwardAction]);
-        }];
-    }else{
-        UIAction *backAction=[UIAction actionWithTitle:@"后退上一页" image:[UIImage systemImageNamed:@"chevron.backward"] identifier:nil handler:^(__unused UIAction *a){if(weakSelf.web.canGoBack)[weakSelf.web goBack];}];
-        UIAction *forwardAction=[UIAction actionWithTitle:@"前进下一页" image:[UIImage systemImageNamed:@"chevron.forward"] identifier:nil handler:^(__unused UIAction *a){if(weakSelf.web.canGoForward)[weakSelf.web goForward];}];
-        navElement=[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[backAction,forwardAction]];
-    }
+    UIMenuElement *navElement=[UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)){
+        MediaWebViewController *owner=weakSelf;
+        UIAction *backAction=[UIAction actionWithTitle:@"后退上一页" image:[UIImage systemImageNamed:@"chevron.backward"] identifier:nil handler:^(__unused UIAction *a){if(weakSelf.web.canGoBack){HostHapticImpactLight();[weakSelf.web goBack];}}];
+        if(!owner||!owner.web.canGoBack)backAction.attributes=UIMenuElementAttributesDisabled;
+        UIAction *forwardAction=[UIAction actionWithTitle:@"前进下一页" image:[UIImage systemImageNamed:@"chevron.forward"] identifier:nil handler:^(__unused UIAction *a){if(weakSelf.web.canGoForward){HostHapticImpactLight();[weakSelf.web goForward];}}];
+        if(!owner||!owner.web.canGoForward)forwardAction.attributes=UIMenuElementAttributesDisabled;
+        completion(@[backAction,forwardAction]);
+    }];
     UIAction *copyURLAction=[UIAction actionWithTitle:@"复制当前网页地址" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(__unused UIAction *a){NSString *current=weakSelf.web.URL.absoluteString?:weakSelf.resultURL.absoluteString;if([current isKindOfClass:NSString.class]&&current.length){UIPasteboard.generalPasteboard.string=current;[weakSelf showTransientPrompt:@"已复制当前网页地址"];}}];
     UIAction *openSafariAction=[UIAction actionWithTitle:@"在系统浏览器中打开" image:[UIImage systemImageNamed:@"safari"] identifier:@"media.web.safari" handler:^(__unused UIAction *a){NSURL *u=weakSelf.web.URL?:weakSelf.resultURL;NSString *h=u.host.lowercaseString?:@"";BOOL loop=[h isEqualToString:@"127.0.0.1"]||[h isEqualToString:@"localhost"]||[h isEqualToString:@"::1"];if(u&&[@[@"http",@"https"] containsObject:u.scheme.lowercaseString]&&!loop)[UIApplication.sharedApplication openURL:u options:@{} completionHandler:nil];else [weakSelf showTransientPrompt:@"本机配置页仅限应用内打开"];}];
     UIBarButtonItem *more=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis.circle"] menu:[UIMenu menuWithTitle:@"网页操作" children:@[navElement,copyURLAction,openSafariAction]]];

@@ -309,16 +309,19 @@ class RootNavigationContracts(unittest.TestCase):
         self.assertIn('@"退出全屏"', body)
         self.assertIn('@"全屏"', body)
 
-    def test_minimum_ios_is_17_everywhere_in_the_packaging_path(self):
+    def test_minimum_ios_is_26_everywhere_in_the_packaging_path(self):
         project = (ROOT / "project.yml").read_text(encoding="utf-8")
         ci_build = (ROOT / "Scripts/ci-build.sh").read_text(encoding="utf-8")
         smoke = (ROOT / "Scripts/ui-smoke.sh").read_text(encoding="utf-8")
-        self.assertIn('iOS: "17.0"', project)
-        self.assertIn("--minimum-deployment-target 17.0", ci_build)
-        self.assertIn("MinimumOSVersion 17.0", ci_build)
-        self.assertIn("-miphoneos-version-min=17.0", ci_build)
+        self.assertIn('iOS: "26.0"', project)
+        self.assertIn("--minimum-deployment-target 26.0", ci_build)
+        self.assertIn("MinimumOSVersion 26.0", ci_build)
+        self.assertIn("-miphoneos-version-min=26.0", ci_build)
+        self.assertIn("ios26.0-simulator", smoke)
+        self.assertIn("MinimumOSVersion='26.0'", smoke)
         for text in (project, ci_build, smoke):
             self.assertNotIn("15.0", text)
+            self.assertNotIn("17.0", text)
 
     def test_lock_button_announces_state_and_hides_locked_controls(self):
         self.assertIn('self.screenLockButton.accessibilityValue=@"未锁定"', PLAYBACK_SOURCE)

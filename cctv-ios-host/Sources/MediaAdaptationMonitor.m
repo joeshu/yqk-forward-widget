@@ -1214,7 +1214,7 @@ static const NSUInteger MediaAdaptationProbeByteLimit = 4096;
     [self.segmentControl setTitleTextAttributes:@{NSForegroundColorAttributeName: HostText(), NSFontAttributeName: [UIFont systemFontOfSize:13 weight:UIFontWeightMedium]} forState:UIControlStateNormal];
     [self.segmentControl setTitleTextAttributes:@{NSForegroundColorAttributeName: HostOnAccent(), NSFontAttributeName: [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]} forState:UIControlStateSelected];
     self.segmentControl.accessibilityIdentifier = @"adaptation-monitor-segments";
-    [self.segmentControl addTarget:self action:@selector(segmentChanged) forControlEvents:UIControlEventValueChanged];
+    HostStyleGlassSegmentedControl(self.segmentControl, kHostRadiusChip);[self.segmentControl addTarget:self action:@selector(segmentChanged) forControlEvents:UIControlEventValueChanged];
     [self.view addSubview:self.segmentControl];
 
     self.searchBar = [[UISearchBar alloc] init];

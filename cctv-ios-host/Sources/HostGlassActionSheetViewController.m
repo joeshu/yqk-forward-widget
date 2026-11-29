@@ -74,32 +74,19 @@
     BOOL usePopover = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad && sourceView != nil);
     sheet.modalPresentationStyle = usePopover ? UIModalPresentationPopover : UIModalPresentationPageSheet;
     if (!usePopover) {
-        if (@available(iOS 16.0, *)) {
-            UISheetPresentationController *sp = sheet.sheetPresentationController;
-            if (sp) {
-                __weak typeof(sheet) weakSheet = sheet;
-                UISheetPresentationControllerDetent *fitDetent = [UISheetPresentationControllerDetent customDetentWithIdentifier:@"host.sheet.fit" resolver:^CGFloat(id<UISheetPresentationControllerDetentResolutionContext> context) {
-                    HostGlassActionSheetViewController *owner = weakSheet;
-                    CGFloat maxH = context.maximumDetentValue;
-                    if (!owner || !owner.isViewLoaded) return MIN(maxH, 360.0);
-                    [owner.view layoutIfNeeded];
-                    CGFloat contentH = owner.scrollView.contentSize.height + 116.0;
-                    if (contentH <= 140.0) contentH = 320.0;
-                    return MIN(maxH, MAX(220.0, contentH));
-                }];
-                sp.detents = @[fitDetent, UISheetPresentationControllerDetent.largeDetent];
-                sp.prefersGrabberVisible = YES;
-                sp.preferredCornerRadius = 28.0;
-                sp.prefersScrollingExpandsWhenScrolledToEdge = YES;
-            }
-        } else if (@available(iOS 15.0, *)) {
-            UISheetPresentationController *sp = sheet.sheetPresentationController;
-            if (sp) {
-                sp.detents = @[UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent];
-                sp.prefersGrabberVisible = YES;
-                sp.preferredCornerRadius = 28.0;
-                sp.prefersScrollingExpandsWhenScrolledToEdge = YES;
-            }
+        UISheetPresentationController *sp = sheet.sheetPresentationController;
+        if (sp) {
+            __weak typeof(sheet) weakSheet = sheet;
+            UISheetPresentationControllerDetent *fitDetent = [UISheetPresentationControllerDetent customDetentWithIdentifier:@"host.sheet.fit" resolver:^CGFloat(id<UISheetPresentationControllerDetentResolutionContext> context) {
+                HostGlassActionSheetViewController *owner = weakSheet;
+                CGFloat maxH = context.maximumDetentValue;
+                if (!owner || !owner.isViewLoaded) return MIN(maxH, 360.0);
+                [owner.view layoutIfNeeded];
+                CGFloat contentH = owner.scrollView.contentSize.height + 116.0;
+                if (contentH <= 140.0) contentH = 320.0;
+                return MIN(maxH, MAX(220.0, contentH));
+            }];
+            HostConfigureLiquidSheet(sheet, @[fitDetent, UISheetPresentationControllerDetent.largeDetent], YES);
         }
     }
     if (sheet.popoverPresentationController) {
@@ -125,7 +112,7 @@
 
     self.tintOverlay = [UIView new];
     self.tintOverlay.translatesAutoresizingMaskIntoConstraints = NO;
-    self.tintOverlay.backgroundColor = [HostBackground() colorWithAlphaComponent:0.84];
+    self.tintOverlay.backgroundColor = [HostBackground() colorWithAlphaComponent:UIAccessibilityIsReduceTransparencyEnabled() ? 0.96 : 0.48];
     self.tintOverlay.userInteractionEnabled = NO;
     [self.view addSubview:self.tintOverlay];
 
@@ -289,6 +276,7 @@
 }
 
 - (void)dismissSheet {
+    HostHapticImpactLight();
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
@@ -296,6 +284,7 @@
     // U02：只触发一次——dismiss 动画期间控件仍在屏上，快速双击不得重复执行 handler。
     if (self.actionDispatched) return;
     self.actionDispatched = YES;
+    HostHapticSelection();
     NSInteger idx = sender.tag;
     if (idx < 0 || (NSUInteger)idx >= self.actionHandlers.count) return;
     dispatch_block_t block = self.actionHandlers[(NSUInteger)idx];

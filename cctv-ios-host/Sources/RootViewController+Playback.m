@@ -208,7 +208,7 @@
     __weak typeof(self) weakSelf=self;
     self.timeshiftController.onFailure=^(NSError *error){[weakSelf displayNativePlaybackFailure:@"时移 / 回看失败" error:error];};
     self.timeshiftController.onReturnToLiveFallback=^{[weakSelf playSelectedNativeRouteOrChannel];};
-    self.timeshiftController.onProgress=^(NSTimeInterval behindLive,NSTimeInterval position){weakSelf.infoLabel.hidden=NO;NSString *prog=weakSelf.activeCatchupProgramTitle.length?[NSString stringWithFormat:@" · %@",weakSelf.activeCatchupProgramTitle]:@"";weakSelf.infoLabel.text=[NSString stringWithFormat:@"回看中%@ · 距直播 %.0f 分钟",prog,behindLive/60.0];};
+    self.timeshiftController.onProgress=^(NSTimeInterval behindLive,NSTimeInterval position){weakSelf.infoLabel.hidden=NO;NSString *prog=weakSelf.activeCatchupProgramTitle.length?[NSString stringWithFormat:@" · %@",weakSelf.activeCatchupProgramTitle]:@"";weakSelf.infoLabel.text=[NSString stringWithFormat:@"回看中%@ · 距直播 %.0f 分钟",prog,behindLive/60.0];HostStyleVideoOverlayGlassContainerWithTint(weakSelf.infoLabel,kHostRadiusChip,[UIColor.systemOrangeColor colorWithAlphaComponent:0.32]);};
 }
 - (void)playViaSDKURL:(NSString *)url channelID:(NSString *)cid title:(NSString *)title {
     [CNPlayerCrashGuard install];
@@ -600,7 +600,7 @@
 - (void)cicadaAdapterDidShowFirstFrame:(id)adapter {
     if(adapter!=self.remoteAdapter)return;self.firstRender=YES;self.remotePlaybackFailed=NO;self.firstFrameSeconds=CACurrentMediaTime()-self.playStartedAt;
     [RuntimeDiagnostics.shared recordEvent:@"playback_first_frame_ready" category:@"playback" fields:@{@"player":@"CicadaPlayer",@"playback_attempt_id":self.currentRemotePlaybackAttemptID?:@"",@"correlation_id":self.currentPlaybackTraceID?:@"",@"elapsed_ms":@(MAX(0,self.firstFrameSeconds*1000))}];
-    [self.spinner stopAnimating];if(self.remoteCatchupActive){self.titleLabel.text=[NSString stringWithFormat:@"%@ · 回看",self.channelName?:@"频道"];self.titleLabel.hidden=NO;self.infoLabel.text=self.activeCatchupProgramTitle.length?[NSString stringWithFormat:@"回看中 · %@（点更多可返回直播）",self.activeCatchupProgramTitle]:@"回看中 · 点更多可返回直播";self.infoLabel.hidden=NO;self.playerTopScrim.hidden=NO;}else{self.titleLabel.text=self.channelName;}[self recordStartupStage:@"frame"];[self endPlaybackPriority];[self updateNowPlaying];[self startLiveQualityBadgeTimer];
+    [self.spinner stopAnimating];if(self.remoteCatchupActive){self.titleLabel.text=[NSString stringWithFormat:@"%@ · 回看",self.channelName?:@"频道"];self.titleLabel.hidden=NO;self.infoLabel.text=self.activeCatchupProgramTitle.length?[NSString stringWithFormat:@"回看中 · %@（点更多可返回直播）",self.activeCatchupProgramTitle]:@"回看中 · 点更多可返回直播";self.infoLabel.hidden=NO;HostStyleVideoOverlayGlassContainerWithTint(self.infoLabel,kHostRadiusChip,[UIColor.systemOrangeColor colorWithAlphaComponent:0.32]);self.playerTopScrim.hidden=NO;}else{self.titleLabel.text=self.channelName;}[self recordStartupStage:@"frame"];[self endPlaybackPriority];[self updateNowPlaying];[self startLiveQualityBadgeTimer];
 }
 - (void)cicadaAdapter:(id)adapter didUpdateVideoSize:(CGSize)size rotation:(NSInteger)rotation {
     (void)rotation;
@@ -773,7 +773,7 @@
         // Round 41 starts AVPlayer with automaticallyWaitsToMinimizeStalling=NO for a fast first frame; restore it once the frame is on screen so later stalls rebuffer instead of stalling the session.
         self.avPlayer.automaticallyWaitsToMinimizeStalling=YES;if(self.remotePlaybackWanted&&self.avPlayer.rate==0)[self.avPlayer playImmediatelyAtRate:1.0];[self.playPauseBtn setTitle:@"暂停" forState:UIControlStateNormal];self.playPauseBtn.enabled=YES;[self endPlaybackPriority];self.firstFrameSeconds=CACurrentMediaTime()-self.playStartedAt;[self recordStartupStage:@"frame"];
         NSMutableDictionary *frameFields=[@{@"player":@"AVPlayer", @"elapsed_ms":@((NSInteger)(self.firstFrameSeconds*1000)), @"playback_generation":@(self.playbackGeneration), @"playback_attempt_id":self.currentRemotePlaybackAttemptID?:@"", @"correlation_id":self.currentPlaybackTraceID?:@""} mutableCopy];[frameFields addEntriesFromDictionary:MediaPlaybackDiagnosticHeaderFields(self.currentRemoteHeaders)];[frameFields addEntriesFromDictionary:CCTVDiagnosticURLFields([NSURL URLWithString:self.currentRemoteURL])];CCTVAddAVPlayerFailureFields(frameFields,self.avPlayer.currentItem,self.avPlayer,nil);[RuntimeDiagnostics.shared recordEvent:@"playback_first_frame" category:@"playback" fields:frameFields];if(service)[self logPluginLine:[NSString stringWithFormat:@"视频首帧已渲染 · %.2f 秒 · %@",self.firstFrameSeconds,self.startupTrace.summary] identifier:service[@"id"] name:service[@"name"]];
-        [self.spinner stopAnimating];if(self.remoteCatchupActive){self.titleLabel.text=[NSString stringWithFormat:@"%@ · 回看",self.channelName?:@"频道"];self.titleLabel.hidden=NO;self.infoLabel.text=self.activeCatchupProgramTitle.length?[NSString stringWithFormat:@"回看中 · %@（点更多可返回直播）",self.activeCatchupProgramTitle]:@"回看中 · 点更多可返回直播";self.infoLabel.hidden=NO;self.playerTopScrim.hidden=NO;}else{self.titleLabel.hidden=YES;self.infoLabel.hidden=YES;self.playerTopScrim.hidden=YES;}[self loadPlayerChannelLogoAfterFirstFrame];[self captureLivePreviewSnapshotForChannelID:self.channelID];[self startLiveQualityBadgeTimer];[self updateNowPlaying];[self refreshNowNext];[self restartEPGTimer];
+        [self.spinner stopAnimating];if(self.remoteCatchupActive){self.titleLabel.text=[NSString stringWithFormat:@"%@ · 回看",self.channelName?:@"频道"];self.titleLabel.hidden=NO;self.infoLabel.text=self.activeCatchupProgramTitle.length?[NSString stringWithFormat:@"回看中 · %@（点更多可返回直播）",self.activeCatchupProgramTitle]:@"回看中 · 点更多可返回直播";self.infoLabel.hidden=NO;HostStyleVideoOverlayGlassContainerWithTint(self.infoLabel,kHostRadiusChip,[UIColor.systemOrangeColor colorWithAlphaComponent:0.32]);self.playerTopScrim.hidden=NO;}else{self.titleLabel.hidden=YES;self.infoLabel.hidden=YES;self.playerTopScrim.hidden=YES;}[self loadPlayerChannelLogoAfterFirstFrame];[self captureLivePreviewSnapshotForChannelID:self.channelID];[self startLiveQualityBadgeTimer];[self updateNowPlaying];[self refreshNowNext];[self restartEPGTimer];
         [self log:@"订阅视频首帧 %.2fs · %@",self.firstFrameSeconds,self.startupTrace.summary];return;
     }
     if(context==kAVItemStatusContext){
@@ -1001,7 +1001,7 @@
             NSTimeInterval behind=self.timeshiftController.behindLiveSeconds>0?self.timeshiftController.behindLiveSeconds:(self.activeCatchupStart>0?MAX(0,NSDate.date.timeIntervalSince1970-self.activeCatchupStart):0);
             NSString *prog=self.activeCatchupProgramTitle.length?[NSString stringWithFormat:@" · %@",self.activeCatchupProgramTitle]:@"";
             self.infoLabel.text=behind>0?[NSString stringWithFormat:@"回看中%@ · 距直播 %.0f 分钟（点更多可返回直播）",prog,MAX(1.0,round(behind/60.0))]:[NSString stringWithFormat:@"回看中%@（点更多可返回直播）",prog];
-            self.infoLabel.hidden=NO;
+            self.infoLabel.hidden=NO;HostStyleVideoOverlayGlassContainerWithTint(self.infoLabel,kHostRadiusChip,[UIColor.systemOrangeColor colorWithAlphaComponent:0.32]);
             self.playerTopScrim.hidden=NO;
         }
         [self loadPlayerChannelLogoAfterFirstFrame];
@@ -1224,7 +1224,7 @@
 }
 
 - (void)showPlaybackInfo {
-    UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:[self playbackInformationPage]];HostStyleNavigation(nav);nav.navigationBar.prefersLargeTitles=NO;nav.modalPresentationStyle=UIModalPresentationPageSheet;nav.sheetPresentationController.detents=@[UISheetPresentationControllerDetent.mediumDetent,UISheetPresentationControllerDetent.largeDetent];nav.sheetPresentationController.prefersGrabberVisible=YES;[self presentViewController:nav animated:YES completion:nil];
+    UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:[self playbackInformationPage]];HostStyleNavigation(nav);nav.navigationBar.prefersLargeTitles=NO;nav.modalPresentationStyle=UIModalPresentationPageSheet;nav.sheetPresentationController.detents=@[UISheetPresentationControllerDetent.mediumDetent,UISheetPresentationControllerDetent.largeDetent];nav.sheetPresentationController.prefersGrabberVisible=YES;nav.sheetPresentationController.preferredCornerRadius=kHostRadiusSheet;[self presentViewController:nav animated:YES completion:nil];
 }
 - (BOOL)isCatchupOrTimeshiftActive {
     return self.nativeTimeShiftActive || self.remoteCatchupActive;
@@ -1565,7 +1565,7 @@
         if (sp) {
             sp.detents = @[UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent];
             sp.prefersGrabberVisible = YES;
-            sp.preferredCornerRadius = 28.0;
+            sp.preferredCornerRadius = kHostRadiusSheet;
             sp.prefersScrollingExpandsWhenScrolledToEdge = YES;
         }
     }

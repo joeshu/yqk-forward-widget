@@ -224,7 +224,7 @@
     b.titleLabel.adjustsFontSizeToFitWidth=YES;b.titleLabel.minimumScaleFactor=0.6;
     [b setTitleColor:HostText() forState:UIControlStateNormal];
     b.backgroundColor = HostRaisedSurface();
-    b.layer.cornerRadius = 12;
+    HostApplyContinuousCorners(b, kHostRadiusChip);HostInstallPressFeedback(b);
     b.layer.cornerCurve = kCACornerCurveContinuous;
     b.layer.borderWidth = 0.6;
     HostSetLayerBorderColor(b, HostBorder());

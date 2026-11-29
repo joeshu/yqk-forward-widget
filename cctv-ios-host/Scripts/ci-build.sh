@@ -46,7 +46,7 @@ if [ -n "${CCTV_BASELINE:-}" ]; then
 fi
 ICON_PARTIAL="$OUT/assetcatalog-info.plist"
 xcrun --sdk iphoneos actool --output-format human-readable-text --notices --warnings \
-  --platform iphoneos --minimum-deployment-target 17.0 --target-device iphone --target-device ipad \
+  --platform iphoneos --minimum-deployment-target 26.0 --target-device iphone --target-device ipad \
   --app-icon AppIcon --compress-pngs --compile "$APP" \
   --output-partial-info-plist "$ICON_PARTIAL" Resources/Assets.xcassets
 python3 - "$APP/Info.plist" "$ICON_PARTIAL" <<'PY'
@@ -166,13 +166,13 @@ if root.is_dir():
         tmp.replace(jar)
 PY
 JAR_FLAGS=(-DCCTV_JAR_ENABLED=1 -I "$JAR_ROOT/include" "$JAR_ROOT/AppleRuntime.m" -Wl,-force_load,"$JAR_ROOT/lib/libTVAppleRuntime.a" -Wl,-export_dynamic)
-/usr/libexec/PlistBuddy -c 'Set :MinimumOSVersion 17.0' "$APP/Info.plist" 2>/dev/null || \
-  /usr/libexec/PlistBuddy -c 'Add :MinimumOSVersion string 17.0' "$APP/Info.plist"
+/usr/libexec/PlistBuddy -c 'Set :MinimumOSVersion 26.0' "$APP/Info.plist" 2>/dev/null || \
+  /usr/libexec/PlistBuddy -c 'Add :MinimumOSVersion string 26.0' "$APP/Info.plist"
 
 set -x
 clang -arch arm64 \
   -isysroot "$SDK" \
-  -miphoneos-version-min=17.0 \
+  -miphoneos-version-min=26.0 \
   -fobjc-arc -Oz -g \
   -I Sources/Include \
   -F Frameworks \

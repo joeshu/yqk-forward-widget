@@ -1,4 +1,5 @@
 #import "HostSubtitleOverlayView.h"
+#import "HostDesignSystem.h"
 
 @implementation HostSubtitleCue
 @end
@@ -136,7 +137,7 @@ static const NSUInteger HostSubtitleMaxBytes = 2 * 1024 * 1024;
         _pillContainer = [UIView new];
         _pillContainer.translatesAutoresizingMaskIntoConstraints = NO;
         _pillContainer.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.62];
-        _pillContainer.layer.cornerRadius = 8.0;
+        HostApplyContinuousCorners(_pillContainer, 10.0);
         _pillContainer.layer.cornerCurve = kCACornerCurveContinuous;
         _pillContainer.hidden = YES;
         [self addSubview:_pillContainer];

@@ -206,7 +206,7 @@
     btn.contentEdgeInsets = UIEdgeInsetsMake(4, 9, 4, 9);
     btn.backgroundColor = accent ? HostSelectedSurface() : HostRaisedSurface();
     btn.tintColor = accent ? HostAccent() : HostText();
-    btn.layer.cornerRadius = 9.5;
+    HostApplyContinuousCorners(btn, kHostRadiusChip);HostInstallPressFeedback(btn);
     btn.layer.cornerCurve = kCACornerCurveContinuous;
     btn.layer.borderWidth = 0.6;
     HostSetLayerBorderColor(btn, accent ? [HostAccent() colorWithAlphaComponent:0.40] : HostBorder());

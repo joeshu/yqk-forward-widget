@@ -1,6 +1,6 @@
 # CCTVHost — iOS 频道与本机资源宿主
 
-本目录包含 Objective-C/UIKit iOS App，当前完整 IPA 最低系统版本为 iOS 17（内嵌 JAR 运行时要求）；XcodeGen 开发工程和不含该运行时的 UI-only simulator smoke 目标为 iOS 15。代码包括频道与订阅浏览、原生及 AVPlayer 播放入口、EPG、资源导入、Python/JavaScript/Node 插件服务和独立日志中心。
+本目录包含 Objective-C/UIKit iOS App，当前完整 IPA 与 XcodeGen 开发工程最低系统版本均为 iOS 26.0（采用原生 iOS 26 Liquid Glass 界面系统与内嵌 JAR 运行时）。代码包括频道与订阅浏览、原生及 AVPlayer 播放入口、EPG、资源导入、Python/JavaScript/Node 插件服务和独立日志中心。
 
 实现状态、测试证据、性能测量限制和真机验收清单见 [QUALITY-REVIEW-v0.18.0.md](QUALITY-REVIEW-v0.18.0.md)。代码存在不代表央视 SDK 真机起播、插件端口释放或媒体解码已经在设备上验证。
 

@@ -35,7 +35,7 @@ class UI2026PerformanceStabilityTests(unittest.TestCase):
     def test_05_host_theme_specular_rim_frame_refresh_on_layout(self):
         theme = (SOURCES / "HostTheme.h").read_text(encoding="utf-8")
         self.assertIn("CAGradientLayer *specularRim=objc_getAssociatedObject(view,&HostSpecularRimAssociationKey);", theme)
-        self.assertIn("if(specularRim)specularRim.frame=CGRectMake(0,0,CGRectGetWidth(view.bounds),MIN(1.2,CGRectGetHeight(view.bounds)));", theme)
+        self.assertIn("if(specularRim)specularRim.frame=CGRectMake(0,0,CGRectGetWidth(view.bounds),MIN(1.0,CGRectGetHeight(view.bounds)));", theme)
 
     def test_06_sleep_timer_invalidation_in_dealloc_and_teardown(self):
         root = "\n".join((p.read_text(encoding="utf-8").split("\n- (BOOL)sessionHasContent;", 1)[0] if p.name.endswith(".h") else p.read_text(encoding="utf-8")) for p in ([SOURCES / "RootViewController_Internal.h", *sorted(SOURCES.glob("RootViewController*.m"))]))

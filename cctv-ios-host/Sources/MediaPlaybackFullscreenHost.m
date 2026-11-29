@@ -1,4 +1,5 @@
 #import "MediaPlaybackFullscreenHost.h"
+#import "HostTheme.h"
 #import "RuntimeDiagnostics.h"
 #import <math.h>
 
@@ -30,9 +31,8 @@
 
     UIButton *close=[UIButton buttonWithType:UIButtonTypeSystem];
     close.translatesAutoresizingMaskIntoConstraints=NO;
-    close.tintColor=UIColor.whiteColor;
-    close.backgroundColor=[UIColor colorWithWhite:0 alpha:0.6];
-    close.layer.cornerRadius=22;
+    HostStyleVideoOverlayGlassButton(close, 22.0);
+    HostInstallPressFeedback(close);
     [close setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
     close.accessibilityLabel=@"退出全屏";
     close.accessibilityIdentifier=@"media-cicada-close-fullscreen";
@@ -42,9 +42,8 @@
 
     UIButton *playPause=[UIButton buttonWithType:UIButtonTypeSystem];
     playPause.translatesAutoresizingMaskIntoConstraints=NO;
-    playPause.tintColor=UIColor.whiteColor;
-    playPause.backgroundColor=[UIColor colorWithWhite:0 alpha:0.6];
-    playPause.layer.cornerRadius=24;
+    HostStyleVideoOverlayGlassButton(playPause, 24.0);
+    HostInstallPressFeedback(playPause);
     playPause.accessibilityIdentifier=@"media-cicada-fullscreen-playpause";
     [playPause addTarget:self action:@selector(togglePlayPauseTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:playPause];
@@ -63,11 +62,7 @@
 - (void)toggleControlsVisibility {
     if(UIAccessibilityIsVoiceOverRunning())return;
     self.controlsHidden=!self.controlsHidden;
-    CGFloat alpha=self.controlsHidden?0.0:1.0;
-    [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled()?0:0.2 animations:^{
-        self.closeButton.alpha=alpha;
-        self.playPauseButton.alpha=alpha;
-    }];
+    HostAnimateHUDVisibility(@[self.closeButton, self.playPauseButton], self.controlsHidden);
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
     for(UIView *view=touch.view;view&&view!=self.view;view=view.superview){
@@ -75,7 +70,7 @@
     }
     return YES;
 }
-- (void)togglePlayPauseTapped {if(self.onTogglePlayPause)self.onTogglePlayPause();}
+- (void)togglePlayPauseTapped {HostHapticImpactMedium();if(self.onTogglePlayPause)self.onTogglePlayPause();}
 - (void)updatePlayingState:(BOOL)playing enabled:(BOOL)enabled {
     [self.playPauseButton setImage:[UIImage systemImageNamed:playing?@"pause.fill":@"play.fill"] forState:UIControlStateNormal];
     self.playPauseButton.accessibilityLabel=playing?@"暂停":@"播放";
@@ -136,6 +131,7 @@
 }
 - (void)closeFullscreen {
     if(self.isBeingPresented||self.isBeingDismissed||!self.presentingViewController)return;
+    HostHapticImpactMedium();
     [self notifyClosed];
 }
 - (BOOL)accessibilityPerformEscape {

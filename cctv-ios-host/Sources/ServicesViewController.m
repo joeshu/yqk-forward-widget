@@ -153,7 +153,7 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     UIView *iconBox=[[UIView alloc] initWithFrame:CGRectZero];
     iconBox.translatesAutoresizingMaskIntoConstraints=NO;
     iconBox.backgroundColor=[HostAccent() colorWithAlphaComponent:0.14];
-    iconBox.layer.cornerRadius=13;
+    HostApplyContinuousCorners(iconBox, 13.0);
     iconBox.layer.cornerCurve=kCACornerCurveContinuous;
     iconBox.layer.borderWidth=0.7;
     HostSetLayerBorderColor(iconBox,[HostAccent() colorWithAlphaComponent:0.32]);
@@ -189,7 +189,7 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     statusBadge.adjustsFontForContentSizeCategory=YES;
     statusBadge.textColor=running?UIColor.systemGreenColor:HostSecondaryText();
     statusBadge.backgroundColor=running?[UIColor.systemGreenColor colorWithAlphaComponent:0.15]:[HostText() colorWithAlphaComponent:0.06];
-    statusBadge.layer.cornerRadius=10;
+    HostApplyContinuousCorners(statusBadge, kHostRadiusBadge);
     statusBadge.layer.cornerCurve=kCACornerCurveContinuous;
     statusBadge.clipsToBounds=YES;
     [card addSubview:statusBadge];
@@ -217,7 +217,7 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
         btn.tintColor=HostAccent();
         [btn setTitleColor:HostText() forState:UIControlStateNormal];
         btn.backgroundColor=[HostText() colorWithAlphaComponent:0.05];
-        btn.layer.cornerRadius=10;
+        HostApplyContinuousCorners(btn, kHostRadiusChip);HostInstallPressFeedback(btn);
         btn.layer.cornerCurve=kCACornerCurveContinuous;
         btn.layer.borderWidth=0.5;
         HostSetLayerBorderColor(btn,HostBorder());

@@ -1,5 +1,6 @@
 #import "LogCenterViewController.h"
 #import "HostTheme.h"
+#import "HostToolbar.h"
 
 NSNotificationName const CCTVHostDiagnosticLogDidUpdateNotification = @"CCTVHostDiagnosticLogDidUpdateNotification";
 
@@ -75,6 +76,7 @@ typedef NS_ENUM(NSInteger, DiagnosticLogCategory) {
 - (void)copyVisibleLog;
 - (void)copyErrorLog;
 - (void)confirmClearLog;
+- (void)exportLog;
 - (void)refreshLog;
 - (void)applyParsedLogLines:(NSArray<NSString *> *)lines;
 -  (DiagnosticLogCategory)categoryForLine:(NSString *)line;
@@ -91,7 +93,6 @@ typedef NS_ENUM(NSInteger, DiagnosticLogCategory) {
     self.allLines=@[];self.visibleLines=@[];
 
     __weak typeof(self) weakSelf=self;
-    UIBarButtonItem *export=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"square.and.arrow.up"] style:UIBarButtonItemStylePlain target:self action:@selector(exportLog)];export.accessibilityLabel=@"导出日志";
     UIAction *scrollBottom=[UIAction actionWithTitle:@"跳到最新末尾" image:[UIImage systemImageNamed:@"arrow.down.to.line"] identifier:nil handler:^(__unused UIAction *action){[weakSelf scrollToBottomLog];}];
     UIAction *copy=[UIAction actionWithTitle:@"复制当前结果" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(__unused UIAction *action){[weakSelf copyVisibleLog];}];
     UIAction *copyErrors=[UIAction actionWithTitle:@"仅复制错误日志" image:[UIImage systemImageNamed:@"exclamationmark.triangle"] identifier:nil handler:^(__unused UIAction *action){[weakSelf copyErrorLog];}];
@@ -99,10 +100,14 @@ typedef NS_ENUM(NSInteger, DiagnosticLogCategory) {
     clear.attributes=UIMenuElementAttributesDestructive;
     UIMenu *copySection=[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[copy,copyErrors]];
     UIMenu *dangerSection=[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[clear]];
-    UIBarButtonItem *more=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis.circle"] menu:[UIMenu menuWithTitle:@"日志操作" children:@[scrollBottom,copySection,dangerSection]]];more.accessibilityLabel=@"更多日志操作";
-    self.navigationItem.rightBarButtonItems=@[more,export];
+    UIMenu *moreMenu=[UIMenu menuWithTitle:@"日志操作" children:@[scrollBottom,copySection,dangerSection]];
+    UIBarButtonItem *navCapsule=HostToolbar(@[
+        @{@"icon":@"square.and.arrow.up",@"title":@"导出日志",@"identifier":@"log.nav.export",@"action":[UIAction actionWithHandler:^(__unused UIAction *a){[weakSelf exportLog];}]},
+        @{@"icon":@"ellipsis.circle",@"title":@"更多日志操作",@"identifier":@"log.nav.more",@"menu":moreMenu}
+    ]);
+    self.navigationItem.rightBarButtonItem=navCapsule;
 
-    self.categories=[[UISegmentedControl alloc] initWithItems:@[@"全部",@"播放",@"插件",@"错误"]];self.categories.translatesAutoresizingMaskIntoConstraints=NO;self.categories.selectedSegmentIndex=0;self.categories.selectedSegmentTintColor=HostAccent();[self.categories setTitleTextAttributes:@{NSForegroundColorAttributeName:HostText(),NSFontAttributeName:[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]} forState:UIControlStateNormal];[self.categories setTitleTextAttributes:@{NSForegroundColorAttributeName:HostOnAccent(),NSFontAttributeName:[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]} forState:UIControlStateSelected];[self.categories addTarget:self action:@selector(filterChanged) forControlEvents:UIControlEventValueChanged];
+    self.categories=[[UISegmentedControl alloc] initWithItems:@[@"全部",@"播放",@"插件",@"错误"]];self.categories.translatesAutoresizingMaskIntoConstraints=NO;self.categories.selectedSegmentIndex=0;self.categories.selectedSegmentTintColor=HostAccent();[self.categories setTitleTextAttributes:@{NSForegroundColorAttributeName:HostText(),NSFontAttributeName:[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]} forState:UIControlStateNormal];[self.categories setTitleTextAttributes:@{NSForegroundColorAttributeName:HostOnAccent(),NSFontAttributeName:[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]} forState:UIControlStateSelected];HostStyleGlassSegmentedControl(self.categories,kHostRadiusChip);[self.categories addTarget:self action:@selector(filterChanged) forControlEvents:UIControlEventValueChanged];
     self.searchBar=[UISearchBar new];self.searchBar.translatesAutoresizingMaskIntoConstraints=NO;self.searchBar.delegate=self;self.searchBar.placeholder=@"搜索日志内容";self.searchBar.searchBarStyle=UISearchBarStyleMinimal;self.searchBar.autocapitalizationType=UITextAutocapitalizationTypeNone;self.searchBar.accessibilityIdentifier=@"diagnostic.logs.search";
     self.summaryLabel=[UILabel new];self.summaryLabel.translatesAutoresizingMaskIntoConstraints=NO;self.summaryLabel.numberOfLines=0;self.summaryLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];self.summaryLabel.adjustsFontForContentSizeCategory=YES;self.summaryLabel.textColor=HostSecondaryText();
     self.tableView=[[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];self.tableView.translatesAutoresizingMaskIntoConstraints=NO;self.tableView.backgroundColor=HostBackground();self.tableView.separatorStyle=UITableViewCellSeparatorStyleNone;self.tableView.dataSource=self;self.tableView.delegate=self;self.tableView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;self.tableView.estimatedRowHeight=54;self.tableView.rowHeight=UITableViewAutomaticDimension;self.tableView.accessibilityIdentifier=@"diagnostic.logs.list";[self.tableView registerClass:DiagnosticLogLineCell.class forCellReuseIdentifier:@"diagnostic.line"];HostInstallGlassBackdrop(self.tableView);
@@ -111,10 +116,10 @@ typedef NS_ENUM(NSInteger, DiagnosticLogCategory) {
     self.statsStack=[UIStackView new];self.statsStack.translatesAutoresizingMaskIntoConstraints=NO;self.statsStack.axis=UILayoutConstraintAxisHorizontal;self.statsStack.distribution=UIStackViewDistributionFillEqually;self.statsStack.spacing=8;self.statsStack.accessibilityIdentifier=@"diagnostic.logs.stats";
     NSMutableArray<UIButton *> *chips=[NSMutableArray arrayWithCapacity:4];
     for(NSUInteger i=0;i<4;i++){
-        UIButton *chip=[UIButton buttonWithType:UIButtonTypeSystem];chip.tag=(NSInteger)i;chip.titleLabel.font=HostMonospacedDigitFont(11.5,UIFontWeightSemibold,UIFontTextStyleCaption1);chip.titleLabel.lineBreakMode=NSLineBreakByTruncatingTail;chip.backgroundColor=HostRaisedSurface();chip.tintColor=HostText();chip.layer.cornerRadius=10;chip.layer.cornerCurve=kCACornerCurveContinuous;chip.layer.borderWidth=0.55;HostSetLayerBorderColor(chip,HostBorder());chip.accessibilityIdentifier=[NSString stringWithFormat:@"log.stat.%lu",(unsigned long)i];chip.accessibilityTraits=UIAccessibilityTraitButton;chip.accessibilityHint=@"点按按此类别筛选日志";HostInstallPressFeedback(chip);[chip addTarget:self action:@selector(handleStatChipTap:) forControlEvents:UIControlEventTouchUpInside];[self.statsStack addArrangedSubview:chip];[chips addObject:chip];
+        UIButton *chip=[UIButton buttonWithType:UIButtonTypeSystem];chip.tag=(NSInteger)i;chip.titleLabel.font=HostMonospacedDigitFont(11.5,UIFontWeightSemibold,UIFontTextStyleCaption1);chip.titleLabel.lineBreakMode=NSLineBreakByTruncatingTail;chip.backgroundColor=HostRaisedSurface();chip.tintColor=HostText();chip.layer.cornerRadius=10;chip.layer.cornerCurve=kCACornerCurveContinuous;chip.layer.borderWidth=0.55;HostSetLayerBorderColor(chip,HostBorder());chip.accessibilityIdentifier=[NSString stringWithFormat:@"log.stat.%lu",(unsigned long)i];chip.accessibilityTraits=UIAccessibilityTraitButton;chip.accessibilityHint=@"点按按此类别筛选日志";HostInstallPressFeedback(chip);[chip addAction:[UIAction actionWithHandler:^(__unused UIAction *a){HostHapticSelection();}] forControlEvents:UIControlEventTouchUpInside];[chip addTarget:self action:@selector(handleStatChipTap:) forControlEvents:UIControlEventTouchUpInside];[self.statsStack addArrangedSubview:chip];[chips addObject:chip];
     }
     self.statChipButtons=chips;
-    self.jumpBottomButton=[UIButton buttonWithType:UIButtonTypeSystem];self.jumpBottomButton.translatesAutoresizingMaskIntoConstraints=NO;[self.jumpBottomButton setImage:[UIImage systemImageNamed:@"arrow.down.to.line" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];self.jumpBottomButton.backgroundColor=HostRaisedSurface();self.jumpBottomButton.tintColor=HostAccent();self.jumpBottomButton.layer.cornerRadius=20;self.jumpBottomButton.layer.cornerCurve=kCACornerCurveContinuous;self.jumpBottomButton.layer.borderWidth=0.7;HostSetLayerBorderColor(self.jumpBottomButton,[HostAccent() colorWithAlphaComponent:0.35]);self.jumpBottomButton.accessibilityIdentifier=@"diagnostic.logs.jump-bottom";self.jumpBottomButton.accessibilityLabel=@"跳到最新末尾";self.jumpBottomButton.accessibilityHint=@"滚动到日志列表底部查看最新输出";HostInstallPressFeedback(self.jumpBottomButton);[self.jumpBottomButton addTarget:self action:@selector(scrollToBottomLog) forControlEvents:UIControlEventTouchUpInside];
+    self.jumpBottomButton=[UIButton buttonWithType:UIButtonTypeSystem];self.jumpBottomButton.translatesAutoresizingMaskIntoConstraints=NO;[self.jumpBottomButton setImage:[UIImage systemImageNamed:@"arrow.down.to.line" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];HostStyleGlassCard(self.jumpBottomButton,20.0);self.jumpBottomButton.tintColor=HostAccent();HostSetLayerBorderColor(self.jumpBottomButton,[HostAccent() colorWithAlphaComponent:0.35]);self.jumpBottomButton.accessibilityIdentifier=@"diagnostic.logs.jump-bottom";self.jumpBottomButton.accessibilityLabel=@"跳到最新末尾";self.jumpBottomButton.accessibilityHint=@"滚动到日志列表底部查看最新输出";HostInstallPressFeedback(self.jumpBottomButton);[self.jumpBottomButton addTarget:self action:@selector(scrollToBottomLog) forControlEvents:UIControlEventTouchUpInside];
 
     [self.view addSubview:self.categories];[self.view addSubview:self.statsStack];[self.view addSubview:self.searchBar];[self.view addSubview:self.summaryLabel];[self.view addSubview:self.tableView];[self.view addSubview:self.emptyLabel];[self.view addSubview:self.jumpBottomButton];
     UILayoutGuide *safe=self.view.safeAreaLayoutGuide;

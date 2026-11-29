@@ -25,7 +25,7 @@ class Round38TypographyAndFullUIPolishTests(unittest.TestCase):
     def test_glass_specular_rim_adapts_for_light_and_dark_themes(self):
         theme_h = read_source("HostTheme.h")
         self.assertGreaterEqual(theme_h.count("specularRim.colors=!HostIsDarkThemeSelected()"), 2)
-        self.assertIn("[UIColor colorWithWhite:1 alpha:0.62].CGColor", theme_h)
+        self.assertIn("[UIColor colorWithWhite:1 alpha:0.56].CGColor", theme_h)
 
     def test_settings_pickers_upgraded_to_glass_action_sheets(self):
         settings_m = read_source("SettingsViewController.m")

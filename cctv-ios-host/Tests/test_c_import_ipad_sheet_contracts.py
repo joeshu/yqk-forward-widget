@@ -31,6 +31,7 @@ class CImportIpadSheetContracts(unittest.TestCase):
     def setUpClass(cls):
         cls.workflow = read_source("ResourceImportWorkflowViewController.m")
         cls.subs = read_source("RootViewController+Subscriptions.m")
+        cls.design = read_source("HostDesignSystem.m")
 
 
 class PresentationAdaptiveStyleTests(CImportIpadSheetContracts):
@@ -59,20 +60,25 @@ class PresentationAdaptiveStyleTests(CImportIpadSheetContracts):
 
 class ViewDidLoadSheetConfigTests(CImportIpadSheetContracts):
     # 2. viewDidLoad sheet detents / grabber / edge-attached --------------------
+    # iOS 26：sheet 配置收敛到 HostConfigureLiquidSheet（HostDesignSystem.m），
+    # 调用点只传 showGrabber=YES；detents 缺省为 medium+large，grabber 与紧凑
+    # 高度锚底边由 helper 统一提供（32pt 连续圆角）。
     def test_sheet_detents_configured(self):
-        self.assertIn("UISheetPresentationControllerDetent.mediumDetent", self.workflow)
-        self.assertIn("UISheetPresentationControllerDetent.largeDetent", self.workflow)
+        self.assertIn("HostConfigureLiquidSheet(self.navigationController?:self,nil,YES)", self.workflow)
+        self.assertIn("UISheetPresentationControllerDetent.mediumDetent", self.design)
+        self.assertIn("UISheetPresentationControllerDetent.largeDetent", self.design)
 
     def test_grabber_visible(self):
-        self.assertIn("prefersGrabberVisible=YES", self.workflow)
+        self.assertIn("HostConfigureLiquidSheet(self.navigationController?:self,nil,YES)", self.workflow)
+        self.assertIn("sp.prefersGrabberVisible = showGrabber;", self.design)
 
     def test_prefers_edge_attached_in_compact_height(self):
         # iPad 进入紧凑高度（分屏/横屏）时 sheet 锚底边而非全屏
-        self.assertIn("prefersEdgeAttachedInCompactHeight=YES", self.workflow)
+        self.assertIn("sp.prefersEdgeAttachedInCompactHeight = YES;", self.design)
 
     def test_sheet_fetched_from_navigation_or_self(self):
         # 兼容 wrapped-in-nav 与直接呈现两种场景
-        self.assertIn("self.navigationController.sheetPresentationController", self.workflow)
+        self.assertIn("HostConfigureLiquidSheet(self.navigationController?:self,nil,YES)", self.workflow)
 
 
 class KeyboardSafeAreaTests(CImportIpadSheetContracts):

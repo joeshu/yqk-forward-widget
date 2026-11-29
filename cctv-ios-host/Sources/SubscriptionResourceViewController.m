@@ -49,7 +49,7 @@
         pasteBtn.tintColor=HostAccent();
         pasteBtn.frame=CGRectMake(0,0,48,36);
         pasteBtn.backgroundColor=HostSelectedSurface();
-        pasteBtn.layer.cornerRadius=10;
+        HostApplyContinuousCorners(pasteBtn, kHostRadiusChip);HostInstallPressFeedback(pasteBtn);
         pasteBtn.layer.cornerCurve=kCACornerCurveContinuous;
         HostInstallPressFeedback(pasteBtn);
         [pasteBtn addTarget:self action:@selector(pasteIntoField:) forControlEvents:UIControlEventTouchUpInside];
@@ -74,11 +74,7 @@
 
     UIView *card=[UIView new];
     card.translatesAutoresizingMaskIntoConstraints=NO;
-    card.backgroundColor=HostCard();
-    card.layer.cornerRadius=16;
-    card.layer.cornerCurve=kCACornerCurveContinuous;
-    card.layer.borderWidth=0.8;
-    HostSetLayerBorderColor(card,HostBorder());
+    HostStyleGlassCard(card, kHostRadiusCard);
     card.accessibilityIdentifier=@"subscription.hero.card";
     [container addSubview:card];
 
@@ -101,11 +97,8 @@
     kindBadge.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption2] scaledFontForFont:[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold]];
     kindBadge.adjustsFontForContentSizeCategory=YES;
     kindBadge.textColor=HostAccent();
-    kindBadge.backgroundColor=HostSelectedSurface();
     kindBadge.textAlignment=NSTextAlignmentCenter;
-    kindBadge.layer.cornerRadius=8;
-    kindBadge.layer.cornerCurve=kCACornerCurveContinuous;
-    kindBadge.clipsToBounds=YES;
+    HostStyleGlassBadge(kindBadge, HostAccent(), kHostRadiusBadge);
     [kindBadge setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [kindBadge setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [card addSubview:kindBadge];

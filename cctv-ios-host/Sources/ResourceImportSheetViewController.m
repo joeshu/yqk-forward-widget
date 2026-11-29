@@ -141,7 +141,7 @@
     [close setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
     close.tintColor=HostSecondaryText();
     close.backgroundColor=HostRaisedSurface();
-    close.layer.cornerRadius=22;
+    HostStyleGlassCard(close,22.0);HostInstallPressFeedback(close);
     close.layer.cornerCurve=kCACornerCurveContinuous;
     close.layer.borderWidth=0.6;
     HostSetLayerBorderColor(close,HostBorder());
