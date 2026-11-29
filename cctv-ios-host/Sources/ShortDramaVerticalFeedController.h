@@ -28,17 +28,19 @@ typedef ShortDramaResolveCancel (^ShortDramaEpisodeResolver)(NSInteger index, vo
                episodeResolver:(nullable ShortDramaEpisodeResolver)resolver;
 
 /// 历史上下文（可选）：与详情页 resolve 上下文同形
-/// @{@"source":..., @"provider":..., @"item":..., @"detail":..., @"seasonIndex":...}，
-/// 置入后 feed 按集写观看历史（一集一条，首帧/播放证据后才记）。
-/// 不置入时 feed 不写历史。
+/// @{@"source":..., @"provider":..., @"item":..., @"detail":..., @"seasonIndex":..., @"lineIndex":...}。
 @property (nonatomic, copy, nullable) NSDictionary *historyContext;
 
-/// 进入时首集的续播位置（秒，0 表示无续播）。仅对进入时那一集 seek 一次。
+/// 进入时首集的续播位置（秒，0 表示无续播）。其余分集自动按 historyContext 查询每集断点续播（D5）。
 @property (nonatomic, assign) NSTimeInterval initialResumePosition;
 
-/// 失败卡片上的“用标准播放器打开”出口（可选）：参数为分集下标，
-/// 由详情页实现（解散 feed 后用标准播放器播该集）。不设置时不显示该按钮。
+/// 失败卡片上的“用标准播放器打开”出口（可选）：参数为分集下标。
 @property (nonatomic, copy, nullable) void (^onOpenInStandardPlayer)(NSInteger index);
+
+/// D6: 收藏标识与详情页同步回调（未设置时自动回退至 UserDefaults `cctv.shortDramaFavorites.v1`）。
+@property (nonatomic, copy, nullable) NSString *dramaID;
+@property (nonatomic, assign) BOOL isFavorite;
+@property (nonatomic, copy, nullable) BOOL (^onToggleFavorite)(void);
 
 @end
 

@@ -2,7 +2,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// Builds the Cicada playback HUD and owns its view references. Playback state
+/// Builds the Cicada/MPV playback HUD and owns its view references. Playback state
 /// and control behavior remain owned by the view controller.
 @interface MediaPlaybackCicadaControls : NSObject
 @property(nonatomic,strong,readonly) UIView *view;
@@ -13,6 +13,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic,strong,readonly) UIButton *optionsButton;
 @property(nonatomic,strong,readonly) UIButton *fullscreenButton;
 @property(nonatomic,strong,readonly) UISlider *seekSlider;
+@property(nonatomic,strong,readonly) UIProgressView *bufferProgressView;
+@property(nonatomic,strong,readonly) UIActivityIndicatorView *bufferingSpinner;
 @property(nonatomic,strong,readonly) UILabel *elapsedLabel;
 @property(nonatomic,strong,readonly) UILabel *durationLabel;
 
@@ -27,6 +29,13 @@ NS_ASSUME_NONNULL_BEGIN
                    endScrubAction:(SEL)endScrubAction
                 cancelScrubAction:(SEL)cancelScrubAction NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
+
+/// F1: Reparents the control bar cleanly between inline videoView and fullscreen host container,
+/// pinning to safeAreaLayoutGuide bottom so controls never float above letterboxed video.
+- (void)mountInContainer:(UIView *)container fullscreen:(BOOL)fullscreen;
+
+/// F4: Updates buffer progress bar (0..1) and inline/fullscreen stall spinner.
+- (void)updateBufferProgress:(float)progress buffering:(BOOL)buffering;
 @end
 
 NS_ASSUME_NONNULL_END

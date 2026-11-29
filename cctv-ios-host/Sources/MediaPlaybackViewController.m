@@ -2011,28 +2011,28 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
 - (void)refreshCicadaControls {
     BOOL active=self.cicadaAdapter!=nil;
     if(!self.controlsOverlay){self.controlsOverlay=[PlaybackOverlayController new];__weak typeof(self) weakSelf=self;
-        self.controlsOverlay.onVisibilityChanged=^(BOOL visible){MediaPlaybackViewController *owner=weakSelf;owner.cicadaControlsBuilder.view.hidden=!visible||!owner.cicadaAdapter||owner.gestureLockActive;};
+        self.controlsOverlay.onVisibilityChanged=^(BOOL visible){MediaPlaybackViewController *owner=weakSelf;if(owner.cicadaFullscreenHost)return;owner.cicadaControlsBuilder.view.hidden=!visible||!owner.cicadaAdapter||owner.gestureLockActive;};
         self.controlsOverlay.canAutoHide=^BOOL{MediaPlaybackViewController *owner=weakSelf;return owner&&owner.videoFrameReady&&owner.cicadaAdapter.state==MediaPlaybackCicadaAdapterStatePlaying&&!owner.cicadaScrubbing&&!owner.resumePromptPending;};
     }
     BOOL playingNow=self.cicadaAdapter.state==MediaPlaybackCicadaAdapterStatePlaying;
     if(!active)[self.controlsOverlay hide];
     else if(playingNow!=self.lastOverlayPlaying||!self.videoFrameReady)[self.controlsOverlay show];
     self.lastOverlayPlaying=playingNow;
-    self.cicadaControlsBuilder.view.hidden=!active||!self.controlsOverlay.visible||self.gestureLockActive;
+    if(!self.cicadaFullscreenHost)self.cicadaControlsBuilder.view.hidden=!active||!self.controlsOverlay.visible||self.gestureLockActive;
     if(!active)return;
-    [self.videoView bringSubviewToFront:self.cicadaControlsBuilder.view];[self.videoView bringSubviewToFront:self.screenLockButton];[self.videoView bringSubviewToFront:self.gestureFeedbackLabel];
+    if(!self.cicadaFullscreenHost)[self.videoView bringSubviewToFront:self.cicadaControlsBuilder.view];[self.videoView bringSubviewToFront:self.screenLockButton];[self.videoView bringSubviewToFront:self.gestureFeedbackLabel];
     self.cicadaControlsBuilder.view.userInteractionEnabled=!self.gestureLockActive;self.cicadaControlsBuilder.view.alpha=1;
     BOOL ready=self.cicadaAdapter.state==MediaPlaybackCicadaAdapterStatePlaying||self.cicadaAdapter.state==MediaPlaybackCicadaAdapterStatePaused||self.cicadaAdapter.state==MediaPlaybackCicadaAdapterStateCompleted;
     BOOL playing=self.cicadaAdapter.state==MediaPlaybackCicadaAdapterStatePlaying;
     [self.cicadaControlsBuilder.playPauseButton setImage:[UIImage systemImageNamed:playing?@"pause.fill":@"play.fill"] forState:UIControlStateNormal];self.cicadaControlsBuilder.playPauseButton.accessibilityLabel=playing?@"暂停":@"播放";self.cicadaControlsBuilder.playPauseButton.enabled=ready&&!self.resumePromptPending;
-    self.cicadaControlsBuilder.fullscreenButton.enabled=[self canEnterCicadaFullscreen];
+    self.cicadaControlsBuilder.fullscreenButton.enabled=self.cicadaFullscreenHost!=nil||[self canEnterCicadaFullscreen];
     [self.cicadaFullscreenHost updatePlayingState:playing enabled:ready&&!self.resumePromptPending];
     double duration=self.cicadaAdapter.duration,position=self.cicadaAdapter.currentPosition;if(!isfinite(position)||position<0)position=0;BOOL seekable=ready&&isfinite(duration)&&duration>0;
     self.cicadaControlsBuilder.seekSlider.enabled=seekable;self.cicadaControlsBuilder.rewindButton.enabled=seekable;self.cicadaControlsBuilder.forwardButton.enabled=seekable;
     if(!self.cicadaScrubbing){self.cicadaControlsBuilder.seekSlider.value=seekable?(float)MIN(1,MAX(0,position/duration)):0;self.cicadaControlsBuilder.elapsedLabel.text=[self formatMediaTime:isfinite(position)?MAX(0,position):0];}
     self.cicadaControlsBuilder.durationLabel.text=seekable?[self formatMediaTime:duration]:(ready?@"直播":@"--:--");
     if(!self.cicadaControlsBuilder.rateButton.menu)self.cicadaControlsBuilder.rateButton.menu=[self.settingsCoordinator playbackRateMenu];[self.cicadaControlsBuilder.rateButton setTitle:[NSString stringWithFormat:@"%.2g×",self.cicadaAdapter.rate] forState:UIControlStateNormal];self.cicadaControlsBuilder.rateButton.accessibilityValue=[NSString stringWithFormat:@"%.2g×",self.cicadaAdapter.rate];UIMenu *optionsMenu=self.playbackOptionsItem.menu;if(!optionsMenu)optionsMenu=[self.settingsCoordinator playbackOptionsMenu];if(self.cicadaControlsBuilder.optionsButton.menu!=optionsMenu)self.cicadaControlsBuilder.optionsButton.menu=optionsMenu; // Avoid resetting an active submenu during playback refresh.
-    self.cicadaControlsBuilder.seekSlider.accessibilityValue=[NSString stringWithFormat:@"%@ / %@",self.cicadaControlsBuilder.elapsedLabel.text,self.cicadaControlsBuilder.durationLabel.text];
+    self.cicadaControlsBuilder.seekSlider.accessibilityValue=[NSString stringWithFormat:@"%@ / %@",self.cicadaControlsBuilder.elapsedLabel.text,self.cicadaControlsBuilder.durationLabel.text];[self.cicadaControlsBuilder updateBufferProgress:(seekable?(float)MIN(1.0,MAX(0.0,self.cicadaAdapter.bufferedPosition/duration)):0.0f) buffering:self.cicadaAdapter.loading];
 }
 - (void)toggleCicadaPlayback {
     if(!self.cicadaAdapter||self.gestureLockActive)return;
@@ -2081,7 +2081,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
 - (void)toggleCicadaFullscreen {
     // Ignore duplicate entry taps while UIKit presents the host. The close
     // button owns exit so a double tap cannot immediately dismiss it again.
-    if(![self canEnterCicadaFullscreen])return;
+    if(self.cicadaFullscreenHost){[self restoreVideoFromCicadaFullscreen];return;}if(![self canEnterCicadaFullscreen])return;
     UIView *renderView=self.cicadaAdapter.playerView;
     UIWindow *window=self.videoView.window;
     if(!window||!renderView||renderView.superview!=self.videoView)return;
@@ -2096,7 +2096,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     NSDictionary *diagnosticFields=@{@"player":engine,@"playback_attempt_id":self.playbackAttemptID?:@"",@"embedded":@(self.embeddedMode)};
     __weak typeof(self) weakSelf=self;
     host.onClose=^{[weakSelf restoreVideoFromCicadaFullscreen];};
-    host.onTogglePlayPause=^{[weakSelf toggleCicadaPlayback];};
+    host.onTogglePlayPause=^{[weakSelf toggleCicadaPlayback];};host.onSeekBy=^(NSTimeInterval d){[weakSelf seekCicadaBy:d];};host.onSeekTo=^(NSTimeInterval t){MediaPlaybackViewController *o=weakSelf;if(o)[o seekActiveEngineToTime:t completion:^(__unused BOOL ok){[o refreshCicadaControls];}];};host.onSetTemporaryRate=^(double r){[weakSelf.cicadaAdapter setRate:(float)r];};host.onRestoreRate=^{double s=[NSUserDefaults.standardUserDefaults objectForKey:@"cctv.mediaPlaybackRate"]?[NSUserDefaults.standardUserDefaults doubleForKey:@"cctv.mediaPlaybackRate"]:1.0;[weakSelf.cicadaAdapter setRate:(float)s];};host.onQueryDuration=^NSTimeInterval{return weakSelf.cicadaAdapter.duration;};host.onQueryPosition=^NSTimeInterval{return weakSelf.cicadaAdapter.currentPosition;};host.onRequestStatsSnapshot=^NSDictionary *{return [weakSelf.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class]?[(MediaPlaybackMPVAdapter *)weakSelf.cicadaAdapter playbackStatsSnapshot]:@{};};
     [host loadViewIfNeeded];
     [self refreshCicadaControls];
     [RuntimeDiagnostics.shared recordEvent:@"playback_fullscreen_enter_requested" category:@"playback" fields:diagnosticFields];
@@ -2116,7 +2116,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
         }else{
             [owner mountCicadaRenderView:renderView inHost:host.view];
         }
-        [RuntimeDiagnostics.shared recordEvent:@"playback_fullscreen_attached" category:@"playback" fields:diagnosticFields];
+        [host attachControls:owner.cicadaControlsBuilder];[RuntimeDiagnostics.shared recordEvent:@"playback_fullscreen_attached" category:@"playback" fields:diagnosticFields];
         UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification,host.closeButton);
         if(owner.videoAspectRatio>=1.0)[host requestLandscapeIfPortrait];
     }];
@@ -2127,6 +2127,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     host.onClose=nil;
     host.onTogglePlayPause=nil;
     self.cicadaFullscreenHost=nil;
+    [host detachControlsToContainer:self.videoView];
 
     UIView *renderView=self.cicadaAdapter.playerView;
     if(renderView&&renderView.superview==host.view)[self mountCicadaRenderView:renderView inHost:self.videoView];

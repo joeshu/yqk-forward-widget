@@ -327,7 +327,14 @@ class TestTrackSubtitleContracts(unittest.TestCase):
 
     def test_external_subtitle_menu_is_gated_by_engine(self):
         menu = self.coord[self.coord.index('- (UIMenu *)externalSubtitleMenu {'):]
-        self.assertIn('MPV 字幕由内核渲染，请用字幕菜单切换', menu[:3000])
+        # MPV 路径：F6 把禁用说明换成了真实子菜单（添加文件 + 字号 + 时间轴）。
+        self.assertIn('添加外挂字幕…', menu[:3000])
+        self.assertIn('presentMPVSubtitlePickerForAdapter:', menu[:3000])
+        self.assertIn('字号 · 大号 (1.25×)', menu[:3000])
+        self.assertIn('setSubtitleScale:1.5', menu[:3000])
+        self.assertIn('时间轴 · 延后 0.5 秒', menu[:3000])
+        self.assertIn('setSubtitleDelay:mpv.subtitleDelay+0.5', menu[:3000])
+        # Cicada 路径仍是禁用说明。
         self.assertIn('Cicada 暂不支持外挂字幕', menu[:3000])
         self.assertIn('UIMenuElementAttributesDisabled', menu[:3000])
         # 标识符保持不变（VC 有断言）。

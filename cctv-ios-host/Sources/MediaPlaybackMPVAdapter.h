@@ -63,6 +63,13 @@ FOUNDATION_EXPORT NSString * const MediaPlaybackMPVAdapterErrorDomain;
 
 /// 挂载外挂字幕（.ass / .ssa / .srt / .vtt），由 libass 原生渲染。
 - (BOOL)addExternalSubtitleURL:(NSURL *)subtitleURL;
+/// F6: MPV 外挂/内置字幕字号缩放（sub-scale）与时间轴偏移（sub-delay，秒）。
+@property (nonatomic, readonly) double subtitleScale;
+@property (nonatomic, readonly) double subtitleDelay;
+- (void)setSubtitleScale:(double)scale;
+- (void)setSubtitleDelay:(double)delay;
+/// F8: 只读播放统计快照（分辨率/FPS/码率/硬软解/丢帧/缓冲秒数），不新增 mpv 观测。
+- (NSDictionary<NSString *, id> *)playbackStatsSnapshot;
 
 /// 基于 AVSampleBufferDisplayLayer + AVPictureInPictureController 的全格式画中画桥接。
 - (BOOL)isPictureInPictureSupported;

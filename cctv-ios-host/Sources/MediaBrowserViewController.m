@@ -262,6 +262,8 @@ static NSInteger MediaBrowserUniqueIdentityIndex(NSArray *items, NSString *ident
 - (void)restoreSelectionFromDetail:(NSDictionary *)previousDetail;
 - (void)showInlinePlaybackResult:(NSDictionary *)result context:(NSDictionary *)context;
 - (void)updateInlinePlaybackDockLayout;
+- (NSString *)favoriteKey;
+- (void)toggleFavorite;
 @end
 static BOOL MediaDetailIsOpaqueIdentifierTitle(NSString *candidate, NSString *identifier) {
     NSString *cand = [candidate isKindOfClass:NSString.class] ? [candidate stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] : @"";
@@ -480,7 +482,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     [self.contentStack addArrangedSubview:infoCard];
     UIStackView *actions=[UIStackView new];actions.axis=UILayoutConstraintAxisHorizontal;actions.alignment=UIStackViewAlignmentFill;actions.distribution=UIStackViewDistributionFillEqually;actions.spacing=8;actions.layoutMargins=UIEdgeInsetsMake(0,2,0,2);actions.layoutMarginsRelativeArrangement=YES;
     UIButton *copyButton=[self detailActionButton:@"复制" symbol:@"doc.on.doc" label:@"复制片名" identifier:@"media-detail-copy-title" action:@selector(copyTitle)];UIButton *shareButton=[self detailActionButton:@"分享" symbol:@"square.and.arrow.up" label:@"分享影片信息" identifier:@"media-detail-share" action:@selector(shareTitle)];self.favoriteButton=[self detailActionButton:@"收藏" symbol:@"heart" label:@"收藏影片" identifier:@"media-detail-favorite" action:@selector(toggleFavorite)];UIButton *episodesButton=[self detailActionButton:@"选集" symbol:@"list.number" label:@"查看选集" identifier:@"media-detail-jump-episodes" action:@selector(scrollToEpisodes)];
-    [actions addArrangedSubview:copyButton];[actions addArrangedSubview:shareButton];[actions addArrangedSubview:self.favoriteButton];[actions addArrangedSubview:episodesButton];[self.contentStack addArrangedSubview:actions];
+    UIButton *verticalButton=[self detailActionButton:@"竖屏" symbol:@"rectangle.portrait.on.rectangle.portrait" label:@"短剧竖屏沉浸模式" identifier:@"media-detail-vertical-feed" action:@selector(openShortDramaVerticalFeed)];[actions addArrangedSubview:verticalButton];[actions addArrangedSubview:copyButton];[actions addArrangedSubview:shareButton];[actions addArrangedSubview:self.favoriteButton];[actions addArrangedSubview:episodesButton];[self.contentStack addArrangedSubview:actions];
     UIView *sourceCard=[UIView new];sourceCard.translatesAutoresizingMaskIntoConstraints=NO;HostStyleGlassCard(sourceCard,17);
     UIStackView *sourceStack=[UIStackView new];sourceStack.translatesAutoresizingMaskIntoConstraints=NO;sourceStack.axis=UILayoutConstraintAxisVertical;sourceStack.spacing=9;sourceStack.layoutMargins=UIEdgeInsetsMake(14,14,14,14);sourceStack.layoutMarginsRelativeArrangement=YES;[sourceCard addSubview:sourceStack];
     [NSLayoutConstraint activateConstraints:@[[sourceStack.leadingAnchor constraintEqualToAnchor:sourceCard.leadingAnchor],[sourceStack.trailingAnchor constraintEqualToAnchor:sourceCard.trailingAnchor],[sourceStack.topAnchor constraintEqualToAnchor:sourceCard.topAnchor],[sourceStack.bottomAnchor constraintEqualToAnchor:sourceCard.bottomAnchor]]];
@@ -572,7 +574,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     // T17：历史接线——feed 按集写观看历史（一集一条）；进入时那一集有可续播进度则 seek 一次。
     NSInteger entryEpisode=MAX(0,self.selectedEpisodeIndex);
     NSDictionary *feedContext=@{@"source":self.source?:@{},@"provider":self.provider?:@"",@"item":self.item?:@{},@"detail":self.detail?:@{},@"seasonIndex":@(self.usesResumeSeason?self.resumeSeasonIndex:-1),@"lineIndex":@(lineIdx),@"episodeIndex":@(entryEpisode)};
-    feed.historyContext=feedContext;
+    feed.historyContext=feedContext;feed.dramaID=[self favoriteKey];feed.isFavorite=(HostLibraryStore.shared.mediaFavorites[[self favoriteKey]]!=nil);feed.onToggleFavorite=^BOOL{MediaDetailViewController *owner=weakSelf;if(!owner)return NO;[owner toggleFavorite];return HostLibraryStore.shared.mediaFavorites[[owner favoriteKey]]!=nil;};
     NSDictionary *resumeEntry=[MediaPlaybackStateStore historyEntryForContext:feedContext lineIndex:lineIdx episodeIndex:entryEpisode];
     NSTimeInterval savedPosition=[resumeEntry[@"position"] doubleValue],savedDuration=[resumeEntry[@"duration"] doubleValue];
     feed.initialResumePosition=(resumeEntry&&![resumeEntry[@"completed"] boolValue]&&savedPosition>=15&&(!isfinite(savedDuration)||savedDuration<=0||savedPosition<savedDuration-10))?savedPosition:0;

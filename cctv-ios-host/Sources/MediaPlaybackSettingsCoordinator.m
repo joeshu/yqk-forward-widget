@@ -5,6 +5,23 @@
 // 状态机/路由层不被触碰。accessibilityIdentifier 与菜单 identifier 全部保留。
 // 为保持与既有源码契约测试一致，菜单构建体沿用原始紧凑写法（if(!x)return nil;）。
 #import "MediaPlaybackSettingsCoordinator.h"
+#import "MediaPlaybackFullscreenHost.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
+@interface MediaMPVSubtitlePickerBridge : NSObject <UIDocumentPickerDelegate>
+@property (nonatomic, copy) void (^onPickURL)(NSURL *url);
+@property (nonatomic, copy) dispatch_block_t onFinish;
+@end
+@implementation MediaMPVSubtitlePickerBridge
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (url && self.onPickURL) self.onPickURL(url);
+    if (self.onFinish) self.onFinish();
+}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    if (self.onFinish) self.onFinish();
+}
+@end
 #import "MediaPlaybackViewController.h"
 #import "MediaPlaybackCicadaAdapter.h"
 #import "MediaPlaybackMPVAdapter.h"
@@ -16,7 +33,60 @@
 @interface MediaPlaybackSettingsCoordinator ()
 @end
 
+@interface MediaPlaybackSettingsCoordinator ()
+@property (nonatomic, strong, nullable) MediaMPVSubtitlePickerBridge *subtitlePickerBridge;
+@property (nonatomic, strong, nullable) NSURL *activeSecurityScopedSubtitleURL;
+- (void)presentMPVSubtitlePickerForAdapter:(MediaPlaybackMPVAdapter *)mpv;
+@end
+
 @implementation MediaPlaybackSettingsCoordinator
+
+- (void)presentMPVSubtitlePickerForAdapter:(MediaPlaybackMPVAdapter *)mpv {
+    UIViewController *presenter = [self.owner isKindOfClass:UIViewController.class] ? (UIViewController *)self.owner : nil;
+    while (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed) {
+        presenter = presenter.presentedViewController;
+    }
+    if (!presenter) return;
+    NSMutableArray<UTType *> *types = [NSMutableArray array];
+    for (NSString *ext in @[@"srt", @"ass", @"ssa", @"vtt"]) {
+        UTType *t = [UTType typeWithFilenameExtension:ext];
+        if (t) [types addObject:t];
+    }
+    if (!types.count) [types addObject:UTTypePlainText];
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
+    picker.allowsMultipleSelection = NO;
+    MediaMPVSubtitlePickerBridge *bridge = [MediaMPVSubtitlePickerBridge new];
+    __weak typeof(self) weakSelf = self;
+    __weak MediaPlaybackMPVAdapter *weakMPV = mpv;
+    bridge.onPickURL = ^(NSURL *url) {
+        MediaPlaybackSettingsCoordinator *owner = weakSelf;
+        MediaPlaybackMPVAdapter *adapter = weakMPV;
+        if (!owner || !adapter || !url) return;
+        if (owner.activeSecurityScopedSubtitleURL) {
+            [owner.activeSecurityScopedSubtitleURL stopAccessingSecurityScopedResource];
+            owner.activeSecurityScopedSubtitleURL = nil;
+        }
+        if ([url startAccessingSecurityScopedResource]) {
+            owner.activeSecurityScopedSubtitleURL = url;
+        }
+        BOOL ok = [adapter addExternalSubtitleURL:url];
+        [owner.owner showGestureFeedback:ok ? @"已加载外挂字幕" : @"外挂字幕加载失败"];
+        [owner refreshMenus];
+    };
+    bridge.onFinish = ^{
+        weakSelf.subtitlePickerBridge = nil;
+    };
+    self.subtitlePickerBridge = bridge;
+    picker.delegate = bridge;
+    [presenter presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)dealloc {
+    if (self.activeSecurityScopedSubtitleURL) {
+        [self.activeSecurityScopedSubtitleURL stopAccessingSecurityScopedResource];
+        self.activeSecurityScopedSubtitleURL = nil;
+    }
+}
 
 - (instancetype)initWithOwner:(id<MediaPlaybackSettingsCoordinatorOwner>)owner {
     if ((self=[super init])){_owner=owner;} return self;
@@ -201,10 +271,26 @@
     id<CCTVPlaybackEngine> adapter=(id<CCTVPlaybackEngine>)owner.cicadaAdapter;
     if(adapter){
         BOOL isMPV=[adapter isKindOfClass:[MediaPlaybackMPVAdapter class]];
-        NSString *note=isMPV?@"MPV 字幕由内核渲染，请用字幕菜单切换":@"Cicada 暂不支持外挂字幕";
-        UIAction *noteAct=[UIAction actionWithTitle:note image:[UIImage systemImageNamed:@"captions.bubble"] identifier:nil handler:^(__unused UIAction *a){}];
-        noteAct.attributes=UIMenuElementAttributesDisabled;
-        return [UIMenu menuWithTitle:@"外挂字幕调节" image:[UIImage systemImageNamed:@"captions.bubble"] identifier:@"media.playback.menu.extsub" options:0 children:@[noteAct]];
+        if(!isMPV){
+            UIAction *noteAct=[UIAction actionWithTitle:@"Cicada 暂不支持外挂字幕" image:[UIImage systemImageNamed:@"captions.bubble"] identifier:nil handler:^(__unused UIAction *a){}];
+            noteAct.attributes=UIMenuElementAttributesDisabled;
+            return [UIMenu menuWithTitle:@"外挂字幕调节" image:[UIImage systemImageNamed:@"captions.bubble"] identifier:@"media.playback.menu.extsub" options:0 children:@[noteAct]];
+        }
+        MediaPlaybackMPVAdapter *mpv=(MediaPlaybackMPVAdapter *)adapter;
+        double curScale=mpv.subtitleScale>0?mpv.subtitleScale:1.0;
+        double curDelay=mpv.subtitleDelay;
+        UIAction *addFile=[UIAction actionWithTitle:@"添加外挂字幕…" image:[UIImage systemImageNamed:@"doc.badge.plus"] identifier:@"media.playback.mpv.extsub.add" handler:^(__unused UIAction *a){
+            [weakSelf presentMPVSubtitlePickerForAdapter:mpv];
+        }];
+        UIAction *s1=[UIAction actionWithTitle:@"字号 · 标准 (1.0×)" image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setSubtitleScale:1.0];[weakSelf refreshMenus];}];s1.state=fabs(curScale-1.0)<0.05?UIMenuElementStateOn:UIMenuElementStateOff;
+        UIAction *s2=[UIAction actionWithTitle:@"字号 · 大号 (1.25×)" image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setSubtitleScale:1.25];[weakSelf refreshMenus];}];s2.state=fabs(curScale-1.25)<0.05?UIMenuElementStateOn:UIMenuElementStateOff;
+        UIAction *s3=[UIAction actionWithTitle:@"字号 · 超大 (1.5×)" image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setSubtitleScale:1.5];[weakSelf refreshMenus];}];s3.state=fabs(curScale-1.5)<0.05?UIMenuElementStateOn:UIMenuElementStateOff;
+        UIAction *dMinus=[UIAction actionWithTitle:@"时间轴 · 提前 0.5 秒" image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setSubtitleDelay:mpv.subtitleDelay-0.5];[weakSelf refreshMenus];}];
+        UIAction *dZero=[UIAction actionWithTitle:@"时间轴 · 重置 0 秒" image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setSubtitleDelay:0.0];[weakSelf refreshMenus];}];
+        UIAction *dPlus=[UIAction actionWithTitle:@"时间轴 · 延后 0.5 秒" image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setSubtitleDelay:mpv.subtitleDelay+0.5];[weakSelf refreshMenus];}];
+        UIMenu *mpvSub=[UIMenu menuWithTitle:@"外挂字幕调节" image:[UIImage systemImageNamed:@"captions.bubble"] identifier:@"media.playback.menu.extsub" options:0 children:@[addFile,s1,s2,s3,dMinus,dZero,dPlus]];
+        mpvSub.subtitle=[NSString stringWithFormat:@"%.2g× · %+.1fs",curScale,curDelay];
+        return mpvSub;
     }
     BOOL enabled=owner.subtitleOverlay?owner.subtitleOverlay.subtitlesEnabled:YES;
     UIAction *toggle=[UIAction actionWithTitle:(enabled?@"隐藏外挂字幕":@"显示外挂字幕") image:[UIImage systemImageNamed:@"captions.bubble"] identifier:nil handler:^(__unused UIAction *a){
@@ -280,7 +366,15 @@
     if([owner activeEngineSupportsRateWriting])[controlsChildren insertObject:[self playbackRateMenu] atIndex:0];
     UIMenu *controlsGroup=[UIMenu menuWithTitle:@"播放控制" image:nil identifier:@"media.playback.menu.controls" options:0 children:controlsChildren];
     UIMenu *prefsGroup=[UIMenu menuWithTitle:@"观看偏好" image:nil identifier:@"media.playback.menu.prefs" options:0 children:@[autoNextAction,awake,skipMenu]];
-    UIMenu *diagGroup=[UIMenu menuWithTitle:@"诊断与监测" image:nil identifier:@"media.playback.menu.diag" options:0 children:@[openMonitor,copyDiag]];
+    BOOL statsOn=[NSUserDefaults.standardUserDefaults boolForKey:MediaPlaybackStatsHUDPreferenceKey];
+    UIAction *statsToggle=[UIAction actionWithTitle:@"播放统计 HUD" image:[UIImage systemImageNamed:@"chart.bar.xaxis"] identifier:@"media.playback.menu.stats" handler:^(__unused UIAction *a){
+        BOOL next=![NSUserDefaults.standardUserDefaults boolForKey:MediaPlaybackStatsHUDPreferenceKey];
+        [NSUserDefaults.standardUserDefaults setBool:next forKey:MediaPlaybackStatsHUDPreferenceKey];
+        [NSNotificationCenter.defaultCenter postNotificationName:MediaPlaybackStatsHUDPreferenceDidChangeNotification object:nil];
+        [weakSelf refreshMenus];
+    }];
+    statsToggle.state=statsOn?UIMenuElementStateOn:UIMenuElementStateOff;
+    UIMenu *diagGroup=[UIMenu menuWithTitle:@"诊断与监测" image:nil identifier:@"media.playback.menu.diag" options:0 children:@[statsToggle,openMonitor,copyDiag]];
     NSMutableArray<UIMenuElement *> *topChildren=[NSMutableArray array];
     if(episodeNav.count)[topChildren addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"media.playback.menu.episodes" options:UIMenuOptionsDisplayInline children:episodeNav]];
     [topChildren addObjectsFromArray:@[playbackGroup,controlsGroup,prefsGroup,diagGroup]];

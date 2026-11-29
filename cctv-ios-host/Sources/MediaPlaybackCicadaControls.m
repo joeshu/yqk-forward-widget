@@ -1,4 +1,5 @@
 #import "MediaPlaybackCicadaControls.h"
+#import "HostTheme.h"
 
 @interface MediaPlaybackCicadaControls ()
 @property(nonatomic,strong,readwrite) UIView *view;
@@ -9,8 +10,11 @@
 @property(nonatomic,strong,readwrite) UIButton *optionsButton;
 @property(nonatomic,strong,readwrite) UIButton *fullscreenButton;
 @property(nonatomic,strong,readwrite) UISlider *seekSlider;
+@property(nonatomic,strong,readwrite) UIProgressView *bufferProgressView;
+@property(nonatomic,strong,readwrite) UIActivityIndicatorView *bufferingSpinner;
 @property(nonatomic,strong,readwrite) UILabel *elapsedLabel;
 @property(nonatomic,strong,readwrite) UILabel *durationLabel;
+@property(nonatomic,copy) NSArray<NSLayoutConstraint *> *containerConstraints;
 - (UIButton *)controlButton:(NSString *)symbol label:(NSString *)label target:(nullable id)target action:(SEL)action;
 @end
 
@@ -18,29 +22,161 @@
 
 - (instancetype)initWithVideoView:(UIView *)videoView target:(id)target playPauseAction:(SEL)playPauseAction rewindAction:(SEL)rewindAction forwardAction:(SEL)forwardAction fullscreenAction:(SEL)fullscreenAction beginScrubAction:(SEL)beginScrubAction changeScrubAction:(SEL)changeScrubAction endScrubAction:(SEL)endScrubAction cancelScrubAction:(SEL)cancelScrubAction {
     if((self=[super init])) {
-        _view=[UIView new];_view.translatesAutoresizingMaskIntoConstraints=NO;_view.backgroundColor=[UIColor colorWithWhite:0 alpha:0.76];_view.layer.cornerRadius=12;_view.hidden=YES;_view.accessibilityIdentifier=@"media-cicada-controls";[videoView addSubview:_view];
-        _rewindButton=[self controlButton:@"gobackward.10" label:@"后退10秒" target:target action:rewindAction];_rewindButton.accessibilityHint=@"回退 10 秒";
-        _playPauseButton=[self controlButton:@"pause.fill" label:@"暂停" target:target action:playPauseAction];_playPauseButton.accessibilityIdentifier=@"media-cicada-play-pause";_playPauseButton.accessibilityHint=@"暂停或继续播放";
-        _forwardButton=[self controlButton:@"goforward.10" label:@"快进10秒" target:target action:forwardAction];_forwardButton.accessibilityHint=@"快进 10 秒";
-        _rateButton=[self controlButton:nil label:@"倍速" target:nil action:NULL];_rateButton.showsMenuAsPrimaryAction=YES;_rateButton.accessibilityHint=@"调整播放倍速";
-        _optionsButton=[self controlButton:@"slider.horizontal.3" label:@"画面比例与播放设置" target:nil action:NULL];_optionsButton.showsMenuAsPrimaryAction=YES;_optionsButton.accessibilityHint=@"画面比例与播放设置";
-        _fullscreenButton=[self controlButton:@"arrow.up.left.and.arrow.down.right" label:@"全屏" target:target action:fullscreenAction];_fullscreenButton.accessibilityIdentifier=@"media-cicada-fullscreen";_fullscreenButton.accessibilityHint=@"进入或退出全屏";
-        UIStackView *buttons=[[UIStackView alloc] initWithArrangedSubviews:@[_rewindButton,_playPauseButton,_forwardButton,_rateButton,_optionsButton,_fullscreenButton]];buttons.distribution=UIStackViewDistributionFillEqually;buttons.spacing=2;
-        _elapsedLabel=[UILabel new];_durationLabel=[UILabel new];
-        for(UILabel *label in @[_elapsedLabel,_durationLabel]){label.textColor=UIColor.whiteColor;label.font=[UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightMedium];[label setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];}
-        _seekSlider=[UISlider new];_seekSlider.minimumValue=0;_seekSlider.maximumValue=1;_seekSlider.minimumTrackTintColor=UIColor.whiteColor;_seekSlider.accessibilityLabel=@"播放进度";_seekSlider.accessibilityIdentifier=@"media-cicada-progress";
-        [_seekSlider addTarget:target action:beginScrubAction forControlEvents:UIControlEventTouchDown];[_seekSlider addTarget:target action:changeScrubAction forControlEvents:UIControlEventValueChanged];[_seekSlider addTarget:target action:endScrubAction forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside];[_seekSlider addTarget:target action:cancelScrubAction forControlEvents:UIControlEventTouchCancel];
-        UIStackView *timeline=[[UIStackView alloc] initWithArrangedSubviews:@[_elapsedLabel,_seekSlider,_durationLabel]];timeline.spacing=8;timeline.alignment=UIStackViewAlignmentCenter;[timeline.heightAnchor constraintEqualToConstant:28].active=YES;
-        UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[buttons,timeline]];stack.translatesAutoresizingMaskIntoConstraints=NO;stack.axis=UILayoutConstraintAxisVertical;[_view addSubview:stack];
-        [NSLayoutConstraint activateConstraints:@[[_view.leadingAnchor constraintEqualToAnchor:videoView.safeAreaLayoutGuide.leadingAnchor constant:8],[_view.trailingAnchor constraintEqualToAnchor:videoView.safeAreaLayoutGuide.trailingAnchor constant:-8],[_view.bottomAnchor constraintEqualToAnchor:videoView.safeAreaLayoutGuide.bottomAnchor constant:-8],[stack.leadingAnchor constraintEqualToAnchor:_view.leadingAnchor constant:8],[stack.trailingAnchor constraintEqualToAnchor:_view.trailingAnchor constant:-8],[stack.topAnchor constraintEqualToAnchor:_view.topAnchor constant:2],[stack.bottomAnchor constraintEqualToAnchor:_view.bottomAnchor constant:-4]]];
+        _view=[UIView new];
+        _view.translatesAutoresizingMaskIntoConstraints=NO;
+        HostStyleVideoOverlayGlassContainer(_view, kHostRadiusCard);
+        _view.hidden=YES;
+        _view.accessibilityIdentifier=@"media-cicada-controls";
+
+        _rewindButton=[self controlButton:@"gobackward.10" label:@"后退10秒" target:target action:rewindAction];
+        _rewindButton.accessibilityIdentifier=@"media-cicada-rewind";
+        _rewindButton.accessibilityHint=@"回退 10 秒";
+
+        _playPauseButton=[self controlButton:@"pause.fill" label:@"暂停" target:target action:playPauseAction];
+        _playPauseButton.accessibilityIdentifier=@"media-cicada-play-pause";
+        _playPauseButton.accessibilityHint=@"暂停或继续播放";
+
+        _forwardButton=[self controlButton:@"goforward.10" label:@"快进10秒" target:target action:forwardAction];
+        _forwardButton.accessibilityIdentifier=@"media-cicada-forward";
+        _forwardButton.accessibilityHint=@"快进 10 秒";
+
+        _rateButton=[self controlButton:nil label:@"倍速" target:nil action:NULL];
+        _rateButton.accessibilityIdentifier=@"media-cicada-rate";
+        _rateButton.showsMenuAsPrimaryAction=YES;
+        _rateButton.accessibilityHint=@"调整播放倍速";
+
+        _optionsButton=[self controlButton:@"slider.horizontal.3" label:@"画面比例与播放设置" target:nil action:NULL];
+        _optionsButton.accessibilityIdentifier=@"media-cicada-options";
+        _optionsButton.showsMenuAsPrimaryAction=YES;
+        _optionsButton.accessibilityHint=@"画面比例与播放设置";
+
+        _fullscreenButton=[self controlButton:@"arrow.up.left.and.arrow.down.right" label:@"全屏" target:target action:fullscreenAction];
+        _fullscreenButton.accessibilityIdentifier=@"media-cicada-fullscreen";
+        _fullscreenButton.accessibilityHint=@"进入或退出全屏";
+
+        UIStackView *buttons=[[UIStackView alloc] initWithArrangedSubviews:@[_rewindButton,_playPauseButton,_forwardButton,_rateButton,_optionsButton,_fullscreenButton]];
+        buttons.distribution=UIStackViewDistributionFillEqually;
+        buttons.spacing=2;
+
+        _elapsedLabel=[UILabel new];
+        _elapsedLabel.accessibilityIdentifier=@"media-cicada-elapsed";
+        _durationLabel=[UILabel new];
+        _durationLabel.accessibilityIdentifier=@"media-cicada-duration";
+        for(UILabel *label in @[_elapsedLabel,_durationLabel]){
+            label.textColor=UIColor.whiteColor;
+            label.font=[UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightMedium];
+            [label setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        }
+
+        // F4: Buffer progress track layered behind UISlider track + compact stall spinner.
+        UIView *sliderWrap=[UIView new];
+        sliderWrap.translatesAutoresizingMaskIntoConstraints=NO;
+        _bufferProgressView=[[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+        _bufferProgressView.translatesAutoresizingMaskIntoConstraints=NO;
+        _bufferProgressView.progressTintColor=[UIColor colorWithWhite:1.0 alpha:0.38];
+        _bufferProgressView.trackTintColor=[UIColor colorWithWhite:1.0 alpha:0.16];
+        _bufferProgressView.userInteractionEnabled=NO;
+        _bufferProgressView.accessibilityIdentifier=@"media-cicada-buffer-progress";
+        [sliderWrap addSubview:_bufferProgressView];
+
+        _seekSlider=[UISlider new];
+        _seekSlider.translatesAutoresizingMaskIntoConstraints=NO;
+        _seekSlider.minimumValue=0;
+        _seekSlider.maximumValue=1;
+        _seekSlider.minimumTrackTintColor=UIColor.whiteColor;
+        _seekSlider.maximumTrackTintColor=UIColor.clearColor;
+        _seekSlider.accessibilityLabel=@"播放进度";
+        _seekSlider.accessibilityIdentifier=@"media-cicada-progress";
+        [_seekSlider addTarget:target action:beginScrubAction forControlEvents:UIControlEventTouchDown];
+        [_seekSlider addTarget:target action:changeScrubAction forControlEvents:UIControlEventValueChanged];
+        [_seekSlider addTarget:target action:endScrubAction forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside];
+        [_seekSlider addTarget:target action:cancelScrubAction forControlEvents:UIControlEventTouchCancel];
+        [sliderWrap addSubview:_seekSlider];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [_bufferProgressView.leadingAnchor constraintEqualToAnchor:sliderWrap.leadingAnchor constant:2],
+            [_bufferProgressView.trailingAnchor constraintEqualToAnchor:sliderWrap.trailingAnchor constant:-2],
+            [_bufferProgressView.centerYAnchor constraintEqualToAnchor:sliderWrap.centerYAnchor],
+            [_bufferProgressView.heightAnchor constraintEqualToConstant:3],
+            [_seekSlider.leadingAnchor constraintEqualToAnchor:sliderWrap.leadingAnchor],
+            [_seekSlider.trailingAnchor constraintEqualToAnchor:sliderWrap.trailingAnchor],
+            [_seekSlider.topAnchor constraintEqualToAnchor:sliderWrap.topAnchor],
+            [_seekSlider.bottomAnchor constraintEqualToAnchor:sliderWrap.bottomAnchor]
+        ]];
+
+        _bufferingSpinner=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        _bufferingSpinner.color=UIColor.whiteColor;
+        _bufferingSpinner.hidesWhenStopped=YES;
+        _bufferingSpinner.accessibilityIdentifier=@"media-cicada-buffering-spinner";
+        _bufferingSpinner.accessibilityLabel=@"正在缓冲";
+
+        UIStackView *timeline=[[UIStackView alloc] initWithArrangedSubviews:@[_elapsedLabel,sliderWrap,_bufferingSpinner,_durationLabel]];
+        timeline.spacing=8;
+        timeline.alignment=UIStackViewAlignmentCenter;
+        [timeline.heightAnchor constraintEqualToConstant:28].active=YES;
+
+        UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[buttons,timeline]];
+        stack.translatesAutoresizingMaskIntoConstraints=NO;
+        stack.axis=UILayoutConstraintAxisVertical;
+        [_view addSubview:stack];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [stack.leadingAnchor constraintEqualToAnchor:_view.leadingAnchor constant:8],
+            [stack.trailingAnchor constraintEqualToAnchor:_view.trailingAnchor constant:-8],
+            [stack.topAnchor constraintEqualToAnchor:_view.topAnchor constant:2],
+            [stack.bottomAnchor constraintEqualToAnchor:_view.bottomAnchor constant:-4]
+        ]];
+
+        [self mountInContainer:videoView fullscreen:NO];
     }
     return self;
 }
 
+- (void)mountInContainer:(UIView *)container fullscreen:(BOOL)fullscreen {
+    if (!container) return;
+    if (self.containerConstraints.count) {
+        [NSLayoutConstraint deactivateConstraints:self.containerConstraints];
+        self.containerConstraints = @[];
+    }
+    if (self.view.superview != container) {
+        [self.view removeFromSuperview];
+        [container addSubview:self.view];
+    } else {
+        [container bringSubviewToFront:self.view];
+    }
+    CGFloat inset = fullscreen ? 16.0 : 8.0;
+    self.containerConstraints = @[
+        [self.view.leadingAnchor constraintEqualToAnchor:container.safeAreaLayoutGuide.leadingAnchor constant:inset],
+        [self.view.trailingAnchor constraintEqualToAnchor:container.safeAreaLayoutGuide.trailingAnchor constant:-inset],
+        [self.view.bottomAnchor constraintEqualToAnchor:container.safeAreaLayoutGuide.bottomAnchor constant:-inset]
+    ];
+    [NSLayoutConstraint activateConstraints:self.containerConstraints];
+    NSString *fsIcon = fullscreen ? @"arrow.down.right.and.arrow.up.left" : @"arrow.up.left.and.arrow.down.right";
+    [self.fullscreenButton setImage:[UIImage systemImageNamed:fsIcon] forState:UIControlStateNormal];
+    self.fullscreenButton.accessibilityLabel = fullscreen ? @"退出全屏" : @"全屏";
+    [container layoutIfNeeded];
+}
+
+- (void)updateBufferProgress:(float)progress buffering:(BOOL)buffering {
+    float clamped = isfinite(progress) ? MIN(1.0f, MAX(0.0f, progress)) : 0.0f;
+    [self.bufferProgressView setProgress:clamped animated:NO];
+    if (buffering) {
+        if (!self.bufferingSpinner.isAnimating) [self.bufferingSpinner startAnimating];
+    } else {
+        if (self.bufferingSpinner.isAnimating) [self.bufferingSpinner stopAnimating];
+    }
+}
+
 - (UIButton *)controlButton:(NSString *)symbol label:(NSString *)label target:(id)target action:(SEL)action {
-    UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];button.tintColor=UIColor.whiteColor;button.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];button.accessibilityLabel=label;
-    if(symbol.length)[button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];else[button setTitle:label forState:UIControlStateNormal];
+    UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
+    button.tintColor=UIColor.whiteColor;
+    button.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    button.accessibilityLabel=label;
+    HostInstallPressFeedback(button);
+    if(symbol.length)[button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+    else [button setTitle:label forState:UIControlStateNormal];
     if(target&&action)[button addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
-    [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;return button;
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
+    return button;
 }
 @end

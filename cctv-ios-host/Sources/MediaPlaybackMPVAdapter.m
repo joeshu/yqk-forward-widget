@@ -313,6 +313,8 @@ enum {
 @property (nonatomic, copy, nullable) NSString *prepareGravitySnapshot;
 @property (nonatomic) BOOL prepareLiveHintSnapshot;
 @property (nonatomic) float prepareRateSnapshot;
+@property (nonatomic, readwrite) double subtitleScale;
+@property (nonatomic, readwrite) double subtitleDelay;
 @property (nonatomic) BOOL prepareMutedSnapshot;
 // T20/S4：串行命令队列——全部 handle 触碰（创建/初始化/属性/命令/
 // 轨道枚举/统计读取）只在这里执行，调用线程（常为主线程）不再同步
@@ -412,6 +414,8 @@ enum {
         _metalLayer = _metalView.layer;
         _state = MediaPlaybackCicadaAdapterStateIdle;
         _rate = 1.0f;
+        _subtitleScale = 1.0;
+        _subtitleDelay = 0.0;
         _pendingGravity = AVLayerVideoGravityResizeAspect;
         _mpvLock = [NSLock new];
         _lifecycle = host_mpv_lifecycle_create();
@@ -1275,6 +1279,85 @@ enum {
         [strongSelf.mpvLock unlock];
     }];
     return YES;
+}
+
+- (void)setSubtitleScale:(double)scale {
+    double clamped = isfinite(scale) ? MIN(2.5, MAX(0.5, scale)) : 1.0;
+    self.subtitleScale = clamped;
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *strongSelf = weakSelf;
+        if (!strongSelf || !host_mpv_lifecycle_command_allowed(strongSelf->_lifecycle)) return;
+        [strongSelf.mpvLock lock];
+        mpv_handle *ctx = strongSelf.mpvHandle;
+        const CCTVMPVSymbolTable *syms = strongSelf.syms;
+        if (ctx && syms) {
+            double val = clamped;
+            [strongSelf mpvSetProperty:ctx name:"sub-scale" format:MPV_FORMAT_DOUBLE value:&val operation:@"setSubtitleScale"];
+        }
+        [strongSelf.mpvLock unlock];
+    }];
+}
+
+- (void)setSubtitleDelay:(double)delay {
+    double clamped = isfinite(delay) ? MIN(60.0, MAX(-60.0, delay)) : 0.0;
+    self.subtitleDelay = clamped;
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *strongSelf = weakSelf;
+        if (!strongSelf || !host_mpv_lifecycle_command_allowed(strongSelf->_lifecycle)) return;
+        [strongSelf.mpvLock lock];
+        mpv_handle *ctx = strongSelf.mpvHandle;
+        const CCTVMPVSymbolTable *syms = strongSelf.syms;
+        if (ctx && syms) {
+            double val = clamped;
+            [strongSelf mpvSetProperty:ctx name:"sub-delay" format:MPV_FORMAT_DOUBLE value:&val operation:@"setSubtitleDelay"];
+        }
+        [strongSelf.mpvLock unlock];
+    }];
+}
+
+- (NSDictionary<NSString *, id> *)playbackStatsSnapshot {
+    if (self.destroyed) return @{};
+    __block double fps = 0.0;
+    __block double bitrateKbps = 0.0;
+    __block int64_t dropped = 0;
+    __block NSString *hwdecLabel = @"软解";
+    [self runOnCommandQueueSync:^{
+        if (self.destroyed || !host_mpv_lifecycle_command_allowed(self->_lifecycle)) return;
+        [self.mpvLock lock];
+        mpv_handle *ctx = self.mpvHandle;
+        const CCTVMPVSymbolTable *syms = self.syms;
+        if (ctx && syms) {
+            double f = 0.0;
+            if (syms->get_property(ctx, "estimated-vf-fps", MPV_FORMAT_DOUBLE, &f) >= 0 && isfinite(f) && f > 0) fps = f;
+            double vbr = 0.0;
+            if (syms->get_property(ctx, "video-bitrate", MPV_FORMAT_DOUBLE, &vbr) >= 0 && isfinite(vbr) && vbr > 0) bitrateKbps = vbr / 1000.0;
+            int64_t drop = 0;
+            if (syms->get_property(ctx, "frame-drop-count", MPV_FORMAT_INT64, &drop) >= 0 && drop >= 0) dropped = drop;
+            char *hw = syms->get_property_string(ctx, "hwdec-current");
+            if (hw) {
+                NSString *s = [NSString stringWithUTF8String:hw];
+                syms->free(hw);
+                if (s.length && ![s isEqualToString:@"no"] && ![s isEqualToString:@"none"]) hwdecLabel = @"硬解";
+            }
+        }
+        [self.mpvLock unlock];
+    }];
+    if (bitrateKbps <= 0.1 && self.pendingSpeedBytesPerSec > 0) bitrateKbps = (self.pendingSpeedBytesPerSec * 8.0) / 1000.0;
+    double ahead = (isfinite(self.bufferedPosition) && isfinite(self.currentPosition)) ? MAX(0.0, self.bufferedPosition - self.currentPosition) : 0.0;
+    return @{
+        @"width": @((NSInteger)llround(self.lastVideoSize.width)),
+        @"height": @((NSInteger)llround(self.lastVideoSize.height)),
+        @"fps": @(fps),
+        @"bitrateKbps": @(bitrateKbps),
+        @"hwdec": hwdecLabel,
+        @"droppedFrames": @(dropped),
+        @"bufferAhead": @(ahead),
+        @"loading": @(self.loading)
+    };
 }
 
 - (void)applyVideoGravity:(NSString *)gravity {
