@@ -933,7 +933,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     self.searchController.searchBar.placeholder = @"搜索频道";
     self.searchController.searchBar.accessibilityLabel = @"搜索频道";
     self.searchController.searchBar.accessibilityHint = @"输入频道名称或编号以筛选列表";
-    self.navigationItem.searchController = self.searchController;
+    self.navigationItem.searchController = nil;
     self.definesPresentationContext = YES;
 
 }

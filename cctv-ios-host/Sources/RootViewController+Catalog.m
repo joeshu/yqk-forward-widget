@@ -213,7 +213,7 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     BOOL expandedLive=[self isExpandedLivePlayerVisible];
     self.title=expandedLive?(self.channelName?:@"直播"):(self.recentsOnly?@"最近观看":(self.favoritesOnly?@"收藏频道":(self.subscriptionCatalog?@"频道":@"CCTV")));
     self.navigationItem.largeTitleDisplayMode=expandedLive?UINavigationItemLargeTitleDisplayModeNever:UINavigationItemLargeTitleDisplayModeAlways;
-    self.navigationItem.searchController=self.searchController; self.navigationItem.hidesSearchBarWhenScrolling=NO;
+    self.navigationItem.searchController=nil;
     // Keep the live pages' transport and catalog controls independent of the
     // navigation bar so they remain visible when the top chrome collapses.
     self.navigationItem.leftBarButtonItem=nil;self.navigationItem.rightBarButtonItems=nil;

@@ -105,6 +105,21 @@ void HostStyleVideoOverlayGlassContainerWithTint(UIView * _Nullable view,
                                                  UIColor * _Nullable tintColor) {
     if (!view) return;
     UIColor *videoTint = tintColor ?: [UIColor colorWithWhite:0.06 alpha:0.52];
+    if ([view isKindOfClass:UILabel.class]) {
+        UIVisualEffectView *existingGlass = objc_getAssociatedObject(view, kHostVideoGlassBackdropKey);
+        if ([existingGlass isKindOfClass:UIVisualEffectView.class]) {
+            [existingGlass removeFromSuperview];
+            objc_setAssociatedObject(view, kHostVideoGlassBackdropKey, nil, OBJC_ASSOCIATION_ASSIGN);
+        }
+        CGFloat baseAlpha = CGColorGetAlpha(videoTint.CGColor);
+        CGFloat targetAlpha = UIAccessibilityIsReduceTransparencyEnabled() ? 0.90 : MAX(0.68, baseAlpha);
+        view.backgroundColor = [videoTint colorWithAlphaComponent:targetAlpha];
+        HostApplyContinuousCorners(view, cornerRadius);
+        view.clipsToBounds = YES;
+        view.layer.borderWidth = UIAccessibilityDarkerSystemColorsEnabled() ? 1.25 : 0.65;
+        view.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:UIAccessibilityDarkerSystemColorsEnabled() ? 0.42 : 0.24].CGColor;
+        return;
+    }
     UIVisualEffectView *glass = objc_getAssociatedObject(view, kHostVideoGlassBackdropKey);
     if (![glass isKindOfClass:UIVisualEffectView.class]) {
         glass = HostMakeLiquidGlassView(YES, [view isKindOfClass:UIControl.class], videoTint, cornerRadius);
