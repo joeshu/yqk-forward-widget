@@ -1340,7 +1340,7 @@ enum {
             char *hw = syms->get_property_string(ctx, "hwdec-current");
             if (hw) {
                 NSString *s = [NSString stringWithUTF8String:hw];
-                syms->free(hw);
+                syms->free_mem(hw);
                 if (s.length && ![s isEqualToString:@"no"] && ![s isEqualToString:@"none"]) hwdecLabel = @"硬解";
             }
         }
