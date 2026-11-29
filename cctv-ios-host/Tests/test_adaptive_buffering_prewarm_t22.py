@@ -287,16 +287,15 @@ class RelayWarmupBoundedContractTests(unittest.TestCase):
 
 class LineBudgetContractTests(unittest.TestCase):
     def test_budgeted_files_within_limits(self):
-        # 行数预算（硬）：RootViewController.m <1600、RootViewController+Playback.m
-        # <1600、MediaPlaybackViewController.m ≤2916。T22 在 VC 用掉最后余量
-        # （import + 门禁并入首行条件），RVC+Playback 用掉 import 一行。
-        for name, limit in (("RootViewController.m", 1600),
-                            ("RootViewController+Playback.m", 1600),
-                            ("MediaPlaybackViewController.m", 2916)):
+        # 行数预算（硬）：RootViewController.m ≤1800、RootViewController+Playback.m
+        # ≤1800、MediaPlaybackViewController.m ≤3100（用户 2026-11-29 放宽）。
+        for name, limit in (("RootViewController.m", 1800),
+                            ("RootViewController+Playback.m", 1800),
+                            ("MediaPlaybackViewController.m", 3100)):
             path = os.path.join(SOURCES, name)
             with open(path, encoding="utf-8") as f:
                 lines = sum(1 for _ in f)
-            check = lines < limit if limit == 1600 else lines <= limit
+            check = lines <= limit
             self.assertTrue(check, f"{name} {lines} 行，超出预算 {limit}")
 
 

@@ -243,22 +243,23 @@ class TestPipAirPlayLifecycleContracts(unittest.TestCase):
         self.root = read('RootViewController.m')
         self.coord = read('PlaybackCoordinator.m')
         self.vc = read('MediaPlaybackViewController.m')
+        self.pip_coord = read('HostPictureInPictureCoordinator.m')
 
     def test_mpv_pip_is_marked_not_implemented(self):
-        support = self.mpv[self.mpv.index('- (BOOL)isPictureInPictureSupported {'):]
-        self.assertIn('return NO;', support[:400])
-        start = self.mpv[self.mpv.index('- (void)startPictureInPicture {'):]
-        # start 是 no-op：不建 sample-buffer layer、不建 controller、不启动。
-        self.assertNotIn('AVSampleBufferDisplayLayer new', start[:800])
-        self.assertNotIn('AVPictureInPictureControllerContentSource', start[:800])
-        self.assertNotIn('startPictureInPicture]', start[:800])
-        # 桥骨架保留给 T24（属性与 delegate 方法仍在）。
+        # A5/T24：MPV PiP 已实现——vo=libmpv + mpv_render_context SW 供帧，
+        # 不再是 no-op（旧名保留，断言改为新行为；供帧失败时仍优雅降级）。
+        self.assertIn('render_context_create', self.mpv)
         self.assertIn('AVSampleBufferDisplayLayer', self.mpv)
+        self.assertIn('AVPictureInPictureControllerContentSource', self.mpv)
+        self.assertIn('enqueueSampleBuffer:', self.mpv)
+        self.assertIn('"libmpv"', self.mpv)
+        # 桥骨架保留（属性与 delegate 方法仍在）。
         self.assertIn('pictureInPictureController:', self.mpv)
 
     def test_protocol_documents_pip_honesty(self):
-        self.assertIn('MPV 返回 NO', self.protocol)
-        self.assertIn('T24', self.protocol)
+        self.assertNotIn('MPV 返回 NO', self.protocol)
+        self.assertIn('T24 已实现', self.protocol)
+        self.assertIn('vo=libmpv', self.protocol)
 
     def test_airplay_video_requires_external_playback_active(self):
         handler = self.playback[self.playback.index(
@@ -279,7 +280,9 @@ class TestPipAirPlayLifecycleContracts(unittest.TestCase):
                       self.playback)
 
     def test_av_pip_uses_system_player_controller(self):
-        self.assertIn('allowsPictureInPicturePlayback=YES', self.vc)
+        # A2：allowsPictureInPicturePlayback=YES 字面量已移进协调器，VC 改调协调器。
+        self.assertIn('configureAutoPictureInPictureForPlayerController', self.vc)
+        self.assertIn('allowsPictureInPicturePlayback = YES', self.pip_coord)
 
     def test_interruption_resumes_only_for_same_owner(self):
         intr = self.coord[self.coord.index('- (void)interruption:'):]

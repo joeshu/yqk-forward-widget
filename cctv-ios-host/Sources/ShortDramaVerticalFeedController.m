@@ -4,7 +4,10 @@
 #import "MediaPlaybackStateStore.h"
 #import "PlaybackCoordinator.h"
 #import "HostMemoryBudgetCoordinator.h"
+#import "HostPictureInPictureCoordinator.h"
 #import <AVFoundation/AVFoundation.h>
+#import <AVKit/AVKit.h>
+#import <MediaPlayer/MediaPlayer.h>
 
 static NSString * const ShortDramaRatePreferenceKey = @"cctv.mediaPlaybackRate";
 static NSString * const ShortDramaFavoritesPreferenceKey = @"cctv.shortDramaFavorites.v1";
@@ -398,7 +401,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 }
 @end
 
-@interface ShortDramaVerticalFeedController () <UICollectionViewDataSource, UICollectionViewDelegate, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate, PlaybackSession>
+@interface ShortDramaVerticalFeedController () <UICollectionViewDataSource, UICollectionViewDelegate, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate, AVPictureInPictureControllerDelegate, PlaybackSession>
 @property (nonatomic, copy) NSString *dramaTitle;
 @property (nonatomic, copy) NSArray<NSDictionary *> *episodes;
 @property (nonatomic, assign) NSInteger activeIndex;
@@ -430,6 +433,13 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 @property (nonatomic, strong) UIVisualEffectView *feedbackGlass;
 @property (nonatomic, strong) UILabel *feedbackLabel;
 @property (nonatomic, assign) NSUInteger feedbackGeneration;
+@property (nonatomic, strong, nullable) UIButton *pipButton;
+@property (nonatomic, strong, nullable) AVPictureInPictureController *pipController;
+@property (nonatomic, assign) BOOL pictureInPictureActive;
+@property (nonatomic, assign) BOOL backgroundAudioSuspendedVideo;
+@property (nonatomic, assign) BOOL pausedForBackground;
+- (void)attachPiPControllerToSlot:(nullable ShortDramaPlayerSlot *)slot;
+- (void)updateNowPlayingInfo;
 - (void)teardownFeed;
 - (void)persistSlotProgress:(ShortDramaPlayerSlot *)slot completed:(BOOL)completed;
 - (void)installProgressObserverForSlot:(ShortDramaPlayerSlot *)slot;
@@ -670,14 +680,26 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     self.feedbackLabel.accessibilityIdentifier = @"media-drama-gesture-feedback";
     [self.view addSubview:self.feedbackLabel];
 
-    UIStackView *rightRail = [[UIStackView alloc] initWithArrangedSubviews:@[lockBtn, rateBtn, favBtn, shareBtn, subBtn, drawerBtn]];
+    UIButton *pipBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    pipBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    HostStyleVideoOverlayGlassButton(pipBtn, 22.0);
+    HostInstallPressFeedback(pipBtn);
+    [pipBtn setImage:[UIImage systemImageNamed:@"pip.enter"] forState:UIControlStateNormal];
+    pipBtn.accessibilityIdentifier = @"media-drama-pip";
+    pipBtn.accessibilityLabel = @"开启画中画";
+    pipBtn.accessibilityHint = @"切换短剧至系统画中画悬浮窗";
+    pipBtn.hidden = !AVPictureInPictureController.isPictureInPictureSupported;
+    [pipBtn addTarget:self action:@selector(togglePictureInPicture) forControlEvents:UIControlEventTouchUpInside];
+    self.pipButton = pipBtn;
+
+    UIStackView *rightRail = [[UIStackView alloc] initWithArrangedSubviews:@[lockBtn, rateBtn, favBtn, shareBtn, subBtn, pipBtn, drawerBtn]];
     rightRail.translatesAutoresizingMaskIntoConstraints = NO;
     rightRail.axis = UILayoutConstraintAxisVertical;
     rightRail.alignment = UIStackViewAlignmentCenter;
     rightRail.spacing = 12;
     [self.view addSubview:rightRail];
 
-    for (UIButton *b in @[closeBtn, gravityBtn, lockBtn, rateBtn, favBtn, shareBtn, subBtn, drawerBtn]) {
+    for (UIButton *b in @[closeBtn, gravityBtn, lockBtn, rateBtn, favBtn, shareBtn, subBtn, pipBtn, drawerBtn]) {
         [b.widthAnchor constraintEqualToConstant:kHostMinTouchTarget].active = YES;
         [b.heightAnchor constraintEqualToConstant:kHostMinTouchTarget].active = YES;
     }
@@ -708,6 +730,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handlePlaybackEnded:) name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handlePlaybackFailed:) name:AVPlayerItemFailedToPlayToEndTimeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleApplicationDidEnterBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleApplicationWillEnterForeground:) name:UIApplicationWillEnterForegroundNotification object:nil];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -1084,10 +1108,132 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     for (ShortDramaPlayerSlot *slot in self.playerPool.allValues) [slot.player pause];
 }
 
+#pragma mark - 画中画（A6）与后台播放 / Now Playing（B1 / B3 / B4）
+
+- (void)togglePictureInPicture {
+    if (!AVPictureInPictureController.isPictureInPictureSupported) return;
+    if (self.pipController && self.pipController.isPictureInPictureActive) {
+        [self.pipController stopPictureInPicture];
+        return;
+    }
+    ShortDramaPlayerSlot *slot = self.playerPool[@(self.activeIndex)];
+    if (!slot || !slot.playerLayer) return;
+    [self attachPiPControllerToSlot:slot];
+    [self.pipController startPictureInPicture];
+}
+
+- (void)attachPiPControllerToSlot:(nullable ShortDramaPlayerSlot *)slot {
+    if (!slot || !slot.playerLayer || !AVPictureInPictureController.isPictureInPictureSupported) return;
+    if (self.pipController) {
+        if (self.pipController.playerLayer != slot.playerLayer) {
+            if (@available(iOS 15.0, *)) {
+                self.pipController.contentSource = [[AVPictureInPictureControllerContentSource alloc] initWithPlayerLayer:slot.playerLayer];
+            } else {
+                self.pipController = [[AVPictureInPictureController alloc] initWithPlayerLayer:slot.playerLayer];
+                self.pipController.delegate = self;
+            }
+        }
+    } else {
+        self.pipController = [[AVPictureInPictureController alloc] initWithPlayerLayer:slot.playerLayer];
+        self.pipController.delegate = self;
+    }
+    if (@available(iOS 14.2, *)) {
+        self.pipController.canStartPictureInPictureAutomaticallyFromInline = [HostPictureInPictureCoordinator autoPictureInPictureEnabled];
+    }
+}
+
+- (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
+    (void)pictureInPictureController;
+    self.pictureInPictureActive = YES;
+    [self.pipButton setImage:[UIImage systemImageNamed:@"pip.exit"] forState:UIControlStateNormal];
+    self.pipButton.accessibilityLabel = @"退出画中画";
+    [self updateNowPlayingInfo];
+}
+
+- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
+    (void)pictureInPictureController;
+    self.pictureInPictureActive = NO;
+    [self.pipButton setImage:[UIImage systemImageNamed:@"pip.enter"] forState:UIControlStateNormal];
+    self.pipButton.accessibilityLabel = @"开启画中画";
+}
+
+- (void)updateNowPlayingInfo {
+    if ([PlaybackCoordinator shared].currentSession != (id<PlaybackSession>)self) return;
+    ShortDramaPlayerSlot *slot = self.playerPool[@(self.activeIndex)];
+    NSString *epName = nil;
+    if (self.activeIndex >= 0 && self.activeIndex < (NSInteger)self.episodes.count) {
+        id rawName = self.episodes[(NSUInteger)self.activeIndex][@"name"];
+        if ([rawName isKindOfClass:NSString.class]) epName = rawName;
+    }
+    if (!epName.length) epName = [NSString stringWithFormat:@"第 %ld 集", (long)self.activeIndex + 1];
+    NSMutableDictionary<NSString *, id> *info = [NSMutableDictionary dictionary];
+    info[MPMediaItemPropertyTitle] = epName;
+    info[MPMediaItemPropertyAlbumTitle] = self.dramaTitle ?: @"短剧";
+    info[MPNowPlayingInfoPropertyPlaybackRate] = @((slot && slot.player.rate > 0) ? slot.player.rate : 0.0f);
+    if (slot.player.currentItem) {
+        double pos = CMTimeGetSeconds(slot.player.currentTime);
+        double dur = CMTimeGetSeconds(slot.player.currentItem.duration);
+        if (isfinite(pos) && pos >= 0) info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(pos);
+        if (isfinite(dur) && dur > 0) info[MPMediaItemPropertyPlaybackDuration] = @(dur);
+    }
+    [HostPictureInPictureCoordinator applyNowPlayingInfo:info
+                                              artworkURL:[HostPictureInPictureCoordinator posterURLFromContext:self.historyContext]];
+}
+
+- (void)handleApplicationDidEnterBackground:(NSNotification *)note {
+    (void)note;
+    if (!self.feedActive) return;
+    ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
+    [self persistSlotProgress:current completed:NO];
+    if (self.pictureInPictureActive || self.pipController.isPictureInPictureActive) {
+        [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:nil];
+        [[AVAudioSession sharedInstance] setActive:YES error:nil];
+        [self updateNowPlayingInfo];
+        return;
+    }
+    if ([HostPictureInPictureCoordinator allowBackgroundAudioEnabled]) {
+        // B1/B3：允许后台音频——剥离视频渲染层以停止后台视频输出，同时保持声音继续播放并写 Now Playing。
+        self.backgroundAudioSuspendedVideo = YES;
+        ShortDramaFeedCell *cell = (ShortDramaFeedCell *)[self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:self.activeIndex inSection:0]];
+        if (cell) [cell attachPlayerLayer:nil];
+        [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:nil];
+        [[AVAudioSession sharedInstance] setActive:YES error:nil];
+        [self updateNowPlayingInfo];
+    } else {
+        self.pausedForBackground = [self sessionIsPlaying];
+        [self sessionPause];
+    }
+}
+
+- (void)handleApplicationWillEnterForeground:(NSNotification *)note {
+    (void)note;
+    if (!self.feedActive) return;
+    if (self.backgroundAudioSuspendedVideo) {
+        self.backgroundAudioSuspendedVideo = NO;
+        ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
+        ShortDramaFeedCell *cell = (ShortDramaFeedCell *)[self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:self.activeIndex inSection:0]];
+        if (cell && current.playerLayer) [cell attachPlayerLayer:current.playerLayer];
+    }
+    if (self.pausedForBackground) {
+        self.pausedForBackground = NO;
+        [self sessionPlay];
+    }
+    if (self.pipController) {
+        if (@available(iOS 14.2, *)) {
+            self.pipController.canStartPictureInPictureAutomaticallyFromInline = [HostPictureInPictureCoordinator autoPictureInPictureEnabled];
+        }
+    }
+    [self updateNowPlayingInfo];
+}
+
 - (void)teardownFeed {
     if (!self.feedActive) return;
     ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
     [self persistSlotProgress:current completed:NO];
+    // M02: PiP 活跃时先停 PiP，再立退场 flag。
+    if (self.pipController.isPictureInPictureActive) [self.pipController stopPictureInPicture];
+    self.pipController = nil;
+    self.pictureInPictureActive = NO;
     self.feedActive = NO;
     [self removeProgressObserver];
     for (ShortDramaPlayerSlot *slot in self.playerPool.allValues) {
@@ -1317,9 +1463,12 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     [self prepareSlotForIndex:centerIndex autoPlay:YES];
     if (neighborBudget >= 1 && centerIndex + 1 < (NSInteger)self.episodes.count) [self prepareSlotForIndex:centerIndex + 1 autoPlay:NO];
     if (neighborBudget >= 2 && centerIndex - 1 >= 0) [self prepareSlotForIndex:centerIndex - 1 autoPlay:NO];
+    // T17：进度观察只跟当前集。
     ShortDramaPlayerSlot *activeSlot = self.playerPool[@(centerIndex)];
     [self installProgressObserverForSlot:activeSlot];
     [self refreshSubtitleButtonVisibilityForSlot:activeSlot];
+    if (activeSlot) [self attachPiPControllerToSlot:activeSlot];
+    [self updateNowPlayingInfo];
 }
 
 - (void)prepareSlotForIndex:(NSInteger)index autoPlay:(BOOL)autoPlay {
@@ -1448,6 +1597,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
                 } else {
                     slot.player.defaultRate = owner.currentPlaybackRate;
                     [slot.player play];
+                    [owner attachPiPControllerToSlot:slot];
+                    [owner updateNowPlayingInfo];
                 }
             }
         });

@@ -102,7 +102,8 @@ class ResourcePage2026PolishTests(unittest.TestCase):
         self.assertIn("- (void)beginBackgroundAutoAdvanceTaskIfNeeded", mp)
         self.assertIn("- (void)endBackgroundAutoAdvanceTaskIfNeeded", mp)
         self.assertIn("- (void)applicationWillEnterForeground:(NSNotification *)notification", mp)
-        self.assertIn("if(self.player&&!self.pictureInPictureActive)self.playerController.player=nil;", mp)
+        self.assertIn("allowBackgroundAudioEnabled", mp)
+        self.assertIn("if(!pipActive&&self.player&&!self.cicadaAdapter)self.playerController.player=nil;", mp)
         self.assertIn("BOOL attachViewPlayer=(UIApplication.sharedApplication.applicationState!=UIApplicationStateBackground||self.pictureInPictureActive);self.playerController.player=attachViewPlayer?self.player:nil;", mp)
         self.assertIn("- (void)updateNowPlayingInfoCenter", mp)
 

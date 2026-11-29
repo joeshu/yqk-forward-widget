@@ -2,7 +2,7 @@
 #import "HostGlassActionSheetViewController.h"
 #import "RootViewController_Internal.h"
 #import "HostMemoryBudgetCoordinator.h"
-
+#import "HostPictureInPictureCoordinator.h"
 
 @implementation RootViewController (Playback)
 
@@ -504,7 +504,7 @@
     }
     info[MPNowPlayingInfoPropertyPlaybackRate]=@([self sessionIsPlaying]?1:0);
     double position=self.remoteAdapter?self.remoteAdapter.currentPosition:CMTimeGetSeconds(self.avPlayer.currentTime);if(isfinite(position)&&position>=0)info[MPNowPlayingInfoPropertyElapsedPlaybackTime]=@(position);
-    MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = info;
+    id logoObj = [self channelWithID:self.channelID][@"logo"]; [HostPictureInPictureCoordinator applyNowPlayingInfo:info artworkURL:[logoObj isKindOfClass:NSString.class] ? logoObj : nil];
 }
 - (void)playRemote:(NSDictionary *)ch {
     self.livePlaybackSuspendedForNavigation=NO;

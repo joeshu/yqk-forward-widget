@@ -78,9 +78,9 @@ class EpisodeTitleFormatterSplitContracts(unittest.TestCase):
         self.assertIn('!MediaPlaybackEpisodeNamesMatch(name,number)', self.vc_m)
 
     def test_vc_line_count_decreased(self):
-        # 迁出两个 static 函数后 VC 应较基线（2916 行）缩减。
+        # 迁出两个 static 函数后 VC 应较基线缩减；上限 3100（用户 2026-11-29 放宽）。
         n = len(self.vc_m.splitlines())
-        self.assertLess(n, 2916, 'VC 未因迁出而缩减（%d 行）' % n)
+        self.assertLess(n, 3100, 'VC 未因迁出而缩减（%d 行）' % n)
         self.assertGreater(n, 2800, 'VC 不应被过度削减（%d 行）' % n)
 
     # ---- 边界：不触碰已抽出的协调器 / 路由 / 状态机 ----

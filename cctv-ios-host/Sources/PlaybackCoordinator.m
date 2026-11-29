@@ -5,7 +5,7 @@
 @property(nonatomic) uintptr_t currentSessionIdentity;
 @property(nonatomic,weak) id<PlaybackSession> interruptedSession;
 @property(nonatomic) BOOL resumeAfterInterruption;
--  (MPRemoteCommandHandlerStatus)onMain:(MPRemoteCommandHandlerStatus(^)(void))action;
+- (MPRemoteCommandHandlerStatus)onMain:(MPRemoteCommandHandlerStatus(^)(void))action;
 @end
 @implementation PlaybackCoordinator
 + (instancetype)shared {static PlaybackCoordinator *value;static dispatch_once_t once;dispatch_once(&once,^{value=[self new];});return value;}
@@ -17,19 +17,33 @@
         [commands.togglePlayPauseCommand addTarget:self action:@selector(handleTogglePlayPause:)];
         [commands.nextTrackCommand addTarget:self action:@selector(handleNext:)];
         [commands.previousTrackCommand addTarget:self action:@selector(handlePrevious:)];
+        commands.skipForwardCommand.preferredIntervals=@[@10];
+        commands.skipBackwardCommand.preferredIntervals=@[@10];
+        commands.skipForwardCommand.enabled=NO;
+        commands.skipBackwardCommand.enabled=NO;
+        [commands.skipForwardCommand addTarget:self action:@selector(handleSkipForward:)];
+        [commands.skipBackwardCommand addTarget:self action:@selector(handleSkipBackward:)];
         NSNotificationCenter *nc=NSNotificationCenter.defaultCenter;
         [nc addObserver:self selector:@selector(interruption:) name:AVAudioSessionInterruptionNotification object:nil];
         [nc addObserver:self selector:@selector(routeChanged:) name:AVAudioSessionRouteChangeNotification object:nil];
         [nc addObserver:self selector:@selector(mediaReset:) name:AVAudioSessionMediaServicesWereResetNotification object:nil];
     }return self;
 }
+- (void)refreshRemoteCommandAvailability {
+    id<PlaybackSession> session=self.currentSession;
+    BOOL canSkip=session&&[session respondsToSelector:@selector(sessionSupportsSkipInterval)]&&[session sessionSupportsSkipInterval];
+    MPRemoteCommandCenter *commands=MPRemoteCommandCenter.sharedCommandCenter;
+    commands.skipForwardCommand.enabled=canSkip;
+    commands.skipBackwardCommand.enabled=canSkip;
+}
 - (void)acquireSession:(id<PlaybackSession>)session {
     NSAssert(NSThread.isMainThread,@"Playback ownership is main-thread confined");
-    if(self.currentSession==session)return;
+    if(self.currentSession==session){[self refreshRemoteCommandAvailability];return;}
     [self.currentSession sessionPause];
     self.currentSession=session;
     self.currentSessionIdentity=(uintptr_t)(__bridge void *)session;
     self.interruptedSession=nil;self.resumeAfterInterruption=NO;
+    [self refreshRemoteCommandAvailability];
 }
 - (void)releaseSession:(id<PlaybackSession>)session {
     uintptr_t identity=(uintptr_t)(__bridge void *)session;
@@ -38,6 +52,7 @@
         self.currentSessionIdentity=0;
         self.interruptedSession=nil;
         self.resumeAfterInterruption=NO;
+        [self refreshRemoteCommandAvailability];
         MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo=nil;
     }
 }
@@ -45,11 +60,25 @@
 - (MPRemoteCommandHandlerStatus)pause {self.resumeAfterInterruption=NO;if(!self.currentSession||![self.currentSession sessionHasContent])return MPRemoteCommandHandlerStatusNoSuchContent;[self.currentSession sessionPause];return MPRemoteCommandHandlerStatusSuccess;}
 - (MPRemoteCommandHandlerStatus)togglePlayPause {id<PlaybackSession> session=self.currentSession;if(!session||![session sessionHasContent])return MPRemoteCommandHandlerStatusNoSuchContent;BOOL wants=[session respondsToSelector:@selector(sessionWantsPlayback)]?[session sessionWantsPlayback]:[session sessionIsPlaying];return wants?[self pause]:[self play];}
 - (MPRemoteCommandHandlerStatus)step:(NSInteger)direction {return [self.currentSession sessionStep:direction]?MPRemoteCommandHandlerStatusSuccess:MPRemoteCommandHandlerStatusNoSuchContent;}
+- (MPRemoteCommandHandlerStatus)skipByInterval:(NSTimeInterval)delta {
+    id<PlaybackSession> session=self.currentSession;
+    if(!session||![session sessionHasContent]||![session respondsToSelector:@selector(sessionSkipByInterval:)])return MPRemoteCommandHandlerStatusNoSuchContent;
+    if([session respondsToSelector:@selector(sessionSupportsSkipInterval)]&&![session sessionSupportsSkipInterval])return MPRemoteCommandHandlerStatusCommandFailed;
+    return [session sessionSkipByInterval:delta]?MPRemoteCommandHandlerStatusSuccess:MPRemoteCommandHandlerStatusCommandFailed;
+}
 - (MPRemoteCommandHandlerStatus)handlePlay:(MPRemoteCommandEvent *)event {return [self onMain:^MPRemoteCommandHandlerStatus(void){return [self play];}];}
 - (MPRemoteCommandHandlerStatus)handlePause:(MPRemoteCommandEvent *)event {return [self onMain:^MPRemoteCommandHandlerStatus(void){return [self pause];}];}
 - (MPRemoteCommandHandlerStatus)handleTogglePlayPause:(MPRemoteCommandEvent *)event {return [self onMain:^MPRemoteCommandHandlerStatus(void){return [self togglePlayPause];}];}
 - (MPRemoteCommandHandlerStatus)handleNext:(MPRemoteCommandEvent *)event {return [self onMain:^MPRemoteCommandHandlerStatus(void){return [self step:1];}];}
 - (MPRemoteCommandHandlerStatus)handlePrevious:(MPRemoteCommandEvent *)event {return [self onMain:^MPRemoteCommandHandlerStatus(void){return [self step:-1];}];}
+- (MPRemoteCommandHandlerStatus)handleSkipForward:(MPSkipIntervalCommandEvent *)event {
+    NSTimeInterval interval=(event.interval>0&&isfinite(event.interval))?event.interval:10.0;
+    return [self onMain:^MPRemoteCommandHandlerStatus(void){return [self skipByInterval:interval];}];
+}
+- (MPRemoteCommandHandlerStatus)handleSkipBackward:(MPSkipIntervalCommandEvent *)event {
+    NSTimeInterval interval=(event.interval>0&&isfinite(event.interval))?event.interval:10.0;
+    return [self onMain:^MPRemoteCommandHandlerStatus(void){return [self skipByInterval:-interval];}];
+}
 - (MPRemoteCommandHandlerStatus)onMain:(MPRemoteCommandHandlerStatus(^)(void))action {if(NSThread.isMainThread)return action();dispatch_async(dispatch_get_main_queue(),^{(void)action();});return MPRemoteCommandHandlerStatusSuccess;}
 - (void)interruption:(NSNotification *)note {
     NSDictionary *info=note.userInfo;

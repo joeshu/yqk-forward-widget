@@ -24,7 +24,7 @@ class RootViewControllerModularSplitTests(unittest.TestCase):
             self.assertTrue(path.is_file(), f"Missing module {name}")
             line_count = len(path.read_text(encoding="utf-8").splitlines())
             self.assertGreater(line_count, 100, f"{name} is unexpectedly empty")
-            self.assertLess(line_count, 1600, f"{name} exceeds modular line budget ({line_count} lines)")
+            self.assertLess(line_count, 1800, f"{name} exceeds modular line budget ({line_count} lines)")
 
     def test_zero_duplicate_methods_across_root_vc_modules(self):
         seen = {}

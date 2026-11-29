@@ -11,6 +11,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic,strong,readonly) UIButton *forwardButton;
 @property(nonatomic,strong,readonly) UIButton *rateButton;
 @property(nonatomic,strong,readonly) UIButton *optionsButton;
+@property(nonatomic,strong,readonly) UIButton *pipButton;
 @property(nonatomic,strong,readonly) UIButton *fullscreenButton;
 @property(nonatomic,strong,readonly) UISlider *seekSlider;
 @property(nonatomic,strong,readonly) UIProgressView *bufferProgressView;
@@ -28,6 +29,7 @@ NS_ASSUME_NONNULL_BEGIN
                 changeScrubAction:(SEL)changeScrubAction
                    endScrubAction:(SEL)endScrubAction
                 cancelScrubAction:(SEL)cancelScrubAction NS_DESIGNATED_INITIALIZER;
+- (void)configurePiPTarget:(nullable id)target action:(nullable SEL)action;
 - (instancetype)init NS_UNAVAILABLE;
 
 /// F1: Reparents the control bar cleanly between inline videoView and fullscreen host container,

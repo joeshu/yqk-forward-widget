@@ -67,11 +67,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSInteger lastErrorCode;
 - (NSDictionary<NSString *, id> *)playbackStatistics;
 - (BOOL)addExternalSubtitleURL:(NSURL *)subtitleURL;
-/// PiP（T10/F1）。目前只有 AV 路径（系统 AVPlayerViewController）提供
-/// 真实 PiP；MPV 返回 NO——控制骨架在、无视频供帧（供帧由 T24 实现后
-/// 再开放）；Cicada/CN 不实现这组方法（respondsToSelector 为 NO 即不
-/// 支持）。调用方不得以设备支持（isPictureInPictureSupported 系统值）
-/// 冒充某引擎支持 PiP。
+/// PiP（T10/F1/T24）。AV 路径（系统 AVPlayerViewController）提供原生 PiP；
+/// MPV 路径 T24 已实现：vo=libmpv + mpv_render_context 软件渲染（MPV_RENDER_API_TYPE_SW）
+/// 供帧至 AVSampleBufferDisplayLayer，仅在符号与视频轨道就绪且设备支持时返回 YES；
+/// Cicada/CN 不实现这组方法（respondsToSelector 为 NO 即不支持，点播 Cicada 走同线路切 AVPlayer 降级）。
+/// 调用方不得以设备支持（isPictureInPictureSupported 系统值）冒充某引擎支持 PiP。
 - (BOOL)isPictureInPictureSupported;
 - (BOOL)isPictureInPictureActive;
 - (void)startPictureInPicture;

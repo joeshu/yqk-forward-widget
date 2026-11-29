@@ -2,7 +2,10 @@
 #import "HostMPVLifecycle.h"
 #import "RuntimeDiagnostics.h"
 #import <AVFoundation/AVFoundation.h>
+#import "HostPictureInPictureCoordinator.h"
 #import <AVKit/AVKit.h>
+#import <CoreMedia/CoreMedia.h>
+#import <CoreVideo/CoreVideo.h>
 #import <QuartzCore/QuartzCore.h>
 #import <dlfcn.h>
 #import <math.h>
@@ -30,6 +33,7 @@ static NSTimeInterval const MediaPlaybackMPVSeekPositionTolerance = 1.0;
 // T20：命令队列重入守卫 key——runOnCommandQueueSync 在队列上调用时
 // 直接执行，不 dispatch_sync（否则自锁）。
 static const void *kMediaPlaybackMPVCommandQueueKey = &kMediaPlaybackMPVCommandQueueKey;
+static const void *kMediaPlaybackMPVPiPRenderQueueKey = &kMediaPlaybackMPVPiPRenderQueueKey;
 static NSTimeInterval const MediaPlaybackMPVEventCoalesceInterval = 0.25;
 // If the consumer takes this long to exit, wake it again. The handle
 // remains alive until the background teardown confirms consumer exit.
@@ -104,6 +108,24 @@ typedef int (*mpv_observe_property_fn)(mpv_handle *ctx, uint64_t reply_userdata,
 typedef cctv_mpv_event * (*mpv_wait_event_fn)(mpv_handle *ctx, double timeout);
 typedef void (*mpv_wakeup_fn)(mpv_handle *ctx);
 
+// ---- libmpv v2 render.h ABI (optional symbols for T24 CPU-only PiP frame feeding) ----
+typedef struct mpv_render_context mpv_render_context;
+typedef struct {
+    int type;
+    void *data;
+} cctv_mpv_render_param;
+static const int CCTV_MPV_RENDER_PARAM_INVALID    = 0;
+static const int CCTV_MPV_RENDER_PARAM_API_TYPE   = 1;
+static const int CCTV_MPV_RENDER_PARAM_SW_SIZE    = 17;
+static const int CCTV_MPV_RENDER_PARAM_SW_FORMAT  = 18;
+static const int CCTV_MPV_RENDER_PARAM_SW_STRIDE  = 19;
+static const int CCTV_MPV_RENDER_PARAM_SW_POINTER = 20;
+static const uint64_t CCTV_MPV_RENDER_UPDATE_FRAME = 1ULL;
+typedef int (*mpv_render_context_create_fn)(mpv_render_context **res, mpv_handle *mpv, cctv_mpv_render_param *params);
+typedef int (*mpv_render_context_render_fn)(mpv_render_context *ctx, cctv_mpv_render_param *params);
+typedef void (*mpv_render_context_free_fn)(mpv_render_context *ctx);
+typedef uint64_t (*mpv_render_context_update_fn)(mpv_render_context *ctx);
+
 typedef struct {
     BOOL loaded;
     void *handle;
@@ -124,6 +146,11 @@ typedef struct {
     mpv_observe_property_fn observe_property;
     mpv_wait_event_fn wait_event;
     mpv_wakeup_fn wakeup;
+    // Optional T24 software render symbols (NULL if absent in binary)
+    mpv_render_context_create_fn render_context_create;
+    mpv_render_context_render_fn render_context_render;
+    mpv_render_context_free_fn render_context_free;
+    mpv_render_context_update_fn render_context_update;
 } CCTVMPVSymbolTable;
 
 static const CCTVMPVSymbolTable *CCTVMPVLoadSymbols(void) {
@@ -169,6 +196,11 @@ static const CCTVMPVSymbolTable *CCTVMPVLoadSymbols(void) {
         LOAD_MPV_SYM(wait_event, "mpv_wait_event");
         LOAD_MPV_SYM(wakeup, "mpv_wakeup");
 #undef LOAD_MPV_SYM
+        // Optional T24 software render symbols: non-fatal if absent.
+        table.render_context_create = dlsym(dl, "mpv_render_context_create");
+        table.render_context_render = dlsym(dl, "mpv_render_context_render");
+        table.render_context_free = dlsym(dl, "mpv_render_context_free");
+        table.render_context_update = dlsym(dl, "mpv_render_context_update");
 
         unsigned long apiVersion = table.client_api_version();
         if (apiVersion < (2UL << 16)) {
@@ -261,7 +293,7 @@ enum {
     CCTVMPVReplyTrackListCount = 10,
 };
 
-@interface MediaPlaybackMPVAdapter () <AVPictureInPictureSampleBufferPlaybackDelegate> {
+@interface MediaPlaybackMPVAdapter () <AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate> {
     // Terminal lifecycle core (T02/S1): heap-allocated and atomically
     // refcounted so the background teardown in destroy can outlive the
     // adapter object; the adapter holds one reference, released in dealloc.
@@ -275,6 +307,14 @@ enum {
 @property (nonatomic, strong, nullable) CALayer *metalLayer;
 @property (nonatomic, strong, nullable) AVSampleBufferDisplayLayer *pipDisplayLayer;
 @property (nonatomic, strong, nullable) AVPictureInPictureController *pipController;
+@property (nonatomic, assign, nullable) mpv_render_context *pipRenderContext;
+@property (nonatomic, strong, nullable) dispatch_queue_t pipRenderQueue;
+@property (nonatomic, strong, nullable) dispatch_source_t pipFrameTimer;
+@property (nonatomic, assign, nullable) CVPixelBufferPoolRef pipPixelBufferPool;
+@property (nonatomic) int pipPoolWidth;
+@property (nonatomic) int pipPoolHeight;
+@property (nonatomic) BOOL pipUsingSoftwareRenderContext;
+@property (nonatomic) BOOL pipFirstFramePending;
 @property (nonatomic) MediaPlaybackCicadaAdapterState state;
 @property (nonatomic) NSTimeInterval currentPosition;
 @property (nonatomic) NSTimeInterval duration;
@@ -355,6 +395,9 @@ enum {
 - (void)updateCachedTrackSelectionForIndex:(NSInteger)index kind:(NSString *)kind selected:(BOOL)selected;
 - (int)mpvSetOptionString:(mpv_handle *)ctx name:(const char *)name value:(const char *)value;
 - (int)mpvSetOptionInt:(mpv_handle *)ctx name:(const char *)name value:(int64_t)value;
+- (void)startPiPFramePump;
+- (void)pumpSinglePiPFrameOnRenderQueue;
+- (void)teardownPictureInPictureResourcesRestoringMetal:(BOOL)restoreMetal;
 - (int)mpvObserveProperty:(mpv_handle *)ctx tag:(uint64_t)tag name:(const char *)name format:(int)format;
 - (int)mpvSetProperty:(mpv_handle *)ctx name:(const char *)name format:(int)format value:(void *)value operation:(NSString *)operation;
 - (int)mpvSetPropertyString:(mpv_handle *)ctx name:(const char *)name value:(const char *)value operation:(NSString *)operation;
@@ -436,13 +479,24 @@ enum {
     (void)note;
     if (self.destroyed || self.videoDisabledForBackground) return;
     if (!host_mpv_lifecycle_command_allowed(_lifecycle)) return;
-    self.videoDisabledForBackground = YES;
+    // A5 后台 SIGKILL 边界证明：当 T24 软件渲染 PiP 处于活跃态时，vo 已切为 "libmpv"
+    // 并采用 MPV_RENDER_API_TYPE_SW（纯 CPU 渲染写入 CVPixelBuffer → CMSampleBuffer →
+    // AVSampleBufferDisplayLayer），MoltenVK/Metal 渲染管线已完全脱离，后台提交 0 个 Metal
+    // GPU 命令缓冲区，故保持软件供帧与音频继续运行。
+    // F6c：无论是否处于 SW PiP 活跃态，退后台前均冻结首帧看门狗预算，避免后台误触发超时。
     if(self.firstFrameWatchdog){
         self.firstFrameRemaining=MAX(0,self.firstFrameRemaining-(CACurrentMediaTime()-self.firstFrameBudgetStarted));
         [self cancelFirstFrameWatchdog];
     }
-    // Synchronously (bounded) disable video output before returning from background notification
-    // so MoltenVK/Metal does not submit GPU command buffers while backgrounded (prevents iOS SIGKILL).
+    if (self.pipUsingSoftwareRenderContext && self.pipController.isPictureInPictureActive) {
+        return;
+    }
+    self.videoDisabledForBackground = YES;
+    // B2：拆离「停视频渲染（vid=no）」与「停音频（pause=1）」。
+    // 无论后台音频开关状态如何，均同步（0.35s 有界信号量）设置 vid=no，确保 MoltenVK/Metal
+    // 在后台绝不提交新 GPU 命令缓冲区（杜绝 iOS 后台 GPU SIGKILL）。
+    // 当 allowBackgroundAudio 开启时，不设置 pause=1：ao=avfoundation 仅走 CoreAudio，零 Metal 提交。
+    BOOL allowBgAudio = [HostPictureInPictureCoordinator allowBackgroundAudioEnabled];
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     __weak typeof(self) weakSelf = self;
     [self runOnCommandQueue:^{
@@ -458,8 +512,10 @@ enum {
                     syms->free_mem(curVid);
                 }
                 [strongSelf mpvSetPropertyString:ctx name:"vid" value:"no" operation:@"backgroundQuiesce"];
-                int flag = 1;
-                [strongSelf mpvSetProperty:ctx name:"pause" format:MPV_FORMAT_FLAG value:&flag operation:@"backgroundQuiesce"];
+                if (!allowBgAudio) {
+                    int flag = 1;
+                    [strongSelf mpvSetProperty:ctx name:"pause" format:MPV_FORMAT_FLAG value:&flag operation:@"backgroundQuiesce"];
+                }
             }
             [strongSelf.mpvLock unlock];
         }
@@ -937,6 +993,7 @@ enum {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     // T20：轨道缓存随 teardown 失效（availableTracks 本就以 lifecycle
     // 门禁，destroy 后返回 @[]；清缓存不让旧轨道名残留）。
+    [self teardownPictureInPictureResourcesRestoringMetal:NO];
     [self.mpvLock lock];
     self.cachedTracks = nil;
     mpv_handle *ctx = self.mpvHandle;
@@ -1860,15 +1917,18 @@ enum {
     }
 }
 
-#pragma mark - AVSampleBufferDisplayLayer Picture-in-Picture Bridge
+#pragma mark - AVSampleBufferDisplayLayer Picture-in-Picture Bridge (T24 / A5)
 
-// T10/F1：MPV 的 PiP 目前只有控制骨架，没有视频供帧——全文件无任何
-// sample enqueue（真实输出是 Metal）。isPictureInPictureSupported 只
-// 返回设备支持会谎称支持 PiP（打开是黑窗），故先标记为未实现：
-// supported 返回 NO，start 是 no-op，不建空 PiP 窗。供帧由 T24 实现后
-// 再开放（pipDisplayLayer/pipController 属性与 delegate 方法保留给 T24）。
+// T24/A5：基于 vo=libmpv + mpv_render_context (MPV_RENDER_API_TYPE_SW) 的纯 CPU 帧供给。
+// 流程：libmpv 软件渲染 BGRA 帧 → CVPixelBuffer (CVPixelBufferPool) → CMSampleBuffer →
+// AVSampleBufferDisplayLayer.enqueueSampleBuffer → AVPictureInPictureControllerContentSource。
+// 帧率上限 30fps（仅在 mpv_render_context_update 报告新帧时渲染），音频继续走 ao=avfoundation。
+// 后台安全：进入 PiP 时 vo 已切离 gpu-next/moltenvk，后台零 Metal GPU 命令缓冲区提交。
 - (BOOL)isPictureInPictureSupported {
-    return NO;
+    if (self.destroyed || !self.hasVideoTrack) return NO;
+    if (!AVPictureInPictureController.isPictureInPictureSupported) return NO;
+    const CCTVMPVSymbolTable *syms = self.syms;
+    return syms != NULL && syms->render_context_create != NULL && syms->render_context_render != NULL && syms->render_context_free != NULL;
 }
 
 - (BOOL)isPictureInPictureActive {
@@ -1876,15 +1936,287 @@ enum {
 }
 
 - (void)startPictureInPicture {
-    // T10：未实现——没有视频 sample 可供帧，建 AVSampleBufferDisplayLayer
-    // 也只会得到黑窗；不启动、不创建 controller。
-    return;
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self startPictureInPicture]; });
+        return;
+    }
+    if (![self isPictureInPictureSupported]) return;
+    if (self.pipController.isPictureInPictureActive) return;
+
+    if (!self.pipDisplayLayer) {
+        AVSampleBufferDisplayLayer *layer = [AVSampleBufferDisplayLayer layer];
+        layer.frame = self.metalView.bounds;
+        layer.videoGravity = AVLayerVideoGravityResizeAspect;
+        layer.backgroundColor = UIColor.blackColor.CGColor;
+        [self.metalView.layer addSublayer:layer];
+        self.pipDisplayLayer = layer;
+    }
+    if (!self.pipRenderQueue) {
+        self.pipRenderQueue = dispatch_queue_create("com.cctvhost.mpv.pip.render", DISPATCH_QUEUE_SERIAL);
+        dispatch_queue_set_specific(self.pipRenderQueue, kMediaPlaybackMPVPiPRenderQueueKey, (void *)kMediaPlaybackMPVPiPRenderQueueKey, NULL);
+    }
+
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *strongSelf = weakSelf;
+        if (!strongSelf || strongSelf.destroyed || !host_mpv_lifecycle_command_allowed(strongSelf->_lifecycle)) return;
+        [strongSelf.mpvLock lock];
+        mpv_handle *ctx = strongSelf.mpvHandle;
+        const CCTVMPVSymbolTable *syms = strongSelf.syms;
+        mpv_render_context *renderCtx = NULL;
+        if (ctx && syms && syms->render_context_create && !strongSelf.pipRenderContext) {
+            // 切离 gpu-next/moltenvk 到 libmpv，确保 PiP 期间（含后台）零 Metal GPU 提交。
+            [strongSelf mpvSetPropertyString:ctx name:"vo" value:"libmpv" operation:@"pipStartSW"];
+            cctv_mpv_render_param params[] = {
+                { CCTV_MPV_RENDER_PARAM_API_TYPE, (void *)"sw" },
+                { CCTV_MPV_RENDER_PARAM_INVALID, NULL }
+            };
+            if (syms->render_context_create(&renderCtx, ctx, params) == 0 && renderCtx != NULL) {
+                strongSelf.pipRenderContext = renderCtx;
+                strongSelf.pipUsingSoftwareRenderContext = YES;
+                strongSelf.pipFirstFramePending = YES;
+            } else {
+                // 创建软件渲染上下文失败，立刻回退到 Metal vo
+                [strongSelf mpvSetPropertyString:ctx name:"vo" value:"gpu-next" operation:@"pipFallbackMetal"];
+            }
+        }
+        BOOL readyForPiP = (strongSelf.pipRenderContext != NULL && strongSelf.pipUsingSoftwareRenderContext);
+        [strongSelf.mpvLock unlock];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            MediaPlaybackMPVAdapter *owner = weakSelf;
+            if (!owner || owner.destroyed) return;
+            if (!readyForPiP) {
+                [owner teardownPictureInPictureResourcesRestoringMetal:NO];
+                return;
+            }
+            [owner startPiPFramePump];
+            if (!owner.pipController && owner.pipDisplayLayer) {
+                AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc]
+                    initWithSampleBufferDisplayLayer:owner.pipDisplayLayer
+                                    playbackDelegate:owner];
+                AVPictureInPictureController *pip = [[AVPictureInPictureController alloc] initWithContentSource:source];
+                pip.delegate = owner;
+                if (@available(iOS 14.2, *)) {
+                    pip.canStartPictureInPictureAutomaticallyFromInline = [HostPictureInPictureCoordinator autoPictureInPictureEnabled];
+                }
+                owner.pipController = pip;
+            }
+            [owner.pipController invalidatePlaybackState];
+            [owner.pipController startPictureInPicture];
+        });
+    }];
 }
 
 - (void)stopPictureInPicture {
     if (self.pipController.isPictureInPictureActive) {
         [self.pipController stopPictureInPicture];
+    } else if (self.pipUsingSoftwareRenderContext) {
+        [self teardownPictureInPictureResourcesRestoringMetal:YES];
     }
+}
+
+- (void)startPiPFramePump {
+    if (self.pipFrameTimer || !self.pipRenderQueue) return;
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.pipRenderQueue);
+    // 上限 30fps（33.3ms 间隔），避免在后台消耗过高 CPU。
+    dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, (uint64_t)(NSEC_PER_SEC / 30), 4 * NSEC_PER_MSEC);
+    __weak typeof(self) weakSelf = self;
+    dispatch_source_set_event_handler(timer, ^{
+        [weakSelf pumpSinglePiPFrameOnRenderQueue];
+    });
+    self.pipFrameTimer = timer;
+    dispatch_resume(timer);
+}
+
+- (void)pumpSinglePiPFrameOnRenderQueue {
+    if (self.destroyed || !self.pipUsingSoftwareRenderContext) return;
+    AVSampleBufferDisplayLayer *layer = self.pipDisplayLayer;
+    if (!layer || !layer.isReadyForMoreMediaData) return;
+
+    [self.mpvLock lock];
+    mpv_render_context *renderCtx = self.pipRenderContext;
+    const CCTVMPVSymbolTable *syms = self.syms;
+    CGSize srcSize = self.lastVideoSize;
+    BOOL forceFirst = self.pipFirstFramePending;
+    [self.mpvLock unlock];
+
+    if (!renderCtx || !syms || !syms->render_context_render) return;
+    if (!forceFirst && syms->render_context_update) {
+        uint64_t flags = 0;
+        [self.mpvLock lock];
+        if (self.pipRenderContext == renderCtx && !self.destroyed) {
+            flags = syms->render_context_update(renderCtx);
+        }
+        [self.mpvLock unlock];
+        if ((flags & CCTV_MPV_RENDER_UPDATE_FRAME) == 0) return;
+    }
+
+    int targetW = (int)llround(srcSize.width > 0 ? srcSize.width : 640);
+    int targetH = (int)llround(srcSize.height > 0 ? srcSize.height : 360);
+    if (targetW > 1280) {
+        targetH = (int)llround((double)targetH * (1280.0 / (double)targetW));
+        targetW = 1280;
+    }
+    if (targetH > 720) {
+        targetW = (int)llround((double)targetW * (720.0 / (double)targetH));
+        targetH = 720;
+    }
+    targetW = MAX(64, (targetW & ~1));
+    targetH = MAX(64, (targetH & ~1));
+
+    if (!self.pipPixelBufferPool || self.pipPoolWidth != targetW || self.pipPoolHeight != targetH) {
+        if (self.pipPixelBufferPool) {
+            CVPixelBufferPoolRelease(self.pipPixelBufferPool);
+            self.pipPixelBufferPool = NULL;
+        }
+        NSDictionary *attrs = @{
+            (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+            (id)kCVPixelBufferWidthKey: @(targetW),
+            (id)kCVPixelBufferHeightKey: @(targetH),
+            (id)kCVPixelBufferIOSurfacePropertiesKey: @{}
+        };
+        CVPixelBufferPoolRef pool = NULL;
+        if (CVPixelBufferPoolCreate(kCFAllocatorDefault, NULL, (__bridge CFDictionaryRef)attrs, &pool) == kCVReturnSuccess) {
+            self.pipPixelBufferPool = pool;
+            self.pipPoolWidth = targetW;
+            self.pipPoolHeight = targetH;
+        }
+    }
+    if (!self.pipPixelBufferPool) return;
+
+    CVPixelBufferRef pixelBuffer = NULL;
+    if (CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, self.pipPixelBufferPool, &pixelBuffer) != kCVReturnSuccess || !pixelBuffer) {
+        return;
+    }
+
+    CVPixelBufferLockBaseAddress(pixelBuffer, 0);
+    void *baseAddr = CVPixelBufferGetBaseAddress(pixelBuffer);
+    size_t stride = CVPixelBufferGetBytesPerRow(pixelBuffer);
+    int swSize[2] = { targetW, targetH };
+    cctv_mpv_render_param renderParams[] = {
+        { CCTV_MPV_RENDER_PARAM_SW_SIZE, swSize },
+        { CCTV_MPV_RENDER_PARAM_SW_FORMAT, (void *)"bgra" },
+        { CCTV_MPV_RENDER_PARAM_SW_STRIDE, &stride },
+        { CCTV_MPV_RENDER_PARAM_SW_POINTER, baseAddr },
+        { CCTV_MPV_RENDER_PARAM_INVALID, NULL }
+    };
+    int rc = -1;
+    [self.mpvLock lock];
+    if (self.pipRenderContext == renderCtx && !self.destroyed) {
+        rc = syms->render_context_render(renderCtx, renderParams);
+        self.pipFirstFramePending = NO;
+    }
+    [self.mpvLock unlock];
+    CVPixelBufferUnlockBaseAddress(pixelBuffer, 0);
+
+    if (rc < 0) {
+        CVPixelBufferRelease(pixelBuffer);
+        return;
+    }
+
+    CMVideoFormatDescriptionRef formatDesc = NULL;
+    if (CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, pixelBuffer, &formatDesc) != noErr || !formatDesc) {
+        CVPixelBufferRelease(pixelBuffer);
+        return;
+    }
+    CMSampleTimingInfo timing = kCMTimingInfoInvalid;
+    timing.presentationTimeStamp = CMTimeMakeWithSeconds(CACurrentMediaTime(), 600);
+    CMSampleBufferRef sampleBuffer = NULL;
+    OSStatus sbStatus = CMSampleBufferCreateReadyWithImageBuffer(kCFAllocatorDefault, pixelBuffer, formatDesc, &timing, &sampleBuffer);
+    CFRelease(formatDesc);
+    CVPixelBufferRelease(pixelBuffer);
+    if (sbStatus != noErr || !sampleBuffer) return;
+
+    CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, true);
+    if (attachments && CFArrayGetCount(attachments) > 0) {
+        CFMutableDictionaryRef dict = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
+        CFDictionarySetValue(dict, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
+    }
+
+    if (layer.status == AVQueuedSampleBufferRenderingStatusFailed) {
+        [layer flush];
+    }
+    [layer enqueueSampleBuffer:sampleBuffer];
+    CFRelease(sampleBuffer);
+}
+
+- (void)teardownPictureInPictureResourcesRestoringMetal:(BOOL)restoreMetal {
+    dispatch_source_t timer = self.pipFrameTimer;
+    self.pipFrameTimer = NULL;
+    if (timer) dispatch_source_cancel(timer);
+
+    [self.mpvLock lock];
+    mpv_render_context *renderCtx = self.pipRenderContext;
+    self.pipRenderContext = NULL;
+    self.pipUsingSoftwareRenderContext = NO;
+    self.pipFirstFramePending = NO;
+    const CCTVMPVSymbolTable *syms = self.syms;
+    mpv_handle *ctx = self.mpvHandle;
+    [self.mpvLock unlock];
+
+    // F6d：排空已在途的帧泵回调后再释放 render context 与 pixel buffer pool，消除竞态。
+    dispatch_queue_t renderQueue = self.pipRenderQueue;
+    if (renderQueue && dispatch_get_specific(kMediaPlaybackMPVPiPRenderQueueKey) == NULL) {
+        dispatch_sync(renderQueue, ^{});
+    }
+
+    if (renderCtx && syms && syms->render_context_free) {
+        syms->render_context_free(renderCtx);
+    }
+    if (self.pipPixelBufferPool) {
+        CVPixelBufferPoolRelease(self.pipPixelBufferPool);
+        self.pipPixelBufferPool = NULL;
+        self.pipPoolWidth = 0;
+        self.pipPoolHeight = 0;
+    }
+    AVSampleBufferDisplayLayer *layer = self.pipDisplayLayer;
+    self.pipDisplayLayer = nil;
+    self.pipController = nil;
+    if (layer) {
+        dispatch_block_t cleanLayer = ^{
+            [layer flushAndRemoveImage];
+            [layer removeFromSuperlayer];
+        };
+        if (NSThread.isMainThread) cleanLayer(); else dispatch_async(dispatch_get_main_queue(), cleanLayer);
+    }
+
+    if (restoreMetal && ctx && syms && !self.destroyed && host_mpv_lifecycle_command_allowed(_lifecycle)) {
+        BOOL inBackground = (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground);
+        __weak typeof(self) weakSelf = self;
+        [self runOnCommandQueue:^{
+            MediaPlaybackMPVAdapter *strongSelf = weakSelf;
+            if (!strongSelf || strongSelf.destroyed || !host_mpv_lifecycle_command_allowed(strongSelf->_lifecycle)) return;
+            [strongSelf.mpvLock lock];
+            mpv_handle *h = strongSelf.mpvHandle;
+            if (h) {
+                // 若关闭 PiP 时应用仍在后台，切回 gpu-next 前先设 vid=no，避免后台提交 Metal。
+                if (inBackground) {
+                    strongSelf.videoDisabledForBackground = YES;
+                    [strongSelf mpvSetPropertyString:h name:"vid" value:"no" operation:@"pipStopBackgroundGuard"];
+                }
+                [strongSelf mpvSetPropertyString:h name:"vo" value:"gpu-next" operation:@"pipStopRestoreMetal"];
+            }
+            [strongSelf.mpvLock unlock];
+        }];
+    }
+}
+
+- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
+    (void)pictureInPictureController;
+    [self teardownPictureInPictureResourcesRestoringMetal:YES];
+    [self runOnMain:^{
+        [NSNotificationCenter.defaultCenter postNotificationName:HostEnginePictureInPictureDidStopNotification object:self];
+    }];
+}
+
+- (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController failedToStartPictureInPictureWithError:(NSError *)error {
+    (void)pictureInPictureController;
+    (void)error;
+    [self teardownPictureInPictureResourcesRestoringMetal:YES];
+    [self runOnMain:^{
+        [NSNotificationCenter.defaultCenter postNotificationName:HostEnginePictureInPictureDidStopNotification object:self];
+    }];
 }
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController setPlaying:(BOOL)playing {

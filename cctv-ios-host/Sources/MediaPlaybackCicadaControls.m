@@ -8,6 +8,7 @@
 @property(nonatomic,strong,readwrite) UIButton *forwardButton;
 @property(nonatomic,strong,readwrite) UIButton *rateButton;
 @property(nonatomic,strong,readwrite) UIButton *optionsButton;
+@property(nonatomic,strong,readwrite) UIButton *pipButton;
 @property(nonatomic,strong,readwrite) UIButton *fullscreenButton;
 @property(nonatomic,strong,readwrite) UISlider *seekSlider;
 @property(nonatomic,strong,readwrite) UIProgressView *bufferProgressView;
@@ -50,11 +51,15 @@
         _optionsButton.showsMenuAsPrimaryAction=YES;
         _optionsButton.accessibilityHint=@"画面比例与播放设置";
 
+        _pipButton=[self controlButton:@"pip.enter" label:@"画中画" target:nil action:NULL];
+        _pipButton.accessibilityIdentifier=@"media-cicada-pip";
+        _pipButton.accessibilityHint=@"开启或退出画中画";
+
         _fullscreenButton=[self controlButton:@"arrow.up.left.and.arrow.down.right" label:@"全屏" target:target action:fullscreenAction];
         _fullscreenButton.accessibilityIdentifier=@"media-cicada-fullscreen";
         _fullscreenButton.accessibilityHint=@"进入或退出全屏";
 
-        UIStackView *buttons=[[UIStackView alloc] initWithArrangedSubviews:@[_rewindButton,_playPauseButton,_forwardButton,_rateButton,_optionsButton,_fullscreenButton]];
+        UIStackView *buttons=[[UIStackView alloc] initWithArrangedSubviews:@[_rewindButton,_playPauseButton,_forwardButton,_rateButton,_optionsButton,_pipButton,_fullscreenButton]];
         buttons.distribution=UIStackViewDistributionFillEqually;
         buttons.spacing=2;
 
@@ -178,5 +183,9 @@
     if(target&&action)[button addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
     [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
     return button;
+}
+- (void)configurePiPTarget:(nullable id)target action:(nullable SEL)action {
+    [self.pipButton removeTarget:nil action:NULL forControlEvents:UIControlEventTouchUpInside];
+    if(target&&action)[self.pipButton addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
 }
 @end

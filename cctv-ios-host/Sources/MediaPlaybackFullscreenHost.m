@@ -21,6 +21,7 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
 @interface MediaPlaybackFullscreenHost () <UIGestureRecognizerDelegate>
 @property(nonatomic,strong,readwrite) UIButton *closeButton;
 @property(nonatomic,strong,readwrite) UIButton *lockButton;
+@property(nonatomic,strong,readwrite) UIButton *pipButton;
 @property(nonatomic,strong) UIButton *playPauseButton;
 @property(nonatomic,weak) MediaPlaybackCicadaControls *attachedControls;
 @property(nonatomic,strong) PlaybackOverlayController *overlayController;
@@ -130,9 +131,22 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     [self.view addSubview:lockBtn];
     self.lockButton = lockBtn;
 
+    UIButton *pip=[UIButton buttonWithType:UIButtonTypeSystem];
+    pip.translatesAutoresizingMaskIntoConstraints=NO;
+    HostStyleVideoOverlayGlassButton(pip, 22.0);
+    HostInstallPressFeedback(pip);
+    [pip setImage:[UIImage systemImageNamed:@"pip.enter"] forState:UIControlStateNormal];
+    pip.accessibilityLabel=@"画中画";
+    pip.accessibilityIdentifier=@"media-fullscreen-pip";
+    pip.accessibilityHint=@"开启或退出画中画";
+    pip.hidden=YES;
+    [pip addTarget:self action:@selector(togglePiPTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:pip];
+    self.pipButton=pip;
+
     // Fallback play/pause button (hidden when full MediaPlaybackCicadaControls is attached via F1)
-    UIButton *playPause = [UIButton buttonWithType:UIButtonTypeSystem];
-    playPause.translatesAutoresizingMaskIntoConstraints = NO;
+    UIButton *playPause=[UIButton buttonWithType:UIButtonTypeSystem];
+    playPause.translatesAutoresizingMaskIntoConstraints=NO;
     HostStyleVideoOverlayGlassButton(playPause, 24.0);
     HostInstallPressFeedback(playPause);
     playPause.accessibilityIdentifier = @"media-cicada-fullscreen-playpause";
@@ -192,6 +206,11 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
         [lockBtn.widthAnchor constraintEqualToConstant:kHostMinTouchTarget],
         [lockBtn.heightAnchor constraintEqualToConstant:kHostMinTouchTarget],
 
+        [pip.trailingAnchor constraintEqualToAnchor:lockBtn.leadingAnchor constant:-10],
+        [pip.centerYAnchor constraintEqualToAnchor:close.centerYAnchor],
+        [pip.widthAnchor constraintEqualToConstant:44],
+        [pip.heightAnchor constraintEqualToConstant:44],
+
         [playPause.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [playPause.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-20],
         [playPause.widthAnchor constraintEqualToConstant:48],
@@ -229,7 +248,6 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(statsPreferenceChanged:) name:MediaPlaybackStatsHUDPreferenceDidChangeNotification object:nil];
     [self syncStatsHUDTimer];
 }
-
 #pragma mark - F1 Full Controls Reparenting
 
 - (void)attachControls:(MediaPlaybackCicadaControls *)controls {
@@ -245,11 +263,21 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     [self.view bringSubviewToFront:controls.view];
     [self.view bringSubviewToFront:self.closeButton];
     [self.view bringSubviewToFront:self.lockButton];
+    [self.view bringSubviewToFront:self.pipButton];
     [self.view bringSubviewToFront:self.feedbackGlass];
     [self.view bringSubviewToFront:self.feedbackLabel];
     [self.view bringSubviewToFront:self.statsGlass];
     [self.view bringSubviewToFront:self.statsLabel];
     [self.overlayController show];
+}
+
+- (void)toggleControlsVisibility {
+    if(UIAccessibilityIsVoiceOverRunning())return;
+    self.controlsHidden=!self.controlsHidden;
+    NSMutableArray<UIView *> *hud=[NSMutableArray arrayWithObjects:self.closeButton, self.playPauseButton, nil];
+    if(self.pipButton&&!self.pipButton.hidden)[hud addObject:self.pipButton];
+    HostAnimateHUDVisibility(hud, self.controlsHidden);
+}
 }
 
 - (void)detachControlsToContainer:(UIView *)inlineContainer {
@@ -493,6 +521,12 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     if (self.onTogglePlayPause) self.onTogglePlayPause();
 }
 
+- (void)togglePiPTapped {HostHapticImpactMedium();if(self.onTogglePiP)self.onTogglePiP();}
+- (void)updatePiPAvailable:(BOOL)available active:(BOOL)active {
+    self.pipButton.hidden=!available;
+    [self.pipButton setImage:[UIImage systemImageNamed:active?@"pip.exit":@"pip.enter"] forState:UIControlStateNormal];
+    self.pipButton.accessibilityLabel=active?@"退出画中画":@"开启画中画";
+}
 - (void)updatePlayingState:(BOOL)playing enabled:(BOOL)enabled {
     self.playingNow = playing;
     [self.playPauseButton setImage:[UIImage systemImageNamed:playing ? @"pause.fill" : @"play.fill"] forState:UIControlStateNormal];

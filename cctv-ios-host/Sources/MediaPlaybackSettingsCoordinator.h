@@ -74,6 +74,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (UIMenu *)externalSubtitleMenu;
 - (UIMenu *)playbackSleepTimerMenu;
 - (void)configureMediaSleepTimerMinutes:(NSInteger)minutes;
+@optional
+- (BOOL)isPictureInPictureActive;
+- (void)togglePictureInPicture;
 @end
 
 @interface MediaPlaybackSettingsCoordinator : NSObject

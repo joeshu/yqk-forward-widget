@@ -363,6 +363,11 @@
     // menu gives UIKit a distinct submenu presentation context for each category.
     UIMenu *playbackGroup=[UIMenu menuWithTitle:@"音画与解码" image:nil identifier:@"media.playback.menu.av" options:0 children:avChildren];
     NSMutableArray<UIMenuElement *> *controlsChildren=[NSMutableArray arrayWithObjects:gravityMenu,[owner playbackSleepTimerMenu],nil];
+    if(AVPictureInPictureController.isPictureInPictureSupported&&[owner respondsToSelector:@selector(togglePictureInPicture)]){
+        BOOL pipActive=([owner respondsToSelector:@selector(isPictureInPictureActive)]&&[owner isPictureInPictureActive])||([owner respondsToSelector:@selector(pictureInPictureActive)]&&[[owner valueForKey:@"pictureInPictureActive"] boolValue]);
+        UIAction *pipAction=[UIAction actionWithTitle:(pipActive?@"退出画中画":@"画中画") image:[UIImage systemImageNamed:(pipActive?@"pip.exit":@"pip.enter")] identifier:@"media.playback.menu.pip" handler:^(__unused UIAction *a){[weakSelf.owner togglePictureInPicture];}];
+        [controlsChildren insertObject:pipAction atIndex:0];
+    }
     if([owner activeEngineSupportsRateWriting])[controlsChildren insertObject:[self playbackRateMenu] atIndex:0];
     UIMenu *controlsGroup=[UIMenu menuWithTitle:@"播放控制" image:nil identifier:@"media.playback.menu.controls" options:0 children:controlsChildren];
     UIMenu *prefsGroup=[UIMenu menuWithTitle:@"观看偏好" image:nil identifier:@"media.playback.menu.prefs" options:0 children:@[autoNextAction,awake,skipMenu]];

@@ -160,13 +160,13 @@ GROUPS = [
     {
         "id": "pip",
         "formats": ["picture-in-picture"],
-        "policy": "只开放已实现的 AV 路径；MPV/Cicada/CN 不宣称",
+        "policy": "只开放已实现的 AV 与 MPV（T24 供帧）路径；Cicada/CN 不宣称",
         "verification_gate": "A07：实际 PiP 视频连续、恢复正确，无双音频",
         "engines": {
             "av": {"recognizable": True, "creatable": True, "presentable": True,
                    "note": "系统 AVPlayerViewController（allowsPictureInPicturePlayback=YES）"},
             "mpv": {"recognizable": True, "creatable": False, "presentable": False,
-                    "note": "T10：无供帧，isPictureInPictureSupported 返回 NO；供帧是 T24 的工作"},
+                    "note": "T24 已实现：vo=libmpv + mpv_render_context SW 供帧至 AVSampleBufferDisplayLayer（未做真机验证前 device_verified 仍为 false）"},
             "cicada": {"recognizable": False, "creatable": False, "presentable": False,
                        "note": "未实现 PiP 方法（respondsToSelector 为 NO 即不支持）"},
             "cnplayer": {"recognizable": False, "creatable": False, "presentable": False,
@@ -174,7 +174,8 @@ GROUPS = [
         },
         "evidence": [
             {"file": "Sources/MediaPlaybackMPVAdapter.m", "symbol": "isPictureInPictureSupported"},
-            {"file": "Sources/MediaPlaybackViewController.m", "symbol": "allowsPictureInPicturePlayback"},
+            {"file": "Sources/HostPictureInPictureCoordinator.m", "symbol": "allowsPictureInPicturePlayback"},
+            {"file": "Sources/MediaPlaybackMPVAdapter.m", "symbol": "AVPictureInPictureControllerContentSource"},
         ],
     },
     {
