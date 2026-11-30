@@ -983,7 +983,7 @@ static void next(NSArray *steps, NSUInteger index) {
             configuredBeforeUDRM=[CNPlayer smokeConfigureCount];urlConfiguredBeforeUDRM=[CNPlayer smokeURLConfigureCount];
             [CNPlayer smokeSetEmitFirstFrame:NO];
             [root playChannel:cctv1 route:selectedUDRMRoute];
-            check([CNPlayer smokeConfigureCount]==configuredBeforeUDRM+1&&[CNPlayer smokeURLConfigureCount]==urlConfiguredBeforeUDRM+1&&[[CNPlayer smokeLastLiveURL] isEqual:selectedUDRMURL],@"CCTV-1 UDRM manual route passes the selected URL to the SDK despite an old plain-HLS cache entry");
+            check([CNPlayer smokeConfigureCount]==configuredBeforeUDRM+1&&[CNPlayer smokeURLConfigureCount]==urlConfiguredBeforeUDRM+1&&[[CNPlayer smokeLastLiveURL] hasPrefix:selectedUDRMURL]&&[[CNPlayer smokeLastLiveURL].lowercaseString containsString:@"contentid=2820180516001"],@"CCTV-1 UDRM manual route passes the authorized contentid URL to the SDK despite an old plain-HLS cache entry");
             check([root valueForKey:@"currentPlayer"]!=nil&&[root valueForKey:@"nativeRouteProbe"]==nil&&[root valueForKey:@"avPlayer"]==nil&&![[root valueForKey:@"nativePlainRouteActive"] boolValue],@"CCTV-1 UDRM manual route creates neither a plain-HLS probe nor an AVPlayer session");
           },
           ^{
@@ -994,7 +994,7 @@ static void next(NSArray *steps, NSUInteger index) {
             id failedUDRMPlayer=[root valueForKey:@"currentPlayer"];
             [root player:failedUDRMPlayer playbackFailed:[NSError errorWithDomain:@"fixture.udrm" code:4012 userInfo:nil]];
             [root togglePlayPause];
-            check([CNPlayer smokeConfigureCount]==configuredBeforeUDRM+2&&[CNPlayer smokeURLConfigureCount]==urlConfiguredBeforeUDRM+2&&[[CNPlayer smokeLastLiveURL] isEqual:selectedUDRMURL],@"explicit UDRM retry stays on the original SDK URL instead of switching to automatic dispatch");
+            check([CNPlayer smokeConfigureCount]==configuredBeforeUDRM+2&&[CNPlayer smokeURLConfigureCount]==urlConfiguredBeforeUDRM+2&&[[CNPlayer smokeLastLiveURL] hasPrefix:selectedUDRMURL]&&[[CNPlayer smokeLastLiveURL].lowercaseString containsString:@"contentid=2820180516001"],@"explicit UDRM retry stays on the authorized SDK URL instead of switching to automatic dispatch");
             check([[root valueForKey:@"requestedNativeRoute"] isEqual:selectedUDRMRoute]&&[root valueForKey:@"nativeRouteProbe"]==nil&&[root valueForKey:@"avPlayer"]==nil&&[[root valueForKey:@"activeTab"] integerValue]==0,@"explicit UDRM retry retains the selected manual route on the CCTV page");
           },
           ^{

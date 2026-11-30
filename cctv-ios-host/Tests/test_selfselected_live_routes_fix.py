@@ -1,6 +1,6 @@
-"""Self-selected live routes fix contract & behavior-model tests (2026-11-30).
+"""Self-selected live routes fix contract & behavior-model tests (2026-11-30 / 2026-12-01).
 
-Covers BRIEF.md §4 requirements and R1–R4 first-frame gate rework:
+Covers BRIEF.md §4 requirements, R1–R4 first-frame gate rework, and F-UDRM-1..5:
 - (a) User-selected SDK route failure (-12909) fails fast visibly with route
   label + error code and retains selected route; publicRequestFailed fallback
   to sdk_auto updates requestedNativeRoute / directNativeRouteActive / routeName
@@ -22,6 +22,12 @@ Covers BRIEF.md §4 requirements and R1–R4 first-frame gate rework:
 - (i) / R3: SDKStub.m models playerCore.fpsAtOutput and playerCore.monitor.fps
   with configurable smokeSetEmitFirstFrame:, and SmokeDriver.m exercises
   smokeSetEmitFirstFrame:NO to verify firstRender stays NO and watchdog stays armed.
+- F-UDRM-1..5: playViaSDKURL: enriches bare UDRM URLs with contentid=2820180516001
+  (plus b=200-2100 for CCTV /ldncctvcpud/, /ldocctvcpud/, /ldcctvcpud/ groups,
+  except b=200-1200 for CCTV-3/6/8 per the SDK's own fallback data),
+  emits udrm_url_authorized + native_playback_start_requested authorization fields,
+  and SDKStub models bare UDRM URLs failing with -12909 while contentid-bearing
+  UDRM URLs are accepted.
 """
 
 import pathlib
@@ -75,6 +81,47 @@ class FirstFrameGateModel:
         if self.first_render_start_observed and not self.first_render:
             return self.on_stat_event_3(view_attached, view_non_empty, fps_at_output, monitor_fps)
         return "trigger_only"
+
+
+class UDRMURLAuthorizerModel:
+    """Behavior mirror of authorizedUDRMURLForURL:channelID:didAppendParams:..."""
+
+    CONTENT_ID = "2820180516001"
+    CCTV_BITRATE_WINDOW = "200-2100"
+
+    @classmethod
+    def authorize(cls, url, route_requires_sdk=False, channel_id=""):
+        if not url:
+            return url, False, False, ""
+        lower = url.lower()
+        is_udrm = ("/udrm" in lower) or bool(route_requires_sdk)
+        has_cid = ("?contentid=" in lower) or ("&contentid=" in lower)
+        if not is_udrm or has_cid:
+            return url, False, has_cid, ""
+        needs_b = (
+            any(p in lower for p in ("/ldncctvcpud/", "/ldocctvcpud/", "/ldcctvcpud/"))
+            and ("?b=" not in lower)
+            and ("&b=" not in lower)
+        )
+        # Mirror of the ObjC authorizer: the SDK's own fallback data uses
+        # b=200-1200 for CCTV-3/6/8 and b=200-2100 for the other CCTV groups.
+        b_win = ""
+        if needs_b:
+            narrow = (channel_id or "").lower() in ("cctv3", "cctv6", "cctv8")
+            b_win = "200-1200" if narrow else cls.CCTV_BITRATE_WINDOW
+        sep = "&" if "?" in url else "?"
+        if b_win:
+            enriched = f"{url}{sep}contentid={cls.CONTENT_ID}&b={b_win}"
+        else:
+            enriched = f"{url}{sep}contentid={cls.CONTENT_ID}"
+        return enriched, True, True, b_win
+
+    @staticmethod
+    def stub_accepts_udrm_url(url):
+        lower = (url or "").lower()
+        if "/udrm" in lower and ("?contentid=" not in lower) and ("&contentid=" not in lower):
+            return False, -12909
+        return True, 0
 
 
 class SelfSelectedLiveRoutesFixTests(unittest.TestCase):
@@ -151,6 +198,59 @@ class SelfSelectedLiveRoutesFixTests(unittest.TestCase):
         )
         self.assertTrue(gate_mon.first_render)
 
+    # --- Behavior-model tests (F-UDRM-2 & F-UDRM-5) ---
+
+    def test_udrm_authorizer_appends_contentid_and_bitrate_window_for_cctv_and_ws_groups(self):
+        cctv2_ws = "https://ldocctvcpudcnc.v.wscdns.com/ldocctvcpud/udrmldcctv2_1/index.m3u8"
+        enriched, appended, has_cid, b_win = UDRMURLAuthorizerModel.authorize(cctv2_ws, channel_id="cctv2")
+        self.assertTrue(appended)
+        self.assertTrue(has_cid)
+        self.assertEqual(b_win, "200-2100")
+        self.assertEqual(
+            enriched,
+            cctv2_ws + "?contentid=2820180516001&b=200-2100",
+        )
+        # Bare UDRM fails with -12909 in stub model; enriched URL is accepted.
+        self.assertEqual(UDRMURLAuthorizerModel.stub_accepts_udrm_url(cctv2_ws), (False, -12909))
+        self.assertEqual(UDRMURLAuthorizerModel.stub_accepts_udrm_url(enriched), (True, 0))
+
+        # CCTV-3/6/8 use the SDK's narrower b=200-1200 window, not 200-2100.
+        cctv6_bd = "https://ldocctvcpudbd.a.bdydns.com/ldocctvcpud/udrmldcctv6_1/index.m3u8"
+        enriched6, appended6, has_cid6, b_win6 = UDRMURLAuthorizerModel.authorize(cctv6_bd, channel_id="cctv6")
+        self.assertTrue(appended6)
+        self.assertTrue(has_cid6)
+        self.assertEqual(b_win6, "200-1200")
+        self.assertEqual(enriched6, cctv6_bd + "?contentid=2820180516001&b=200-1200")
+        self.assertEqual(UDRMURLAuthorizerModel.stub_accepts_udrm_url(enriched6), (True, 0))
+
+        # Provincial / satellite TV (/wstvcpud/) gets contentid only, no b= window.
+        anhui_ws = "https://wstvcpudcnc.v.wscdns.com/wstvcpud/udrmwsanhui_1/index.m3u8"
+        enriched_ws, appended_ws, has_cid_ws, b_win_ws = UDRMURLAuthorizerModel.authorize(anhui_ws)
+        self.assertTrue(appended_ws)
+        self.assertTrue(has_cid_ws)
+        self.assertEqual(b_win_ws, "")
+        self.assertEqual(enriched_ws, anhui_ws + "?contentid=2820180516001")
+
+    def test_udrm_authorizer_is_idempotent_and_preserves_existing_query_params(self):
+        already = "https://ldncctvcpudbd.a.bdydns.com/ldncctvcpud/udrmldcctv1_1/index.m3u8?contentid=2820180516001&b=200-2100"
+        out, appended, has_cid, b_win = UDRMURLAuthorizerModel.authorize(already)
+        self.assertFalse(appended)
+        self.assertTrue(has_cid)
+        self.assertEqual(out, already)
+
+        with_other_q = "https://ldocctvcpudks.v.kcdnvip.com/ldocctvcpud/udrmldcctv4_1/index.m3u8?foo=1"
+        out2, appended2, has_cid2, b_win2 = UDRMURLAuthorizerModel.authorize(with_other_q)
+        self.assertTrue(appended2)
+        self.assertTrue(has_cid2)
+        self.assertEqual(b_win2, "200-2100")
+        self.assertEqual(out2, with_other_q + "&contentid=2820180516001&b=200-2100")
+
+        plain = "https://example.com/live/cctv1.m3u8"
+        out3, appended3, has_cid3, _ = UDRMURLAuthorizerModel.authorize(plain)
+        self.assertFalse(appended3)
+        self.assertFalse(has_cid3)
+        self.assertEqual(out3, plain)
+
     # --- Source contract tests ---
 
     def test_req_a_and_f_12909_fails_visibly_and_records_diagnostics(self):
@@ -212,7 +312,6 @@ class SelfSelectedLiveRoutesFixTests(unittest.TestCase):
         self.assertIn('@"fpsAtOutput"', helper)
         self.assertIn('@"monitor"', helper)
         self.assertIn('@"fps"', helper)
-        # R1: size metadata and periodic tick count MUST NOT be disjuncts in the gate.
         self.assertNotIn('@"width"', helper)
         self.assertNotIn('@"height"', helper)
         self.assertNotIn('@"naturalSize"', helper)
@@ -226,6 +325,30 @@ class SelfSelectedLiveRoutesFixTests(unittest.TestCase):
         )
         self.assertNotIn("CNPlayerConfigOptionKey_DrmConfig", sdk_url)
         self.assertNotIn("configSDK_CICADA_UDRMUrl", self.playback)
+
+    def test_f_udrm_2_and_4_play_via_sdk_url_enriches_contentid_and_emits_diagnostics(self):
+        auth_helper = self._method_body(
+            "- (NSString *)authorizedUDRMURLForURL:(NSString *)url channelID:(NSString *)cid",
+            "- (void)playViaSDKURL:(NSString *)url channelID:(NSString *)cid title:(NSString *)title {",
+        )
+        self.assertIn('kCNPlayerUDRMContentID = @"2820180516001"', auth_helper)
+        self.assertIn('@"?contentid="', auth_helper)
+        self.assertIn('@"&contentid="', auth_helper)
+        self.assertIn('@"/ldncctvcpud/"', auth_helper)
+        self.assertIn('@"/ldocctvcpud/"', auth_helper)
+        self.assertIn('@"200-2100"', auth_helper)
+
+        sdk_url = self._method_body(
+            "- (void)playViaSDKURL:(NSString *)url channelID:(NSString *)cid title:(NSString *)title {",
+            "- (void)playViaSDK:(NSString *)cid title:(NSString *)title {",
+        )
+        self.assertIn("NSString *dispatchURL = [self authorizedUDRMURLForURL:url channelID:cid", sdk_url)
+        self.assertIn("args:@[dispatchURL,session,options]", sdk_url)
+        self.assertIn('@"udrm_url_enriched"', sdk_url)
+        self.assertIn('@"udrm_has_content_id"', sdk_url)
+        self.assertIn('@"udrm_bitrate_window"', sdk_url)
+        self.assertIn('@"udrm_cicada_license_override":@NO', sdk_url)
+        self.assertIn('@"udrm_url_authorized"', sdk_url)
 
     def test_req_d_bounded_25s_timeout_retains_selected_route(self):
         recover = self._method_body(
@@ -263,7 +386,7 @@ class SelfSelectedLiveRoutesFixTests(unittest.TestCase):
         )
         self.assertGreaterEqual(stat_body.count("[self attachVideoView];"), 2)
 
-    def test_req_i_r3_sdk_stub_models_fps_and_smoke_driver_exercises_no_path(self):
+    def test_req_i_r3_f_udrm_5_sdk_stub_models_bare_udrm_12909_and_contentid_acceptance(self):
         # Stub models frame-rate evidence via playerCore.fpsAtOutput and playerCore.monitor.fps.
         self.assertIn("CNPlayerSmokeCore", self.stub)
         self.assertIn("CNPlayerSmokeMonitor", self.stub)
@@ -271,10 +394,15 @@ class SelfSelectedLiveRoutesFixTests(unittest.TestCase):
         self.assertIn("@property(nonatomic, assign) float fps;", self.stub)
         self.assertIn("+ (void)smokeSetEmitFirstFrame:(BOOL)emit", self.stub)
         self.assertIn("if (emitFirstFrame) { self.playerCore.fpsAtOutput = 25.0f;", self.stub)
+        # F-UDRM-5: stub fails bare UDRM URLs with -12909 and accepts contentid-bearing UDRM URLs.
+        self.assertIn('BOOL bareUDRM = [lowerURL containsString:@"/udrm"] && ![lowerURL containsString:@"?contentid="] && ![lowerURL containsString:@"&contentid="];', self.stub)
+        self.assertIn("code:-12909", self.stub)
+        self.assertIn("[self.delegate player:self playbackFailed:udrmErr];", self.stub)
 
-        # SmokeDriver actually exercises smokeSetEmitFirstFrame:NO and asserts firstRender stays NO + watchdog armed.
+        # SmokeDriver exercises smokeSetEmitFirstFrame:NO and verifies enriched contentid URL.
         self.assertIn("+ (void)smokeSetEmitFirstFrame:(BOOL)emit;", self.driver)
         self.assertIn("[CNPlayer smokeSetEmitFirstFrame:NO];", self.driver)
+        self.assertIn('containsString:@"contentid=2820180516001"', self.driver)
         self.assertIn('check(![[root valueForKey:@"firstRender"] boolValue]', self.driver)
         self.assertIn('check([[root valueForKey:@"nativeFirstRenderStartObserved"] boolValue]', self.driver)
         self.assertIn('check([root valueForKey:@"watchdog"]!=nil', self.driver)

@@ -214,10 +214,53 @@
     self.timeshiftController.onReturnToLiveFallback=^{[weakSelf playSelectedNativeRouteOrChannel];};
     self.timeshiftController.onProgress=^(NSTimeInterval behindLive,NSTimeInterval position){weakSelf.infoLabel.hidden=NO;NSString *prog=weakSelf.activeCatchupProgramTitle.length?[NSString stringWithFormat:@" · %@",weakSelf.activeCatchupProgramTitle]:@"";weakSelf.infoLabel.text=[NSString stringWithFormat:@"回看中%@ · 距直播 %.0f 分钟",prog,behindLive/60.0];HostStyleVideoOverlayGlassContainerWithTint(weakSelf.infoLabel,kHostRadiusChip,[UIColor.systemOrangeColor colorWithAlphaComponent:0.32]);};
 }
+- (NSString *)authorizedUDRMURLForURL:(NSString *)url channelID:(NSString *)cid didAppendParams:(BOOL *)didAppend hasContentID:(BOOL *)hasContentID bitrateWindow:(NSString * __autoreleasing *)bitrateWindowOut {
+    if (didAppend) *didAppend = NO;
+    if (hasContentID) *hasContentID = NO;
+    if (bitrateWindowOut) *bitrateWindowOut = @"";
+    if (!url.length) return url;
+    NSString *lower = url.lowercaseString;
+    BOOL isUDRM = [lower containsString:@"/udrm"] || (self.requestedNativeRoute && CCTVRouteRequiresSDK(self.requestedNativeRoute));
+    BOOL alreadyHasContentID = [lower containsString:@"?contentid="] || [lower containsString:@"&contentid="];
+    if (hasContentID) *hasContentID = alreadyHasContentID;
+    if (!isUDRM || alreadyHasContentID) return url;
+    // CNPlayerSDK (IJK getContentIDwithUrl: & CNRightCheckManager contentIDFromUrl:)
+    // requires ?contentid= on UDRM URLs to trigger license checkout; 148 of the
+    // 158 UDRM URL occurrences in cnplayer_live_fallback_channels.json carry
+    // contentid=2820180516001 (62 of 68 distinct templates; the gccpud /
+    // hdgccpud / tiyutyud templates are the exceptions).
+    static NSString *const kCNPlayerUDRMContentID = @"2820180516001";
+    BOOL needsBitrateWindow = ([lower containsString:@"/ldncctvcpud/"] || [lower containsString:@"/ldocctvcpud/"] || [lower containsString:@"/ldcctvcpud/"]) && ![lower containsString:@"?b="] && ![lower containsString:@"&b="];
+    // The SDK's own fallback data uses b=200-1200 for CCTV-3/6/8 and b=200-2100
+    // for the other CCTV groups (CCTV-1/13, generic ${channel}); a blanket
+    // 200-2100 contradicts the SDK's concrete templates for those three channels.
+    NSString *bWindow = @"";
+    if (needsBitrateWindow) {
+        NSString *lowerCID = cid.lowercaseString ?: @"";
+        BOOL narrowWindow = [lowerCID isEqualToString:@"cctv3"] || [lowerCID isEqualToString:@"cctv6"] || [lowerCID isEqualToString:@"cctv8"];
+        bWindow = narrowWindow ? @"200-1200" : @"200-2100";
+    }
+    NSString *sep = [url containsString:@"?"] ? @"&" : @"?";
+    NSString *enriched = bWindow.length
+        ? [NSString stringWithFormat:@"%@%@contentid=%@&b=%@", url, sep, kCNPlayerUDRMContentID, bWindow]
+        : [NSString stringWithFormat:@"%@%@contentid=%@", url, sep, kCNPlayerUDRMContentID];
+    if (didAppend) *didAppend = YES;
+    if (hasContentID) *hasContentID = YES;
+    if (bitrateWindowOut) *bitrateWindowOut = bWindow;
+    return enriched;
+}
+
 - (void)playViaSDKURL:(NSString *)url channelID:(NSString *)cid title:(NSString *)title {
     [CNPlayerCrashGuard install];
     if(!url.length||!cid.length){[self displayNativePlaybackFailure:@"所选线路参数缺失" error:nil];return;}
-    NSMutableDictionary *traceFields=[@{@"route_type":@"user_selected", @"playback_generation":@(self.playbackGeneration), @"correlation_id":self.currentPlaybackTraceID?:@""} mutableCopy];[traceFields addEntriesFromDictionary:CCTVDiagnosticURLFields([NSURL URLWithString:url])];[RuntimeDiagnostics.shared recordEvent:@"native_playback_start_requested" category:@"playback" fields:traceFields];
+    BOOL udrmParamsAppended = NO, udrmHasContentID = NO;
+    NSString *udrmBitrateWindow = @"";
+    NSString *dispatchURL = [self authorizedUDRMURLForURL:url channelID:cid didAppendParams:&udrmParamsAppended hasContentID:&udrmHasContentID bitrateWindow:&udrmBitrateWindow];
+    NSMutableDictionary *traceFields=[@{@"route_type":@"user_selected", @"playback_generation":@(self.playbackGeneration), @"correlation_id":self.currentPlaybackTraceID?:@"", @"udrm_url_enriched":@(udrmParamsAppended), @"udrm_has_content_id":@(udrmHasContentID), @"udrm_bitrate_window":udrmBitrateWindow?:@"", @"udrm_cicada_license_override":@NO} mutableCopy];[traceFields addEntriesFromDictionary:CCTVDiagnosticURLFields([NSURL URLWithString:dispatchURL])];[RuntimeDiagnostics.shared recordEvent:@"native_playback_start_requested" category:@"playback" fields:traceFields];
+    if (udrmParamsAppended) {
+        [RuntimeDiagnostics.shared recordEvent:@"udrm_url_authorized" category:@"playback" fields:@{@"playback_generation":@(self.playbackGeneration), @"correlation_id":self.currentPlaybackTraceID?:@"", @"sdk_channel_id":cid?:@"", @"udrm_url_enriched":@YES, @"udrm_has_content_id":@YES, @"udrm_bitrate_window":udrmBitrateWindow?:@"", @"udrm_cicada_license_override":@NO}];
+        [self log:@"UDRM 自选地址已补全授权参数（contentid=2820180516001%@）", udrmBitrateWindow.length ? [NSString stringWithFormat:@"&b=%@", udrmBitrateWindow] : @""];
+    }
     [self beginPlaybackPriority];
     self.nativeRetryPending=NO;self.nativePlaybackFailed=NO;self.nativeUserPaused=NO;[self.remoteAttemptedURLs removeAllObjects];self.remoteRetryCount=0;self.playPauseBtn.enabled=YES;[self.playPauseBtn setTitle:@"暂停" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];
     self.titleLabel.text=[NSString stringWithFormat:@"%@ · 连接中",title?:cid];self.titleLabel.hidden=NO;self.infoLabel.hidden=NO;self.infoLabel.text=@"所选地址交给央视 SDK 播放";[self.spinner startAnimating];
@@ -236,9 +279,9 @@
     id dataManager=[self call:player sel:@"dataManager"];
     id userID=[self call:dataManager sel:@"userID"];
     if([userID isKindOfClass:NSString.class]&&[userID length])options[kOptUserID]=userID;
-    [self log:@"CNPlayer URL 起播 %@ · %@",cid,[NSURL URLWithString:url].host?:@"未知主机"];
+    [self log:@"CNPlayer URL 起播 %@ · %@ · contentid=%@",cid,[NSURL URLWithString:dispatchURL].host?:@"未知主机",udrmHasContentID?@"yes":@"no"];
     CNPlayerSessionDelegate *session=[self beginNativeSession];
-    id accepted=[self invokeTarget:player selector:selector args:@[url,session,options]];
+    id accepted=[self invokeTarget:player selector:selector args:@[dispatchURL,session,options]];
     [self recordStartupStage:@"configure"];
     if(![accepted isKindOfClass:NSNumber.class]||![accepted boolValue]){
         self.nativeSessionDelegate=nil;self.currentPlayer=nil;[self guardedSetValue:nil forKey:@"delegate" onObject:player];[self call:player sel:@"stop"];

@@ -7,6 +7,7 @@
 - (void)player:(id)player vdnRequestStateDidChanged:(NSUInteger)state;
 - (void)player:(id)player loadStateDidChanged:(NSUInteger)state;
 - (void)player:(id)player statEvent:(NSUInteger)event value:(id)value;
+- (void)player:(id)player playbackFailed:(NSError *)error;
 @end
 @interface CNPlayerSmokeMonitor : NSObject
 @property(nonatomic, assign) float fps;
@@ -30,6 +31,7 @@
 @property(nonatomic, assign) BOOL autoPlay;
 @property(nonatomic, assign) BOOL isPlaying;
 @property(nonatomic, assign) NSUInteger preparation;
+@property(nonatomic, copy) NSString *currentLiveURL;
 - (BOOL)playLIVEWithUrl:(NSString *)url delegate:(id)delegate configOptions:(NSDictionary *)options;
 @end
 static NSInteger resets, plays, configures, urlConfigures, cicadaLicenseOverrides;
@@ -112,13 +114,14 @@ static NSDictionary *cdnPreference;
         channelConfigurationFailuresRemaining--;
         @throw [NSException exceptionWithName:NSInternalInconsistencyException reason:@"Fixture channel configuration failure" userInfo:nil];
     }
+    self.currentLiveURL = nil;
     self.playerCore.fpsAtOutput = 0; self.playerCore.monitor.fps = 0;
     self.delegate = delegate;
     return YES;
 }
 - (BOOL)playLIVEWithUrl:(NSString *)url delegate:(id)delegate configOptions:(NSDictionary *)options {
     if(!url.length)return NO;
-    self.playerCore.fpsAtOutput=0;self.playerCore.monitor.fps=0;configures++;urlConfigures++;lastLiveURL=[url copy];self.delegate=delegate;
+    self.currentLiveURL=[url copy];self.playerCore.fpsAtOutput=0;self.playerCore.monitor.fps=0;configures++;urlConfigures++;lastLiveURL=[url copy];self.delegate=delegate;
     return YES;
 }
 - (void)prepareRateItemToPlay_completionBlock:(void (^)(BOOL,NSError *))completion {
@@ -134,6 +137,16 @@ static NSDictionary *cdnPreference;
           [self play];
       [self.delegate player:self vdnRequestStateDidChanged:3];
       [self.delegate player:self statEvent:2 value:nil];
+      NSString *lowerURL = self.currentLiveURL.lowercaseString ?: @"";
+      BOOL bareUDRM = [lowerURL containsString:@"/udrm"] && ![lowerURL containsString:@"?contentid="] && ![lowerURL containsString:@"&contentid="];
+      if (bareUDRM) {
+          self.playerCore.fpsAtOutput = 0.0f;
+          self.playerCore.monitor.fps = 0.0f;
+          [self.delegate player:self statEvent:3 value:nil];
+          NSError *udrmErr = [NSError errorWithDomain:@"播放器内核错误 code : 1000--12909" code:-12909 userInfo:@{NSLocalizedDescriptionKey:@"未能完成操作。（播放器内核错误 code : 1000--12909错误-12909。）"}];
+          [self.delegate player:self playbackFailed:udrmErr];
+          return;
+      }
       if (emitFirstFrame) { self.playerCore.fpsAtOutput = 25.0f; self.playerCore.monitor.fps = 25.0f; } else { self.playerCore.fpsAtOutput = 0.0f; self.playerCore.monitor.fps = 0.0f; }
       [self.delegate player:self statEvent:3 value:nil];
       [self.delegate player:self loadStateDidChanged:4];
@@ -146,6 +159,7 @@ static NSDictionary *cdnPreference;
 - (void)reset {
     resets++;
     self.preparation++;
+    self.currentLiveURL = nil;
     self.playerCore.fpsAtOutput = 0; self.playerCore.monitor.fps = 0;
     self.isPlaying = NO;
 }
@@ -158,6 +172,7 @@ static NSDictionary *cdnPreference;
 }
 - (void)stop {
     self.preparation++;
+    self.currentLiveURL = nil;
     self.playerCore.fpsAtOutput = 0; self.playerCore.monitor.fps = 0;
     self.isPlaying = NO;
 }
