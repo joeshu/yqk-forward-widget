@@ -21,6 +21,22 @@ static NSString *CCTVResourceUnifiedKeyForProfile(NSDictionary *profile) {
     return @"";
 }
 
+static CGSize CCTVResourceRowSwitchSize(UISwitch * _Nullable toggle) {
+    CGSize intrinsic = toggle ? toggle.intrinsicContentSize : CGSizeZero;
+    CGFloat width = (isfinite(intrinsic.width) && intrinsic.width > 0) ? ceil(intrinsic.width) : 51.0;
+    CGFloat height = (isfinite(intrinsic.height) && intrinsic.height > 0) ? ceil(intrinsic.height) : 31.0;
+    return CGSizeMake(MAX(51.0, width), MAX(31.0, height));
+}
+
+static CGFloat CCTVResourceRowSwitchWidth(void) {
+    static CGFloat cachedWidth = 51.0;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cachedWidth = CCTVResourceRowSwitchSize([UISwitch new]).width;
+    });
+    return cachedWidth;
+}
+
 @interface HostResourceActionLabel : UILabel
 @property(nonatomic,copy) BOOL (^activation)(void);
 @end
@@ -45,8 +61,10 @@ static NSString *CCTVResourceUnifiedKeyForProfile(NSDictionary *profile) {
 @property(nonatomic,strong) UIStackView *trailingControlsStack;
 @property(nonatomic,strong) UIButton *moreButton;
 @property(nonatomic,strong,nullable) UISwitch *rowSwitch;
+@property(nonatomic,copy,nullable) NSArray<NSLayoutConstraint *> *rowSwitchConstraints;
 @property(nonatomic,copy) NSString *profileSource;
 @property(nonatomic,copy) void (^onTapLatency)(NSString *source);
+- (void)setTrailingRowSwitch:(nullable UISwitch *)rowSwitch;
 @end
 
 @interface CCTVResourceProfileCell ()
@@ -78,7 +96,12 @@ static NSString *CCTVResourceUnifiedKeyForProfile(NSDictionary *profile) {
         [self.profileTitleLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
         [self.profileDetailLabel setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisVertical];
         [self.profileTitleLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [self.profileDetailLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
         [self.capabilityBadge setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [self.dragHandleView setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [self.dragHandleView setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [self.moreButton setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [self.moreButton setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [self.trailingControlsStack setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [self.trailingControlsStack setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [NSLayoutConstraint activateConstraints:@[
@@ -142,6 +165,33 @@ static NSString *CCTVResourceUnifiedKeyForProfile(NSDictionary *profile) {
     }else{
         self.capabilityBadge.hidden=YES;
     }
+}
+- (void)setTrailingRowSwitch:(nullable UISwitch *)rowSwitch {
+    if (self.rowSwitchConstraints.count) {
+        [NSLayoutConstraint deactivateConstraints:self.rowSwitchConstraints];
+        self.rowSwitchConstraints = nil;
+    }
+    if (self.rowSwitch) {
+        [self.trailingControlsStack removeArrangedSubview:self.rowSwitch];
+        [self.rowSwitch removeFromSuperview];
+        self.rowSwitch = nil;
+    }
+    if (!rowSwitch) return;
+    rowSwitch.translatesAutoresizingMaskIntoConstraints = NO;
+    [rowSwitch setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [rowSwitch setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    CGSize switchSize = CCTVResourceRowSwitchSize(rowSwitch);
+    self.rowSwitch = rowSwitch;
+    [self.trailingControlsStack insertArrangedSubview:rowSwitch atIndex:1];
+    NSMutableArray<NSLayoutConstraint *> *constraints = [NSMutableArray arrayWithArray:@[
+        [rowSwitch.widthAnchor constraintEqualToConstant:switchSize.width],
+        [rowSwitch.heightAnchor constraintEqualToConstant:switchSize.height]
+    ]];
+    if (!self.moreButton.hidden) {
+        [constraints addObject:[rowSwitch.trailingAnchor constraintEqualToAnchor:self.moreButton.leadingAnchor constant:-8]];
+    }
+    [NSLayoutConstraint activateConstraints:constraints];
+    self.rowSwitchConstraints = constraints.copy;
 }
 - (void)handleLatencyBadgeTap {
     if(!self.profileSource.length||!self.onTapLatency)return;
@@ -249,7 +299,6 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 - (void)updateKindFilters;
 - (void)showResourceFilters;
 - (UISwitch *)compactSwitchForRow:(NSInteger)row enabled:(BOOL)enabled label:(NSString *)label source:(NSString *)source;
-- (UIView *)switchAccessoryForSwitch:(UISwitch *)toggle width:(CGFloat)width;
 - (void)moveProfileFromIndexPath:(NSIndexPath *)sourceIndexPath toIndexPath:(NSIndexPath *)destinationIndexPath updateTableView:(BOOL)updateTableView;
 - (void)persistUnifiedOrderWithProfiles:(NSArray<NSDictionary *> *)orderedProfiles;
 - (void)openServices;
@@ -1243,12 +1292,11 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     NSString *cacheKey=[NSString stringWithFormat:@"%@|%@|%@|%@|%@|%d|%d|%d|%d",rawSourceKey,profile[@"status"]?:@"",profile[@"updatedAt"]?:@0,profile[@"playlistUpdatedAt"]?:@0,profile[@"current"]?:@0,logoOn,cornerOn,previewOn,telemetryOn];
     NSString *cached=self.detailSummaryCache[cacheKey];if(cached)return cached;
     BOOL plugin=[profile[@"type"] isEqual:@"plugin"],tvbox=[profile[@"type"] isEqual:@"tvbox"];
-    NSString *current=[profile[@"current"] boolValue]?@"当前使用 · ":@"";
     if(plugin){
         NSString *kind=[profile[@"resourceKind"] isEqual:@"live"]?@"直播服务":([profile[@"resourceKind"] isEqual:@"vod"]?@"影视服务":([profile[@"resourceKind"] isEqual:@"both"]?@"影视 / 直播服务":@"待识别能力"));
         NSString *rawStatus=[profile[@"status"] isKindOfClass:NSString.class]?profile[@"status"]:@"未启动";
         if([rawStatus isEqualToString:@"已停止 · HTTP 健康状态未知"])rawStatus=@"已停止 · 按需启动";
-        NSMutableArray *lines=[NSMutableArray arrayWithObject:[NSString stringWithFormat:@"%@%@ · %@ · %@",current,kind,profile[@"runtime"]?:@"引擎未知",rawStatus]];
+        NSMutableArray *lines=[NSMutableArray arrayWithObject:[NSString stringWithFormat:@"%@ · %@ · %@",kind,profile[@"runtime"]?:@"引擎未知",rawStatus]];
         NSTimeInterval updated=[profile[@"updatedAt"] doubleValue];if(updated>0){NSDateFormatter *formatter=CCTVResourceListDateFormatter();[lines addObject:[NSString stringWithFormat:@"最近更新 %@",[formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:updated]]]];}
         if([profile[@"subscriptionURL"] length]){
             [lines addObject:[NSString stringWithFormat:@"%@ 个缓存频道 · %@",profile[@"channelCount"]?:@0,profile[@"subscriptionStatus"]?:@"尚未读取清单"]];
@@ -1263,7 +1311,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     if(tvbox){
         BOOL macCMS=[profile[@"catalogKind"] isEqual:@"maccms"];NSString *catalogTitle=macCMS?@"MacCMS 影视接口":@"资源合集";
         NSTimeInterval updated=[profile[@"updatedAt"] doubleValue];NSDateFormatter *savedFormatter=CCTVResourceListDateFormatter();NSString *saved=updated>0?[NSString stringWithFormat:@"最近保存 %@",[savedFormatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:updated]]]:@"尚无保存时间";
-        NSString *tvboxResult=macCMS?[NSString stringWithFormat:@"%@%@ · 选中后浏览 · 仅请求当前接口\n%@",current,catalogTitle,saved]:[NSString stringWithFormat:@"%@%@ · %lu 个站点 · %lu 个已识别 · %lu 个直播列表\n%@",current,catalogTitle,(unsigned long)[profile[@"siteCount"] unsignedIntegerValue],(unsigned long)[profile[@"supportedCount"] unsignedIntegerValue],(unsigned long)[profile[@"liveCount"] unsignedIntegerValue],saved];if(cacheKey.length)self.detailSummaryCache[cacheKey]=tvboxResult;return tvboxResult;
+        NSString *tvboxResult=macCMS?[NSString stringWithFormat:@"%@ · 选中后浏览 · 仅请求当前接口\n%@",catalogTitle,saved]:[NSString stringWithFormat:@"%@ · %lu 个站点 · %lu 个已识别 · %lu 个直播列表\n%@",catalogTitle,(unsigned long)[profile[@"siteCount"] unsignedIntegerValue],(unsigned long)[profile[@"supportedCount"] unsignedIntegerValue],(unsigned long)[profile[@"liveCount"] unsignedIntegerValue],saved];if(cacheKey.length)self.detailSummaryCache[cacheKey]=tvboxResult;return tvboxResult;
     }
     NSTimeInterval updated=[profile[@"updatedAt"] doubleValue];NSString *refreshInfo=[profile[@"native"] boolValue]?@"内置官方源 · 实时同步":@"尚无成功刷新记录";
     if(updated>0){NSDateFormatter *formatter=CCTVResourceListDateFormatter();refreshInfo=[NSString stringWithFormat:@"最近成功 %@",[formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:updated]]];}
@@ -1275,9 +1323,8 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     NSString *previewBadge=previewOn?@"预览图:开":@"预览图:关";
     NSString *telemetryBadge=telemetryOn?@"速率延迟:开":@"速率延迟:关";
     summary=[summary stringByAppendingFormat:@" · %@ · %@ · %@",logoBadge,previewBadge,telemetryBadge];
-    NSString *result=[NSString stringWithFormat:@"%@%@",current,summary];
-    if(cacheKey.length)self.detailSummaryCache[cacheKey]=result;
-    return result;
+    if(cacheKey.length)self.detailSummaryCache[cacheKey]=summary;
+    return summary;
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {[textField resignFirstResponder];return YES;}
 - (void)refreshHomeContent {if(self.onRefreshMediaHome)self.onRefreshMediaHome();}
@@ -1414,9 +1461,6 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     // 开关用 tag=row 定位配置：筛选/排序后行号会指向另一条配置，静默误操作。
     // 改把配置 source 记在 accessibilityIdentifier 上，toggle: 按 source 查找。
     UISwitch *toggle=[UISwitch new];toggle.onTintColor=HostAccent();toggle.on=enabled;toggle.tag=row;toggle.accessibilityLabel=label;toggle.accessibilityIdentifier=source?:@"";[toggle addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];return toggle;
-}
-- (UIView *)switchAccessoryForSwitch:(UISwitch *)toggle width:(CGFloat)width {
-    UIView *accessory=[[UIView alloc] initWithFrame:CGRectMake(0,0,width,44)];accessory.isAccessibilityElement=NO;toggle.frame=CGRectMake((width-51)/2,6.5,51,31);[accessory addSubview:toggle];return accessory;
 }
 - (void)persistUnifiedOrderWithProfiles:(NSArray<NSDictionary *> *)orderedProfiles {
     NSMutableArray<NSString *> *keys=[NSMutableArray arrayWithCapacity:orderedProfiles.count];
@@ -1571,7 +1615,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     if(cached)return cached.doubleValue;
     BOOL plugin=[profile[@"type"] isEqual:@"plugin"],tvbox=[profile[@"type"] isEqual:@"tvbox"],hasExportMenu=plugin||[profile[@"source"] length]||[profile[@"native"] boolValue];
     BOOL hasSwitch=plugin||(!tvbox&&([profile[@"source"] length]||[profile[@"native"] boolValue]||!hasExportMenu));
-    CGFloat trailingClusterWidth=16+8+44+(hasSwitch?(8+51):0);
+    CGFloat trailingClusterWidth=16+8+44+(hasSwitch?(8+CCTVResourceRowSwitchWidth()):0);
     CGFloat textWidth=MAX(44,cardWidth-16-3.5-8-10-trailingClusterWidth-16);
     UIFont *titleFont=HostRoundedFont(16, UIFontWeightBold, UIFontTextStyleHeadline),*detailFont=HostMonospacedDigitFont(12.5, UIFontWeightRegular, UIFontTextStyleFootnote);
     CGRect titleBounds=[title boundingRectWithSize:CGSizeMake(textWidth,ceil(titleFont.lineHeight*2)) options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading attributes:@{NSFontAttributeName:titleFont} context:nil];
@@ -1623,11 +1667,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     c.dragHandleView.tintColor = HostMutedText();
     c.accessoryView = nil;
     c.accessoryType = UITableViewCellAccessoryNone;
-    if (c.rowSwitch) {
-        [c.trailingControlsStack removeArrangedSubview:c.rowSwitch];
-        [c.rowSwitch removeFromSuperview];
-        c.rowSwitch = nil;
-    }
+    [c setTrailingRowSwitch:nil];
     c.moreButton.hidden = YES;
     c.moreButton.menu = nil;
     {
@@ -1665,11 +1705,9 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         c.protocolBadge.backgroundColor=HostSelectedSurface();c.protocolBadge.textColor=HostAccent();HostSetLayerBorderColor(c.protocolBadge,[HostAccent() colorWithAlphaComponent:0.32]);
         NSString *protoTag=plugin?(p[@"runtime"]?:@"插件"):(tvbox?([p[@"catalogKind"] isEqual:@"maccms"]?@"MacCMS":@"合集"):@"M3U");c.protocolBadge.text=[NSString stringWithFormat:@" %@ ",protoTag];
         [c setNeedsLayout];
+        UISwitch *pendingRowSwitch=nil;
         if(!plugin&&!tvbox){
-            UISwitch *s=[self compactSwitchForRow:ip.row enabled:[p[@"enabled"] boolValue] label:[NSString stringWithFormat:@"加入频道 %@",p[@"name"]?:@"订阅"] source:p[@"source"]];
-            s.translatesAutoresizingMaskIntoConstraints=NO;
-            c.rowSwitch=s;
-            [c.trailingControlsStack insertArrangedSubview:s atIndex:1];
+            pendingRowSwitch=[self compactSwitchForRow:ip.row enabled:[p[@"enabled"] boolValue] label:[NSString stringWithFormat:@"加入频道 %@",p[@"name"]?:@"订阅"] source:p[@"source"]];
         }
         if(plugin||tvbox||[p[@"source"] length]||[p[@"native"] boolValue]){
             __weak typeof(self) weakSelf=self;NSString *source=[p[@"source"] isKindOfClass:NSString.class]?p[@"source"]:@"";BOOL macCMS=[p[@"catalogKind"] isEqual:@"maccms"];
@@ -1756,11 +1794,11 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
             HostSetLayerBorderColor(c.moreButton,HostBorder());
             if(plugin){
                 BOOL runningState=[p[@"enabled"] boolValue];
-                UISwitch *running=[self compactSwitchForRow:ip.row enabled:runningState label:[NSString stringWithFormat:@"%@服务，%@",p[@"name"]?:@"脚本",runningState?@"停止":@"启动"] source:p[@"source"]];
-                running.translatesAutoresizingMaskIntoConstraints=NO;
-                c.rowSwitch=running;
-                [c.trailingControlsStack insertArrangedSubview:running atIndex:1];
+                pendingRowSwitch=[self compactSwitchForRow:ip.row enabled:runningState label:[NSString stringWithFormat:@"%@服务，%@",p[@"name"]?:@"脚本",runningState?@"停止":@"启动"] source:p[@"source"]];
             }
+        }
+        if(pendingRowSwitch){
+            [c setTrailingRowSwitch:pendingRowSwitch];
         }
     }
     c.accessibilityValue=c.detailTextLabel.text;
