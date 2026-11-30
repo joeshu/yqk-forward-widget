@@ -381,6 +381,17 @@ enum {
 // T20：本次 prepare 里被引擎拒绝的 option 名（仅命令队列触碰）。
 // 初始化成功后一次性记 mpv_option_failed 诊断事件，不阻塞 prepare。
 @property (nonatomic, strong, nullable) NSMutableArray<NSString *> *failedOptionNames;
+// T20b：与 failedOptionNames 平行——每次被拒的 mpv 错误码（-5 OPTION_NOT_FOUND
+// 等），与名字一一对应，随 mpv_option_failed 一起上报；下次真机日志直接给
+// 出 errno，不用再靠名字猜原因。
+@property (nonatomic, strong, nullable) NSMutableArray<NSNumber *> *failedOptionCodes;
+// T20b：初始化前收集的非 UA/Referer 请求头（"Key: Value"，含中继要的
+// X-CCTVHost-Token）。不能走 set_option 的 "http-header-fields-append"——
+// "-append" 后缀只在 CLI/config 解析层（m_config_mogrify_cli_opt）处理，
+// C API 的 mpv_set_option_string 是精确名查找，0.41.0 下必回 -5，头全部丢
+// 掉（1.98 真机 m3u8 3/3 失败的根因）。正确做法是 initialize 之后、loadfile
+// 之前用 change-list 逐条追加（见 applyPendingHTTPHeadersOnHandle:）。
+@property (nonatomic, strong, nullable) NSMutableArray<NSString *> *pendingHTTPHeaderFields;
 // T20：高频事件合并状态——只由事件线程读写（事件循环与 flush 共用），
 // runOnMain 的 block 只按值捕获待派发的数据，不共享这些字段。
 @property (nonatomic) CFTimeInterval lastPositionDispatchAt;
@@ -404,6 +415,7 @@ enum {
 - (void)updateCachedTrackSelectionForIndex:(NSInteger)index kind:(NSString *)kind selected:(BOOL)selected;
 - (int)mpvSetOptionString:(mpv_handle *)ctx name:(const char *)name value:(const char *)value;
 - (int)mpvSetOptionInt:(mpv_handle *)ctx name:(const char *)name value:(int64_t)value;
+- (int)mpvRunCommand:(mpv_handle *)ctx args:(const char **)args recordFailureAs:(NSString *)failureName;
 - (void)startPiPFramePump;
 - (void)pumpSinglePiPFrameOnRenderQueue;
 - (void)teardownPictureInPictureResourcesRestoringMetal:(BOOL)restoreMetal;
@@ -423,6 +435,7 @@ enum {
 - (void)maybeCompletePendingSeek;
 - (void)handleSeekTimeoutForID:(NSUInteger)seekID;
 - (void)configureHTTPHeadersOnHandle:(mpv_handle *)ctx;
+- (void)applyPendingHTTPHeadersOnHandle:(mpv_handle *)ctx;
 - (void)applyBufferOptionsOnHandle:(mpv_handle *)ctx;
 - (void)applyGravity:(NSString *)gravity onHandle:(mpv_handle *)ctx;
 - (void)eventLoopMain:(NSValue *)handleValue;
@@ -594,6 +607,21 @@ enum {
 // T20/S4：受检的 option/observe 调用——失败只记录（failedOptionNames
 // 供 prepare 末尾一次性上报 mpv_option_failed），不改变旧的"静默
 // 忽略并继续"策略；失败策略变更不在 T20 范围。
+// T20b：受检的同步命令——唯一一处直接 syms->command 调用（T20 测试
+// 计数为 1）；失败只记录进 failedOptionNames/failedOptionCodes，不改
+// 调用方语义。loadfile 仍走 command_async（异步，不堵命令队列）。
+- (int)mpvRunCommand:(mpv_handle *)ctx args:(const char **)args recordFailureAs:(NSString *)failureName {
+    const CCTVMPVSymbolTable *syms = self.syms;
+    if (!syms || !ctx) return -1;
+    int err = syms->command(ctx, args);
+    if (err < 0) {
+        NSLog(@"[CCTVHost] MPV command %s rejected (%d)", args[0] ?: "?", err);
+        [self.failedOptionNames addObject:failureName ?: @"?"];
+        [self.failedOptionCodes addObject:@(err)];
+    }
+    return err;
+}
+
 - (int)mpvSetOptionString:(mpv_handle *)ctx name:(const char *)name value:(const char *)value {
     const CCTVMPVSymbolTable *syms = self.syms;
     if (!syms || !ctx) return -1;
@@ -601,6 +629,7 @@ enum {
     if (err < 0) {
         NSLog(@"[CCTVHost] MPV option %s rejected (%d)", name, err);
         [self.failedOptionNames addObject:[NSString stringWithUTF8String:name] ?: @"?"];
+        [self.failedOptionCodes addObject:@(err)];
     }
     return err;
 }
@@ -613,6 +642,7 @@ enum {
     if (err < 0) {
         NSLog(@"[CCTVHost] MPV option %s rejected (%d)", name, err);
         [self.failedOptionNames addObject:[NSString stringWithUTF8String:name] ?: @"?"];
+        [self.failedOptionCodes addObject:@(err)];
     }
     return err;
 }
@@ -624,6 +654,7 @@ enum {
     if (err < 0) {
         NSLog(@"[CCTVHost] MPV observe %s rejected (%d)", name, err);
         [self.failedOptionNames addObject:[NSString stringWithFormat:@"observe:%s", name]];
+        [self.failedOptionCodes addObject:@(err)];
     }
     return err;
 }
@@ -692,6 +723,8 @@ enum {
     self.completionNotified = NO;
     self.hasVideoTrack = NO;
     self.failedOptionNames = [NSMutableArray array];
+    self.failedOptionCodes = [NSMutableArray array];
+    self.pendingHTTPHeaderFields = [NSMutableArray array];
     self.hasForwardedDuration = NO;
     self.hasInitialPosition = NO;
     self.initialPosition = 0;
@@ -796,14 +829,22 @@ enum {
     [self mpvObserveProperty:ctx tag:CCTVMPVReplyEOFReached name:"eof-reached" format:MPV_FORMAT_FLAG];
     [self mpvObserveProperty:ctx tag:CCTVMPVReplyTrackListCount name:"track-list/count" format:MPV_FORMAT_INT64];
 
+    // T20b：头在这里追加——initialize 已成、loadfile 未发，流层 open 时正好
+    // 读到；失败进同一份 mpv_option_failed 报告（见下）。
+    [self applyPendingHTTPHeadersOnHandle:ctx];
+
     // T20：初始化成功后一次性上报本次被拒的 option/observe（诊断开启
     // 时），不阻塞 prepare——被拒项只是记录，不改失败策略（旧行为是
     // 静默忽略；失败策略变更不在 T20 范围）。放 observe 之后上报，
-    // observe 的失败也进同一事件。
+    // observe 的失败也进同一事件。T20b：error_codes 与 options 一一对应
+    // （-5 OPTION_NOT_FOUND 等），下次真机日志直接给出 errno。
     if (self.failedOptionNames.count && RuntimeDiagnostics.shared.enabled) {
-        [RuntimeDiagnostics.shared recordEvent:@"mpv_option_failed" category:@"playback" fields:@{@"engine": @"mpv", @"options": [self.failedOptionNames componentsJoinedByString:@","]}];
+        NSMutableArray<NSString *> *codes = [NSMutableArray array];
+        for (NSNumber *code in self.failedOptionCodes) [codes addObject:code.stringValue];
+        [RuntimeDiagnostics.shared recordEvent:@"mpv_option_failed" category:@"playback" fields:@{@"engine": @"mpv", @"options": [self.failedOptionNames componentsJoinedByString:@","], @"option_error_codes": [codes componentsJoinedByString:@","]}];
     }
     [self.failedOptionNames removeAllObjects];
+    [self.failedOptionCodes removeAllObjects];
 
     // Hold mpvLock across final lifecycle gate, handle publication, event thread start,
     // and initial loadfile/rate/mute commands so destroy cannot interleave and UAF ctx.
@@ -879,6 +920,7 @@ enum {
 - (void)configureHTTPHeadersOnHandle:(mpv_handle *)ctx {
     const CCTVMPVSymbolTable *syms = self.syms;
     if (!syms || !ctx || !self.headers.count) return;
+    [self.pendingHTTPHeaderFields removeAllObjects];
     for (NSString *rawKey in self.headers) {
         if (![rawKey isKindOfClass:NSString.class]) continue;
         NSString *rawVal = [self.headers[rawKey] isKindOfClass:NSString.class] ? self.headers[rawKey] : @"";
@@ -892,11 +934,29 @@ enum {
         } else if ([lower isEqualToString:@"referer"]) {
             [self mpvSetOptionString:ctx name:"referrer" value:val.UTF8String];
         } else {
+            // T20b：只收集，不在这里 set_option——"http-header-fields-append"
+            // 不是 C API 可设的 option 名（-append 后缀只在 CLI 层解析），
+            // set_option 必回 -5，头丢光（中继的 X-CCTVHost-Token 也丢）。
+            // 其余头在 initialize 之后由 applyPendingHTTPHeadersOnHandle:
+            // 经 change-list 逐条追加；逐条追加不怕值里有逗号。
             NSString *field = [NSString stringWithFormat:@"%@: %@", key, val];
-            // Use http-header-fields-append per header so commas inside Accept/Cookie/Date values are not split.
-            [self mpvSetOptionString:ctx name:"http-header-fields-append" value:field.UTF8String];
+            [self.pendingHTTPHeaderFields addObject:field];
         }
     }
+}
+
+// T20b：initialize 之后、loadfile 之前，把收集到的请求头逐条追加到
+// http-header-fields。change-list 是命令，必须在已初始化的句柄上跑；
+// 放在 loadfile 之前，流层 open 时正好读到这些头。失败记进
+// failedOptionNames/failedOptionCodes，随 mpv_option_failed 一起上报。
+- (void)applyPendingHTTPHeadersOnHandle:(mpv_handle *)ctx {
+    const CCTVMPVSymbolTable *syms = self.syms;
+    if (!syms || !ctx || !self.pendingHTTPHeaderFields.count) return;
+    for (NSString *field in self.pendingHTTPHeaderFields) {
+        const char *args[] = {"change-list", "http-header-fields", "append", field.UTF8String, NULL};
+        [self mpvRunCommand:ctx args:args recordFailureAs:@"change-list:http-header-fields"];
+    }
+    [self.pendingHTTPHeaderFields removeAllObjects];
 }
 
 - (void)start {

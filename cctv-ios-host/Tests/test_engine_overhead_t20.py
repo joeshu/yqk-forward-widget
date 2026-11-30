@@ -192,13 +192,15 @@ class EngineOverheadT20Tests(unittest.TestCase):
 
     def test_no_direct_handle_calls_outside_checked_helpers(self):
         # 全部 set_option/set_property/observe_property 只剩 helper 内
-        # 各 1 处直接调用；同步 command（loadfile）已清零；async 命令
-        # 仍是 5 处（stop/quit/seek/sub-add/loadfile）。
+        # 各 1 处直接调用；同步 command 只剩受检 helper mpvRunCommand 内
+        # 1 处（T20b：change-list 追加 http-header-fields；loadfile 仍走
+        # async）；async 命令仍是 5 处（stop/quit/seek/sub-add/loadfile）。
         for call in ("syms->set_option(", "syms->set_option_string(",
                     "syms->set_property(", "syms->set_property_string(",
                     "syms->observe_property("):
             self.assertEqual(MPV_M.count(call), 1, call)
-        self.assertEqual(MPV_M.count("syms->command(ctx"), 0)
+        self.assertEqual(MPV_M.count("syms->command(ctx"), 1)
+        self.assertIn("mpvRunCommand:(mpv_handle *)ctx args:(const char **)args", MPV_M)
         self.assertEqual(MPV_M.count("command_async(ctx, 0,"), 5)
 
     # ---------- M2：轨道缓存 ----------
