@@ -864,7 +864,7 @@ class ResourceInteractionContracts(unittest.TestCase):
         smoke = (ROOT / 'Tests/UISmoke/SmokeDriver.m').read_text()
         self.assertIn('live.resource.capsule', self.root)
         self.assertIn('showsMenuAsPrimaryAction=self.activeTab==1', self.root)
-        self.assertIn('subscriptionOwner:owner matchesLiveResourceSource:self.activeSource', self.root)
+        self.assertIn('subscriptionOwner:subOwner matchesLiveResourceSource:activeSource', self.root)
         self.assertIn('UI Smoke Live Resource · 1', smoke)
         self.assertIn('selecting a resource capsule filters the channel page to that resource', smoke)
 

@@ -299,7 +299,7 @@ class T19StorageMainThreadContracts(unittest.TestCase):
         self.assertIn("[ChannelSQLiteIndex.shared replaceChannels:snapshot forSourceID:src];", index_async)
         catalog_m = read_source("RootViewController+Catalog.m")
         idx = catalog_m.index("[ChannelSQLiteIndex.shared replaceChannels:rows forSourceID:@\"catalog\"];")
-        self.assertIn("dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{", catalog_m[max(0, idx - 1500):idx])
+        self.assertIn("dispatch_async(filterQueue, ^{", catalog_m[max(0, idx - 1500):idx])
 
     def test_channel_search_is_indexed_and_capped(self):
         self.assertIn("MIN(limit, 500)", self.channel)

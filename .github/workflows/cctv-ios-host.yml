@@ -454,6 +454,18 @@ jobs:
       - name: Run simulator UI smoke checks
         working-directory: cctv-ios-host
         run: bash Scripts/ui-smoke.sh
+      - name: Run native ShortDrama smoke XCTest
+        if: matrix.appearance == 'light'
+        working-directory: cctv-ios-host
+        run: |
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate --spec project.yml
+          xcodebuild test \
+            -project CCTVHost.xcodeproj \
+            -scheme CCTVHost \
+            -destination "platform=iOS Simulator,name=${CCTV_UI_DEVICE_NAME}" \
+            -only-testing:CCTVHostTests/ShortDramaVerticalFeedSmokeTests \
+            CODE_SIGNING_ALLOWED=NO
       - name: Preserve UI screenshots
         if: always()
         uses: actions/upload-artifact@v4

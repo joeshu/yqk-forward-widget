@@ -45,11 +45,29 @@ targets:
       - framework: Frameworks/alivcffmpeg.framework
         embed: true
         codeSign: true
+  CCTVHostTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests/Native
+    settings:
+      base:
+        HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)/Sources"
+          - "$(inherited)"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/CCTVHost.app/CCTVHost"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: CCTVHost
 schemes:
   CCTVHost:
     build:
       targets:
         CCTVHost: all
+        CCTVHostTests: [test]
+    test:
+      targets:
+        - CCTVHostTests
     run:
       config: Debug
     archive:

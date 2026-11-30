@@ -42,8 +42,8 @@ class RecentChannelIncrementalContracts(unittest.TestCase):
         block = self.source[start:end]
         for token in ("oldShown", "HostListDiffHelper diffFromOld:", "performBatchUpdates:", "deleteRowsAtIndexPaths:", "insertRowsAtIndexPaths:", "moveRowAtIndexPath:", "reloadRowsAtIndexPaths:"):
             self.assertIn(token, block)
-        self.assertIn("if(incremental&&!self.gridMode&&self.table.window)", block)
-        self.assertIn("else [self.table reloadData]", block)
+        self.assertIn("if(incremental&&!strongOwner.gridMode&&strongOwner.table.window)", block)
+        self.assertIn("else [strongOwner.table reloadData]", block)
         self.assertIn('return cid.length?cid:', block)
 
     def test_other_filter_mutations_keep_full_reload_path(self):

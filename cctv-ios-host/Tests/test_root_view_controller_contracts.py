@@ -608,7 +608,7 @@ class RootViewControllerSourceContracts(unittest.TestCase):
 
     def test_favorites_filter_remains_available(self):
         self.assertIn('self.favoritesOnly', TEXT)
-        self.assertIn('if (self.favoritesOnly) {', TEXT)
+        self.assertIn('if (favoritesOnly) {', TEXT)
 
     def test_adjacent_channel_switching_wraps_within_visible_list(self):
         body = method_body('- (void)playAdjacentChannel:(NSInteger)direction {')

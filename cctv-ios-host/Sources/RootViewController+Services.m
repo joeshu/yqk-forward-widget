@@ -1,3 +1,5 @@
+#import <fcntl.h>
+#import <unistd.h>
 #import "HostSecureStore.h"
 #import "HostLibraryStore.h"
 #import "MediaEpisodeLayout.h"
@@ -463,7 +465,15 @@ static NSArray *CCTVBackupServices(NSError **error) {
         NSData *data=[NSJSONSerialization dataWithJSONObject:runtimeManifest options:0 error:error];if(!data)return NO;
         NSString *packageRoot=[service[@"packageRoot"] isKindOfClass:NSString.class]?service[@"packageRoot"]:@"";
         if(!packageRoot.length){if(error)*error=[NSError errorWithDomain:@"CCTVHostService" code:5 userInfo:@{NSLocalizedDescriptionKey:@"媒体服务缺少有效的包目录配置"}];return NO;}
-        [args addObjectsFromArray:@[[NSString stringWithFormat:@"%ld",(long)port],@"--bind",bind,@"--package",packageRoot,@"--manifest",[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding],@"--data-dir",dataDir]];
+        // A-09: Write manifest (including Keychain credentials) to a 0600 temp file unlinked by media-service.py on read, avoiding plaintext CLI argv exposure.
+        NSString *manifestPath=[dataDir stringByAppendingPathComponent:[NSString stringWithFormat:@".manifest-%@.json",NSUUID.UUID.UUIDString.lowercaseString]];
+        int mfd=open(manifestPath.fileSystemRepresentation,O_WRONLY|O_CREAT|O_TRUNC,0600);
+        if(mfd<0){if(error)*error=[NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:@{NSLocalizedDescriptionKey:@"无法创建受限权限清单临时文件"}];return NO;}
+        const uint8_t *bytes=(const uint8_t *)data.bytes;size_t total=0;BOOL wroteOK=YES;
+        while(total<data.length){ssize_t w=write(mfd,bytes+total,data.length-total);if(w<=0){wroteOK=NO;break;}total+=(size_t)w;}
+        close(mfd);
+        if(!wroteOK){unlink(manifestPath.fileSystemRepresentation);if(error)*error=[NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:@{NSLocalizedDescriptionKey:@"写入清单临时文件失败"}];return NO;}
+        [args addObjectsFromArray:@[[NSString stringWithFormat:@"%ld",(long)port],@"--bind",bind,@"--package",packageRoot,@"--manifest-file",manifestPath,@"--data-dir",dataDir]];
     }else if([service[@"builtin"] boolValue]){
         [args addObjectsFromArray:@[[NSString stringWithFormat:@"%ld",(long)port],@"--bind",bind,@"--data-dir",dataDir]];
         if(![service[@"id"] isEqual:@"builtin-yangshipin-js"])[args addObjectsFromArray:@[@"--no-engine",@"--cache-mb",@"32",@"--links-per-device",@"2",@"--zap-debounce",@"15",@"--stable-playback"]];

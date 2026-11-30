@@ -32,7 +32,7 @@ class Round22ScrollThrottlePowerAndLatencySortTests(unittest.TestCase):
     def test_04_latency_sort_mode_adjacent_scroll_sync_and_catchup_empty_copy(self):
         cat = (SOURCES / "RootViewController+Catalog.m").read_text(encoding="utf-8")
         root = (SOURCES / "RootViewController.m").read_text(encoding="utf-8")
-        self.assertIn("if(self.channelSortMode==2)", cat)
+        self.assertIn("if(sortMode==2)", cat)
         self.assertIn('@"channel.catalog.sort"', cat)
         self.assertIn("w.channelSortMode=(w.channelSortMode+1)%3;", cat)
         self.assertIn("channelSortMode=MIN(2,MAX(0,value))", root)

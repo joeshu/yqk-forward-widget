@@ -780,6 +780,7 @@ static BOOL CCTVPreviewImageHasValidVideoContent(UIImage *image) {
         }
     }
     self.allChannels=updatedChannels;
+    [self bumpCatalogIndexVersion];
     [self.altSources removeAllObjects];
     for(NSDictionary *c in updatedChannels){
         NSString *url=c[@"remoteURL"],*gk=CCTVRouteGroupKey(c);

@@ -33,6 +33,7 @@
 #import "MediaSourceHealthStore.h"
 #import "MediaAdaptationMonitor.h"
 #import "TVBoxCatalogStore.h"
+#import "PyHost.h"
 #import "HostPictureInPictureCoordinator.h"
 #import <AVKit/AVKit.h>
 #import <MediaPlayer/MediaPlayer.h>
@@ -197,7 +198,7 @@ static NSDictionary *MediaPlaybackAVAssetHeaders(NSDictionary *result, NSURL *ur
     // The local service already owns the upstream headers; do not send source
     // credentials back to loopback. Warming and playback must use identical options.
     NSURL *originURL=MediaPlaybackOriginalSourceURL(result)?:url;
-    if(loopback)return [originURL.absoluteString isEqualToString:url.absoluteString]?headers:@{};
+    if(loopback){NSMutableDictionary *local=[([originURL.absoluteString isEqualToString:url.absoluteString]?headers:@{}) mutableCopy];NSString *tok=PyHostControlToken();if(tok.length)local[@"X-CCTVHost-Token"]=tok;return local.copy;}
     NSDictionary *scoped=MediaPlaybackHeadersScopedToURL(headers,originURL,url);
     if(!scoped.count)return @{@"User-Agent":@"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"};
     return scoped;
@@ -1991,6 +1992,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     // URLs implement headers, cookies, key handling or disguised segment repair.
     if(isLoopbackRelay&&[result[@"dashRemuxed"] boolValue])effectiveURL=sourceURL;
     requestHeaders=MediaPlaybackHeadersScopedToURL(requestHeaders,sourceURL?:url,effectiveURL);
+    if([@[@"127.0.0.1",@"localhost",@"::1"] containsObject:(effectiveURL.host.lowercaseString?:@"")]){NSString *tok=PyHostControlToken();if(tok.length){NSMutableDictionary *mut=[requestHeaders mutableCopy]?:[NSMutableDictionary dictionary];mut[@"X-CCTVHost-Token"]=tok;requestHeaders=mut.copy;}}
     id<CCTVPlaybackEngine> engine=[HostLivePlayerCoordinator engineForRoute:route url:effectiveURL headers:requestHeaders networkTimeout:timeout liveStreamHint:[result[@"isLive"] boolValue]];
     if(!engine){
         MediaPlaybackDecodeRoute nextRoute=[self.playbackSession nextRouteForResult:result];
@@ -2037,7 +2039,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     BOOL ready=self.cicadaAdapter.state==MediaPlaybackCicadaAdapterStatePlaying||self.cicadaAdapter.state==MediaPlaybackCicadaAdapterStatePaused||self.cicadaAdapter.state==MediaPlaybackCicadaAdapterStateCompleted;
     BOOL playing=self.cicadaAdapter.state==MediaPlaybackCicadaAdapterStatePlaying;
     [self.cicadaControlsBuilder.playPauseButton setImage:[UIImage systemImageNamed:playing?@"pause.fill":@"play.fill"] forState:UIControlStateNormal];self.cicadaControlsBuilder.playPauseButton.accessibilityLabel=playing?@"暂停":@"播放";self.cicadaControlsBuilder.playPauseButton.enabled=ready&&!self.resumePromptPending;
-    self.cicadaControlsBuilder.fullscreenButton.enabled=self.cicadaFullscreenHost!=nil||[self canEnterCicadaFullscreen];BOOL pipCan=[HostPictureInPictureCoordinator canStartPictureInPictureForPlayerController:self.playerController engine:self.cicadaAdapter currentResult:self.result],pipOn=[HostPictureInPictureCoordinator isPictureInPictureActiveForOwner:self playerController:self.playerController engine:self.cicadaAdapter];self.cicadaControlsBuilder.pipButton.enabled=ready&&AVPictureInPictureController.isPictureInPictureSupported;[self.cicadaControlsBuilder.pipButton setImage:[UIImage systemImageNamed:pipOn?@"pip.exit":@"pip.enter"] forState:UIControlStateNormal];[self.cicadaFullscreenHost updatePiPAvailable:pipCan active:pipOn];
+    self.cicadaControlsBuilder.fullscreenButton.enabled=self.cicadaFullscreenHost!=nil||[self canEnterCicadaFullscreen];BOOL pipCan=[HostPictureInPictureCoordinator canStartPictureInPictureForPlayerController:self.playerController engine:self.cicadaAdapter currentResult:self.result],pipOn=[HostPictureInPictureCoordinator isPictureInPictureActiveForOwner:self playerController:self.playerController engine:self.cicadaAdapter];self.cicadaControlsBuilder.pipButton.enabled=ready&&pipCan;[self.cicadaControlsBuilder.pipButton setImage:[UIImage systemImageNamed:pipOn?@"pip.exit":@"pip.enter"] forState:UIControlStateNormal];[self.cicadaFullscreenHost updatePiPAvailable:pipCan active:pipOn];
     [self.cicadaFullscreenHost updatePlayingState:playing enabled:ready&&!self.resumePromptPending];
     double duration=self.cicadaAdapter.duration,position=self.cicadaAdapter.currentPosition;if(!isfinite(position)||position<0)position=0;BOOL seekable=ready&&isfinite(duration)&&duration>0;
     self.cicadaControlsBuilder.seekSlider.enabled=seekable;self.cicadaControlsBuilder.rewindButton.enabled=seekable;self.cicadaControlsBuilder.forwardButton.enabled=seekable;
@@ -2145,8 +2147,12 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
         if(owner.videoAspectRatio>=1.0)[host requestLandscapeIfPortrait];
         // Entry is settled one runloop turn after attach, so a duplicate tap
         // in the same turn as entry is still ignored above.
-        dispatch_async(dispatch_get_main_queue(),^{owner.cicadaFullscreenEntrySettling=NO;});
+        dispatch_async(dispatch_get_main_queue(),^{if(owner&&owner.cicadaFullscreenHost==host)owner.cicadaFullscreenEntrySettling=NO;});
     }];
+    dispatch_async(dispatch_get_main_queue(),^{
+        MediaPlaybackViewController *owner=weakSelf;
+        if(owner&&owner.cicadaFullscreenHost==host&&owner.cicadaFullscreenEntrySettling&&!host.presentingViewController&&!host.isBeingPresented)[owner restoreVideoFromCicadaFullscreen];
+    });
 }
 - (void)restoreVideoFromCicadaFullscreen {
     MediaPlaybackFullscreenHost *host=self.cicadaFullscreenHost;

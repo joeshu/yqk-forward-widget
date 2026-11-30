@@ -781,6 +781,7 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 - (void)resetCatalogFilterToAll;
 - (UIView *)buildCatalogEmptyBackgroundViewWithMessage:(NSString *)message;
 - (void)applyFilter;
+- (void)bumpCatalogIndexVersion;
 - (void)rememberChannel:(NSDictionary *)ch;
 - (void)onPullRefresh;
 @end

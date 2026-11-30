@@ -1,4 +1,5 @@
 #import "HostImageLoader.h"
+#import "PyHost.h"
 #import "HostImageDecodePolicy.h"
 #import "HostImageFailurePolicy.h"
 #import "RuntimeDiagnostics.h"
@@ -330,6 +331,7 @@ static NSUInteger HostImageBitmapCost(UIImage *image) {
         [request setValue:@"image/*" forHTTPHeaderField:@"Accept"];
         [request setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1" forHTTPHeaderField:@"User-Agent"];
         NSString *host=targetURL.host.lowercaseString?:@"";
+        if([@[@"127.0.0.1",@"localhost",@"::1"] containsObject:host]){NSString *tok=PyHostControlToken();if(tok.length)[request setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];}
         if([host hasSuffix:@"doubanio.com"])[request setValue:@"https://movie.douban.com/" forHTTPHeaderField:@"Referer"];
         else if([host hasSuffix:@"hdslb.com"])[request setValue:@"https://www.bilibili.com/" forHTTPHeaderField:@"Referer"];
         else if([host hasSuffix:@"67c6c7a.com"]||[host containsString:@"4kvm"])[request setValue:@"https://www.4kvm.org/" forHTTPHeaderField:@"Referer"];

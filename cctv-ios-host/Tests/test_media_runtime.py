@@ -39,7 +39,7 @@ class Spider:
 
 
 class MediaTests(unittest.TestCase):
-    def test_control_token_protects_health_and_api_but_not_media_routes(self):
+    def test_control_token_protects_health_api_and_media_routes(self):
         token = 'unit-test-control-token'
         runtime = media.MediaRuntime()
         with mock.patch.dict(os.environ, {'CCTVHOST_CONTROL_TOKEN': token}):
@@ -57,7 +57,10 @@ class MediaTests(unittest.TestCase):
             self.assertEqual(request('/health')[0], 403)
             self.assertEqual(request('/api/v1/home')[0], 403)
             self.assertEqual(request('/health', {'X-CCTVHost-Token': token})[0], 200)
-            self.assertNotEqual(request('/media/not-a-token')[0], 403)
+            # A-09: Media routes now enforce X-CCTVHost-Token when control_token is configured.
+            for media_path in ('/media/not-a-token', '/artwork/not-a-token', '/cenc/not-a-token.mp4', '/spider/test', '/_cctvhost/host-fetch'):
+                self.assertEqual(request(media_path)[0], 403, f'{media_path} must reject missing token')
+                self.assertNotEqual(request(media_path, {'X-CCTVHost-Token': token})[0], 403, f'{media_path} must accept valid token')
         finally:
             server.shutdown()
             server.server_close()

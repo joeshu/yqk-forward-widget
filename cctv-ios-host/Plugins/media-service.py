@@ -639,11 +639,30 @@ class Handler(BaseHTTPRequestHandler):
         if body:
             self.wfile.write(body)
 
+    def _check_control_token(self, allow_host_fetch_token=False):
+        if not self.server.control_token:
+            return True
+        supplied = self.headers.get('X-CCTVHost-Token', '')
+        if supplied and hmac.compare_digest(supplied, self.server.control_token):
+            return True
+        if allow_host_fetch_token:
+            hf = self.headers.get('X-CCTVHost-Host-Fetch', '')
+            if hf and hmac.compare_digest(hf, self.server.host_fetch_token):
+                return True
+        return False
+
     def do_HEAD(self):
         path = urllib.parse.urlsplit(self.path).path
         if path == '/_cctvhost/host-fetch':
+            if not self._check_control_token(allow_host_fetch_token=True):
+                self.send(403, {'ok': False, 'error': 'forbidden'}, True)
+                return
             self.send_host_fetch_response(405, b'', [('Allow', 'POST')], 'Method Not Allowed')
             return
+        if path.startswith(('/artwork/', '/cenc/', '/media/', '/spider/')):
+            if not self._check_control_token():
+                self.send(403, {'ok': False, 'error': 'forbidden'}, True)
+                return
         if path.startswith('/artwork/'):
             self.server.artwork_relay.serve(self, path.rsplit('/', 1)[-1], True)
             return
@@ -748,11 +767,18 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(403, {'ok': False, 'error': 'forbidden'})
                     return
             if parts.path == '/_cctvhost/host-fetch':
+                if not self._check_control_token(allow_host_fetch_token=True):
+                    self.send(403, {'ok': False, 'error': 'forbidden'})
+                    return
                 if not post:
                     self.send_host_fetch_response(405, b'', [('Allow', 'POST')], 'Method Not Allowed')
                     return
                 self.serve_host_fetch()
                 return
+            if parts.path.startswith(('/artwork/', '/cenc/', '/media/', '/spider/')):
+                if not self._check_control_token():
+                    self.send(403, {'ok': False, 'error': 'forbidden'})
+                    return
             if parts.path.startswith('/artwork/'):
                 self.server.artwork_relay.serve(self, parts.path.rsplit('/', 1)[-1])
                 return
@@ -992,10 +1018,23 @@ def main():
     parser.add_argument('port', type=int)
     parser.add_argument('--bind', default='127.0.0.1')
     parser.add_argument('--package', required=True)
-    parser.add_argument('--manifest', required=True)
+    parser.add_argument('--manifest', default=None)
+    parser.add_argument('--manifest-file', default=None)
     parser.add_argument('--data-dir', required=True)
     args = parser.parse_args()
-    manifest = json.loads(args.manifest)
+    if args.manifest_file:
+        try:
+            with open(args.manifest_file, 'r', encoding='utf-8') as mf:
+                manifest = json.loads(mf.read())
+        finally:
+            try:
+                os.unlink(args.manifest_file)
+            except OSError:
+                pass
+    elif args.manifest:
+        manifest = json.loads(args.manifest)
+    else:
+        parser.error('either --manifest-file or --manifest is required')
     os.makedirs(args.data_dir, exist_ok=True)
     runtime = MediaRuntime()
     server = Server((args.bind, args.port), runtime)

@@ -159,6 +159,7 @@
     NSString *fsIcon = fullscreen ? @"arrow.down.right.and.arrow.up.left" : @"arrow.up.left.and.arrow.down.right";
     [self.fullscreenButton setImage:[UIImage systemImageNamed:fsIcon] forState:UIControlStateNormal];
     self.fullscreenButton.accessibilityLabel = fullscreen ? @"退出全屏" : @"全屏";
+    self.pipButton.hidden = fullscreen;
     [container layoutIfNeeded];
 }
 

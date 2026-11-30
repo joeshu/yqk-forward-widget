@@ -1,4 +1,5 @@
 #import "ShortDramaVerticalFeedController.h"
+#import "PyHost.h"
 #import "HostGlassActionSheetViewController.h"
 #import "HostTheme.h"
 #import "MediaPlaybackStateStore.h"
@@ -1566,7 +1567,9 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
             }
             slot.resolvedURL = url;
             NSMutableDictionary *opts = [NSMutableDictionary dictionary];
-            if (headers.count) opts[@"AVURLAssetHTTPHeaderFieldsKey"] = headers;
+            NSMutableDictionary *effectiveHeaders = headers ? [headers mutableCopy] : [NSMutableDictionary dictionary];
+            if ([@[@"127.0.0.1", @"localhost", @"::1"] containsObject:(url.host.lowercaseString ?: @"")]) { NSString *tok = PyHostControlToken(); if (tok.length) effectiveHeaders[@"X-CCTVHost-Token"] = tok; }
+            if (effectiveHeaders.count) opts[@"AVURLAssetHTTPHeaderFieldsKey"] = effectiveHeaders.copy;
             AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:opts];
             AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:asset];
             item.preferredForwardBufferDuration = (index == owner.activeIndex) ? 10.0 : 4.0;

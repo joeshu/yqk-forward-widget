@@ -357,7 +357,7 @@
             [kept addObject:channel];
         }
     }
-    self.allChannels = kept;
+    self.allChannels = kept; [self bumpCatalogIndexVersion];
     self.shownChannels = kept;
     [self applyFilter];
 }
@@ -634,7 +634,7 @@
             }
             if(migratedDisabled){NSMutableArray *disabled=[[NSUserDefaults.standardUserDefaults arrayForKey:@"disabledSubscriptions"]?:@[] mutableCopy];if(![disabled containsObject:sourceKey])[disabled addObject:sourceKey];[NSUserDefaults.standardUserDefaults setObject:disabled forKey:@"disabledSubscriptions"];}
             if(retiredManagedSources.count){[NSUserDefaults.standardUserDefaults setObject:[ProfileStore orderedSources:self.subscriptionURLs.allObjects] forKey:@"subscriptions"];[self logPluginLine:[NSString stringWithFormat:@"新订阅地址已验证，已替换 %lu 个旧服务地址",(unsigned long)retiredManagedSources.count] identifier:managedService[@"id"] name:managedService[@"name"]];}
-            self.allChannels = merged;
+            self.allChannels = merged; [self bumpCatalogIndexVersion];
             [self.altSources removeAllObjects];for(NSDictionary *c in merged){NSString *url=c[@"remoteURL"],*groupKey=CCTVRouteGroupKey(c);if(!url.length||!groupKey.length)continue;if(!self.altSources[groupKey])self.altSources[groupKey]=[NSMutableArray array];if(![self.altSources[groupKey] containsObject:url])[self.altSources[groupKey] addObject:url];}
             [ProfileStore update:sourceKey values:@{
                 @"cachedChannels":[owned copy], @"status":@"已更新",

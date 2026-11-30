@@ -593,7 +593,8 @@
 - (BOOL)startRemoteCicada:(NSString *)address generation:(NSUInteger)generation {
     if(generation!=self.playbackGeneration||self.remoteTriedCicada||![MediaPlaybackCicadaAdapter isAvailable])return NO;
     [self stopPlayback];self.remoteTriedCicada=YES;self.remotePlaybackWanted=YES;
-    MediaPlaybackCicadaAdapter *adapter=[[MediaPlaybackCicadaAdapter alloc] initWithURL:[NSURL URLWithString:address] headers:(self.nativePlainRouteActive?@{@"User-Agent":@"qqlive",@"Referer":@"https://live.cctv.cn/"}:self.currentRemoteHeaders) networkTimeout:12];
+    NSURL *cicadaURL=[NSURL URLWithString:address];NSDictionary *cicadaHeaders=self.nativePlainRouteActive?@{@"User-Agent":@"qqlive",@"Referer":@"https://live.cctv.cn/"}:(self.currentRemoteHeaders?:@{});if([@[@"127.0.0.1",@"localhost",@"::1"] containsObject:(cicadaURL.host.lowercaseString?:@"")]){NSString *tok=PyHostControlToken();if(tok.length){NSMutableDictionary *m=[cicadaHeaders mutableCopy];m[@"X-CCTVHost-Token"]=tok;cicadaHeaders=m.copy;}}
+    MediaPlaybackCicadaAdapter *adapter=[[MediaPlaybackCicadaAdapter alloc] initWithURL:cicadaURL headers:cicadaHeaders networkTimeout:12];
     adapter.liveStreamHint=!self.remoteCatchupActive;self.remoteAdapter=adapter;adapter.delegate=self;adapter.playerView.frame=self.playerBox.bounds;adapter.playerView.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[self.playerBox insertSubview:adapter.playerView atIndex:0];
     [adapter prepare];[adapter start];[self updateLiveScreenAwakeState];return YES;
 }
@@ -625,6 +626,7 @@
 - (void)startRemoteURL:(NSString *)url generation:(NSUInteger)generation {
     if(generation!=self.playbackGeneration)return;[[PlaybackCoordinator shared] acquireSession:(id<PlaybackSession>)self];
     NSDictionary *headers=self.nativePlainRouteActive?@{@"User-Agent":@"qqlive",@"Referer":@"https://live.cctv.cn/"}:(self.currentRemoteHeaders?:@{});
+    NSURL *remoteTargetURL=[NSURL URLWithString:url?:@""];if([@[@"127.0.0.1",@"localhost",@"::1"] containsObject:(remoteTargetURL.host.lowercaseString?:@"")]){NSString *tok=PyHostControlToken();if(tok.length){NSMutableDictionary *m=[headers mutableCopy];m[@"X-CCTVHost-Token"]=tok;headers=m.copy;}}
     NSMutableDictionary *descriptor=[@{@"url":url?:@""} mutableCopy];
     if(headers.count)descriptor[@"headers"]=headers;
     NSDictionary *telemetry=self.channelID.length?self.channelTelemetryStore[self.channelID]:nil;

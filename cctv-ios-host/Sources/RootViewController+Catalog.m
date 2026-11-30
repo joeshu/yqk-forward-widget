@@ -7,6 +7,18 @@
 #import <objc/runtime.h>
 
 static char CCTVCatalogIncrementalRefreshKey;
+static char CCTVCatalogFilterQueueKey;
+static char CCTVCatalogFilterGenerationKey;
+static char CCTVCatalogVersionKey;
+
+static NSUInteger CCTVBumpCatalogVersion(id owner) {
+    NSUInteger next = [objc_getAssociatedObject(owner, &CCTVCatalogVersionKey) unsignedIntegerValue] + 1;
+    objc_setAssociatedObject(owner, &CCTVCatalogVersionKey, @(next), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return next;
+}
+static NSUInteger CCTVCurrentCatalogVersion(id owner) {
+    return [objc_getAssociatedObject(owner, &CCTVCatalogVersionKey) unsignedIntegerValue];
+}
 
 static NSString *CCTVCatchupExplicitEPGID(NSDictionary *channel) {
     NSString *value=[channel[@"epgID"] isKindOfClass:NSString.class]?channel[@"epgID"]:@"";
@@ -34,7 +46,7 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
         NSData *data = [NSData dataWithContentsOfFile:path];
         if (data) arr = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
     }
-    self.allChannels = [arr isKindOfClass:NSArray.class] ? arr : @[];
+    self.allChannels = [arr isKindOfClass:NSArray.class] ? arr : @[]; CCTVBumpCatalogVersion(self);
     self.shownChannels = self.allChannels;
     self.favorites = [NSMutableArray arrayWithArray:[HostLibraryStore.shared allFavorites] ?: @[]];
     self.altSources = [NSMutableDictionary dictionary];
@@ -68,7 +80,7 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
                 channel[@"subscriptionSources"]=@[key];
                 [scoped addObject:channel];
             }
-            self.allChannels=[self.allChannels arrayByAddingObjectsFromArray:scoped];
+            self.allChannels=[self.allChannels arrayByAddingObjectsFromArray:scoped]; CCTVBumpCatalogVersion(self);
         }
         [self.deferredLocalSubscriptions addObject:key];
     }
@@ -86,7 +98,7 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
         NSString *identifier=migratedIDs[last[@"id"]?:@""];
         if(identifier){NSMutableDictionary *updated=[last mutableCopy];updated[@"id"]=identifier;[defaults setObject:updated forKey:@"lastChannel"];}
     }
-    NSMutableDictionary *unique=[NSMutableDictionary dictionary];NSMutableArray *dedup=[NSMutableArray array];for(id rawChannel in self.allChannels){if(![rawChannel isKindOfClass:NSDictionary.class])continue;NSDictionary *c=rawChannel;NSString *cid=[c[@"id"] isKindOfClass:NSString.class]?c[@"id"]:nil;if(!cid.length){[dedup addObject:c];continue;}NSNumber *index=unique[cid];if(index){NSMutableDictionary *existing=[dedup[index.unsignedIntegerValue] mutableCopy];NSMutableSet *owners=[NSMutableSet setWithArray:CCTVStringArrayValue(existing[@"subscriptionSources"])];[owners addObjectsFromArray:CCTVStringArrayValue(c[@"subscriptionSources"])];if(owners.count)existing[@"subscriptionSources"]=owners.allObjects;dedup[index.unsignedIntegerValue]=existing;}else{unique[cid]=@(dedup.count);[dedup addObject:c];}}self.allChannels=dedup;
+    NSMutableDictionary *unique=[NSMutableDictionary dictionary];NSMutableArray *dedup=[NSMutableArray array];for(id rawChannel in self.allChannels){if(![rawChannel isKindOfClass:NSDictionary.class])continue;NSDictionary *c=rawChannel;NSString *cid=[c[@"id"] isKindOfClass:NSString.class]?c[@"id"]:nil;if(!cid.length){[dedup addObject:c];continue;}NSNumber *index=unique[cid];if(index){NSMutableDictionary *existing=[dedup[index.unsignedIntegerValue] mutableCopy];NSMutableSet *owners=[NSMutableSet setWithArray:CCTVStringArrayValue(existing[@"subscriptionSources"])];[owners addObjectsFromArray:CCTVStringArrayValue(c[@"subscriptionSources"])];if(owners.count)existing[@"subscriptionSources"]=owners.allObjects;dedup[index.unsignedIntegerValue]=existing;}else{unique[cid]=@(dedup.count);[dedup addObject:c];}}self.allChannels=dedup; CCTVBumpCatalogVersion(self);
     [self.altSources removeAllObjects];
     for(NSDictionary *c in self.allChannels){
         NSString *url=[c[@"remoteURL"] isKindOfClass:NSString.class]?c[@"remoteURL"]:@"";
@@ -1011,6 +1023,7 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
             NSMutableArray *m=[owner.allChannels mutableCopy];
             [m removeObject:channel];
             owner.allChannels=m;
+            CCTVBumpCatalogVersion(owner);
             NSString *groupKey=CCTVRouteGroupKey(channel);
             NSString *remURL=[channel[@"remoteURL"] isKindOfClass:NSString.class]?channel[@"remoteURL"]:@"";
             if(groupKey.length&&remURL.length&&owner.altSources[groupKey]){
@@ -1164,55 +1177,38 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     objc_setAssociatedObject(self,&CCTVCatalogIncrementalRefreshKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     NSArray<NSDictionary *> *oldShown=incremental?[self.shownChannels copy]:nil;
     NSSet *disabled=[NSSet setWithArray:[NSUserDefaults.standardUserDefaults arrayForKey:@"disabledSubscriptions"]?:@[]];
-    NSArray *groups = [self currentCatalogGroupTitles];
+    NSArray *groups = [[self currentCatalogGroupTitles] copy];
     NSInteger idx = self.groupControl.selectedSegmentIndex;
     NSString *selectedGroup = (idx >= 0 && idx < (NSInteger)groups.count) ? groups[idx] : @"全部";
     BOOL isRecentsSegment = self.recentsOnly || [selectedGroup isEqualToString:@"最近"];
     BOOL isFavoritesSegment = !isRecentsSegment && (self.favoritesOnly || [selectedGroup isEqualToString:@"收藏"]);
-    NSArray *base=[self.allChannels filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *c,NSDictionary *bindings){
-        BOOL remote=[c[@"remoteURL"] length]>0;
-        if(!self.favoritesOnly && !isFavoritesSegment && !isRecentsSegment && remote!=self.subscriptionCatalog)return NO;
-        if(!remote)return CCTVBoolPreference(@"nativeChannelsEnabled",YES) && (!self.activeSource || !self.activeSource.length);
-        NSSet *owners=[NSSet setWithArray:CCTVStringArrayValue(c[@"subscriptionSources"])];NSMutableSet *enabled=[owners mutableCopy];[enabled minusSet:disabled];
-        if(!enabled.count)return NO;
-        if(!self.activeSource.length)return YES;
-        for(NSString *owner in enabled)if([self subscriptionOwner:owner matchesLiveResourceSource:self.activeSource])return YES;
-        return NO;
-    }]];
-    if (self.favoritesOnly) {
-        NSSet *ids=[NSSet setWithArray:self.favorites ?: @[]];
-        base=[base filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *o, NSDictionary *b){ return [ids containsObject:o[@"id"] ?: @""]; }]];
-    } else if (isRecentsSegment) {
-        NSMutableDictionary<NSString *, NSDictionary *> *byID = [NSMutableDictionary dictionary];
-        for (NSDictionary *ch in base) {
-            NSString *cid = [ch[@"id"] isKindOfClass:NSString.class] ? ch[@"id"] : @"";
-            if (cid.length && !byID[cid]) byID[cid] = ch;
-        }
-        NSMutableArray<NSDictionary *> *orderedRecents = [NSMutableArray array];
-        for (NSDictionary *r in self.recents) {
-            NSString *rid = [r[@"id"] isKindOfClass:NSString.class] ? r[@"id"] : @"";
-            NSDictionary *matched = rid.length ? byID[rid] : nil;
-            if (matched) [orderedRecents addObject:matched];
-        }
-        base = orderedRecents;
-    } else if (idx > 0 && idx < (NSInteger)groups.count) {
-        NSString *g = groups[idx];
-        base = [base filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *o, NSDictionary *b) {
-            BOOL exact = [o[@"group"] isKindOfClass:NSString.class] && [o[@"group"] isEqualToString:g];
-            if (exact) return YES;
-            if ([g isEqualToString:@"央视"] && [o[@"group"] isKindOfClass:NSString.class] && [o[@"group"] isEqualToString:@"熊猫"]) return YES;
-            if ([g isEqualToString:@"其他"] && [o[@"group"] isKindOfClass:NSString.class] && ![@[@"央视", @"卫视", @"地方"] containsObject:o[@"group"]]) return YES;
-            return NO;
-        }]];
+    BOOL favoritesOnly = self.favoritesOnly;
+    BOOL subscriptionCatalog = self.subscriptionCatalog;
+    BOOL nativeEnabled = CCTVBoolPreference(@"nativeChannelsEnabled", YES);
+    NSString *activeSource = [self.activeSource copy];
+    NSArray *allChannelsSnapshot = [self.allChannels copy] ?: @[];
+    NSArray *favoritesSnapshot = [self.favorites copy] ?: @[];
+    NSArray *recentsSnapshot = [self.recents copy] ?: @[];
+    NSString *querySnapshot = [self.query copy] ?: @"";
+    NSDictionary *epgSnapshot = [self.epgCache copy] ?: @{};
+    BOOL catchupOnly = self.catchupOnlyFilter;
+    NSInteger sortMode = self.channelSortMode;
+    NSDictionary *telemetrySnapshot = [self.channelTelemetryStore copy] ?: @{};
+    NSUInteger catalogVersion = CCTVCurrentCatalogVersion(self);
+
+    // A-06 / F4: Create/obtain serial filterQueue first so FTS rebuild runs on the same queue strictly before the filter block.
+    dispatch_queue_t filterQueue = objc_getAssociatedObject(self, &CCTVCatalogFilterQueueKey);
+    if (!filterQueue) {
+        filterQueue = dispatch_queue_create("com.cctvhost.catalog.filter", DISPATCH_QUEUE_SERIAL);
+        objc_setAssociatedObject(self, &CCTVCatalogFilterQueueKey, filterQueue, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (self.allChannels.count >= 500) {
-        static NSUInteger sLastIndexedChannelCount = 0;
-        if (sLastIndexedChannelCount != self.allChannels.count) {
-            sLastIndexedChannelCount = self.allChannels.count;
-            NSArray *snapshot = [self.allChannels copy];
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                NSMutableArray<NSDictionary *> *rows = [NSMutableArray arrayWithCapacity:snapshot.count];
-                for (NSDictionary *ch in snapshot) {
+    if (allChannelsSnapshot.count >= 500) {
+        static NSUInteger sLastIndexedCatalogVersion = 0;
+        if (sLastIndexedCatalogVersion != catalogVersion) {
+            sLastIndexedCatalogVersion = catalogVersion;
+            dispatch_async(filterQueue, ^{
+                NSMutableArray<NSDictionary *> *rows = [NSMutableArray arrayWithCapacity:allChannelsSnapshot.count];
+                for (NSDictionary *ch in allChannelsSnapshot) {
                     NSString *name = [ch[@"name"] isKindOfClass:NSString.class] ? ch[@"name"] : @"";
                     NSString *url = [ch[@"remoteURL"] isKindOfClass:NSString.class] ? ch[@"remoteURL"] : ([ch[@"id"] isKindOfClass:NSString.class] ? ch[@"id"] : @"");
                     if (name.length && url.length) {
@@ -1223,74 +1219,121 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
             });
         }
     }
-    if (self.query.length) {
-        NSString *q = self.query.lowercaseString;
-        if (base.count >= 2000) {
-            NSArray<NSDictionary *> *ftsHits = [ChannelSQLiteIndex.shared searchChannelsWithQuery:self.query sourceID:@"catalog" limit:300];
-            if (ftsHits.count) {
-                NSMutableSet<NSString *> *hitURLs = [NSMutableSet setWithCapacity:ftsHits.count];
-                for (NSDictionary *hit in ftsHits) {
-                    NSString *u = [hit[@"url"] isKindOfClass:NSString.class] ? hit[@"url"] : @"";
-                    if (u.length) [hitURLs addObject:u];
-                }
-                NSArray *fast = [base filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *o, NSDictionary *b) {
-                    NSString *u = [o[@"remoteURL"] isKindOfClass:NSString.class] ? o[@"remoteURL"] : ([o[@"id"] isKindOfClass:NSString.class] ? o[@"id"] : @"");
-                    return u.length && [hitURLs containsObject:u];
-                }]];
-                if (fast.count) base = fast;
+    NSUInteger generation = [objc_getAssociatedObject(self, &CCTVCatalogFilterGenerationKey) unsignedIntegerValue] + 1;
+    objc_setAssociatedObject(self, &CCTVCatalogFilterGenerationKey, @(generation), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(filterQueue, ^{
+        RootViewController *owner = weakSelf;
+        if (!owner) return;
+        NSArray *base=[allChannelsSnapshot filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *c,NSDictionary *bindings){
+            BOOL remote=[c[@"remoteURL"] length]>0;
+            if(!favoritesOnly && !isFavoritesSegment && !isRecentsSegment && remote!=subscriptionCatalog)return NO;
+            if(!remote)return nativeEnabled && (!activeSource || !activeSource.length);
+            NSSet *owners=[NSSet setWithArray:CCTVStringArrayValue(c[@"subscriptionSources"])];NSMutableSet *enabled=[owners mutableCopy];[enabled minusSet:disabled];
+            if(!enabled.count)return NO;
+            if(!activeSource.length)return YES;
+            for(NSString *subOwner in enabled)if([owner subscriptionOwner:subOwner matchesLiveResourceSource:activeSource])return YES;
+            return NO;
+        }]];
+        if (favoritesOnly) {
+            NSSet *ids=[NSSet setWithArray:favoritesSnapshot];
+            base=[base filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *o, NSDictionary *b){ return [ids containsObject:o[@"id"] ?: @""]; }]];
+        } else if (isRecentsSegment) {
+            NSMutableDictionary<NSString *, NSDictionary *> *byID = [NSMutableDictionary dictionary];
+            for (NSDictionary *ch in base) {
+                NSString *cid = [ch[@"id"] isKindOfClass:NSString.class] ? ch[@"id"] : @"";
+                if (cid.length && !byID[cid]) byID[cid] = ch;
             }
+            NSMutableArray<NSDictionary *> *orderedRecents = [NSMutableArray array];
+            for (NSDictionary *r in recentsSnapshot) {
+                NSString *rid = [r[@"id"] isKindOfClass:NSString.class] ? r[@"id"] : @"";
+                NSDictionary *matched = rid.length ? byID[rid] : nil;
+                if (matched) [orderedRecents addObject:matched];
+            }
+            base = orderedRecents;
+        } else if (idx > 0 && idx < (NSInteger)groups.count) {
+            NSString *g = groups[idx];
+            base = [base filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *o, NSDictionary *b) {
+                BOOL exact = [o[@"group"] isKindOfClass:NSString.class] && [o[@"group"] isEqualToString:g];
+                if (exact) return YES;
+                if ([g isEqualToString:@"央视"] && [o[@"group"] isKindOfClass:NSString.class] && [o[@"group"] isEqualToString:@"熊猫"]) return YES;
+                if ([g isEqualToString:@"其他"] && [o[@"group"] isKindOfClass:NSString.class] && ![@[@"央视", @"卫视", @"地方"] containsObject:o[@"group"]]) return YES;
+                return NO;
+            }]];
         }
-        base = [base filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *o, NSDictionary *b) {
-            // name/id 可能来自外部订阅缓存，非字符串时直接调 lowercaseString 会
-            // 抛 unrecognized selector；用 description 归一为字符串再比较。
-            NSString *name=[(o[@"name"]?:@"") description];
-            NSString *cid=[(o[@"id"]?:@"") description];
-            NSString *groupStr=[(o[@"group"]?:@"") description];
-            NSString *epgNow=[self.epgCache[cid][@"now"] isKindOfClass:NSString.class]?self.epgCache[cid][@"now"]:@"";
-            NSString *canonical=[ProfileStore canonicalStationIDForChannel:o]?:@"";
-            return [[name lowercaseString] containsString:q] || [[cid lowercaseString] containsString:q] || [[groupStr lowercaseString] containsString:q] || [[epgNow lowercaseString] containsString:q] || [[canonical lowercaseString] containsString:q];
-        }]];
-    }
-    if (self.catchupOnlyFilter) {
-        base = [base filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *o, NSDictionary *b) {
-            return [self channelSupportsCatchup:o];
-        }]];
-    }
-    NSArray *sorted = base;
-    if (!isRecentsSegment) {
-        NSMutableDictionary<NSString *,NSNumber *> *ranks=[NSMutableDictionary dictionary];
-        for(NSUInteger index=0;index<self.favorites.count;index++){id fav=self.favorites[index];if([fav isKindOfClass:NSString.class]&&!ranks[fav])ranks[fav]=@(index);}
-        sorted = [base sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-            NSNumber *left=ranks[a[@"id"]?:@""],*right=ranks[b[@"id"]?:@""];
-            if(left && right)return [left compare:right];
-            if(left || right)return left?NSOrderedAscending:NSOrderedDescending;
-            // 按名称排序：收藏仍置顶（按收藏顺序），其余按名称排序；默认模式保持订阅原始顺序。
-            if(self.channelSortMode==1){NSString *an=[(a[@"name"]?:@"") description],*bn=[(b[@"name"]?:@"") description];return [an localizedCaseInsensitiveCompare:bn];}
-            if(self.channelSortMode==2){
-                NSDictionary *ta=self.channelTelemetryStore[a[@"id"]?:@""],*tb=self.channelTelemetryStore[b[@"id"]?:@""];
-                double ma=([ta[@"ok"] boolValue]&&[ta[@"requestMs"] doubleValue]>0)?[ta[@"requestMs"] doubleValue]:1e9;
-                double mb=([tb[@"ok"] boolValue]&&[tb[@"requestMs"] doubleValue]>0)?[tb[@"requestMs"] doubleValue]:1e9;
-                if(ma!=mb)return ma<mb?NSOrderedAscending:NSOrderedDescending;
+        if (querySnapshot.length) {
+            NSString *q = querySnapshot.lowercaseString;
+            if (base.count >= 2000) {
+                NSArray<NSDictionary *> *ftsHits = [ChannelSQLiteIndex.shared searchChannelsWithQuery:querySnapshot sourceID:@"catalog" limit:300];
+                if (ftsHits.count) {
+                    NSMutableSet<NSString *> *hitURLs = [NSMutableSet setWithCapacity:ftsHits.count];
+                    for (NSDictionary *hit in ftsHits) {
+                        NSString *u = [hit[@"url"] isKindOfClass:NSString.class] ? hit[@"url"] : @"";
+                        if (u.length) [hitURLs addObject:u];
+                    }
+                    NSArray *fast = [base filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *o, NSDictionary *b) {
+                        NSString *u = [o[@"remoteURL"] isKindOfClass:NSString.class] ? o[@"remoteURL"] : ([o[@"id"] isKindOfClass:NSString.class] ? o[@"id"] : @"");
+                        return u.length && [hitURLs containsObject:u];
+                    }]];
+                    if (fast.count) base = fast;
+                }
             }
-            return NSOrderedSame;
-        }];
-    }
-    self.shownChannels = sorted;
-    if(incremental&&!self.gridMode&&self.table.window){
-        HostListDiff *diff=[HostListDiffHelper diffFromOld:oldShown toNew:sorted identityBlock:^NSString *(NSDictionary *channel){
-            NSString *cid=[channel[@"id"] isKindOfClass:NSString.class]?channel[@"id"]:@"";
-            return cid.length?cid:[NSString stringWithFormat:@"__channel_ptr:%p",channel];
-        } isEqualBlock:^BOOL(NSDictionary *oldChannel,NSDictionary *newChannel){return [oldChannel isEqualToDictionary:newChannel];}];
-        if(!diff.isEmpty)[self.table performBatchUpdates:^{
-            if(diff.deletedOldIndexes.count){NSMutableArray<NSIndexPath *> *paths=[NSMutableArray array];for(NSNumber *i in diff.deletedOldIndexes)[paths addObject:[NSIndexPath indexPathForRow:i.unsignedIntegerValue inSection:0]];[self.table deleteRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationAutomatic];}
-            if(diff.insertedNewIndexes.count){NSMutableArray<NSIndexPath *> *paths=[NSMutableArray array];for(NSNumber *i in diff.insertedNewIndexes)[paths addObject:[NSIndexPath indexPathForRow:i.unsignedIntegerValue inSection:0]];[self.table insertRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationAutomatic];}
-            for(NSDictionary *move in diff.moves)[self.table moveRowAtIndexPath:[NSIndexPath indexPathForRow:[move[@"from"] unsignedIntegerValue] inSection:0] toIndexPath:[NSIndexPath indexPathForRow:[move[@"to"] unsignedIntegerValue] inSection:0]];
-        } completion:^(__unused BOOL finished){if(self.table.window&&diff.reloadedNewIndexes.count){NSMutableArray<NSIndexPath *> *paths=[NSMutableArray array];for(NSNumber *i in diff.reloadedNewIndexes)[paths addObject:[NSIndexPath indexPathForRow:i.unsignedIntegerValue inSection:0]];[self.table reloadRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationAutomatic];}}];
-    }else if (self.gridMode) [self.channelGrid reloadData];
-    else [self.table reloadData];
-    NSString *empty=self.query.length?@"没有找到匹配频道":(self.catchupOnlyFilter?@"当前分组下暂无支持回看的频道\n点击下方按钮可查看全部频道":(isRecentsSegment?@"暂无最近观看记录\n点选任意频道即可自动记录上次播放":(self.favoritesOnly?@"还没有收藏频道\n长按或左滑任意频道即可加入收藏":(self.subscriptionCatalog?@"暂无订阅频道\n点击下方按钮或右下角更多 → 添加直播订阅":(!CCTVBoolPreference(@"nativeChannelsEnabled",YES)?@"官方频道已关闭\n点击下方按钮可立即启用央视与卫视频道":@"当前分组下暂无可用频道")))));
-    self.channelGrid.backgroundView=sorted.count?nil:[self buildCatalogEmptyBackgroundViewWithMessage:empty];
-    self.table.backgroundView=sorted.count?nil:[self buildCatalogEmptyBackgroundViewWithMessage:empty];
+            base = [base filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *o, NSDictionary *b) {
+                NSString *name=[(o[@"name"]?:@"") description];
+                NSString *cid=[(o[@"id"]?:@"") description];
+                NSString *groupStr=[(o[@"group"]?:@"") description];
+                NSString *epgNow=[epgSnapshot[cid][@"now"] isKindOfClass:NSString.class]?epgSnapshot[cid][@"now"]:@"";
+                NSString *canonical=[ProfileStore canonicalStationIDForChannel:o]?:@"";
+                return [[name lowercaseString] containsString:q] || [[cid lowercaseString] containsString:q] || [[groupStr lowercaseString] containsString:q] || [[epgNow lowercaseString] containsString:q] || [[canonical lowercaseString] containsString:q];
+            }]];
+        }
+        if (catchupOnly) {
+            base = [base filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *o, NSDictionary *b) {
+                return [owner channelSupportsCatchup:o];
+            }]];
+        }
+        NSArray *sorted = base;
+        if (!isRecentsSegment) {
+            NSMutableDictionary<NSString *,NSNumber *> *ranks=[NSMutableDictionary dictionary];
+            for(NSUInteger index=0;index<favoritesSnapshot.count;index++){id fav=favoritesSnapshot[index];if([fav isKindOfClass:NSString.class]&&!ranks[fav])ranks[fav]=@(index);}
+            sorted = [base sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+                NSNumber *left=ranks[a[@"id"]?:@""],*right=ranks[b[@"id"]?:@""];
+                if(left && right)return [left compare:right];
+                if(left || right)return left?NSOrderedAscending:NSOrderedDescending;
+                if(sortMode==1){NSString *an=[(a[@"name"]?:@"") description],*bn=[(b[@"name"]?:@"") description];return [an localizedCaseInsensitiveCompare:bn];}
+                if(sortMode==2){
+                    NSDictionary *ta=telemetrySnapshot[a[@"id"]?:@""],*tb=telemetrySnapshot[b[@"id"]?:@""];
+                    double ma=([ta[@"ok"] boolValue]&&[ta[@"requestMs"] doubleValue]>0)?[ta[@"requestMs"] doubleValue]:1e9;
+                    double mb=([tb[@"ok"] boolValue]&&[tb[@"requestMs"] doubleValue]>0)?[tb[@"requestMs"] doubleValue]:1e9;
+                    if(ma!=mb)return ma<mb?NSOrderedAscending:NSOrderedDescending;
+                }
+                return NSOrderedSame;
+            }];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            RootViewController *strongOwner = weakSelf;
+            if (!strongOwner) return;
+            NSUInteger latestGen = [objc_getAssociatedObject(strongOwner, &CCTVCatalogFilterGenerationKey) unsignedIntegerValue];
+            if (latestGen != generation) return;
+            strongOwner.shownChannels = sorted;
+            if(incremental&&!strongOwner.gridMode&&strongOwner.table.window){
+                HostListDiff *diff=[HostListDiffHelper diffFromOld:oldShown toNew:sorted identityBlock:^NSString *(NSDictionary *channel){
+                    NSString *cid=[channel[@"id"] isKindOfClass:NSString.class]?channel[@"id"]:@"";
+                    return cid.length?cid:[NSString stringWithFormat:@"__channel_ptr:%p",channel];
+                } isEqualBlock:^BOOL(NSDictionary *oldChannel,NSDictionary *newChannel){return [oldChannel isEqualToDictionary:newChannel];}];
+                if(!diff.isEmpty)[strongOwner.table performBatchUpdates:^{
+                    if(diff.deletedOldIndexes.count){NSMutableArray<NSIndexPath *> *paths=[NSMutableArray array];for(NSNumber *i in diff.deletedOldIndexes)[paths addObject:[NSIndexPath indexPathForRow:i.unsignedIntegerValue inSection:0]];[strongOwner.table deleteRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationAutomatic];}
+                    if(diff.insertedNewIndexes.count){NSMutableArray<NSIndexPath *> *paths=[NSMutableArray array];for(NSNumber *i in diff.insertedNewIndexes)[paths addObject:[NSIndexPath indexPathForRow:i.unsignedIntegerValue inSection:0]];[strongOwner.table insertRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationAutomatic];}
+                    for(NSDictionary *move in diff.moves)[strongOwner.table moveRowAtIndexPath:[NSIndexPath indexPathForRow:[move[@"from"] unsignedIntegerValue] inSection:0] toIndexPath:[NSIndexPath indexPathForRow:[move[@"to"] unsignedIntegerValue] inSection:0]];
+                } completion:^(__unused BOOL finished){if(strongOwner.table.window&&diff.reloadedNewIndexes.count){NSMutableArray<NSIndexPath *> *paths=[NSMutableArray array];for(NSNumber *i in diff.reloadedNewIndexes)[paths addObject:[NSIndexPath indexPathForRow:i.unsignedIntegerValue inSection:0]];[strongOwner.table reloadRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationAutomatic];}}];
+            }else if (strongOwner.gridMode) [strongOwner.channelGrid reloadData];
+            else [strongOwner.table reloadData];
+            NSString *empty=querySnapshot.length?@"没有找到匹配频道":(catchupOnly?@"当前分组下暂无支持回看的频道\n点击下方按钮可查看全部频道":(isRecentsSegment?@"暂无最近观看记录\n点选任意频道即可自动记录上次播放":(favoritesOnly?@"还没有收藏频道\n长按或左滑任意频道即可加入收藏":(subscriptionCatalog?@"暂无订阅频道\n点击下方按钮或右下角更多 → 添加直播订阅":(!nativeEnabled?@"官方频道已关闭\n点击下方按钮可立即启用央视与卫视频道":@"当前分组下暂无可用频道")))));
+            strongOwner.channelGrid.backgroundView=sorted.count?nil:[strongOwner buildCatalogEmptyBackgroundViewWithMessage:empty];
+            strongOwner.table.backgroundView=sorted.count?nil:[strongOwner buildCatalogEmptyBackgroundViewWithMessage:empty];
+        });
+    });
 }
 
 - (void)rememberChannel:(NSDictionary *)ch {
@@ -1314,4 +1357,5 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     else{self.epgListGeneration++;[self.epgCache removeAllObjects];[self saveEPGCache];if(self.firstRender)[self refreshNowNext];[self applyFilter];[self refreshChannelPreviewSnapshotsForChannels:self.shownChannels force:YES];}
     [self.table.refreshControl endRefreshing];[self.channelGrid.refreshControl endRefreshing];
 }
+- (void)bumpCatalogIndexVersion { CCTVBumpCatalogVersion(self); }
 @end
