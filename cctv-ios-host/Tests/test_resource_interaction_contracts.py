@@ -51,11 +51,11 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertIn('chevron.up', self.catalog)
         self.assertIn('importTaskExpanded?76:44', self.catalog)
         self.assertIn('profile:profile matchesKind:identifier', self.catalog)
-        self.assertIn('initWithFrame:CGRectMake(0,0,104,44)', self.catalog)
+        self.assertIn('[self.trailingControlsStack.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16]', self.catalog)
         # 资源列表开关恢复标准尺寸，不再缩放到 0.88（低于标准触控目标）。
-        # 第二轮 UI：更多按钮 36→44pt 达最小触摸目标，容器 96→104 宽与之匹配。
+        # 更多按钮改为 contentView 内 44×44 Auto Layout 约束，避免 InsetGrouped accessoryView 右侧裁切。
         self.assertNotIn('CGAffineTransformMakeScale(.88,.88)', self.catalog)
-        self.assertIn('more.frame=CGRectMake(58,0,44,44)', self.catalog)
+        self.assertIn('[self.moreButton.widthAnchor constraintEqualToConstant:44]', self.catalog)
         self.assertIn('onOpenResource', self.catalog)
         self.assertIn('onToggleProfile(p[@"source"], sender.on)', self.catalog)
         self.assertIn('onToggle=^', self.root)

@@ -24,6 +24,7 @@ FOUNDATION_EXPORT NSString * const MediaPlaybackMPVAdapterErrorDomain;
 
 /// 运行时检测 CCTVMPVCore.framework 是否存在并成功通过 RTLD_LOCAL 加载。
 + (BOOL)isAvailable;
++ (nullable NSString *)unavailableReason;
 
 /// 供设置页与播放信息面板展示的内核名称。
 + (NSString *)engineDisplayName;

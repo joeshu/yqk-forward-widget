@@ -37,6 +37,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)mountInContainer:(UIView *)container fullscreen:(BOOL)fullscreen;
 
 /// F4: Updates buffer progress bar (0..1) and inline/fullscreen stall spinner.
+@property(nonatomic,readonly) BOOL menuPresented;
+@property(nonatomic,copy,nullable) void (^onMenuVisibilityChanged)(BOOL presented);
 - (void)updateBufferProgress:(float)progress buffering:(BOOL)buffering;
 @end
 

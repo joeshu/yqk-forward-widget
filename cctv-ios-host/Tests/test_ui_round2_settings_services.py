@@ -77,10 +77,10 @@ class ConfigCenterRound2(unittest.TestCase):
         # 筛选 pill 最小 42pt、“更多”按钮 36x36，都低于 44pt 最小触摸目标。
         self.assertIn('CGFloat pillHeight=MAX(44,', self.config)
         self.assertNotIn('MAX(42,', self.config)
-        self.assertIn('more.frame=CGRectMake(0,0,44,44);', self.config)
-        self.assertIn('more.frame=CGRectMake(58,0,44,44);', self.config)
-        self.assertIn('initWithFrame:CGRectMake(0,0,104,44)', self.config)
-        self.assertIn('accessoryWidth=plugin?104:(tvbox?44:(hasExportMenu?104:56))', self.config)
+        self.assertIn('[self.moreButton.widthAnchor constraintEqualToConstant:44]', self.config)
+        self.assertIn('[self.moreButton.heightAnchor constraintEqualToConstant:44]', self.config)
+        self.assertIn('[self.trailingControlsStack.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16]', self.config)
+        self.assertIn('c.accessoryView = nil;', self.config)
 
     def test_toggle_reverts_when_profile_is_gone(self):
         # 配置已被筛选掉/移除时，开关还停在拨动后的样子，与实际状态不一致。

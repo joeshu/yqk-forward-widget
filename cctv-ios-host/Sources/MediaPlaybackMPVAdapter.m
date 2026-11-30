@@ -153,6 +153,8 @@ typedef struct {
     mpv_render_context_update_fn render_context_update;
 } CCTVMPVSymbolTable;
 
+static NSString *gCCTVMPVUnavailableReason = nil;
+
 static const CCTVMPVSymbolTable *CCTVMPVLoadSymbols(void) {
     static CCTVMPVSymbolTable table;
     static dispatch_once_t onceToken;
@@ -161,6 +163,10 @@ static const CCTVMPVSymbolTable *CCTVMPVLoadSymbols(void) {
         NSMutableArray<NSString *> *candidates = [NSMutableArray array];
         if (privateFrameworks.length) {
             [candidates addObject:[privateFrameworks stringByAppendingPathComponent:@"CCTVMPVCore.framework/CCTVMPVCore"]];
+        }
+        NSString *bundleFrameworks = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/CCTVMPVCore.framework/CCTVMPVCore"];
+        if (bundleFrameworks.length && ![candidates containsObject:bundleFrameworks]) {
+            [candidates addObject:bundleFrameworks];
         }
         [candidates addObject:@"@rpath/CCTVMPVCore.framework/CCTVMPVCore"];
 
@@ -173,11 +179,12 @@ static const CCTVMPVSymbolTable *CCTVMPVLoadSymbols(void) {
         }
         if (!dl) {
             const char *dlErr = dlerror();
+            gCCTVMPVUnavailableReason = dlErr ? [NSString stringWithFormat:@"CCTVMPVCore 加载失败(%s)", dlErr] : @"CCTVMPVCore 未打包或无法加载";
             NSLog(@"[CCTVHost] MPV dlopen failed: %s", dlErr ? dlErr : "unknown");
             return;
         }
 
-#define LOAD_MPV_SYM(field, sym) table.field = dlsym(dl, sym); if (!table.field) { const char *dlErr = dlerror(); NSLog(@"[CCTVHost] MPV dlsym(%s) failed: %s", sym, dlErr ? dlErr : "unknown"); dlclose(dl); memset(&table, 0, sizeof(table)); return; }
+#define LOAD_MPV_SYM(field, sym) table.field = dlsym(dl, sym); if (!table.field) { const char *dlErr = dlerror(); gCCTVMPVUnavailableReason = [NSString stringWithFormat:@"CCTVMPVCore 缺少符号 %s", sym]; NSLog(@"[CCTVHost] MPV dlsym(%s) failed: %s", sym, dlErr ? dlErr : "unknown"); dlclose(dl); memset(&table, 0, sizeof(table)); return; }
         LOAD_MPV_SYM(client_api_version, "mpv_client_api_version");
         LOAD_MPV_SYM(error_string, "mpv_error_string");
         LOAD_MPV_SYM(free_mem, "mpv_free");
@@ -204,10 +211,12 @@ static const CCTVMPVSymbolTable *CCTVMPVLoadSymbols(void) {
 
         unsigned long apiVersion = table.client_api_version();
         if (apiVersion < (2UL << 16)) {
+            gCCTVMPVUnavailableReason = [NSString stringWithFormat:@"libmpv ABI 版本过旧(0x%lx)", apiVersion];
             dlclose(dl);
             memset(&table, 0, sizeof(table));
             return;
         }
+        gCCTVMPVUnavailableReason = nil;
         table.handle = dl;
         table.loaded = YES;
     });
@@ -439,6 +448,11 @@ enum {
 
 + (BOOL)isAvailable {
     return CCTVMPVLoadSymbols() != NULL;
+}
+
++ (nullable NSString *)unavailableReason {
+    if (CCTVMPVLoadSymbols() != NULL) return nil;
+    return gCCTVMPVUnavailableReason ?: @"CCTVMPVCore 未打包或不可用";
 }
 
 + (NSString *)engineDisplayName {

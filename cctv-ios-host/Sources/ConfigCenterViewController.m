@@ -42,6 +42,9 @@ static NSString *CCTVResourceUnifiedKeyForProfile(NSDictionary *profile) {
 @property(nonatomic,strong) UILabel *statusBadge;
 @property(nonatomic,strong) UILabel *capabilityBadge;
 @property(nonatomic,strong) UIView *detailDivider;
+@property(nonatomic,strong) UIStackView *trailingControlsStack;
+@property(nonatomic,strong) UIButton *moreButton;
+@property(nonatomic,strong,nullable) UISwitch *rowSwitch;
 @property(nonatomic,copy) NSString *profileSource;
 @property(nonatomic,copy) void (^onTapLatency)(NSString *source);
 @end
@@ -69,13 +72,18 @@ static NSString *CCTVResourceUnifiedKeyForProfile(NSDictionary *profile) {
         self.statusBadge=[UILabel new];self.statusBadge.translatesAutoresizingMaskIntoConstraints=NO;self.statusBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2);self.statusBadge.textAlignment=NSTextAlignmentCenter;self.statusBadge.layer.cornerRadius=6.5;self.statusBadge.layer.cornerCurve=kCACornerCurveContinuous;self.statusBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.statusBadge,HostBorder());self.statusBadge.clipsToBounds=YES;self.statusBadge.backgroundColor=HostNeutralSurface();self.statusBadge.textColor=HostSecondaryText();self.statusBadge.accessibilityIdentifier=@"resource.status.badge";
         self.capabilityBadge=[UILabel new];self.capabilityBadge.translatesAutoresizingMaskIntoConstraints=NO;self.capabilityBadge.font=HostMonospacedDigitFont(10.0,UIFontWeightMedium,UIFontTextStyleCaption2);self.capabilityBadge.textAlignment=NSTextAlignmentCenter;self.capabilityBadge.layer.cornerRadius=6.5;self.capabilityBadge.layer.cornerCurve=kCACornerCurveContinuous;self.capabilityBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.capabilityBadge,HostBorder());self.capabilityBadge.clipsToBounds=YES;self.capabilityBadge.backgroundColor=HostRaisedSurface();self.capabilityBadge.textColor=HostSecondaryText();self.capabilityBadge.accessibilityIdentifier=@"resource.capability.badge";
         self.detailDivider=[UIView new];self.detailDivider.translatesAutoresizingMaskIntoConstraints=NO;self.detailDivider.backgroundColor=[HostSeparator() colorWithAlphaComponent:0.42];
-        [self.contentView addSubview:self.topSpecularLine];[self.contentView addSubview:self.iconBadgeContainer];[self.contentView addSubview:self.leadingAccentBar];[self.contentView addSubview:self.dragHandleView];[self.contentView addSubview:self.profileTitleLabel];[self.contentView addSubview:self.protocolBadge];[self.contentView addSubview:self.latencyBadge];[self.contentView addSubview:self.statusBadge];[self.contentView addSubview:self.capabilityBadge];[self.contentView addSubview:self.detailDivider];[self.contentView addSubview:self.profileDetailLabel];
+        self.moreButton=[UIButton buttonWithType:UIButtonTypeSystem];self.moreButton.translatesAutoresizingMaskIntoConstraints=NO;[self.moreButton setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];self.moreButton.showsMenuAsPrimaryAction=YES;self.moreButton.accessibilityLabel=@"更多资源操作";self.moreButton.tintColor=HostSecondaryText();self.moreButton.backgroundColor=HostNeutralSurface();self.moreButton.layer.cornerRadius=12;self.moreButton.layer.cornerCurve=kCACornerCurveContinuous;self.moreButton.layer.borderWidth=0.6;HostSetLayerBorderColor(self.moreButton,HostBorder());HostInstallPressFeedback(self.moreButton);
+        self.trailingControlsStack=[[UIStackView alloc] initWithArrangedSubviews:@[self.dragHandleView,self.moreButton]];self.trailingControlsStack.translatesAutoresizingMaskIntoConstraints=NO;self.trailingControlsStack.axis=UILayoutConstraintAxisHorizontal;self.trailingControlsStack.alignment=UIStackViewAlignmentCenter;self.trailingControlsStack.spacing=8;
+        [self.contentView addSubview:self.topSpecularLine];[self.contentView addSubview:self.iconBadgeContainer];[self.contentView addSubview:self.leadingAccentBar];[self.contentView addSubview:self.trailingControlsStack];[self.contentView addSubview:self.profileTitleLabel];[self.contentView addSubview:self.protocolBadge];[self.contentView addSubview:self.latencyBadge];[self.contentView addSubview:self.statusBadge];[self.contentView addSubview:self.capabilityBadge];[self.contentView addSubview:self.detailDivider];[self.contentView addSubview:self.profileDetailLabel];
         [self.profileTitleLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
         [self.profileDetailLabel setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisVertical];
+        [self.profileTitleLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
         [self.capabilityBadge setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [self.trailingControlsStack setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [self.trailingControlsStack setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [NSLayoutConstraint activateConstraints:@[
-            [self.topSpecularLine.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:14],
-            [self.topSpecularLine.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-14],
+            [self.topSpecularLine.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
+            [self.topSpecularLine.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
             [self.topSpecularLine.topAnchor constraintEqualToAnchor:self.contentView.topAnchor],
             [self.topSpecularLine.heightAnchor constraintEqualToConstant:0.5],
             [self.iconBadgeContainer.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor],
@@ -86,12 +94,18 @@ static NSString *CCTVResourceUnifiedKeyForProfile(NSDictionary *profile) {
             [self.profileIconView.centerYAnchor constraintEqualToAnchor:self.iconBadgeContainer.centerYAnchor],
             [self.profileIconView.widthAnchor constraintEqualToConstant:0],
             [self.profileIconView.heightAnchor constraintEqualToConstant:0],
-            [self.leadingAccentBar.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:12],
+            [self.leadingAccentBar.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
             [self.leadingAccentBar.centerYAnchor constraintEqualToAnchor:self.profileTitleLabel.centerYAnchor],
             [self.leadingAccentBar.widthAnchor constraintEqualToConstant:3.5],
             [self.leadingAccentBar.heightAnchor constraintEqualToConstant:16],
-            [self.profileTitleLabel.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:22],
-            [self.profileTitleLabel.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-8],
+            [self.dragHandleView.widthAnchor constraintEqualToConstant:16],
+            [self.dragHandleView.heightAnchor constraintEqualToConstant:16],
+            [self.moreButton.widthAnchor constraintEqualToConstant:44],
+            [self.moreButton.heightAnchor constraintEqualToConstant:44],
+            [self.trailingControlsStack.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
+            [self.trailingControlsStack.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+            [self.profileTitleLabel.leadingAnchor constraintEqualToAnchor:self.leadingAccentBar.trailingAnchor constant:8],
+            [self.profileTitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-10],
             [self.profileTitleLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:14],
             [self.protocolBadge.leadingAnchor constraintEqualToAnchor:self.profileTitleLabel.leadingAnchor],
             [self.protocolBadge.topAnchor constraintEqualToAnchor:self.profileTitleLabel.bottomAnchor constant:6],
@@ -106,18 +120,14 @@ static NSString *CCTVResourceUnifiedKeyForProfile(NSDictionary *profile) {
             [self.capabilityBadge.leadingAnchor constraintEqualToAnchor:self.statusBadge.trailingAnchor constant:4],
             [self.capabilityBadge.centerYAnchor constraintEqualToAnchor:self.protocolBadge.centerYAnchor],
             [self.capabilityBadge.heightAnchor constraintEqualToConstant:20],
-            [self.capabilityBadge.trailingAnchor constraintLessThanOrEqualToAnchor:self.dragHandleView.leadingAnchor constant:-4],
-            [self.statusBadge.trailingAnchor constraintLessThanOrEqualToAnchor:self.dragHandleView.leadingAnchor constant:-4],
-            [self.dragHandleView.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-8],
-            [self.dragHandleView.centerYAnchor constraintEqualToAnchor:self.protocolBadge.centerYAnchor],
-            [self.dragHandleView.widthAnchor constraintEqualToConstant:16],
-            [self.dragHandleView.heightAnchor constraintEqualToConstant:16],
+            [self.capabilityBadge.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-8],
+            [self.statusBadge.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-8],
             [self.detailDivider.leadingAnchor constraintEqualToAnchor:self.profileTitleLabel.leadingAnchor],
-            [self.detailDivider.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-12],
+            [self.detailDivider.trailingAnchor constraintEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-10],
             [self.detailDivider.topAnchor constraintEqualToAnchor:self.protocolBadge.bottomAnchor constant:7],
             [self.detailDivider.heightAnchor constraintEqualToConstant:0.5],
             [self.profileDetailLabel.leadingAnchor constraintEqualToAnchor:self.profileTitleLabel.leadingAnchor],
-            [self.profileDetailLabel.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-8],
+            [self.profileDetailLabel.trailingAnchor constraintEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-10],
             [self.profileDetailLabel.topAnchor constraintEqualToAnchor:self.protocolBadge.bottomAnchor constant:12],
             [self.profileDetailLabel.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-14]
         ]];
@@ -1166,8 +1176,8 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         for(NSIndexPath *ip in self.tableView.indexPathsForVisibleRows){
             if(ip.row<0||ip.row>=(NSInteger)profiles.count)continue;
             NSDictionary *p=profiles[ip.row];
-            UITableViewCell *cell=[self.tableView cellForRowAtIndexPath:ip];
-            UISwitch *sw=[cell.accessoryView.subviews.firstObject isKindOfClass:UISwitch.class]?(UISwitch *)cell.accessoryView.subviews.firstObject:nil;
+            CCTVResourceProfileCell *cell=(CCTVResourceProfileCell *)[self.tableView cellForRowAtIndexPath:ip];
+            UISwitch *sw=[cell isKindOfClass:CCTVResourceProfileCell.class]?cell.rowSwitch:nil;
             if(sw){BOOL expected=[p[@"enabled"] boolValue];if(sw.on!=expected)[sw setOn:expected animated:YES];}
         }
         return;
@@ -1560,8 +1570,9 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     NSNumber *cached=[self.rowHeightCache objectForKey:cacheKey];
     if(cached)return cached.doubleValue;
     BOOL plugin=[profile[@"type"] isEqual:@"plugin"],tvbox=[profile[@"type"] isEqual:@"tvbox"],hasExportMenu=plugin||[profile[@"source"] length]||[profile[@"native"] boolValue];
-    CGFloat accessoryWidth=plugin?104:(tvbox?44:(hasExportMenu?104:56));
-    CGFloat textWidth=MAX(44,cardWidth-22-12-accessoryWidth);
+    BOOL hasSwitch=plugin||(!tvbox&&([profile[@"source"] length]||[profile[@"native"] boolValue]||!hasExportMenu));
+    CGFloat trailingClusterWidth=16+8+44+(hasSwitch?(8+51):0);
+    CGFloat textWidth=MAX(44,cardWidth-16-3.5-8-10-trailingClusterWidth-16);
     UIFont *titleFont=HostRoundedFont(16, UIFontWeightBold, UIFontTextStyleHeadline),*detailFont=HostMonospacedDigitFont(12.5, UIFontWeightRegular, UIFontTextStyleFootnote);
     CGRect titleBounds=[title boundingRectWithSize:CGSizeMake(textWidth,ceil(titleFont.lineHeight*2)) options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading attributes:@{NSFontAttributeName:titleFont} context:nil];
     NSMutableParagraphStyle *paragraph=[NSMutableParagraphStyle new];paragraph.lineBreakMode=NSLineBreakByCharWrapping;paragraph.lineSpacing=3.2;paragraph.paragraphSpacing=2.0;
@@ -1611,7 +1622,14 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     c.imageView.image = nil;
     c.dragHandleView.tintColor = HostMutedText();
     c.accessoryView = nil;
-    c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    c.accessoryType = UITableViewCellAccessoryNone;
+    if (c.rowSwitch) {
+        [c.trailingControlsStack removeArrangedSubview:c.rowSwitch];
+        [c.rowSwitch removeFromSuperview];
+        c.rowSwitch = nil;
+    }
+    c.moreButton.hidden = YES;
+    c.moreButton.menu = nil;
     {
         NSDictionary *p = self.profiles[ip.row];
         if(![p isKindOfClass:NSDictionary.class])return c;
@@ -1648,7 +1666,10 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         NSString *protoTag=plugin?(p[@"runtime"]?:@"插件"):(tvbox?([p[@"catalogKind"] isEqual:@"maccms"]?@"MacCMS":@"合集"):@"M3U");c.protocolBadge.text=[NSString stringWithFormat:@" %@ ",protoTag];
         [c setNeedsLayout];
         if(!plugin&&!tvbox){
-            UISwitch *s=[self compactSwitchForRow:ip.row enabled:[p[@"enabled"] boolValue] label:[NSString stringWithFormat:@"加入频道 %@",p[@"name"]?:@"订阅"] source:p[@"source"]];c.accessoryView=[self switchAccessoryForSwitch:s width:56];
+            UISwitch *s=[self compactSwitchForRow:ip.row enabled:[p[@"enabled"] boolValue] label:[NSString stringWithFormat:@"加入频道 %@",p[@"name"]?:@"订阅"] source:p[@"source"]];
+            s.translatesAutoresizingMaskIntoConstraints=NO;
+            c.rowSwitch=s;
+            [c.trailingControlsStack insertArrangedSubview:s atIndex:1];
         }
         if(plugin||tvbox||[p[@"source"] length]||[p[@"native"] boolValue]){
             __weak typeof(self) weakSelf=self;NSString *source=[p[@"source"] isKindOfClass:NSString.class]?p[@"source"]:@"";BOOL macCMS=[p[@"catalogKind"] isEqual:@"maccms"];
@@ -1727,8 +1748,19 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
             if(maintActions.count)[menuSections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"resource.row.menu.maintenance" options:UIMenuOptionsDisplayInline children:maintActions]];
             if(orderActions.count)[menuSections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"resource.row.menu.order" options:UIMenuOptionsDisplayInline children:orderActions]];
             if(dangerActions.count)[menuSections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"resource.row.menu.danger" options:UIMenuOptionsDisplayInline children:dangerActions]];
-            UIButton *more=[UIButton buttonWithType:UIButtonTypeSystem];more.frame=CGRectMake(0,0,44,44);[more setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];more.menu=[UIMenu menuWithChildren:menuSections];more.showsMenuAsPrimaryAction=YES;more.accessibilityLabel=@"更多资源操作";more.accessibilityIdentifier=[NSString stringWithFormat:@"resource-more-%ld",(long)ip.row];more.tintColor=HostSecondaryText();more.backgroundColor=HostNeutralSurface();more.layer.cornerRadius=12;more.layer.cornerCurve=kCACornerCurveContinuous;more.layer.borderWidth=.6;HostSetLayerBorderColor(more,HostBorder());HostInstallPressFeedback(more);
-            if(plugin){BOOL runningState=[p[@"enabled"] boolValue];UISwitch *running=[self compactSwitchForRow:ip.row enabled:runningState label:[NSString stringWithFormat:@"%@服务，%@",p[@"name"]?:@"脚本",runningState?@"停止":@"启动"] source:p[@"source"]];UIView *actions=[[UIView alloc] initWithFrame:CGRectMake(0,0,104,44)];actions.isAccessibilityElement=NO;running.frame=CGRectMake(0,6.5,51,31);[actions addSubview:running];more.frame=CGRectMake(58,0,44,44);[actions addSubview:more];c.accessoryView=actions;}else if(!tvbox&&([p[@"source"] length]||[p[@"native"] boolValue])){UIView *actions=[[UIView alloc] initWithFrame:CGRectMake(0,0,104,44)];actions.isAccessibilityElement=NO;UISwitch *toggle=[c.accessoryView.subviews.firstObject isKindOfClass:UISwitch.class]?c.accessoryView.subviews.firstObject:nil;if(toggle){toggle.frame=CGRectMake(0,6.5,51,31);[actions addSubview:toggle];}more.frame=CGRectMake(58,0,44,44);[actions addSubview:more];c.accessoryView=actions;}else c.accessoryView=more;
+            c.moreButton.hidden=NO;
+            c.moreButton.menu=[UIMenu menuWithChildren:menuSections];
+            c.moreButton.accessibilityIdentifier=[NSString stringWithFormat:@"resource-more-%ld",(long)ip.row];
+            c.moreButton.tintColor=HostSecondaryText();
+            c.moreButton.backgroundColor=HostNeutralSurface();
+            HostSetLayerBorderColor(c.moreButton,HostBorder());
+            if(plugin){
+                BOOL runningState=[p[@"enabled"] boolValue];
+                UISwitch *running=[self compactSwitchForRow:ip.row enabled:runningState label:[NSString stringWithFormat:@"%@服务，%@",p[@"name"]?:@"脚本",runningState?@"停止":@"启动"] source:p[@"source"]];
+                running.translatesAutoresizingMaskIntoConstraints=NO;
+                c.rowSwitch=running;
+                [c.trailingControlsStack insertArrangedSubview:running atIndex:1];
+            }
         }
     }
     c.accessibilityValue=c.detailTextLabel.text;

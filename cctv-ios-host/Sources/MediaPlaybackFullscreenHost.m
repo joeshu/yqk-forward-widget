@@ -241,7 +241,7 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     };
     self.overlayController.canAutoHide = ^BOOL {
         MediaPlaybackFullscreenHost *owner = weakSelf;
-        return owner && owner.playingNow && !owner.controlsLocked && !UIAccessibilityIsVoiceOverRunning();
+        return owner && owner.playingNow && !owner.controlsLocked && !owner.attachedControls.menuPresented && !UIAccessibilityIsVoiceOverRunning();
     };
     [self.overlayController show];
 
@@ -266,8 +266,10 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     [self.view bringSubviewToFront:self.pipButton];
     [self.view bringSubviewToFront:self.feedbackGlass];
     [self.view bringSubviewToFront:self.feedbackLabel];
-    [self.view bringSubviewToFront:self.statsGlass];
-    [self.view bringSubviewToFront:self.statsLabel];
+    if (self.view.subviews.lastObject != self.statsLabel && !self.attachedControls.menuPresented) {
+        [self.view bringSubviewToFront:self.statsGlass];
+        [self.view bringSubviewToFront:self.statsLabel];
+    }
     [self.overlayController show];
 }
 
@@ -530,12 +532,15 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     self.pipButton.accessibilityLabel=active?@"退出画中画":@"开启画中画";
 }
 - (void)updatePlayingState:(BOOL)playing enabled:(BOOL)enabled {
+    BOOL stateChanged = (self.playingNow != playing);
     self.playingNow = playing;
     [self.playPauseButton setImage:[UIImage systemImageNamed:playing ? @"pause.fill" : @"play.fill"] forState:UIControlStateNormal];
     self.playPauseButton.accessibilityLabel = playing ? @"暂停" : @"播放";
     self.playPauseButton.enabled = enabled;
-    if (playing) [self.overlayController rearmAutoHide];
-    else [self.overlayController show];
+    if (stateChanged && !self.attachedControls.menuPresented) {
+        if (playing) [self.overlayController rearmAutoHide];
+        else [self.overlayController show];
+    }
 }
 
 - (void)attachAspectFitRenderView:(UIView *)renderView aspectRatio:(CGFloat)aspectRatio {

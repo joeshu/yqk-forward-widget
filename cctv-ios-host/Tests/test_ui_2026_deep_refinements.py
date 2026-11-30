@@ -103,9 +103,9 @@ class UI2026DeepRefinementsTests(unittest.TestCase):
     def test_ref14_resource_page_squircle_icon_horizontal_badges_and_full_width_detail(self):
         cc = (SOURCES / "ConfigCenterViewController.m").read_text(encoding="utf-8")
         self.assertIn("self.iconBadgeContainer=[UIView new];", cc)
-        self.assertIn("[self.profileTitleLabel.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-8]", cc)
+        self.assertIn("[self.profileTitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-10]", cc)
         self.assertIn("[self.latencyBadge.leadingAnchor constraintEqualToAnchor:self.protocolBadge.trailingAnchor constant:4]", cc)
-        self.assertIn("[self.profileDetailLabel.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-8]", cc)
+        self.assertIn("[self.profileDetailLabel.trailingAnchor constraintEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-10]", cc)
         self.assertIn('@"共 %lu 项 · 合集 %lu · 订阅启用 %lu · 服务启用 %lu · 运行中 %lu"', cc)
 
     def test_ref15_media_detail_and_inline_player_dedup_and_unclipped_controls(self):

@@ -435,6 +435,10 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 @property (nonatomic, strong) UILabel *feedbackLabel;
 @property (nonatomic, assign) NSUInteger feedbackGeneration;
 @property (nonatomic, strong, nullable) UIButton *pipButton;
+@property (nonatomic, strong) UIButton *rightRailToggleButton;
+@property (nonatomic, assign) BOOL rightRailExpanded;
+@property (nonatomic, strong, nullable) NSTimer *rightRailAutoCollapseTimer;
+- (void)applyRightRailExpanded:(BOOL)expanded animated:(BOOL)animated;
 @property (nonatomic, strong, nullable) AVPictureInPictureController *pipController;
 @property (nonatomic, assign) BOOL pictureInPictureActive;
 @property (nonatomic, assign) BOOL backgroundAudioSuspendedVideo;
@@ -693,17 +697,30 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     [pipBtn addTarget:self action:@selector(togglePictureInPicture) forControlEvents:UIControlEventTouchUpInside];
     self.pipButton = pipBtn;
 
-    UIStackView *rightRail = [[UIStackView alloc] initWithArrangedSubviews:@[lockBtn, rateBtn, favBtn, shareBtn, subBtn, pipBtn, drawerBtn]];
+    UIButton *railToggleBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    railToggleBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    HostStyleVideoOverlayGlassButton(railToggleBtn, 22.0);
+    HostInstallPressFeedback(railToggleBtn);
+    [railToggleBtn setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];
+    railToggleBtn.accessibilityIdentifier = @"media-drama-rail-toggle";
+    railToggleBtn.accessibilityLabel = @"展开操作栏";
+    railToggleBtn.accessibilityHint = @"展开或收起右侧播放控制按钮";
+    [railToggleBtn addTarget:self action:@selector(toggleRightRailExpanded) forControlEvents:UIControlEventTouchUpInside];
+    self.rightRailToggleButton = railToggleBtn;
+    self.rightRailExpanded = NO;
+
+    UIStackView *rightRail = [[UIStackView alloc] initWithArrangedSubviews:@[lockBtn, rateBtn, favBtn, shareBtn, subBtn, pipBtn, drawerBtn, railToggleBtn]];
     rightRail.translatesAutoresizingMaskIntoConstraints = NO;
     rightRail.axis = UILayoutConstraintAxisVertical;
     rightRail.alignment = UIStackViewAlignmentCenter;
-    rightRail.spacing = 12;
+    rightRail.spacing = 10;
     [self.view addSubview:rightRail];
 
-    for (UIButton *b in @[closeBtn, gravityBtn, lockBtn, rateBtn, favBtn, shareBtn, subBtn, pipBtn, drawerBtn]) {
+    for (UIButton *b in @[closeBtn, gravityBtn, lockBtn, rateBtn, favBtn, shareBtn, subBtn, pipBtn, drawerBtn, railToggleBtn]) {
         [b.widthAnchor constraintEqualToConstant:kHostMinTouchTarget].active = YES;
         [b.heightAnchor constraintEqualToConstant:kHostMinTouchTarget].active = YES;
     }
+    [self applyRightRailExpanded:NO animated:NO];
 
     [NSLayoutConstraint activateConstraints:@[
         [closeBtn.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:16],
@@ -711,7 +728,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         [gravityBtn.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],
         [gravityBtn.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:10],
         [rightRail.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],
-        [rightRail.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-42],
+        [rightRail.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-58],
 
         [self.pauseBadgeGlass.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [self.pauseBadgeGlass.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
@@ -828,6 +845,10 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 - (void)handleSingleTap:(UITapGestureRecognizer *)tap {
     if (self.screenLocked) {
         [self showFeedback:@"画面已锁定 · 点按右侧锁图标解锁"];
+        return;
+    }
+    if (self.rightRailExpanded) {
+        [self applyRightRailExpanded:NO animated:YES];
         return;
     }
     ShortDramaPlayerSlot *slot = self.playerPool[@(self.activeIndex)];
@@ -955,21 +976,78 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     self.lockButton.accessibilityValue = self.screenLocked ? @"已锁定" : @"未锁定";
     UIColor *tint = self.screenLocked ? [HostAccent() colorWithAlphaComponent:0.55] : [UIColor colorWithWhite:0.08 alpha:0.42];
     HostStyleVideoOverlayGlassContainerWithTint(self.lockButton, 22.0, tint);
-    for (UIView *v in @[self.closeButton, self.gravityButton, self.rateButton, self.favoriteButton, self.shareButton, self.drawerButton]) {
-        v.hidden = self.screenLocked;
-    }
+    self.closeButton.hidden = self.screenLocked;
+    self.gravityButton.hidden = self.screenLocked;
     if (self.screenLocked) {
-        self.subtitleButton.hidden = YES;
-        self.pipButton.hidden = YES;
+        [self.rightRailAutoCollapseTimer invalidate];
+        self.rightRailAutoCollapseTimer = nil;
+        self.rightRailExpanded = NO;
+        self.rightRailToggleButton.hidden = YES;
+        self.lockButton.hidden = NO;
+        for (UIView *v in @[self.rateButton, self.favoriteButton, self.shareButton, self.subtitleButton, self.pipButton, self.drawerButton]) {
+            v.hidden = YES;
+        }
     } else {
-        self.pipButton.hidden = !AVPictureInPictureController.isPictureInPictureSupported;
-        [self refreshSubtitleButtonVisibilityForSlot:self.playerPool[@(self.activeIndex)]];
+        self.rightRailToggleButton.hidden = NO;
+        [self applyRightRailExpanded:NO animated:NO];
     }
     [self showFeedback:self.screenLocked ? @"已锁定画面与滑动" : @"已解锁"];
 }
 
+- (void)toggleRightRailExpanded {
+    if (self.screenLocked) return;
+    HostHapticSelection();
+    [self applyRightRailExpanded:!self.rightRailExpanded animated:YES];
+}
+
+- (void)scheduleRightRailAutoCollapse {
+    [self.rightRailAutoCollapseTimer invalidate];
+    self.rightRailAutoCollapseTimer = nil;
+    if (!self.rightRailExpanded || UIAccessibilityIsVoiceOverRunning()) return;
+    __weak typeof(self) weakSelf = self;
+    self.rightRailAutoCollapseTimer = [NSTimer scheduledTimerWithTimeInterval:4.0 repeats:NO block:^(__unused NSTimer *timer) {
+        ShortDramaVerticalFeedController *owner = weakSelf;
+        if (owner && owner.rightRailExpanded && !owner.screenLocked) {
+            [owner applyRightRailExpanded:NO animated:YES];
+        }
+    }];
+}
+
+- (void)applyRightRailExpanded:(BOOL)expanded animated:(BOOL)animated {
+    [self.rightRailAutoCollapseTimer invalidate];
+    self.rightRailAutoCollapseTimer = nil;
+    self.rightRailExpanded = expanded && !self.screenLocked;
+    BOOL showItems = self.rightRailExpanded;
+    BOOL showPip = showItems && AVPictureInPictureController.isPictureInPictureSupported;
+    void (^applyBlock)(void) = ^{
+        self.lockButton.hidden = self.screenLocked ? NO : !showItems;
+        self.rateButton.hidden = !showItems;
+        self.favoriteButton.hidden = !showItems;
+        self.shareButton.hidden = !showItems;
+        self.drawerButton.hidden = !showItems;
+        self.pipButton.hidden = !showPip;
+        if (showItems) {
+            [self refreshSubtitleButtonVisibilityForSlot:self.playerPool[@(self.activeIndex)]];
+        } else {
+            self.subtitleButton.hidden = YES;
+        }
+        [self.rightRailToggleButton setImage:[UIImage systemImageNamed:(showItems ? @"xmark" : @"ellipsis")] forState:UIControlStateNormal];
+        self.rightRailToggleButton.accessibilityLabel = showItems ? @"收起操作栏" : @"展开操作栏";
+        self.rightRailToggleButton.accessibilityValue = showItems ? @"已展开" : @"已收起";
+    };
+    if (animated && !UIAccessibilityIsReduceMotionEnabled()) {
+        [UIView animateWithDuration:0.22 delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:0.4 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{
+            applyBlock();
+            [self.view layoutIfNeeded];
+        } completion:nil];
+    } else {
+        applyBlock();
+    }
+    if (showItems) [self scheduleRightRailAutoCollapse];
+}
+
 - (void)refreshSubtitleButtonVisibilityForSlot:(ShortDramaPlayerSlot *)slot {
-    if (self.screenLocked || !slot || !slot.player.currentItem) {
+    if (self.screenLocked || !self.rightRailExpanded || !slot || !slot.player.currentItem) {
         self.subtitleButton.hidden = YES;
         return;
     }
@@ -1230,6 +1308,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 }
 
 - (void)teardownFeed {
+    [self.rightRailAutoCollapseTimer invalidate];
+    self.rightRailAutoCollapseTimer = nil;
     if (!self.feedActive) return;
     ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
     [self persistSlotProgress:current completed:NO];
@@ -1440,9 +1520,13 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 #pragma mark - Sliding Pool & Resolution
 
 - (void)updateSlidingPoolAroundIndex:(NSInteger)centerIndex {
+    NSInteger previousIndex = self.activeIndex;
     ShortDramaPlayerSlot *outgoing = self.playerPool[@(self.activeIndex)];
     if (outgoing && outgoing.episodeIndex != centerIndex) [self persistSlotProgress:outgoing completed:NO];
     self.activeIndex = centerIndex;
+    if (previousIndex != centerIndex && self.rightRailExpanded && !self.screenLocked) {
+        [self applyRightRailExpanded:NO animated:YES];
+    }
     NSSet<NSNumber *> *keepKeys = [NSSet setWithObjects:@(centerIndex - 1), @(centerIndex), @(centerIndex + 1), nil];
     for (NSNumber *key in self.playerPool.allKeys.copy) {
         if (![keepKeys containsObject:key]) {

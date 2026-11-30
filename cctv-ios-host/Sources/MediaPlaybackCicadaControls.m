@@ -1,8 +1,27 @@
 #import "MediaPlaybackCicadaControls.h"
 #import "HostTheme.h"
 
+@interface CCTVMediaMenuButton : UIButton
+@property(nonatomic,assign,readonly) BOOL menuPresented;
+@property(nonatomic,copy,nullable) void (^onMenuStateChanged)(BOOL presented);
+@end
+
+@implementation CCTVMediaMenuButton
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)configuration animator:(id<UIContextMenuInteractionAnimating>)animator {
+    [super contextMenuInteraction:interaction willDisplayMenuForConfiguration:configuration animator:animator];
+    _menuPresented = YES;
+    if (self.onMenuStateChanged) self.onMenuStateChanged(YES);
+}
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction willEndForConfiguration:(UIContextMenuConfiguration *)configuration animator:(id<UIContextMenuInteractionAnimating>)animator {
+    [super contextMenuInteraction:interaction willEndForConfiguration:configuration animator:animator];
+    _menuPresented = NO;
+    if (self.onMenuStateChanged) self.onMenuStateChanged(NO);
+}
+@end
+
 @interface MediaPlaybackCicadaControls ()
 @property(nonatomic,strong,readwrite) UIView *view;
+- (UIButton *)menuControlButton:(nullable NSString *)symbol label:(NSString *)label onMenuStateChanged:(void (^)(BOOL presented))handler;
 @property(nonatomic,strong,readwrite) UIButton *playPauseButton;
 @property(nonatomic,strong,readwrite) UIButton *rewindButton;
 @property(nonatomic,strong,readwrite) UIButton *forwardButton;
@@ -41,12 +60,19 @@
         _forwardButton.accessibilityIdentifier=@"media-cicada-forward";
         _forwardButton.accessibilityHint=@"快进 10 秒";
 
-        _rateButton=[self controlButton:nil label:@"倍速" target:nil action:NULL];
+        __weak typeof(self) weakControls = self;
+        _rateButton=[self menuControlButton:nil label:@"倍速" onMenuStateChanged:^(BOOL presented){
+            MediaPlaybackCicadaControls *o = weakControls;
+            if (o && o.onMenuVisibilityChanged) o.onMenuVisibilityChanged(o.menuPresented);
+        }];
         _rateButton.accessibilityIdentifier=@"media-cicada-rate";
         _rateButton.showsMenuAsPrimaryAction=YES;
         _rateButton.accessibilityHint=@"调整播放倍速";
 
-        _optionsButton=[self controlButton:@"slider.horizontal.3" label:@"画面比例与播放设置" target:nil action:NULL];
+        _optionsButton=[self menuControlButton:@"slider.horizontal.3" label:@"画面比例与播放设置" onMenuStateChanged:^(BOOL presented){
+            MediaPlaybackCicadaControls *o = weakControls;
+            if (o && o.onMenuVisibilityChanged) o.onMenuVisibilityChanged(o.menuPresented);
+        }];
         _optionsButton.accessibilityIdentifier=@"media-cicada-options";
         _optionsButton.showsMenuAsPrimaryAction=YES;
         _optionsButton.accessibilityHint=@"画面比例与播放设置";
@@ -189,4 +215,24 @@
     [self.pipButton removeTarget:nil action:NULL forControlEvents:UIControlEventTouchUpInside];
     if(target&&action)[self.pipButton addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
 }
+- (BOOL)menuPresented {
+    BOOL opt = [self.optionsButton isKindOfClass:CCTVMediaMenuButton.class] && ((CCTVMediaMenuButton *)self.optionsButton).menuPresented;
+    BOOL rate = [self.rateButton isKindOfClass:CCTVMediaMenuButton.class] && ((CCTVMediaMenuButton *)self.rateButton).menuPresented;
+    return opt || rate;
+}
+
+- (UIButton *)menuControlButton:(nullable NSString *)symbol label:(NSString *)label onMenuStateChanged:(void (^)(BOOL presented))handler {
+    CCTVMediaMenuButton *button = [CCTVMediaMenuButton buttonWithType:UIButtonTypeSystem];
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    button.tintColor = UIColor.whiteColor;
+    button.titleLabel.font = HostMonospacedDigitFont(12, UIFontWeightSemibold, UIFontTextStyleCaption1);
+    if (symbol.length) [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+    button.accessibilityLabel = label;
+    button.onMenuStateChanged = handler;
+    HostInstallPressFeedback(button);
+    [button.widthAnchor constraintGreaterThanOrEqualToConstant:kHostMinTouchTarget].active = YES;
+    [button.heightAnchor constraintEqualToConstant:kHostMinTouchTarget].active = YES;
+    return button;
+}
+
 @end
