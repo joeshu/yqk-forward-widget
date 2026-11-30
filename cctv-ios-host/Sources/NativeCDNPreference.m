@@ -158,7 +158,7 @@ static NSString *CCTVSDKNormalizeCodecName(NSString *raw) {
     double width = 0, height = 0;
     id natVal = CCTVSDKValueForKey(innerCore, @"naturalSize");
     if ([natVal isKindOfClass:NSValue.class]) {
-        CGSize sz = [(NSValue *)natVal CGSizeValue];
+        CGSize sz; [natVal getValue:&sz];
         if (isfinite(sz.width) && isfinite(sz.height) && sz.width > 0 && sz.height > 0) {
             width = sz.width; height = sz.height;
         }
