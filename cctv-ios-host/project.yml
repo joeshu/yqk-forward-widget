@@ -7,7 +7,7 @@ options:
 settings:
   base:
     ENABLE_BITCODE: NO
-    OTHER_LDFLAGS: "-ObjC -lresolv -lz"
+    OTHER_LDFLAGS: "-ObjC -lresolv -lz -lsqlite3"
     HEADER_SEARCH_PATHS: "$(SRCROOT)/Sources/Include"
 targets:
   CCTVHost:
@@ -36,6 +36,10 @@ targets:
       - sdk: UniformTypeIdentifiers.framework
       - sdk: QuartzCore.framework
       - sdk: MetricKit.framework
+      - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
+      - sdk: MediaPlayer.framework
+      - sdk: UserNotifications.framework
       - framework: Frameworks/CNPlayerSDK.framework
         embed: true
         codeSign: true
@@ -45,6 +49,38 @@ targets:
       - framework: Frameworks/alivcffmpeg.framework
         embed: true
         codeSign: true
+  CCTVHostSimHost:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Resources
+        excludes:
+          - Info.plist
+      - path: Tests/UISmoke/SDKStub.m
+      - path: Tests/UISmoke/CicadaSDKStub.m
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.cctvhost.simhost
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    dependencies:
+      - sdk: ImageIO.framework
+      - sdk: JavaScriptCore.framework
+      - sdk: WebKit.framework
+      - sdk: Security.framework
+      - sdk: CoreGraphics.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreVideo.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: QuartzCore.framework
+      - sdk: MetricKit.framework
+      - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
+      - sdk: MediaPlayer.framework
+      - sdk: UserNotifications.framework
   CCTVHostTests:
     type: bundle.unit-test
     platform: iOS
@@ -55,15 +91,16 @@ targets:
         HEADER_SEARCH_PATHS:
           - "$(SRCROOT)/Sources"
           - "$(inherited)"
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/CCTVHost.app/CCTVHost"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/CCTVHostSimHost.app/CCTVHostSimHost"
         BUNDLE_LOADER: "$(TEST_HOST)"
     dependencies:
-      - target: CCTVHost
+      - target: CCTVHostSimHost
 schemes:
   CCTVHost:
     build:
       targets:
-        CCTVHost: all
+        CCTVHost: [run, archive, profile, analyze]
+        CCTVHostSimHost: [test]
         CCTVHostTests: [test]
     test:
       targets:
