@@ -300,8 +300,8 @@ static void SmokePlaybackPrefetchReuse(void) {
     NSString *identity=[probe prefetchIdentityForEpisode:episodes[1]];
     [probe prepareAssetForPrefetchedResult:result identity:identity];
     SmokePreparedAsset *prepared=[probe valueForKey:@"prefetchedAsset"];
-    check(prepared&&prepared.metadataLoads==1&&probe.preparedHeaders.count==0,@"local relay metadata is warmed once without forwarding source credentials");
-    check([probe consumePrefetchedAssetForURL:[NSURL URLWithString:result[@"url"]] headers:@{}]==prepared&&prepared.cancellations==0,@"the next selection consumes the exact prepared AVURLAsset");
+    check(prepared&&prepared.metadataLoads==1&&probe.preparedHeaders.count==1&&[probe.preparedHeaders[@"X-CCTVHost-Token"] isKindOfClass:NSString.class]&&[(NSString *)probe.preparedHeaders[@"X-CCTVHost-Token"] length]>0&&probe.preparedHeaders[@"Cookie"]==nil,@"local relay metadata is warmed once without forwarding source credentials");
+    check([probe consumePrefetchedAssetForURL:[NSURL URLWithString:result[@"url"]] headers:probe.preparedHeaders]==prepared&&prepared.cancellations==0,@"the next selection consumes the exact prepared AVURLAsset");
     check([probe consumePrefetchedAssetForURL:[NSURL URLWithString:result[@"url"]] headers:@{}]==nil,@"prepared asset ownership transfers only once");
     [probe prepareAssetForPrefetchedResult:result identity:identity];prepared=[probe valueForKey:@"prefetchedAsset"];
     [probe setValue:@(CACurrentMediaTime()-121) forKey:@"prefetchedAssetAt"];
