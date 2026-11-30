@@ -427,7 +427,9 @@ jobs:
 
   ui-preview:
     runs-on: macos-26
-    timeout-minutes: 15
+    # 2026-11-30: 15 分钟不够——attempt 2 里 step 4 冒烟单步跑了 11 分 15 秒
+    #（1.98 同步 5 分 22 秒），step 5 还没跑完就被超时杀掉；30 分钟才够。
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
