@@ -63,7 +63,10 @@
 }
 
 - (NSString *)formatBitrateMbps:(double)bps {
-    if (bps <= 0 || isnan(bps) || isinf(bps)) return @"检测中";
+    return [self formatBitrateMbps:bps timedOut:NO];
+}
+- (NSString *)formatBitrateMbps:(double)bps timedOut:(BOOL)timedOut {
+    if (bps <= 0 || isnan(bps) || isinf(bps)) return timedOut ? @"暂无" : @"检测中";
     if (bps >= 1000000.0) return [NSString stringWithFormat:@"%.2f Mbps", bps / 1000000.0];
     return [NSString stringWithFormat:@"%.0f kbps", bps / 1000.0];
 }
@@ -174,20 +177,31 @@
         }
     } else if (self.currentPlayer) {
         nodeInfo = [NativeCDNPreference observedCDNDescriptionForPlayer:self.currentPlayer] ?: @"";
-        double rw = [self.requestedNativeRoute[@"w"] doubleValue];
-        double rh = [self.requestedNativeRoute[@"h"] doubleValue];
-        if (rw > 0 && rh > 0) {
-            videoSize = CGSizeMake(rw, rh);
-        } else if ([self.routeName containsString:@"4K"]) {
-            videoSize = CGSizeMake(3840, 2160);
-        } else if ([self.routeName containsString:@"1080"] || [self.routeName containsString:@"超高清"]) {
-            videoSize = CGSizeMake(1920, 1080);
-        } else if ([self.routeName containsString:@"720"] || [self.routeName containsString:@"高清"]) {
-            videoSize = CGSizeMake(1280, 720);
-        }
-        if (bitrateBps <= 0 && self.channelID.length) {
-            double kbps = [self.channelTelemetryStore[self.channelID][@"sampleKBps"] doubleValue];
-            if (kbps > 0) bitrateBps = kbps * 8.0 * 1000.0;
+        NSDictionary *sdkMetrics = [NativeCDNPreference observedStreamMetricsForPlayer:self.currentPlayer];
+        double sw = [sdkMetrics[@"width"] doubleValue], sh = [sdkMetrics[@"height"] doubleValue];
+        if (sw > 0 && sh > 0) videoSize = CGSizeMake(sw, sh);
+        double sbr = [sdkMetrics[@"bitrateBps"] doubleValue];
+        if (sbr > 0) bitrateBps = sbr;
+        double sfps = [sdkMetrics[@"fps"] doubleValue];
+        if (sfps > 0) fps = sfps;
+        NSString *svc = [sdkMetrics[@"videoCodec"] isKindOfClass:NSString.class] ? sdkMetrics[@"videoCodec"] : @"";
+        if (svc.length) videoCodec = svc;
+        NSString *sac = [sdkMetrics[@"audioCodec"] isKindOfClass:NSString.class] ? sdkMetrics[@"audioCodec"] : @"";
+        if (sac.length) audioCodec = sac;
+        double sbuf = [sdkMetrics[@"bufferedSec"] doubleValue];
+        if (sbuf > 0) bufferedSec = sbuf;
+        if (videoSize.width <= 0 || videoSize.height <= 0) {
+            double rw = [self.requestedNativeRoute[@"w"] doubleValue];
+            double rh = [self.requestedNativeRoute[@"h"] doubleValue];
+            if (rw > 0 && rh > 0) {
+                videoSize = CGSizeMake(rw, rh);
+            } else if ([self.routeName containsString:@"4K"]) {
+                videoSize = CGSizeMake(3840, 2160);
+            } else if ([self.routeName containsString:@"1080"] || [self.routeName containsString:@"超高清"]) {
+                videoSize = CGSizeMake(1920, 1080);
+            } else if ([self.routeName containsString:@"720"] || [self.routeName containsString:@"高清"]) {
+                videoSize = CGSizeMake(1280, 720);
+            }
         }
     }
 
@@ -195,20 +209,22 @@
     if (bitrateBps > 0) {
         self.liveBitrateBps = bitrateBps;
         self.livePeakBitrateBps = MAX(self.livePeakBitrateBps, bitrateBps);
+        peakBps = MAX(peakBps, self.livePeakBitrateBps);
     }
     if (fps > 0) self.liveFPS = fps;
     if (videoCodec.length) self.liveVideoCodec = videoCodec;
     if (audioCodec.length) self.liveAudioCodec = audioCodec;
 
+    BOOL metricsTimedOut = self.firstRender && self.playStartedAt > 0 && (CACurrentMediaTime() - (self.playStartedAt + self.firstFrameSeconds)) >= 10.0;
     NSString *tier = [self resolutionTierTagForSize:videoSize];
     NSString *resLong = videoSize.width > 0
         ? (tier.length ? [NSString stringWithFormat:@"%.0f × %.0f (%@)", videoSize.width, videoSize.height, tier] : [NSString stringWithFormat:@"%.0f × %.0f", videoSize.width, videoSize.height])
-        : @"等待视频信息";
+        : (metricsTimedOut ? @"暂无" : @"等待视频信息");
     NSString *resShort = tier.length ? [[tier componentsSeparatedByString:@" "] firstObject] : (videoSize.width > 0 ? [NSString stringWithFormat:@"%.0fP", MIN(videoSize.width, videoSize.height)] : @"—");
-    NSString *bitrateStr = [self formatBitrateMbps:bitrateBps];
+    NSString *bitrateStr = [self formatBitrateMbps:bitrateBps timedOut:metricsTimedOut];
     NSString *bitrateShort = bitrateBps >= 1000000.0 ? [NSString stringWithFormat:@"%.1fM", bitrateBps / 1000000.0] : (bitrateBps > 0 ? [NSString stringWithFormat:@"%.0fK", bitrateBps / 1000.0] : @"—");
-    NSString *peakStr = peakBps > 0 ? [self formatBitrateMbps:peakBps] : @"—";
-    NSString *fpsStr = fps > 0 ? [NSString stringWithFormat:@"%.0f FPS", fps] : @"—";
+    NSString *peakStr = peakBps > 0 ? [self formatBitrateMbps:peakBps timedOut:metricsTimedOut] : (metricsTimedOut ? @"暂无" : @"—");
+    NSString *fpsStr = fps > 0 ? [NSString stringWithFormat:@"%.0f FPS", fps] : (metricsTimedOut ? @"暂无" : @"—");
     NSString *codecStr = videoCodec.length ? (audioCodec.length ? [NSString stringWithFormat:@"%@ / %@", videoCodec, audioCodec] : videoCodec) : @"硬解自动";
     NSString *codecShort = videoCodec.length ? [[videoCodec componentsSeparatedByString:@" "] firstObject] : @"自动";
     NSString *bufferStr = bufferedSec >= 0 ? [NSString stringWithFormat:@"%.1f 秒", bufferedSec] : (self.firstRender ? @"实时流正常" : @"缓冲中");

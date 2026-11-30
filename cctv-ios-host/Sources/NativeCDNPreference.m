@@ -1,5 +1,7 @@
 #import "NativeCDNPreference.h"
+#import <CoreGraphics/CoreGraphics.h>
 #import <objc/message.h>
+#include <math.h>
 #include <string.h>
 
 @interface NativeCDNPreference ()
@@ -93,5 +95,144 @@
         NSURLComponents *url=[NSURLComponents componentsWithString:[host containsString:@"://"]?host:[@"https://" stringByAppendingString:host]];
         return url.host.length?url.host:@"未知（SDK 节点格式不支持）";
     }@catch(NSException *exception){NSLog(@"[CCTVHost] CNPlayer CDN observe raised %@",exception.name);return @"未知（SDK 未返回实际节点）";}
+}
+static id CCTVSDKValueForKey(id target, NSString *key) {
+    if (!target || !key.length) return nil;
+    @try { return [target valueForKey:key]; } @catch (NSException *e) { return nil; }
+}
+static double CCTVSDKDoubleForKey(id target, NSString *key) {
+    id val = CCTVSDKValueForKey(target, key);
+    if (!val || ![val respondsToSelector:@selector(doubleValue)]) return 0;
+    double d = [val doubleValue];
+    return (isfinite(d) && d > 0) ? d : 0;
+}
+static NSString *CCTVSDKStringForKey(id target, NSString *key) {
+    id val = CCTVSDKValueForKey(target, key);
+    return ([val isKindOfClass:NSString.class] && [(NSString *)val length]) ? (NSString *)val : nil;
+}
+static double CCTVSDKInvokeNumericSelector(id target, NSString *selectorName) {
+    if (!target || !selectorName.length) return 0;
+    SEL sel = NSSelectorFromString(selectorName);
+    if (![target respondsToSelector:sel]) return 0;
+    NSMethodSignature *sig = [target methodSignatureForSelector:sel];
+    if (!sig || sig.numberOfArguments != 2) return 0;
+    char r = sig.methodReturnType[0];
+    @try {
+        NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+        inv.target = target;
+        inv.selector = sel;
+        [inv invoke];
+        if (r == 'q') { long long v = 0; [inv getReturnValue:&v]; return v > 0 ? (double)v : 0; }
+        if (r == 'Q') { unsigned long long v = 0; [inv getReturnValue:&v]; return v > 0 ? (double)v : 0; }
+        if (r == 'i') { int v = 0; [inv getReturnValue:&v]; return v > 0 ? (double)v : 0; }
+        if (r == 'I') { unsigned int v = 0; [inv getReturnValue:&v]; return v > 0 ? (double)v : 0; }
+        if (r == 'd') { double v = 0; [inv getReturnValue:&v]; return (isfinite(v) && v > 0) ? v : 0; }
+        if (r == 'f') { float v = 0; [inv getReturnValue:&v]; return (isfinite(v) && v > 0) ? (double)v : 0; }
+    } @catch (NSException *e) { return 0; }
+    return 0;
+}
+static double CCTVSDKNormalizeBitrateBps(double raw) {
+    if (!isfinite(raw) || raw <= 0) return 0;
+    return raw >= 50000.0 ? raw : (raw * 1000.0);
+}
+static NSString *CCTVSDKNormalizeCodecName(NSString *raw) {
+    if (!raw.length) return @"";
+    NSString *lower = raw.lowercaseString;
+    if ([lower containsString:@"265"] || [lower containsString:@"hevc"] || [lower containsString:@"hvc1"] || [lower containsString:@"hev1"]) return @"HEVC (H.265)";
+    if ([lower containsString:@"264"] || [lower containsString:@"avc"]) return @"H.264";
+    if ([lower containsString:@"aac"] || [lower containsString:@"mp4a"]) return @"AAC";
+    if ([lower containsString:@"eac3"] || [lower containsString:@"ec-3"]) return @"E-AC-3";
+    if ([lower containsString:@"ac3"] || [lower containsString:@"ac-3"]) return @"AC-3";
+    return raw.uppercaseString;
+}
++ (NSDictionary *)observedStreamMetricsForPlayer:(id)player {
+    if (!player) return @{};
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    id midCore = CCTVSDKValueForKey(player, @"playerCore");
+    id innerCore = midCore ? CCTVSDKValueForKey(midCore, @"playerCore") : nil;
+    id monitor = innerCore ? CCTVSDKValueForKey(innerCore, @"monitor") : nil;
+    if (!monitor && midCore) monitor = CCTVSDKValueForKey(midCore, @"monitor");
+
+    // 1. Resolution: innerCore.naturalSize (IJKFFMoviePlayerController / IJKAVMoviePlayerController)
+    //    -> monitor.width/height (IJKFFMonitor) -> CNPlayer.width/height
+    double width = 0, height = 0;
+    id natVal = CCTVSDKValueForKey(innerCore, @"naturalSize");
+    if ([natVal isKindOfClass:NSValue.class]) {
+        CGSize sz = [(NSValue *)natVal CGSizeValue];
+        if (isfinite(sz.width) && isfinite(sz.height) && sz.width > 0 && sz.height > 0) {
+            width = sz.width; height = sz.height;
+        }
+    }
+    if (width <= 0 || height <= 0) {
+        double mw = CCTVSDKDoubleForKey(monitor, @"width"), mh = CCTVSDKDoubleForKey(monitor, @"height");
+        if (mw > 0 && mh > 0) { width = mw; height = mh; }
+    }
+    if (width <= 0 || height <= 0) {
+        double pw = CCTVSDKDoubleForKey(player, @"width"), ph = CCTVSDKDoubleForKey(player, @"height");
+        if (pw > 0 && ph > 0) { width = pw; height = ph; }
+    }
+
+    // 2. Framerate: innerCore.fpsAtOutput -> innerCore.fpsInMeta -> monitor.fps
+    double fps = CCTVSDKDoubleForKey(innerCore, @"fpsAtOutput");
+    if (fps <= 0) fps = CCTVSDKDoubleForKey(innerCore, @"fpsInMeta");
+    if (fps <= 0) fps = CCTVSDKDoubleForKey(monitor, @"fps");
+
+    // 3. Bitrate (bps): innerCore -GetBitrate -> monitor.bitrate -> CNPlayer.currentBitrate -> currentRateItem.bitrate
+    double bitrateBps = CCTVSDKNormalizeBitrateBps(CCTVSDKInvokeNumericSelector(innerCore, @"GetBitrate"));
+    if (bitrateBps <= 0) bitrateBps = CCTVSDKNormalizeBitrateBps(CCTVSDKDoubleForKey(monitor, @"bitrate"));
+    if (bitrateBps <= 0) bitrateBps = CCTVSDKNormalizeBitrateBps(CCTVSDKDoubleForKey(player, @"currentBitrate"));
+    if (bitrateBps <= 0) {
+        id item = CCTVSDKValueForKey(player, @"currentPlayerItem");
+        id rateMgr = CCTVSDKValueForKey(item, @"rateManager");
+        id curRate = CCTVSDKValueForKey(rateMgr, @"currentRateItem");
+        bitrateBps = CCTVSDKNormalizeBitrateBps(CCTVSDKDoubleForKey(curRate, @"bitrate"));
+    }
+
+    // 4. Codecs: IJKFFMonitor.vcodec / acodec
+    NSString *vcodec = CCTVSDKNormalizeCodecName(CCTVSDKStringForKey(monitor, @"vcodec"));
+    NSString *acodec = CCTVSDKNormalizeCodecName(CCTVSDKStringForKey(monitor, @"acodec"));
+
+    // 5. CicadaPlayer inner core fallback (CNLiveCicadaPlayer -> CicadaPlayer -getCurrentTrack:)
+    if (innerCore && (width <= 0 || bitrateBps <= 0 || fps <= 0)) {
+        SEL trackSel = NSSelectorFromString(@"getCurrentTrack:");
+        if ([innerCore respondsToSelector:trackSel]) {
+            NSMethodSignature *sig = [innerCore methodSignatureForSelector:trackSel];
+            if (sig && sig.numberOfArguments == 3 && sig.methodReturnType[0] == '@') {
+                @try {
+                    NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+                    inv.target = innerCore;
+                    inv.selector = trackSel;
+                    int trackType = 0; // CICADA_TRACK_VIDEO
+                    [inv setArgument:&trackType atIndex:2];
+                    [inv invoke];
+                    __unsafe_unretained id track = nil;
+                    [inv getReturnValue:&track];
+                    if (track) {
+                        if (width <= 0 || height <= 0) {
+                            double tw = CCTVSDKDoubleForKey(track, @"videoWidth"), th = CCTVSDKDoubleForKey(track, @"videoHeight");
+                            if (tw > 0 && th > 0) { width = tw; height = th; }
+                        }
+                        if (bitrateBps <= 0) bitrateBps = CCTVSDKNormalizeBitrateBps(CCTVSDKDoubleForKey(track, @"trackBitrate"));
+                    }
+                } @catch (NSException *e) {}
+            }
+        }
+    }
+
+    // 6. Buffer duration (seconds)
+    double bufferedSec = CCTVSDKDoubleForKey(player, @"bufferDuration");
+    if (bufferedSec <= 0 && innerCore) {
+        double playable = CCTVSDKDoubleForKey(innerCore, @"playableDuration");
+        double current = CCTVSDKDoubleForKey(innerCore, @"currentPlaybackTime");
+        if (playable > current) bufferedSec = playable - current;
+    }
+
+    if (width > 0 && height > 0) { out[@"width"] = @(width); out[@"height"] = @(height); }
+    if (bitrateBps > 0) out[@"bitrateBps"] = @(bitrateBps);
+    if (fps > 0) out[@"fps"] = @(fps);
+    if (vcodec.length) out[@"videoCodec"] = vcodec;
+    if (acodec.length) out[@"audioCodec"] = acodec;
+    if (bufferedSec > 0) out[@"bufferedSec"] = @(bufferedSec);
+    return out.copy;
 }
 @end

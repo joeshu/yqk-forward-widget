@@ -884,6 +884,7 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 - (void)stopRemoteProgressWatchdog;
 - (void)checkRemotePlaybackProgressForItem:(AVPlayerItem *)item generation:(NSUInteger)generation;
 - (NSString *)formatBitrateMbps:(double)bps;
+- (NSString *)formatBitrateMbps:(double)bps timedOut:(BOOL)timedOut;
 - (NSString *)resolutionTierTagForSize:(CGSize)size;
 - (NSString *)codecNameFromFourCC:(FourCharCode)subType;
 - (NSDictionary *)collectLiveStreamMetrics;

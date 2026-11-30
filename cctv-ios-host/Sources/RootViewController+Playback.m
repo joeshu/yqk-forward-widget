@@ -970,6 +970,19 @@
 - (void)player:(id)player statEvent:(NSUInteger)event value:(id)value {
     if (![NSThread isMainThread]) { NSTimeInterval received=CACurrentMediaTime();NSUInteger generation=self.playbackGeneration; dispatch_async(dispatch_get_main_queue(), ^{ if(generation!=self.playbackGeneration)return; [self log:@"SDK stat callback %@ · raw +%.3fs · mainLag %.3fs",@(event),received-self.playStartedAt,CACurrentMediaTime()-received];[self player:player statEvent:event value:value]; }); return; }
     if (player != self.currentPlayer) return;
+    if ([value isKindOfClass:NSDictionary.class]) {
+        NSDictionary *sv = (NSDictionary *)value;
+        double sw = [sv[@"width"] doubleValue], sh = [sv[@"height"] doubleValue];
+        if (sw > 0 && sh > 0) self.liveVideoSize = CGSizeMake(sw, sh);
+        double sbr = [sv[@"bitrate"] doubleValue] > 0 ? [sv[@"bitrate"] doubleValue] : [sv[@"bitrateBps"] doubleValue];
+        if (isfinite(sbr) && sbr > 0) {
+            double bps = sbr >= 50000.0 ? sbr : (sbr * 1000.0);
+            self.liveBitrateBps = bps;
+            self.livePeakBitrateBps = MAX(self.livePeakBitrateBps, bps);
+        }
+        double sfps = [sv[@"fps"] doubleValue];
+        if (isfinite(sfps) && sfps > 0) self.liveFPS = sfps;
+    }
     [self.timeshiftController noteStatEvent:event];
     if((event==1 || event==2) && (self.nativeTimeShiftActive || self.nativeTransitionKind.length || self.timeshiftController.state==CCTVTimeshiftStateSeeking || self.timeshiftController.state==CCTVTimeshiftStateReturningToLive) && self.startupTrace.stages[@"prepared"]==nil){
         self.firstRender=NO;
