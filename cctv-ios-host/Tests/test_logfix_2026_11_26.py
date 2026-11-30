@@ -296,9 +296,10 @@ class LogfixF3BridgeTimeoutTests(unittest.TestCase):
 class LiveRouteRecovery:
     """playbackFailed -12909 分支的镜像（RootViewController+Playback.m）。
 
-    每条自选线路各有一次恢复机会：失败即切下一条；线路耗尽回 SDK 自动；
-    SDK 自动失败走 retryCount 分支（最多 2 次），耗尽才显示失败。
-    同一次失败的重复回调在 nativePlaybackFailed 置位后被抑制。
+    自选 SDK 线路遇到 -12909（kVTVideoDecoderBadDataErr）时立即展示可读失败并
+    记录 playback_failed 诊断事件，不再静默循环切换 WS→BD→KS→SDK 自动；
+    保留所选线路供用户显式重试或换线。同一次失败的重复回调在 nativePlaybackFailed
+    置位后仍被抑制。
     """
 
     def __init__(self, routes):
@@ -316,11 +317,7 @@ class LiveRouteRecovery:
         if self.recovery_used[self.current]:
             return "retry_sdk_auto"
         self.recovery_used[self.current] = True
-        if self.current + 1 < len(self.routes):
-            self.current += 1
-            return ("switch_route", self.routes[self.current])
-        self.current = len(self.routes)
-        return ("sdk_auto", None)
+        return ("display_failure", self.routes[self.current])
 
     def on_new_attempt(self):
         # playChannel:route: 为新线路复位恢复标记与重试计数。
@@ -328,22 +325,19 @@ class LiveRouteRecovery:
 
 
 class LogfixF4Live12909Tests(unittest.TestCase):
-    # F4：-12909 首次失败自动切下一条线；切完仍失败才显示失败；风暴仍被抑制。
+    # F4：-12909 立即显示自选线路失败、不静默切自动；风暴仍被抑制。
 
-    def test_three_self_selected_routes_fall_through_to_sdk_auto(self):
+    def test_self_selected_route_12909_fails_visibly_without_silent_switch(self):
         live = LiveRouteRecovery(["WS", "BD", "KS"])
-        self.assertEqual(live.on_12909(), ("switch_route", "BD"))
-        live.on_new_attempt()
-        self.assertEqual(live.on_12909(), ("switch_route", "KS"))
-        live.on_new_attempt()
-        self.assertEqual(live.on_12909(), ("sdk_auto", None))
+        self.assertEqual(live.on_12909(), ("display_failure", "WS"))
+        self.assertEqual(live.current, 0)
 
     def test_duplicate_callback_for_the_same_failure_is_suppressed(self):
         live = LiveRouteRecovery(["WS", "BD"])
-        self.assertEqual(live.on_12909(), ("switch_route", "BD"))
+        self.assertEqual(live.on_12909(), ("display_failure", "WS"))
         self.assertEqual(live.on_12909(), "suppressed_duplicate_callback")
 
-    def test_12909_branch_auto_advances_and_shows_failure_only_when_exhausted(self):
+    def test_12909_branch_fails_fast_visibly_without_silent_route_cycling(self):
         playback = _read("RootViewController+Playback.m")
         failed_start = playback.index(
             "- (void)player:(id)player playbackFailed:(NSError *)error {")
@@ -354,10 +348,10 @@ class LogfixF4Live12909Tests(unittest.TestCase):
         branch_end = failed_body.index(
             'if (error.code >= 4000 && error.code < 5000)', branch_start)
         branch = failed_body[branch_start:branch_end]
-        # 一次恢复机会占位，之后自动切下一条线，不再原地显示失败。
+        # 自选 SDK 线路 -12909 立即通过 displayNativePlaybackFailure 展示可读错误并记诊断，不静默换线。
         self.assertIn("self.nativeStartupRecoveryUsed=YES;", branch)
-        self.assertIn("[self retryPlaybackWithAlternateSource];", branch)
-        self.assertNotIn("displayNativePlaybackFailure", branch)
+        self.assertIn("displayNativePlaybackFailure:", branch)
+        self.assertNotIn("[self retryPlaybackWithAlternateSource];", branch)
         # 条件本身不动：仅自选 SDK 线路、仅 -12909、仅未用过恢复机会。
         self.assertIn("CCTVRouteRequiresSDK(self.requestedNativeRoute)", failed_body)
         self.assertIn("error.code == -12909", failed_body)

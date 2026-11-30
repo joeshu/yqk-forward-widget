@@ -242,6 +242,7 @@ extern BOOL MPVSeekRunSmokeChecks(void);
 + (NSInteger)smokeCicadaLicenseOverrideCount;
 + (void)smokeFailNextChannelConfiguration;
 + (void)smokeFailChannelConfigurations:(NSInteger)count;
++ (void)smokeSetEmitFirstFrame:(BOOL)emit;
 @end
 @interface PyHost (SmokeMetrics)
 + (NSInteger)smokeStartCount;
@@ -980,12 +981,16 @@ static void next(NSArray *steps, NSUInteger index) {
             check(selectedUDRMURL.length>0&&[selectedUDRMURL.lowercaseString containsString:@"/udrm"],@"CCTV-1 manual-route regression uses the bundled UDRM address");
             [root setValue:[@{(selectedUDRMURL?:@"missing-url"):@{@"plain":@YES,@"at":@(CACurrentMediaTime())}} mutableCopy] forKey:@"plainRouteCache"];
             configuredBeforeUDRM=[CNPlayer smokeConfigureCount];urlConfiguredBeforeUDRM=[CNPlayer smokeURLConfigureCount];
+            [CNPlayer smokeSetEmitFirstFrame:NO];
             [root playChannel:cctv1 route:selectedUDRMRoute];
             check([CNPlayer smokeConfigureCount]==configuredBeforeUDRM+1&&[CNPlayer smokeURLConfigureCount]==urlConfiguredBeforeUDRM+1&&[[CNPlayer smokeLastLiveURL] isEqual:selectedUDRMURL],@"CCTV-1 UDRM manual route passes the selected URL to the SDK despite an old plain-HLS cache entry");
             check([root valueForKey:@"currentPlayer"]!=nil&&[root valueForKey:@"nativeRouteProbe"]==nil&&[root valueForKey:@"avPlayer"]==nil&&![[root valueForKey:@"nativePlainRouteActive"] boolValue],@"CCTV-1 UDRM manual route creates neither a plain-HLS probe nor an AVPlayer session");
           },
           ^{
-            check([[root valueForKey:@"firstRender"] boolValue],@"manual UDRM route reaches the SDK fixture first-frame callback");
+            check(![[root valueForKey:@"firstRender"] boolValue],@"statEvent 3 with zero output FPS must not commit firstRender");
+            check([[root valueForKey:@"nativeFirstRenderStartObserved"] boolValue],@"SDK stub delivered FirstRenderDidStart before the frame-rate gate rejected it");
+            check([root valueForKey:@"watchdog"]!=nil,@"25s watchdog stays armed when statEvent 3 lacks real rendered frames");
+            [CNPlayer smokeSetEmitFirstFrame:YES];
             id failedUDRMPlayer=[root valueForKey:@"currentPlayer"];
             [root player:failedUDRMPlayer playbackFailed:[NSError errorWithDomain:@"fixture.udrm" code:4012 userInfo:nil]];
             [root togglePlayPause];

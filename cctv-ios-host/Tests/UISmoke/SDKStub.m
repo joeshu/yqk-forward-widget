@@ -8,8 +8,24 @@
 - (void)player:(id)player loadStateDidChanged:(NSUInteger)state;
 - (void)player:(id)player statEvent:(NSUInteger)event value:(id)value;
 @end
+@interface CNPlayerSmokeMonitor : NSObject
+@property(nonatomic, assign) float fps;
+@end
+@implementation CNPlayerSmokeMonitor
+@end
+@interface CNPlayerSmokeCore : NSObject
+@property(nonatomic, assign) float fpsAtOutput;
+@property(nonatomic, strong) CNPlayerSmokeMonitor *monitor;
+@end
+@implementation CNPlayerSmokeCore
+- (instancetype)init {
+    if (self = [super init]) _monitor = [CNPlayerSmokeMonitor new];
+    return self;
+}
+@end
 @interface CNPlayer ()
 @property(nonatomic, strong) UIView *view;
+@property(nonatomic, strong) CNPlayerSmokeCore *playerCore;
 @property(nonatomic, weak) id delegate;
 @property(nonatomic, assign) BOOL autoPlay;
 @property(nonatomic, assign) BOOL isPlaying;
@@ -18,6 +34,7 @@
 @end
 static NSInteger resets, plays, configures, urlConfigures, cicadaLicenseOverrides;
 static NSInteger channelConfigurationFailuresRemaining;
+static BOOL emitFirstFrame = YES;
 static NSString *lastLiveURL;
 static NSDictionary *cdnPreference;
 @interface CNVDNManager : NSObject
@@ -38,8 +55,10 @@ static NSDictionary *cdnPreference;
 @end
 @implementation CNPlayer
 - (instancetype)init {
-    if (self = [super init])
+    if (self = [super init]) {
         _view = [UIView new];
+        _playerCore = [CNPlayerSmokeCore new];
+    }
     return self;
 }
 + (void)startPlayerSDK_Options:(id)options {
@@ -79,6 +98,8 @@ static NSDictionary *cdnPreference;
 + (NSInteger)smokeCicadaLicenseOverrideCount { return cicadaLicenseOverrides; }
 + (void)smokeFailNextChannelConfiguration { channelConfigurationFailuresRemaining=1; }
 + (void)smokeFailChannelConfigurations:(NSInteger)count { channelConfigurationFailuresRemaining=MAX(0,count); }
++ (void)smokeSetEmitFirstFrame:(BOOL)emit { emitFirstFrame = emit; }
++ (BOOL)smokeEmitFirstFrame { return emitFirstFrame; }
 + (NSInteger)smokePlayCount {
     return plays;
 }
@@ -91,12 +112,13 @@ static NSDictionary *cdnPreference;
         channelConfigurationFailuresRemaining--;
         @throw [NSException exceptionWithName:NSInternalInconsistencyException reason:@"Fixture channel configuration failure" userInfo:nil];
     }
+    self.playerCore.fpsAtOutput = 0; self.playerCore.monitor.fps = 0;
     self.delegate = delegate;
     return YES;
 }
 - (BOOL)playLIVEWithUrl:(NSString *)url delegate:(id)delegate configOptions:(NSDictionary *)options {
     if(!url.length)return NO;
-    configures++;urlConfigures++;lastLiveURL=[url copy];self.delegate=delegate;
+    self.playerCore.fpsAtOutput=0;self.playerCore.monitor.fps=0;configures++;urlConfigures++;lastLiveURL=[url copy];self.delegate=delegate;
     return YES;
 }
 - (void)prepareRateItemToPlay_completionBlock:(void (^)(BOOL,NSError *))completion {
@@ -112,6 +134,7 @@ static NSDictionary *cdnPreference;
           [self play];
       [self.delegate player:self vdnRequestStateDidChanged:3];
       [self.delegate player:self statEvent:2 value:nil];
+      if (emitFirstFrame) { self.playerCore.fpsAtOutput = 25.0f; self.playerCore.monitor.fps = 25.0f; } else { self.playerCore.fpsAtOutput = 0.0f; self.playerCore.monitor.fps = 0.0f; }
       [self.delegate player:self statEvent:3 value:nil];
       [self.delegate player:self loadStateDidChanged:4];
     });
@@ -123,6 +146,7 @@ static NSDictionary *cdnPreference;
 - (void)reset {
     resets++;
     self.preparation++;
+    self.playerCore.fpsAtOutput = 0; self.playerCore.monitor.fps = 0;
     self.isPlaying = NO;
 }
 - (void)play {
@@ -134,6 +158,7 @@ static NSDictionary *cdnPreference;
 }
 - (void)stop {
     self.preparation++;
+    self.playerCore.fpsAtOutput = 0; self.playerCore.monitor.fps = 0;
     self.isPlaying = NO;
 }
 - (void)switchToRateNumber:(int)number completionBlock:(void (^)(NSError *))block {

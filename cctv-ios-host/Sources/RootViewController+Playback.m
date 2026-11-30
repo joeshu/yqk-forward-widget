@@ -125,6 +125,10 @@
     [self updatePlayerChannelLogoForChannel:ch];
     [self selectPlayerPanel];
     self.firstRender = NO;
+    self.nativeFirstRenderStartObserved = NO;
+    self.nativeVideoViewNilLogged = NO;
+    self.nativeVideoViewAttachedLogged = NO;
+    self.nativeRouteFallbackNotice = nil;
     self.stallReported = NO;
     self.nativeStartupRecoveryUsed = NO;
     self.nativeSafeStartupActive = NO;
@@ -224,7 +228,7 @@
     NSMethodSignature *signature=[player methodSignatureForSelector:selector];
     BOOL supported=player&&[player respondsToSelector:selector]&&signature&&signature.numberOfArguments==5&&signature.methodReturnType[0]=='B'&&strcmp([signature getArgumentTypeAtIndex:2],"@")==0&&strcmp([signature getArgumentTypeAtIndex:3],"@")==0&&strcmp([signature getArgumentTypeAtIndex:4],"@")==0;
     if(!supported){[self displayNativePlaybackFailure:@"SDK 不支持自选地址起播" error:nil];return;}
-    self.currentPlayer=player;self.cicadaPlayer=nil;self.nativePlaybackFailed=NO;
+    self.currentPlayer=player;self.cicadaPlayer=nil;self.nativePlaybackFailed=NO;self.firstRender=NO;self.nativeFirstRenderStartObserved=NO;self.nativeVideoViewNilLogged=NO;self.nativeVideoViewAttachedLogged=NO;
     [self rebuildTimeshiftController];
     [self guardedSetValue:@YES forKey:@"autoPlay" onObject:player];
     self.nativeStartupTuner=CCTVBoolPreference(@"fastNativeStartup",YES)?[NativeStartupTuner new]:nil;
@@ -242,7 +246,7 @@
         [self displayNativePlaybackFailure:@"SDK 拒绝所选地址" error:nil];return;
     }
     if(![CNPlayerCrashGuard install])[self log:@"未能安装播放器缩略图异常保护"];
-    [self attachVideoView];[self call:player sel:@"prepareToPlay"];[self recordStartupStage:@"prepareCall"];if(!self.nativePlaybackFailed)[self startWatchdog];
+    [self attachVideoView];[self call:player sel:@"prepareToPlay"];[self attachVideoView];[self recordStartupStage:@"prepareCall"];if(!self.nativePlaybackFailed)[self startWatchdog];
     [self updateLiveScreenAwakeState];
 }
 
@@ -255,7 +259,7 @@
     [RuntimeDiagnostics.shared recordEvent:@"native_playback_start_requested" category:@"playback" fields:startFields];
     if([ProfileStore isHTTP:cid]){[self playRemote:@{@"id":cid,@"name":title?:cid,@"remoteURL":cid}];return;}
     [self beginPlaybackPriority];
-    self.nativeRetryPending=NO;self.nativePlaybackFailed=NO;self.nativeUserPaused=NO;[self.remoteAttemptedURLs removeAllObjects];self.remoteRetryCount=0;self.playPauseBtn.enabled=YES;[self.playPauseBtn setTitle:@"暂停" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];self.titleLabel.text=[NSString stringWithFormat:@"%@ · 连接中",title?:cid];self.titleLabel.hidden=NO;self.infoLabel.hidden=NO;self.infoLabel.text=@"";[self.spinner startAnimating];
+    self.nativeRetryPending=NO;self.nativePlaybackFailed=NO;self.nativeUserPaused=NO;self.firstRender=NO;self.nativeFirstRenderStartObserved=NO;[self.remoteAttemptedURLs removeAllObjects];self.remoteRetryCount=0;self.playPauseBtn.enabled=YES;[self.playPauseBtn setTitle:@"暂停" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];self.titleLabel.text=[NSString stringWithFormat:@"%@ · 连接中",title?:cid];self.titleLabel.hidden=NO;self.infoLabel.hidden=NO;self.infoLabel.text=self.nativeRouteFallbackNotice.length?self.nativeRouteFallbackNotice:@"";[self.spinner startAnimating];
     // Default matches v0.12: stop the old playback, reset the retained wrapper,
     // then playLIVEWithChannelID + prepareToPlay. Fresh wrappers remain an A/B option.
     if(self.currentPlayer){[self stopPlayback];[self recordStartupStage:@"teardown"];}
@@ -362,6 +366,7 @@
     self.avLayer = nil;
     self.currentPlayer = nil;
     self.cicadaPlayer = nil;
+    self.nativeFirstRenderStartObserved = NO;
     [self.liveControlsOverlay invalidate];
     self.liveMuted = NO;
     [self.muteBtn setTitle:@"静音" forState:UIControlStateNormal];
@@ -387,14 +392,47 @@
 
 - (void)attachVideoView {
     id view = [self guardedValueForKey:@"view" ofObject:self.currentPlayer];
-    if (![view isKindOfClass:UIView.class]) return;
+    if (![view isKindOfClass:UIView.class]) {
+        if (self.directNativeRouteActive && self.currentPlayer && !self.nativeVideoViewNilLogged) {
+            self.nativeVideoViewNilLogged = YES;
+            [self log:@"SDK URL 路径 attachVideoView：player.view 为空（等待播放器内核创建视图）"];
+        }
+        return;
+    }
     UIView *v = view;
-    if (v.superview != self.playerBox) {
+    BOOL newlyAttached = (v.superview != self.playerBox);
+    if (newlyAttached) {
         [self.playerBox insertSubview:v atIndex:0];
     }
     v.translatesAutoresizingMaskIntoConstraints = YES;
+    v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     v.frame = self.playerBox.bounds;
     [self.playerBox sendSubviewToBack:v];
+    if (self.directNativeRouteActive && (newlyAttached || !self.nativeVideoViewAttachedLogged)) {
+        self.nativeVideoViewAttachedLogged = YES;
+        [self log:@"SDK URL 路径 attachVideoView：已挂载 %@ 到 playerBox（%.0fx%.0f）", NSStringFromClass(v.class), v.bounds.size.width, v.bounds.size.height];
+    }
+}
+
+- (BOOL)nativePlayerHasRenderedVideoFrame:(id)player {
+    if (!player || player != self.currentPlayer || self.nativePlaybackFailed) return NO;
+    [self attachVideoView];
+    id view = [self guardedValueForKey:@"view" ofObject:player];
+    if (![view isKindOfClass:UIView.class]) return NO;
+    UIView *v = view;
+    if (v.superview != self.playerBox || CGRectIsEmpty(v.bounds)) return NO;
+    // Frame-measured signals only: size metadata (width/height/naturalSize) and
+    // periodic clock ticks can fire before any frame decodes on failed UDRM streams.
+    id core = [self guardedValueForKey:@"playerCore" ofObject:player];
+    if (!core) return NO;
+    double fps = [[self guardedValueForKey:@"fpsAtOutput" ofObject:core] doubleValue];
+    if (isfinite(fps) && fps > 0) return YES;
+    id mon = [self guardedValueForKey:@"monitor" ofObject:core];
+    if (mon) {
+        double mfps = [[self guardedValueForKey:@"fps" ofObject:mon] doubleValue];
+        if (isfinite(mfps) && mfps > 0) return YES;
+    }
+    return NO;
 }
 
 - (void)togglePlayPause {
@@ -840,6 +878,9 @@
     self.watchdogTicks += 1;
     if (!self.currentPlayer || self.nativePlaybackFailed) { [timer invalidate]; self.watchdog=nil; return; }
     [self attachVideoView];
+    if (!self.firstRender && self.nativeFirstRenderStartObserved && [self nativePlayerHasRenderedVideoFrame:self.currentPlayer]) {
+        [self player:self.currentPlayer statEvent:3 value:nil];
+    }
     if (self.firstRender) { [timer invalidate]; self.watchdog=nil; return; }
     NSTimeInterval now=CACurrentMediaTime();
     NSTimeInterval elapsed=now-self.playStartedAt;
@@ -955,6 +996,12 @@
 - (void)playerPeriodicTimeEvent:(id)player {
     if (player != self.currentPlayer) return;
     [self.timeshiftController notePeriodicTick];
+    if (!self.firstRender) {
+        [self attachVideoView];
+        if (self.nativeFirstRenderStartObserved && [self nativePlayerHasRenderedVideoFrame:player]) {
+            [self player:player statEvent:3 value:nil];
+        }
+    }
     if (!self.firstRender && (self.nativeTransitionKind.length || self.nativeTimeShiftActive)) {
         [self completeNativeFirstRenderIfNeededForTrigger:@"periodic_tick"];
     }
@@ -991,6 +1038,7 @@
     if(event==1)[self recordStartupStage:@"sdkStartup"];
     if(event==2) {
         [self recordStartupStage:@"setup"];
+        [self attachVideoView];
         NSUInteger generation=self.playbackGeneration;NativeStartupTuner *tuner=self.nativeStartupTuner;
         // Setup is emitted immediately after core creation, BEFORE the SDK installs
         // its DRM config. Run next turn to preserve that completed config.
@@ -1001,8 +1049,15 @@
         });
     }
     if (event == 3 && !self.firstRender) {
+        self.nativeFirstRenderStartObserved = YES;
+        [self recordStartupStage:@"firstRenderStart"];
+        [self attachVideoView];
+        if (![self nativePlayerHasRenderedVideoFrame:player]) {
+            [self log:@"SDK 收到 FirstRenderDidStart，但尚未检测到有效输出帧率（等待真实视频帧渲染）"];
+            return;
+        }
         self.firstFrameSeconds = CACurrentMediaTime() - self.playStartedAt;
-        self.firstRender = YES;self.nativePlaybackFailed=NO;self.nativeSafeStartupActive=NO;
+        self.firstRender = YES;self.nativePlaybackFailed=NO;self.nativeSafeStartupActive=NO;self.nativeRouteFallbackNotice=nil;
         [self.watchdog invalidate];self.watchdog=nil;
         if(!self.nativeTimeShiftActive)[self.timeshiftController noteReturnedToLive];
         if([self.nativeStartupTuner restore])[self log:@"首帧后已恢复 SDK 稳态缓冲"];
@@ -1157,7 +1212,9 @@
     if(self.nativeTransitionKind.length || self.nativeTimeShiftActive){self.nativeTransitionKind=nil;[self.nativeTimeshift cancel];[self log:@"时移操作失败，请返回直播或重新选台"];[self displayNativePlaybackFailure:@"时移 / 回看失败" error:error];return;}
     if(self.directNativeRouteActive && self.requestedNativeRoute && CCTVRouteRequiresSDK(self.requestedNativeRoute) && error.code == -12909 && self.channelID.length && !self.nativeStartupRecoveryUsed){
         self.nativeStartupRecoveryUsed=YES;
-        [self log:@"自选线路失败 -12909，自动切下一条线路"];[self retryPlaybackWithAlternateSource];
+        NSString *provider=[self.requestedNativeRoute[@"provider"] isKindOfClass:NSString.class]?[self.requestedNativeRoute[@"provider"] uppercaseString]:@"自选";
+        [self log:@"自选线路 %@ 失败 -12909（%@），不静默换线并展示失败", provider, error.localizedDescription ?: @"kVTVideoDecoderBadDataErr"];
+        [self displayNativePlaybackFailure:[NSString stringWithFormat:@"自选地址 %@ 解码失败", provider] error:error];
         return;
     }
     if (error.code >= 4000 && error.code < 5000) {
@@ -1218,7 +1275,12 @@
     [RuntimeDiagnostics.shared recordEvent:@"playback_failed" category:@"playback" fields:failureFields];
     self.nativePlaybackFailed=YES;self.nativeRetryPending=NO;[self.watchdog invalidate];self.watchdog=nil;[self.nativeStartupTuner restore];[self endPlaybackPriority];[self.spinner stopAnimating];
     NSString *channel=self.channelName.length?self.channelName:@"频道";
-    self.titleLabel.text=error.code?[NSString stringWithFormat:@"%@ · %@ (%ld)",channel,stage,(long)error.code]:[NSString stringWithFormat:@"%@ · %@",channel,stage];
+    NSString *displayStage=stage?:@"播放失败";
+    if(self.directNativeRouteActive && self.requestedNativeRoute && ![displayStage containsString:@"自选地址"]){
+        NSString *provider=[self.requestedNativeRoute[@"provider"] isKindOfClass:NSString.class]?[self.requestedNativeRoute[@"provider"] uppercaseString]:@"自选";
+        displayStage=[NSString stringWithFormat:@"自选地址 %@ %@",provider,displayStage];
+    }
+    self.titleLabel.text=error.code?[NSString stringWithFormat:@"%@ · %@ (%ld)",channel,displayStage,(long)error.code]:[NSString stringWithFormat:@"%@ · %@",channel,displayStage];
     self.titleLabel.hidden=NO;NSString *failureDetail=error.localizedDescription.length?[HostLogRedactor redactText:error.localizedDescription]:nil;self.infoLabel.text=failureDetail?[NSString stringWithFormat:@"%@ · 点按“重试”再次播放，或点“线路”换源后重试",failureDetail]:@"点按“重试”再次播放，或点“线路”换源后重试";self.infoLabel.hidden=NO;self.controlBar.hidden=NO;
     [self.playPauseBtn setTitle:@"重试" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];self.playPauseBtn.enabled=YES;
     [self.channelGrid reloadData];[self.table reloadData];
@@ -1243,7 +1305,14 @@
     if (player != self.currentPlayer) return;
     if (self.directNativeRouteActive && self.channelID.length && !self.nativeStartupRecoveryUsed) {
         self.nativeStartupRecoveryUsed = YES;
-        [self log:@"自选线路版权请求失败 %ld，自动回退频道 ID 调度", (long)error.code];
+        NSString *provider=[self.requestedNativeRoute[@"provider"] isKindOfClass:NSString.class]?[self.requestedNativeRoute[@"provider"] uppercaseString]:@"自选";
+        NSMutableDictionary *pubFields=[@{@"player":@"CNPlayerSDK", @"stage":@"版权请求失败", @"error_domain":error.domain?:@"", @"error_code":@(error.code), @"error_message":error.localizedDescription?:@"", @"playback_generation":@(self.playbackGeneration), @"correlation_id":self.currentPlaybackTraceID?:@"", @"route_type":@"user_selected", @"fallback_route_type":@"sdk_auto", @"provider":provider} mutableCopy];
+        if(![ProfileStore isHTTP:self.channelID]&&self.channelID.length<=128)pubFields[@"sdk_channel_id"]=self.channelID?:@"";
+        [RuntimeDiagnostics.shared recordEvent:@"playback_failed" category:@"playback" fields:pubFields];
+        self.requestedNativeRoute=nil;self.directNativeRouteActive=NO;self.routeName=@"自动";
+        self.nativeRouteFallbackNotice=[NSString stringWithFormat:@"自选地址 %@ 失败 (%ld)，已切回 SDK 自动", provider, (long)error.code];
+        [self log:@"自选线路 %@ 版权请求失败 %ld，已显式切回 SDK 自动", provider, (long)error.code];
+        [self.channelGrid reloadData];[self.table reloadData];
         [self playViaSDK:self.channelID title:self.channelName ?: self.channelID];
         return;
     }

@@ -485,6 +485,10 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 @property (nonatomic, copy) NSString *currentRemotePlaybackAttemptID;
 @property (nonatomic, copy) NSString *routeName;
 @property (nonatomic, assign) BOOL firstRender;
+@property (nonatomic, assign) BOOL nativeFirstRenderStartObserved;
+@property (nonatomic, assign) BOOL nativeVideoViewNilLogged;
+@property (nonatomic, assign) BOOL nativeVideoViewAttachedLogged;
+@property (nonatomic, copy) NSString *nativeRouteFallbackNotice;
 @property (nonatomic, assign) BOOL fullscreen;
 // T13/U03: set in willShow when a push starts, consumed in didShow. A
 // cancelled interactive pop reports the detail controller in didShow, so the

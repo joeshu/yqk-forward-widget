@@ -1,0 +1,285 @@
+"""Self-selected live routes fix contract & behavior-model tests (2026-11-30).
+
+Covers BRIEF.md §4 requirements and R1–R4 first-frame gate rework:
+- (a) User-selected SDK route failure (-12909) fails fast visibly with route
+  label + error code and retains selected route; publicRequestFailed fallback
+  to sdk_auto updates requestedNativeRoute / directNativeRouteActive / routeName
+  and shows a visible fallback notice so '● 当前' stays consistent.
+- (b) / R1–R2: statEvent == 3 (FirstRenderDidStart) alone never completes first
+  frame. nativePlayerHasRenderedVideoFrame: accepts ONLY frame-measured signals
+  (playerCore.fpsAtOutput > 0 or playerCore.monitor.fps > 0) with an attached
+  non-empty player.view. Stream-metadata size disjuncts (width/height/naturalSize)
+  and periodic ticks alone do NOT commit first frame; watchdog and periodic ticks
+  serve strictly as re-check triggers.
+- (c) No fabricated CNPlayerConfigOptionKey_DrmConfig or configSDK_CICADA_UDRMUrl:
+  override on bare UDRM URLs.
+- (d) Bounded 25s connect timeout on user_selected path retains selected route
+  (recoverNativeStartupForReason: returns NO for directNativeRouteActive).
+- (f) Both -12909 and publicRequestFailed emit playback_failed diagnostic events
+  with error_code, error_domain, and error_message.
+- (g) attachVideoView logs nil vs attached status on the URL path and is also
+  invoked after prepareToPlay and on statEvent 2/3 & periodic ticks.
+- (i) / R3: SDKStub.m models playerCore.fpsAtOutput and playerCore.monitor.fps
+  with configurable smokeSetEmitFirstFrame:, and SmokeDriver.m exercises
+  smokeSetEmitFirstFrame:NO to verify firstRender stays NO and watchdog stays armed.
+"""
+
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SOURCES = ROOT / "Sources"
+UISMOKE = ROOT / "Tests" / "UISmoke"
+
+
+def _read(path):
+    return path.read_text(encoding="utf-8")
+
+
+class FirstFrameGateModel:
+    """Behavior mirror of statEvent:3 + narrowed nativePlayerHasRenderedVideoFrame:.
+
+    Only frame-measured rates (fps_at_output > 0 or monitor_fps > 0) with an
+    attached non-empty view count as rendered-frame evidence. Container/metadata
+    dimensions (width/height) and periodic clock ticks never commit by themselves;
+    ticks only re-trigger the gate check.
+    """
+
+    def __init__(self):
+        self.first_render = False
+        self.first_render_start_observed = False
+        self.spinner_animating = True
+        self.watchdog_active = True
+        self.recorded_events = []
+
+    @staticmethod
+    def has_real_frame(view_attached, view_non_empty, fps_at_output=0.0, monitor_fps=0.0):
+        if not (view_attached and view_non_empty):
+            return False
+        return (fps_at_output > 0.0) or (monitor_fps > 0.0)
+
+    def on_stat_event_3(self, view_attached, view_non_empty, fps_at_output=0.0, monitor_fps=0.0):
+        if self.first_render:
+            return "already_rendered"
+        self.first_render_start_observed = True
+        if not self.has_real_frame(view_attached, view_non_empty, fps_at_output, monitor_fps):
+            return "deferred_no_real_frame"
+        self.first_render = True
+        self.spinner_animating = False
+        self.watchdog_active = False
+        self.recorded_events.append("playback_first_frame")
+        return "committed_first_frame"
+
+    def on_recheck_trigger(self, view_attached, view_non_empty, fps_at_output=0.0, monitor_fps=0.0):
+        """Models tick: / playerPeriodicTimeEvent: re-checking the gate without being evidence."""
+        if self.first_render_start_observed and not self.first_render:
+            return self.on_stat_event_3(view_attached, view_non_empty, fps_at_output, monitor_fps)
+        return "trigger_only"
+
+
+class SelfSelectedLiveRoutesFixTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.playback = _read(SOURCES / "RootViewController+Playback.m")
+        cls.header = _read(SOURCES / "RootViewController_Internal.h")
+        cls.stub = _read(UISMOKE / "SDKStub.m")
+        cls.driver = _read(UISMOKE / "SmokeDriver.m")
+
+    def _method_body(self, signature, next_marker):
+        start = self.playback.index(signature)
+        end = self.playback.index(next_marker, start)
+        return self.playback[start:end]
+
+    # --- Behavior-model tests (R2) ---
+
+    def test_bare_stat_event_3_with_zero_fps_does_not_commit_first_frame(self):
+        gate = FirstFrameGateModel()
+        outcome = gate.on_stat_event_3(
+            view_attached=True, view_non_empty=True, fps_at_output=0.0, monitor_fps=0.0
+        )
+        self.assertEqual(outcome, "deferred_no_real_frame")
+        self.assertFalse(gate.first_render)
+        self.assertTrue(gate.spinner_animating)
+        self.assertTrue(gate.watchdog_active)
+        self.assertEqual(gate.recorded_events, [])
+
+    def test_periodic_tick_alone_with_zero_fps_does_not_commit_first_frame(self):
+        # Inverted R2 check: periodic ticks / watchdog ticks with fps==0 must NOT commit.
+        gate = FirstFrameGateModel()
+        self.assertEqual(
+            gate.on_stat_event_3(True, True, fps_at_output=0.0, monitor_fps=0.0),
+            "deferred_no_real_frame",
+        )
+        for _ in range(5):
+            self.assertEqual(
+                gate.on_recheck_trigger(True, True, fps_at_output=0.0, monitor_fps=0.0),
+                "deferred_no_real_frame",
+            )
+        self.assertFalse(gate.first_render)
+        self.assertTrue(gate.spinner_animating)
+        self.assertTrue(gate.watchdog_active)
+        self.assertEqual(gate.recorded_events, [])
+
+    def test_stat_event_3_with_unattached_view_does_not_commit_even_with_positive_fps(self):
+        gate = FirstFrameGateModel()
+        outcome = gate.on_stat_event_3(
+            view_attached=False, view_non_empty=False, fps_at_output=25.0, monitor_fps=25.0
+        )
+        self.assertEqual(outcome, "deferred_no_real_frame")
+        self.assertFalse(gate.first_render)
+        self.assertTrue(gate.watchdog_active)
+
+    def test_stat_event_3_commits_when_fps_at_output_or_monitor_fps_becomes_positive(self):
+        gate = FirstFrameGateModel()
+        self.assertEqual(
+            gate.on_stat_event_3(True, True, fps_at_output=0.0, monitor_fps=0.0),
+            "deferred_no_real_frame",
+        )
+        self.assertEqual(
+            gate.on_recheck_trigger(True, True, fps_at_output=24.9, monitor_fps=0.0),
+            "committed_first_frame",
+        )
+        self.assertTrue(gate.first_render)
+        self.assertFalse(gate.spinner_animating)
+        self.assertFalse(gate.watchdog_active)
+        self.assertEqual(gate.recorded_events, ["playback_first_frame"])
+
+        gate_mon = FirstFrameGateModel()
+        self.assertEqual(
+            gate_mon.on_stat_event_3(True, True, fps_at_output=0.0, monitor_fps=25.0),
+            "committed_first_frame",
+        )
+        self.assertTrue(gate_mon.first_render)
+
+    # --- Source contract tests ---
+
+    def test_req_a_and_f_12909_fails_visibly_and_records_diagnostics(self):
+        body = self._method_body(
+            "- (void)player:(id)player playbackFailed:(NSError *)error {",
+            "- (void)retryPlaybackWithAlternateSource",
+        )
+        branch = body.split("error.code == -12909", 1)[1].split(
+            "if (error.code >= 4000 && error.code < 5000)", 1
+        )[0]
+        self.assertIn("displayNativePlaybackFailure:", branch)
+        self.assertIn("自选地址 %@ 解码失败", branch)
+        self.assertNotIn("[self retryPlaybackWithAlternateSource];", branch)
+        disp = self._method_body(
+            "- (void)displayNativePlaybackFailure:(NSString *)stage error:(NSError *)error {",
+            "- (void)player:(id)player vdnRequestFailed:",
+        )
+        self.assertIn('@"playback_failed"', disp)
+        self.assertIn('@"error_code":@(error.code)', disp)
+        self.assertIn('@"error_domain":error.domain?:@""', disp)
+        self.assertIn('@"error_message":error.localizedDescription?:@""', disp)
+        self.assertIn("自选地址 %@ %@", disp)
+
+    def test_req_a_and_f_public_request_failed_records_diagnostics_and_syncs_route_state(self):
+        body = self._method_body(
+            "- (void)player:(id)player publicRequestFailed:(NSError *)error {",
+            "- (void)authFailed:",
+        )
+        self.assertIn('@"playback_failed"', body)
+        self.assertIn('@"error_code":@(error.code)', body)
+        self.assertIn('@"error_domain":error.domain?:@""', body)
+        self.assertIn('@"error_message":error.localizedDescription?:@""', body)
+        self.assertIn("self.requestedNativeRoute=nil;", body)
+        self.assertIn("self.directNativeRouteActive=NO;", body)
+        self.assertIn('self.routeName=@"自动";', body)
+        self.assertIn("已切回 SDK 自动", body)
+        self.assertIn("[self.channelGrid reloadData];[self.table reloadData];", body)
+        self.assertIn("[self playViaSDK:self.channelID title:self.channelName ?: self.channelID];", body)
+
+    def test_req_b_r1_gate_uses_only_frame_measured_fps_signals_not_size_or_ticks(self):
+        stat_body = self._method_body(
+            "- (void)player:(id)player statEvent:(NSUInteger)event value:(id)value {",
+            "- (void)refreshVisibleChannelSelectionFromID:",
+        )
+        self.assertIn("self.nativeFirstRenderStartObserved = YES;", stat_body)
+        self.assertIn("if (![self nativePlayerHasRenderedVideoFrame:player])", stat_body)
+        gate_pos = stat_body.index("if (![self nativePlayerHasRenderedVideoFrame:player])")
+        self.assertLess(gate_pos, stat_body.index("self.firstRender = YES;"))
+        self.assertLess(gate_pos, stat_body.index("[self.watchdog invalidate];"))
+        self.assertLess(gate_pos, stat_body.index("[self.spinner stopAnimating];"))
+        self.assertLess(gate_pos, stat_body.index('@"playback_first_frame"'))
+
+        helper = self._method_body(
+            "- (BOOL)nativePlayerHasRenderedVideoFrame:(id)player {",
+            "- (void)togglePlayPause {",
+        )
+        self.assertIn("v.superview != self.playerBox || CGRectIsEmpty(v.bounds)", helper)
+        self.assertIn('@"playerCore"', helper)
+        self.assertIn('@"fpsAtOutput"', helper)
+        self.assertIn('@"monitor"', helper)
+        self.assertIn('@"fps"', helper)
+        # R1: size metadata and periodic tick count MUST NOT be disjuncts in the gate.
+        self.assertNotIn('@"width"', helper)
+        self.assertNotIn('@"height"', helper)
+        self.assertNotIn('@"naturalSize"', helper)
+        self.assertNotIn("nativePeriodicTickCount", helper)
+        self.assertNotIn("nativePeriodicTickCount", self.header)
+
+    def test_req_c_no_fabricated_drm_config_or_udrm_url_override(self):
+        sdk_url = self._method_body(
+            "- (void)playViaSDKURL:(NSString *)url channelID:(NSString *)cid title:(NSString *)title {",
+            "- (void)playViaSDK:(NSString *)cid title:(NSString *)title {",
+        )
+        self.assertNotIn("CNPlayerConfigOptionKey_DrmConfig", sdk_url)
+        self.assertNotIn("configSDK_CICADA_UDRMUrl", self.playback)
+
+    def test_req_d_bounded_25s_timeout_retains_selected_route(self):
+        recover = self._method_body(
+            "- (BOOL)recoverNativeStartupForReason:(NSString *)reason {",
+            "- (void)tick:(NSTimer *)timer {",
+        )
+        self.assertIn("if(self.directNativeRouteActive ||", recover)
+        tick = self._method_body(
+            "- (void)tick:(NSTimer *)timer {",
+            "#pragma mark - 通用调用",
+        )
+        self.assertIn("attemptElapsed>=25", tick)
+        self.assertIn('[self displayNativePlaybackFailure:@"起播超时" error:nil];', tick)
+        self.assertIn("[self stopPlayback];", tick)
+        self.assertIn("self.nativeFirstRenderStartObserved && [self nativePlayerHasRenderedVideoFrame:self.currentPlayer]", tick)
+
+    def test_req_g_attach_video_view_logs_and_runs_outside_watchdog(self):
+        attach = self._method_body(
+            "- (void)attachVideoView {",
+            "- (BOOL)nativePlayerHasRenderedVideoFrame:(id)player {",
+        )
+        self.assertIn("SDK URL 路径 attachVideoView：player.view 为空", attach)
+        self.assertIn("SDK URL 路径 attachVideoView：已挂载", attach)
+        self.assertIn("UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight", attach)
+
+        sdk_url = self._method_body(
+            "- (void)playViaSDKURL:(NSString *)url channelID:(NSString *)cid title:(NSString *)title {",
+            "- (void)playViaSDK:(NSString *)cid title:(NSString *)title {",
+        )
+        self.assertIn('[self call:player sel:@"prepareToPlay"];[self attachVideoView];', sdk_url)
+
+        stat_body = self._method_body(
+            "- (void)player:(id)player statEvent:(NSUInteger)event value:(id)value {",
+            "- (void)refreshVisibleChannelSelectionFromID:",
+        )
+        self.assertGreaterEqual(stat_body.count("[self attachVideoView];"), 2)
+
+    def test_req_i_r3_sdk_stub_models_fps_and_smoke_driver_exercises_no_path(self):
+        # Stub models frame-rate evidence via playerCore.fpsAtOutput and playerCore.monitor.fps.
+        self.assertIn("CNPlayerSmokeCore", self.stub)
+        self.assertIn("CNPlayerSmokeMonitor", self.stub)
+        self.assertIn("@property(nonatomic, assign) float fpsAtOutput;", self.stub)
+        self.assertIn("@property(nonatomic, assign) float fps;", self.stub)
+        self.assertIn("+ (void)smokeSetEmitFirstFrame:(BOOL)emit", self.stub)
+        self.assertIn("if (emitFirstFrame) { self.playerCore.fpsAtOutput = 25.0f;", self.stub)
+
+        # SmokeDriver actually exercises smokeSetEmitFirstFrame:NO and asserts firstRender stays NO + watchdog armed.
+        self.assertIn("+ (void)smokeSetEmitFirstFrame:(BOOL)emit;", self.driver)
+        self.assertIn("[CNPlayer smokeSetEmitFirstFrame:NO];", self.driver)
+        self.assertIn('check(![[root valueForKey:@"firstRender"] boolValue]', self.driver)
+        self.assertIn('check([[root valueForKey:@"nativeFirstRenderStartObserved"] boolValue]', self.driver)
+        self.assertIn('check([root valueForKey:@"watchdog"]!=nil', self.driver)
+        self.assertIn("[CNPlayer smokeSetEmitFirstFrame:YES];", self.driver)
+
+
+if __name__ == "__main__":
+    unittest.main()
