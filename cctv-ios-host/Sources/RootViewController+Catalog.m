@@ -794,8 +794,10 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     if (!cid.length || !self.isViewLoaded) return;
     NSIndexPath *matchPath = [self indexPathForChannelID:cid];
     if (!matchPath) return;
+    NSInteger expectedCount = (NSInteger)self.shownChannels.count;
     [UIView performWithoutAnimation:^{
-        if (self.table && !self.table.hidden) {
+        if (self.table && !self.table.hidden && self.table.window &&
+            [self.table numberOfSections] > 0 && [self.table numberOfRowsInSection:0] == expectedCount) {
             for (NSIndexPath *visibleRow in self.table.indexPathsForVisibleRows) {
                 if (visibleRow.section == matchPath.section && visibleRow.row == matchPath.row) {
                     [self.table reloadRowsAtIndexPaths:@[visibleRow] withRowAnimation:UITableViewRowAnimationNone];
@@ -803,7 +805,8 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
                 }
             }
         }
-        if (self.channelGrid && !self.channelGrid.hidden) {
+        if (self.channelGrid && !self.channelGrid.hidden && self.channelGrid.window &&
+            [self.channelGrid numberOfSections] > 0 && [self.channelGrid numberOfItemsInSection:0] == expectedCount) {
             for (NSIndexPath *visibleItem in self.channelGrid.indexPathsForVisibleItems) {
                 if (visibleItem.section == matchPath.section && visibleItem.item == matchPath.row) {
                     [self.channelGrid reloadItemsAtIndexPaths:@[visibleItem]];
@@ -1196,36 +1199,10 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     NSDictionary *telemetrySnapshot = [self.channelTelemetryStore copy] ?: @{};
     NSUInteger catalogVersion = CCTVCurrentCatalogVersion(self);
 
-    // A-06 / F4: Create/obtain serial filterQueue first so FTS rebuild runs on the same queue strictly before the filter block.
-    dispatch_queue_t filterQueue = objc_getAssociatedObject(self, &CCTVCatalogFilterQueueKey);
-    if (!filterQueue) {
-        filterQueue = dispatch_queue_create("com.cctvhost.catalog.filter", DISPATCH_QUEUE_SERIAL);
-        objc_setAssociatedObject(self, &CCTVCatalogFilterQueueKey, filterQueue, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    if (allChannelsSnapshot.count >= 500) {
-        static NSUInteger sLastIndexedCatalogVersion = 0;
-        if (sLastIndexedCatalogVersion != catalogVersion) {
-            sLastIndexedCatalogVersion = catalogVersion;
-            dispatch_async(filterQueue, ^{
-                NSMutableArray<NSDictionary *> *rows = [NSMutableArray arrayWithCapacity:allChannelsSnapshot.count];
-                for (NSDictionary *ch in allChannelsSnapshot) {
-                    NSString *name = [ch[@"name"] isKindOfClass:NSString.class] ? ch[@"name"] : @"";
-                    NSString *url = [ch[@"remoteURL"] isKindOfClass:NSString.class] ? ch[@"remoteURL"] : ([ch[@"id"] isKindOfClass:NSString.class] ? ch[@"id"] : @"");
-                    if (name.length && url.length) {
-                        [rows addObject:@{@"name": name, @"group": [ch[@"group"] isKindOfClass:NSString.class] ? ch[@"group"] : @"", @"url": url}];
-                    }
-                }
-                [ChannelSQLiteIndex.shared replaceChannels:rows forSourceID:@"catalog"];
-            });
-        }
-    }
     NSUInteger generation = [objc_getAssociatedObject(self, &CCTVCatalogFilterGenerationKey) unsignedIntegerValue] + 1;
     objc_setAssociatedObject(self, &CCTVCatalogFilterGenerationKey, @(generation), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-    __weak typeof(self) weakSelf = self;
-    dispatch_async(filterQueue, ^{
-        RootViewController *owner = weakSelf;
-        if (!owner) return;
+    NSArray *(^computeFiltered)(RootViewController *owner) = ^NSArray *(RootViewController *owner) {
         NSArray *base=[allChannelsSnapshot filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *c,NSDictionary *bindings){
             BOOL remote=[c[@"remoteURL"] length]>0;
             if(!favoritesOnly && !isFavoritesSegment && !isRecentsSegment && remote!=subscriptionCatalog)return NO;
@@ -1311,31 +1288,73 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
                 return NSOrderedSame;
             }];
         }
+        return sorted;
+    };
+
+    void (^commitFiltered)(RootViewController *strongOwner, NSArray *sorted) = ^(RootViewController *strongOwner, NSArray *sorted) {
+        strongOwner.shownChannels = sorted;
+        if(incremental&&!strongOwner.gridMode&&strongOwner.table.window){
+            HostListDiff *diff=[HostListDiffHelper diffFromOld:oldShown toNew:sorted identityBlock:^NSString *(NSDictionary *channel){
+                NSString *cid=[channel[@"id"] isKindOfClass:NSString.class]?channel[@"id"]:@"";
+                return cid.length?cid:[NSString stringWithFormat:@"__channel_ptr:%p",channel];
+            } isEqualBlock:^BOOL(NSDictionary *oldChannel,NSDictionary *newChannel){return [oldChannel isEqualToDictionary:newChannel];}];
+            if(!diff.isEmpty)[strongOwner.table performBatchUpdates:^{
+                if(diff.deletedOldIndexes.count){NSMutableArray<NSIndexPath *> *paths=[NSMutableArray array];for(NSNumber *i in diff.deletedOldIndexes)[paths addObject:[NSIndexPath indexPathForRow:i.unsignedIntegerValue inSection:0]];[strongOwner.table deleteRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationAutomatic];}
+                if(diff.insertedNewIndexes.count){NSMutableArray<NSIndexPath *> *paths=[NSMutableArray array];for(NSNumber *i in diff.insertedNewIndexes)[paths addObject:[NSIndexPath indexPathForRow:i.unsignedIntegerValue inSection:0]];[strongOwner.table insertRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationAutomatic];}
+                for(NSDictionary *move in diff.moves)[strongOwner.table moveRowAtIndexPath:[NSIndexPath indexPathForRow:[move[@"from"] unsignedIntegerValue] inSection:0] toIndexPath:[NSIndexPath indexPathForRow:[move[@"to"] unsignedIntegerValue] inSection:0]];
+            } completion:^(__unused BOOL finished){if(strongOwner.table.window&&diff.reloadedNewIndexes.count){NSMutableArray<NSIndexPath *> *paths=[NSMutableArray array];for(NSNumber *i in diff.reloadedNewIndexes)[paths addObject:[NSIndexPath indexPathForRow:i.unsignedIntegerValue inSection:0]];[strongOwner.table reloadRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationAutomatic];}}];
+        }else if (strongOwner.gridMode) {
+            [strongOwner.channelGrid reloadData];
+            [strongOwner.table reloadData];
+        } else [strongOwner.table reloadData];
+        if (!strongOwner.gridMode) [strongOwner.channelGrid reloadData];
+        NSString *empty=querySnapshot.length?@"没有找到匹配频道":(catchupOnly?@"当前分组下暂无支持回看的频道\n点击下方按钮可查看全部频道":(isRecentsSegment?@"暂无最近观看记录\n点选任意频道即可自动记录上次播放":(favoritesOnly?@"还没有收藏频道\n长按或左滑任意频道即可加入收藏":(subscriptionCatalog?@"暂无订阅频道\n点击下方按钮或右下角更多 → 添加直播订阅":(!nativeEnabled?@"官方频道已关闭\n点击下方按钮可立即启用央视与卫视频道":@"当前分组下暂无可用频道")))));
+        strongOwner.channelGrid.backgroundView=sorted.count?nil:[strongOwner buildCatalogEmptyBackgroundViewWithMessage:empty];
+        strongOwner.table.backgroundView=sorted.count?nil:[strongOwner buildCatalogEmptyBackgroundViewWithMessage:empty];
+    };
+
+    // Small catalogs (<500) filter synchronously (<0.2ms) so shownChannels and layout/contentOffset stay consistent for immediate callers.
+    if (allChannelsSnapshot.count < 500) {
+        commitFiltered(self, computeFiltered(self));
+        return;
+    }
+
+    // Large catalogs (>=500): offload FTS index rebuild + filtering onto the serial filterQueue with generation staleness guard.
+    dispatch_queue_t filterQueue = objc_getAssociatedObject(self, &CCTVCatalogFilterQueueKey);
+    if (!filterQueue) {
+        filterQueue = dispatch_queue_create("com.cctvhost.catalog.filter", DISPATCH_QUEUE_SERIAL);
+        objc_setAssociatedObject(self, &CCTVCatalogFilterQueueKey, filterQueue, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    static NSUInteger sLastIndexedCatalogVersion = 0;
+    if (sLastIndexedCatalogVersion != catalogVersion) {
+        sLastIndexedCatalogVersion = catalogVersion;
+        dispatch_async(filterQueue, ^{
+            NSMutableArray<NSDictionary *> *rows = [NSMutableArray arrayWithCapacity:allChannelsSnapshot.count];
+            for (NSDictionary *ch in allChannelsSnapshot) {
+                NSString *name = [ch[@"name"] isKindOfClass:NSString.class] ? ch[@"name"] : @"";
+                NSString *url = [ch[@"remoteURL"] isKindOfClass:NSString.class] ? ch[@"remoteURL"] : ([ch[@"id"] isKindOfClass:NSString.class] ? ch[@"id"] : @"");
+                if (name.length && url.length) {
+                    [rows addObject:@{@"name": name, @"group": [ch[@"group"] isKindOfClass:NSString.class] ? ch[@"group"] : @"", @"url": url}];
+                }
+            }
+            [ChannelSQLiteIndex.shared replaceChannels:rows forSourceID:@"catalog"];
+        });
+    }
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(filterQueue, ^{
+        RootViewController *owner = weakSelf;
+        if (!owner) return;
+        NSArray *sorted = computeFiltered(owner);
         dispatch_async(dispatch_get_main_queue(), ^{
             RootViewController *strongOwner = weakSelf;
             if (!strongOwner) return;
             NSUInteger latestGen = [objc_getAssociatedObject(strongOwner, &CCTVCatalogFilterGenerationKey) unsignedIntegerValue];
             if (latestGen != generation) return;
-            strongOwner.shownChannels = sorted;
-            if(incremental&&!strongOwner.gridMode&&strongOwner.table.window){
-                HostListDiff *diff=[HostListDiffHelper diffFromOld:oldShown toNew:sorted identityBlock:^NSString *(NSDictionary *channel){
-                    NSString *cid=[channel[@"id"] isKindOfClass:NSString.class]?channel[@"id"]:@"";
-                    return cid.length?cid:[NSString stringWithFormat:@"__channel_ptr:%p",channel];
-                } isEqualBlock:^BOOL(NSDictionary *oldChannel,NSDictionary *newChannel){return [oldChannel isEqualToDictionary:newChannel];}];
-                if(!diff.isEmpty)[strongOwner.table performBatchUpdates:^{
-                    if(diff.deletedOldIndexes.count){NSMutableArray<NSIndexPath *> *paths=[NSMutableArray array];for(NSNumber *i in diff.deletedOldIndexes)[paths addObject:[NSIndexPath indexPathForRow:i.unsignedIntegerValue inSection:0]];[strongOwner.table deleteRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationAutomatic];}
-                    if(diff.insertedNewIndexes.count){NSMutableArray<NSIndexPath *> *paths=[NSMutableArray array];for(NSNumber *i in diff.insertedNewIndexes)[paths addObject:[NSIndexPath indexPathForRow:i.unsignedIntegerValue inSection:0]];[strongOwner.table insertRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationAutomatic];}
-                    for(NSDictionary *move in diff.moves)[strongOwner.table moveRowAtIndexPath:[NSIndexPath indexPathForRow:[move[@"from"] unsignedIntegerValue] inSection:0] toIndexPath:[NSIndexPath indexPathForRow:[move[@"to"] unsignedIntegerValue] inSection:0]];
-                } completion:^(__unused BOOL finished){if(strongOwner.table.window&&diff.reloadedNewIndexes.count){NSMutableArray<NSIndexPath *> *paths=[NSMutableArray array];for(NSNumber *i in diff.reloadedNewIndexes)[paths addObject:[NSIndexPath indexPathForRow:i.unsignedIntegerValue inSection:0]];[strongOwner.table reloadRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationAutomatic];}}];
-            }else if (strongOwner.gridMode) [strongOwner.channelGrid reloadData];
-            else [strongOwner.table reloadData];
-            NSString *empty=querySnapshot.length?@"没有找到匹配频道":(catchupOnly?@"当前分组下暂无支持回看的频道\n点击下方按钮可查看全部频道":(isRecentsSegment?@"暂无最近观看记录\n点选任意频道即可自动记录上次播放":(favoritesOnly?@"还没有收藏频道\n长按或左滑任意频道即可加入收藏":(subscriptionCatalog?@"暂无订阅频道\n点击下方按钮或右下角更多 → 添加直播订阅":(!nativeEnabled?@"官方频道已关闭\n点击下方按钮可立即启用央视与卫视频道":@"当前分组下暂无可用频道")))));
-            strongOwner.channelGrid.backgroundView=sorted.count?nil:[strongOwner buildCatalogEmptyBackgroundViewWithMessage:empty];
-            strongOwner.table.backgroundView=sorted.count?nil:[strongOwner buildCatalogEmptyBackgroundViewWithMessage:empty];
+            commitFiltered(strongOwner, sorted);
         });
     });
 }
-
 - (void)rememberChannel:(NSDictionary *)ch {
     if (!ch[@"id"]) return;
     NSMutableDictionary *entry = [@{@"id": ch[@"id"],

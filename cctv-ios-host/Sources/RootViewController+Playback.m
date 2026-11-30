@@ -1035,37 +1035,56 @@
 
 - (void)refreshVisibleChannelSelectionFromID:(NSString *)previousID toID:(NSString *)currentID {
     if (!self.channelGrid && !self.table) return;
-    NSMutableArray<NSIndexPath *> *gridPaths = [NSMutableArray array];
-    for (NSIndexPath *ip in self.channelGrid.indexPathsForVisibleItems ?: @[]) {
-        if ((NSUInteger)ip.item < self.shownChannels.count) {
-            NSString *cid = self.shownChannels[ip.item][@"id"];
-            if ((previousID.length && [cid isEqualToString:previousID]) ||
-                (currentID.length && [cid isEqualToString:currentID])) {
-                [gridPaths addObject:ip];
+    NSInteger expectedCount = (NSInteger)self.shownChannels.count;
+    if (self.channelGrid) {
+        BOOL gridVisible = !self.channelGrid.hidden && self.channelGrid.window != nil;
+        BOOL gridInSync = ([self.channelGrid numberOfSections] > 0 &&
+                           [self.channelGrid numberOfItemsInSection:0] == expectedCount);
+        if (!gridVisible || !gridInSync) {
+            [self.channelGrid reloadData];
+        } else {
+            NSMutableArray<NSIndexPath *> *gridPaths = [NSMutableArray array];
+            for (NSIndexPath *ip in self.channelGrid.indexPathsForVisibleItems ?: @[]) {
+                if (ip.section == 0 && (NSUInteger)ip.item < self.shownChannels.count) {
+                    NSString *cid = self.shownChannels[ip.item][@"id"];
+                    if ((previousID.length && [cid isEqualToString:previousID]) ||
+                        (currentID.length && [cid isEqualToString:currentID])) {
+                        [gridPaths addObject:ip];
+                    }
+                }
+            }
+            if (gridPaths.count) {
+                [UIView performWithoutAnimation:^{
+                    [self.channelGrid reloadItemsAtIndexPaths:gridPaths];
+                }];
+            } else if (self.shownChannels.count <= 40) {
+                [self.channelGrid reloadData];
             }
         }
     }
-    if (gridPaths.count) {
-        [UIView performWithoutAnimation:^{
-            [self.channelGrid reloadItemsAtIndexPaths:gridPaths];
-        }];
-    } else if (self.channelGrid.window && self.shownChannels.count <= 40) {
-        [self.channelGrid reloadData];
-    }
-    NSMutableArray<NSIndexPath *> *tablePaths = [NSMutableArray array];
-    for (NSIndexPath *ip in self.table.indexPathsForVisibleRows ?: @[]) {
-        if ((NSUInteger)ip.row < self.shownChannels.count) {
-            NSString *cid = self.shownChannels[ip.row][@"id"];
-            if ((previousID.length && [cid isEqualToString:previousID]) ||
-                (currentID.length && [cid isEqualToString:currentID])) {
-                [tablePaths addObject:ip];
+    if (self.table) {
+        BOOL tableVisible = !self.table.hidden && self.table.window != nil;
+        BOOL tableInSync = ([self.table numberOfSections] > 0 &&
+                            [self.table numberOfRowsInSection:0] == expectedCount);
+        if (!tableVisible || !tableInSync) {
+            [self.table reloadData];
+        } else {
+            NSMutableArray<NSIndexPath *> *tablePaths = [NSMutableArray array];
+            for (NSIndexPath *ip in self.table.indexPathsForVisibleRows ?: @[]) {
+                if (ip.section == 0 && (NSUInteger)ip.row < self.shownChannels.count) {
+                    NSString *cid = self.shownChannels[ip.row][@"id"];
+                    if ((previousID.length && [cid isEqualToString:previousID]) ||
+                        (currentID.length && [cid isEqualToString:currentID])) {
+                        [tablePaths addObject:ip];
+                    }
+                }
+            }
+            if (tablePaths.count) {
+                [UIView performWithoutAnimation:^{
+                    [self.table reloadRowsAtIndexPaths:tablePaths withRowAnimation:UITableViewRowAnimationNone];
+                }];
             }
         }
-    }
-    if (tablePaths.count) {
-        [UIView performWithoutAnimation:^{
-            [self.table reloadRowsAtIndexPaths:tablePaths withRowAnimation:UITableViewRowAnimationNone];
-        }];
     }
 }
 
