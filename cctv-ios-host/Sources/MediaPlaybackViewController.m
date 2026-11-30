@@ -1404,7 +1404,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
 }
 - (NSString *)avPlayerPlayingStatusText {
     if (self.mpvFallbackReason.length) {
-        return [NSString stringWithFormat:@"MPV 启动失败：%@ · 已回退 AVPlayer", self.mpvFallbackReason];
+        return [NSString stringWithFormat:@"视频首帧已就绪 · AVPlayer 正在播放 · MPV 启动失败：%@", self.mpvFallbackReason];
     }
     return @"视频首帧已就绪 · AVPlayer 正在播放";
 }

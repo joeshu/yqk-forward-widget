@@ -43,7 +43,7 @@ class Round19MPVOptionsDramaResourcesTests(unittest.TestCase):
             "mpv_engine_unavailable",
             "mpv_fallback_to_avplayer",
             "avPlayerPlayingStatusText",
-            "MPV 启动失败：%@ · 已回退 AVPlayer",
+            "视频首帧已就绪 · AVPlayer 正在播放 · MPV 启动失败：%@",
             "diagnoseMPVUnavailableReason",
         ):
             self.assertIn(token, vc_m)
