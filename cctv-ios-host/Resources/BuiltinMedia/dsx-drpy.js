@@ -207,8 +207,8 @@ var rule = {
  },
  encodeRequest:function(method,data,csrf,iv){return this._codec.encodeRequest(method,data,csrf,iv);},
  decodeResponse:function(text){return this._codec.decodeResponse(text);},
- api:function(method,data){
-  var body=rule.encodeRequest(method,data),text=request(rule.host+'/ndsx.php/v7/logs',{method:'POST',body:body,timeout:15000,headers:{'User-Agent':'Dart/3.13 (dart:io)','Content-Type':'text/plain',version:'1.0.7','version-number':'17','pk-id':rule._codec.pkg,'build-time':rule._codec.build,platform:'ios','platform-version':'Version 27.0.1 (Build 24A446)'}});
+ api:function(method,data,timeoutMs){
+  var body=rule.encodeRequest(method,data),text=request(rule.host+'/ndsx.php/v7/logs',{method:'POST',body:body,timeout:(typeof timeoutMs==='number'&&isFinite(timeoutMs)&&timeoutMs>0?timeoutMs:15000),headers:{'User-Agent':'Dart/3.13 (dart:io)','Content-Type':'text/plain',version:'1.0.7','version-number':'17','pk-id':rule._codec.pkg,'build-time':rule._codec.build,platform:'ios','platform-version':'Version 27.0.1 (Build 24A446)'}});
   var j=rule.decodeResponse(text);if(Number(j.code)!==1)throw new Error('原生接口 '+j.code+': '+(j.msg||''));return j;
  },
  _cache:{},
@@ -331,7 +331,9 @@ var rule = {
   var meta,encoded=typeof value==='string'&&value.indexOf('dsxplay:')===0;
   if(encoded)meta=this.unpackPlay(value);else if(this.httpURL(value))meta={v:1,u:value,c:'',p:[],h:{},s:false,m:'auto'};else throw new Error('播放令牌缺少解析配置');
   var cached=this._playCache[value];if(cached&&Date.now()-cached.time<60000)return cached.value;
-  var h=this.mergeHeaders({'User-Agent':'Dart/3.13 (dart:io)'},meta.h),direct=this.directMedia(meta.u),errors=[],deadline=Date.now()+25000;
+  var h=this.mergeHeaders({'User-Agent':'Dart/3.13 (dart:io)'},meta.h),direct=this.directMedia(meta.u),errors=[],deadline=Date.now()+10000;
+  // 播放桥上限 12 秒（PyHost play bridgeTimeout）：蜘蛛须在 10 秒内收敛，
+  // 否则桥先断、会话被标无响应；慢解析器/慢接口不能把整次播放拖过上限。
   if(!encoded&&direct)return{parse:0,playUrl:'',url:meta.u,header:h};
   function finish(play,positive){
    if(!play||!rule.httpURL(play.url))return null;var headers=rule.mergeHeaders(h,play.headers),probe=rule.probeMedia(play.url,headers,deadline);rule._lastProbe=probe;if(probe.state==='error'||(positive&&probe.state!=='ok'))throw new Error(probe.note);
@@ -339,9 +341,9 @@ var rule = {
   }
   if(!direct&&!meta.p.length&&!meta.s&&this.httpURL(meta.u)){try{return finish({url:meta.u,headers:{}},true);}catch(e){return{parse:1,playUrl:'',url:meta.u,header:h};}}
   if(direct&&meta.m!=='parse'){try{return finish({url:meta.u,headers:{}});}catch(e){errors.push(String(e));}}
-  if(meta.s&&Date.now()<deadline){try{var native=this.api('secret_parse_api_url',{url:meta.u,player_code:meta.c}),play=this.playData(native.data),ready=finish(play);if(ready)return ready;errors.push('原生解析未返回媒体地址');}catch(e){errors.push(String(e));}}
+  if(meta.s&&Date.now()<deadline){try{var native=this.api('secret_parse_api_url',{url:meta.u,player_code:meta.c},Math.min(8000,Math.max(1000,deadline-Date.now()))),play=this.playData(native.data),ready=finish(play);if(ready)return ready;errors.push('原生解析未返回媒体地址');}catch(e){errors.push(String(e));}}
   for(var i=0;i<meta.p.length&&i<5&&Date.now()<deadline;i++){
-   try{var target=this.parserTarget(meta.p[i],meta.u);if(!this.httpURL(target))throw new Error('无效解析地址');var reply=request(target,{method:'GET',timeout:Math.min(8000,Math.max(1,deadline-Date.now())),headers:h}),parsed=this.parserReply(reply,target),play=this.playData(parsed),result=finish(play);if(result)return result;throw new Error('解析服务未返回有效媒体地址');}catch(e){errors.push(String(e));}
+   try{var target=this.parserTarget(meta.p[i],meta.u);if(!this.httpURL(target))throw new Error('无效解析地址');var reply=request(target,{method:'GET',timeout:Math.min(4000,Math.max(1,deadline-Date.now())),headers:h}),parsed=this.parserReply(reply,target),play=this.playData(parsed),result=finish(play);if(result)return result;throw new Error('解析服务未返回有效媒体地址');}catch(e){errors.push(String(e));}
   }
   if(direct&&meta.m==='parse'&&Date.now()<deadline){try{return finish({url:meta.u,headers:{}});}catch(e){errors.push(String(e));}}
   if(!direct&&!meta.p.length&&!meta.s&&this.httpURL(meta.u))return{parse:1,playUrl:'',url:meta.u,header:h};
