@@ -147,9 +147,9 @@ class ResourceInteractionContracts(unittest.TestCase):
         # 资源分组头按实际文本测高（最小 34pt），大字体/窄屏下不再截断。
         self.assertIn('heightForHeaderInSection:(NSInteger)section {', self.catalog)
         self.assertIn('return MAX(34,ceil(bounds.size.height)+8);', self.catalog)
-        self.assertIn('c.textLabel.numberOfLines=2', self.catalog)
-        self.assertIn('c.detailTextLabel.numberOfLines = 0', self.catalog)
-        self.assertIn('c.detailTextLabel.lineBreakMode=NSLineBreakByWordWrapping', self.catalog)
+        self.assertIn('c.textLabel.numberOfLines=1', self.catalog)
+        self.assertIn('c.detailTextLabel.numberOfLines = 1', self.catalog)
+        self.assertIn('c.detailTextLabel.lineBreakMode=NSLineBreakByTruncatingTail', self.catalog)
         self.assertIn('UIFontTextStyleFootnote', self.catalog)
         self.assertIn('[NSURL URLWithString:source].host', self.catalog)
         self.assertIn('if(name.length)return name;', self.catalog)
@@ -157,15 +157,14 @@ class ResourceInteractionContracts(unittest.TestCase):
 
     def test_resource_rows_measure_and_keep_all_summary_fields_visible(self):
         self.assertIn('- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:', self.catalog)
-        self.assertIn('CGFloat computedHeight=MAX(96,ceil(14+titleHeight+6+20+8+detailHeight+14+4));', self.catalog)
+        self.assertIn('CGFloat computedHeight=MAX(68,ceil(14+ceil(titleFont.lineHeight)+6+ceil(detailFont.lineHeight)+14));', self.catalog)
         self.assertIn('- (NSString *)resourceTitleForProfile:(NSDictionary *)profile', self.catalog)
         self.assertIn('- (NSString *)resourceDetailForProfile:(NSDictionary *)profile', self.catalog)
-        self.assertIn('个缓存频道', self.catalog)
-        self.assertIn('最近保存', self.catalog)
-        self.assertIn('最近更新', self.catalog)
+        self.assertIn('c.detailTextLabel.numberOfLines = 1;', self.catalog)
+        self.assertIn('c.detailTextLabel.lineBreakMode=NSLineBreakByTruncatingTail;', self.catalog)
         self.assertIn('检测中…', self.catalog)
         self.assertIn('profile[@"count"]?:@0,profile[@"epgStatus"]?:@"自动匹配"', self.catalog)
-        self.assertIn('summary=[summary stringByAppendingFormat:@" · %@",profile[@"status"]]', self.catalog)
+        self.assertNotIn('台标已关闭', self.catalog)
         self.assertIn('c.detailTextLabel.text=[self resourceDetailForProfile:p]', self.catalog)
 
     def test_five_tab_navigation_is_clear_and_pages_scroll_under_it(self):

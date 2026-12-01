@@ -645,7 +645,7 @@ class RootViewControllerSourceContracts(unittest.TestCase):
         self.assertIn('self.nativePlaybackFailed||self.remotePlaybackFailed', more)
         failure = method_body('- (void)displayNativePlaybackFailure:(NSString *)stage error:(NSError *)error {')
         self.assertIn('self.controlBar.hidden=NO', failure)
-        self.assertIn('点“线路”换源后重试', failure)
+        self.assertIn('showPlaybackFailureOverlayWithMessage:', failure)
 
     def test_channel_sort_by_name_keeps_favorites_first(self):
         self.assertIn('channelSortMode', TEXT)

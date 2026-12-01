@@ -100,12 +100,11 @@ class ResourcePagePolish20261201Tests(unittest.TestCase):
         # P-13: no inline color spam in attributedDetailForText
         self.assertNotIn('for(NSString *okWord in', self.cc)
         self.assertNotIn('for(NSString *warnWord in', self.cc)
-        # P-14: WordWrapping + PushOut instead of CharWrapping
+        # P-14 / 1.103 P1: single-line truncating summary (no CharWrapping / no orphan wrap)
         self.assertNotIn("NSLineBreakByCharWrapping", self.cc)
-        self.assertIn("detailPara.lineBreakMode=NSLineBreakByWordWrapping;", self.cc)
-        self.assertIn("detailPara.lineBreakStrategy=NSLineBreakStrategyPushOut;", self.cc)
-        self.assertIn("paragraph.lineBreakMode=NSLineBreakByWordWrapping;", self.cc)
-        self.assertIn("paragraph.lineBreakStrategy=NSLineBreakStrategyPushOut;", self.cc)
+        self.assertIn("detailPara.lineBreakMode=NSLineBreakByTruncatingTail;", self.cc)
+        self.assertIn("c.detailTextLabel.numberOfLines = 1;", self.cc)
+        self.assertIn("c.detailTextLabel.lineBreakMode=NSLineBreakByTruncatingTail;", self.cc)
 
     def test_08_p15_p16_p17_p18_p26_row_geometry_and_separator(self):
         # P-15: selected row keeps accent border, leadingAccentBar switches to neutral on current
@@ -114,16 +113,13 @@ class ResourcePagePolish20261201Tests(unittest.TestCase):
             self.cc,
         )
         self.assertIn("if(isCurrent){c.layer.cornerRadius=12;c.layer.borderWidth=1.15;HostSetLayerBorderColor(c,HostAccent());", self.cc)
-        # P-16: trailing controls top-aligned to title
+        # 1.103 P1: compact 2-line row with dragHandleView removed from trailingControlsStack (long-press drag preserved)
         self.assertIn(
-            "[self.trailingControlsStack.topAnchor constraintEqualToAnchor:self.profileTitleLabel.topAnchor]",
+            "[self.trailingControlsStack.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor]",
             self.cc,
         )
-        # P-17: drag handle 20x20, 14pt symbol, alpha 0.80, custom spacing 12pt
-        self.assertIn("[self.dragHandleView.widthAnchor constraintEqualToConstant:20]", self.cc)
-        self.assertIn("[self.dragHandleView.heightAnchor constraintEqualToConstant:20]", self.cc)
-        self.assertIn("[self.trailingControlsStack setCustomSpacing:12.0 afterView:self.dragHandleView];", self.cc)
-        self.assertIn("c.dragHandleView.alpha = 0.80;", self.cc)
+        self.assertIn("self.trailingControlsStack=[[UIStackView alloc] initWithArrangedSubviews:@[self.moreButton]];", self.cc)
+        self.assertIn("self.tableView.dragInteractionEnabled = YES;", self.cc)
         # P-18: detailDivider completely removed
         self.assertNotIn("detailDivider", self.cc)
         # P-26: normal rows flat with insetGrouped singleLine separator

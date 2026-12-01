@@ -845,7 +845,6 @@ enum {
     [self mpvSetOptionString:ctx name:"hwdec" value:(enableHardwareDecoder ? "videotoolbox" : "no")];
     [self mpvSetOptionString:ctx name:"hwdec-codecs" value:"all"];
     [self mpvSetOptionString:ctx name:"deinterlace" value:"auto"];
-    [self mpvSetOptionString:ctx name:"ytdl" value:"no"];
     [self mpvSetOptionString:ctx name:"keep-open" value:"no"];
     [self mpvSetOptionString:ctx name:"sub-auto" value:"no"];
     [self mpvSetOptionString:ctx name:"subs-with-matching-audio" value:"yes"];

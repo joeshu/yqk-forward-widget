@@ -410,6 +410,10 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 @property (nonatomic, strong) CAGradientLayer *bottomDockFadeGradient;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *infoLabel;
+@property (nonatomic, strong) UIView *playbackFailureOverlay;
+@property (nonatomic, strong) UILabel *playbackFailureLabel;
+@property (nonatomic, strong) UIButton *playbackFailureRetryBtn;
+@property (nonatomic, strong) UIButton *playbackFailureRouteBtn;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UIImageView *playerChannelLogo;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, UIImage *> *channelPreviewSnapshots;
@@ -862,6 +866,8 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 - (void)player:(id)player playbackFailed:(NSError *)error;
 - (void)retryPlaybackWithAlternateSource;
 - (void)displayNativePlaybackFailure:(NSString *)stage error:(NSError *)error;
+- (void)showPlaybackFailureOverlayWithMessage:(NSString *)message;
+- (void)hidePlaybackFailureOverlay;
 - (void)player:(id)player vdnRequestFailed:(NSError *)error;
 - (void)player:(id)player parameterError:(NSError *)error rate:(id)rate;
 - (void)player:(id)player publicRequestFailed:(NSError *)error;

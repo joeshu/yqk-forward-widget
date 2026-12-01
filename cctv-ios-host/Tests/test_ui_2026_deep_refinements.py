@@ -103,8 +103,9 @@ class UI2026DeepRefinementsTests(unittest.TestCase):
     def test_ref14_resource_page_squircle_icon_horizontal_badges_and_full_width_detail(self):
         cc = (SOURCES / "ConfigCenterViewController.m").read_text(encoding="utf-8")
         self.assertIn("self.iconBadgeContainer=[UIView new];", cc)
-        self.assertIn("[self.profileTitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-10]", cc)
-        self.assertIn("[self.latencyBadge.leadingAnchor constraintEqualToAnchor:self.protocolBadge.trailingAnchor constant:4]", cc)
+        self.assertIn("[self.inlineBadgeStack.leadingAnchor constraintEqualToAnchor:self.profileTitleLabel.trailingAnchor constant:6]", cc)
+        self.assertIn("[self.inlineBadgeStack.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-8]", cc)
+        self.assertIn("[self.trailingControlsStack.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor]", cc)
         self.assertIn("[self.profileDetailLabel.trailingAnchor constraintEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-10]", cc)
         self.assertIn('return @"资源列表";', cc)
 

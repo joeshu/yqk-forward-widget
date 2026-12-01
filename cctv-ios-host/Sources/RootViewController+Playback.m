@@ -139,6 +139,7 @@
     self.firstFrameSeconds = 0;
     self.titleLabel.text = [NSString stringWithFormat:@"%@ · 连接中", self.channelName];
     self.titleLabel.hidden = NO;
+    [self hidePlaybackFailureOverlay];
     HostClearVideoOverlayGlassContainer(self.infoLabel);
     self.infoLabel.text = @""; self.infoLabel.hidden = YES;
     [self.spinner startAnimating];
@@ -302,7 +303,7 @@
     [RuntimeDiagnostics.shared recordEvent:@"native_playback_start_requested" category:@"playback" fields:startFields];
     if([ProfileStore isHTTP:cid]){[self playRemote:@{@"id":cid,@"name":title?:cid,@"remoteURL":cid}];return;}
     [self beginPlaybackPriority];
-    self.nativeRetryPending=NO;self.nativePlaybackFailed=NO;self.nativeUserPaused=NO;self.firstRender=NO;self.nativeFirstRenderStartObserved=NO;self.nativeFirstRenderStartAt=0;self.nativePlaybackStatePlaying=NO;self.nativeCoreProbeLogged=NO;self.nativeCoreSupportsFPS=NO;[self.remoteAttemptedURLs removeAllObjects];self.remoteRetryCount=0;self.playPauseBtn.enabled=YES;[self.playPauseBtn setTitle:@"暂停" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];HostClearVideoOverlayGlassContainer(self.infoLabel);self.titleLabel.text=[NSString stringWithFormat:@"%@ · 连接中",title?:cid];self.titleLabel.hidden=NO;self.infoLabel.text=self.nativeRouteFallbackNotice.length?self.nativeRouteFallbackNotice:@"";self.infoLabel.hidden=!self.infoLabel.text.length;[self.spinner startAnimating];
+    self.nativeRetryPending=NO;self.nativePlaybackFailed=NO;self.nativeUserPaused=NO;self.firstRender=NO;self.nativeFirstRenderStartObserved=NO;self.nativeFirstRenderStartAt=0;self.nativePlaybackStatePlaying=NO;self.nativeCoreProbeLogged=NO;self.nativeCoreSupportsFPS=NO;[self.remoteAttemptedURLs removeAllObjects];self.remoteRetryCount=0;self.playPauseBtn.enabled=YES;[self.playPauseBtn setTitle:@"暂停" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];HostClearVideoOverlayGlassContainer(self.infoLabel);self.titleLabel.text=[NSString stringWithFormat:@"%@ · 连接中",title?:cid];self.titleLabel.hidden=NO;self.infoLabel.text=self.nativeRouteFallbackNotice.length?self.nativeRouteFallbackNotice:@"";self.infoLabel.hidden=!self.infoLabel.text.length;[self hidePlaybackFailureOverlay];[self.spinner startAnimating];
     // Default matches v0.12: stop the old playback, reset the retained wrapper,
     // then playLIVEWithChannelID + prepareToPlay. Fresh wrappers remain an A/B option.
     if(self.currentPlayer){[self stopPlayback];[self recordStartupStage:@"teardown"];}
@@ -358,7 +359,7 @@
 }
 
 - (void)stopPlayback {
-    [self stopRemoteProgressWatchdog];
+    [self hidePlaybackFailureOverlay];[self stopRemoteProgressWatchdog];
     self.remoteAdapter.delegate=nil;[self.remoteAdapter destroy];self.remoteAdapter=nil;
     // Invalidate the native session first: any callback still in flight to the
     // old session delegate is dropped by its session check, and bumping the ID
@@ -1293,6 +1294,24 @@
         [self displayNativePlaybackFailure:@"播放被拒绝" error:error];
         return;
     }
+    BOOL isHTTP403 = (error.code == -858797304) || [error.domain containsString:@"403"] || [error.localizedDescription containsString:@"403"];
+    if (isHTTP403) {
+        if (self.retryCount < 1) {
+            self.retryCount += 1; self.nativeRetryPending = YES;
+            [self log:@"源站拒绝访问（403），1s 后重新解析 VDN 换节点重试（1/1）"];
+            HostClearVideoOverlayGlassContainer(self.infoLabel); self.titleLabel.text = [NSString stringWithFormat:@"%@ · 正在换节点重试", self.channelName ?: @"频道"]; self.titleLabel.hidden = NO; self.infoLabel.text = @"正在重新解析节点…"; self.infoLabel.hidden = NO; [self.spinner startAnimating];
+            NSUInteger generation = self.playbackGeneration; NSString *cid = self.channelID;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                if (generation != self.playbackGeneration || player != self.currentPlayer || ![cid isEqualToString:self.channelID]) return;
+                self.playbackGeneration += 1; self.stallReported = NO; self.sdkPlayer = nil; self.sdkPlayerUsed = NO; [self.nativePreloader cancel];
+                self.playStartedAt = CACurrentMediaTime(); self.firstRender = NO; self.startupTrace = [[PlaybackStartupTrace alloc] initWithStartTime:self.playStartedAt];
+                [self playSelectedNativeRouteOrChannel];
+            });
+        } else {
+            [self displayNativePlaybackFailure:@"源站拒绝访问（403）" error:error];
+        }
+        return;
+    }
     if (self.retryCount < 2) {
         self.retryCount += 1;
         self.nativeRetryPending=YES;
@@ -1351,8 +1370,10 @@
         NSString *provider=[self.requestedNativeRoute[@"provider"] isKindOfClass:NSString.class]?[self.requestedNativeRoute[@"provider"] uppercaseString]:@"自选";
         displayStage=[NSString stringWithFormat:@"自选地址 %@ %@",provider,displayStage];
     }
-    self.titleLabel.text=error.code?[NSString stringWithFormat:@"%@ · %@ (%ld)",channel,displayStage,(long)error.code]:[NSString stringWithFormat:@"%@ · %@",channel,displayStage];
-    HostClearVideoOverlayGlassContainer(self.infoLabel);self.titleLabel.hidden=NO;NSString *failureDetail=error.localizedDescription.length?[HostLogRedactor redactText:error.localizedDescription]:nil;self.infoLabel.text=failureDetail?[NSString stringWithFormat:@"%@ · 点按“重试”再次播放，或点“线路”换源后重试",failureDetail]:@"点按“重试”再次播放，或点“线路”换源后重试";self.infoLabel.hidden=NO;self.controlBar.hidden=NO;
+    BOOL is403Failure = (error.code == -858797304) || [displayStage containsString:@"403"] || [error.localizedDescription containsString:@"403"];
+    NSString *shortFailure = is403Failure ? [NSString stringWithFormat:@"%@暂不可播：源站拒绝访问（403）", channel] : [NSString stringWithFormat:@"%@暂不可播：%@", channel, displayStage];
+    self.titleLabel.hidden=YES;self.infoLabel.text=@"";self.infoLabel.hidden=YES;self.controlBar.hidden=NO;
+    [self showPlaybackFailureOverlayWithMessage:shortFailure];
     [self.playPauseBtn setTitle:@"重试" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];self.playPauseBtn.enabled=YES;
     [self.channelGrid reloadData];[self.table reloadData];
 }

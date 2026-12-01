@@ -79,6 +79,7 @@ static NSAttributedString *CCTVResourceSymbolBadgeText(NSString *symbolName, NSS
 @property(nonatomic,strong) UILabel *latencyBadge;
 @property(nonatomic,strong) UILabel *statusBadge;
 @property(nonatomic,strong) UILabel *capabilityBadge;
+@property(nonatomic,strong) UIStackView *inlineBadgeStack;
 @property(nonatomic,strong) UIStackView *trailingControlsStack;
 @property(nonatomic,strong) UIButton *moreButton;
 @property(nonatomic,strong,nullable) UISwitch *rowSwitch;
@@ -100,9 +101,8 @@ static NSAttributedString *CCTVResourceSymbolBadgeText(NSString *symbolName, NSS
         self.profileIconView=[UIImageView new];self.profileIconView.translatesAutoresizingMaskIntoConstraints=NO;self.profileIconView.contentMode=UIViewContentModeScaleAspectFit;
         [self.iconBadgeContainer addSubview:self.profileIconView];
         self.leadingAccentBar=[UIView new];self.leadingAccentBar.translatesAutoresizingMaskIntoConstraints=NO;self.leadingAccentBar.backgroundColor=HostAccent();self.leadingAccentBar.layer.cornerRadius=1.75;self.leadingAccentBar.layer.cornerCurve=kCACornerCurveContinuous;self.leadingAccentBar.userInteractionEnabled=NO;
-        self.dragHandleView=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"line.3.horizontal" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightMedium]]];self.dragHandleView.translatesAutoresizingMaskIntoConstraints=NO;self.dragHandleView.tintColor=HostSecondaryText();self.dragHandleView.alpha=0.80;self.dragHandleView.contentMode=UIViewContentModeScaleAspectFit;self.dragHandleView.userInteractionEnabled=NO;self.dragHandleView.accessibilityIdentifier=@"resource.drag.handle";
-        self.profileTitleLabel=[UILabel new];self.profileTitleLabel.translatesAutoresizingMaskIntoConstraints=NO;self.profileTitleLabel.numberOfLines=2;self.profileTitleLabel.lineBreakMode=NSLineBreakByTruncatingTail;self.profileTitleLabel.adjustsFontForContentSizeCategory=YES;
-        self.profileDetailLabel=[UILabel new];self.profileDetailLabel.translatesAutoresizingMaskIntoConstraints=NO;self.profileDetailLabel.numberOfLines=0;self.profileDetailLabel.lineBreakMode=NSLineBreakByWordWrapping;self.profileDetailLabel.adjustsFontForContentSizeCategory=YES;
+        self.profileTitleLabel=[UILabel new];self.profileTitleLabel.translatesAutoresizingMaskIntoConstraints=NO;self.profileTitleLabel.numberOfLines=1;self.profileTitleLabel.lineBreakMode=NSLineBreakByTruncatingTail;self.profileTitleLabel.adjustsFontForContentSizeCategory=YES;
+        self.profileDetailLabel=[UILabel new];self.profileDetailLabel.translatesAutoresizingMaskIntoConstraints=NO;self.profileDetailLabel.numberOfLines=1;self.profileDetailLabel.lineBreakMode=NSLineBreakByTruncatingTail;self.profileDetailLabel.adjustsFontForContentSizeCategory=YES;
         self.protocolBadge=[UILabel new];self.protocolBadge.translatesAutoresizingMaskIntoConstraints=NO;self.protocolBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2);self.protocolBadge.textAlignment=NSTextAlignmentCenter;self.protocolBadge.layer.cornerRadius=8.0;self.protocolBadge.layer.cornerCurve=kCACornerCurveContinuous;self.protocolBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.protocolBadge,[HostAccent() colorWithAlphaComponent:0.32]);self.protocolBadge.clipsToBounds=YES;self.protocolBadge.backgroundColor=HostSelectedSurface();self.protocolBadge.textColor=HostAccent();self.protocolBadge.accessibilityIdentifier=@"resource.protocol.badge";
         self.latencyBadge=[HostResourceActionLabel new];self.latencyBadge.translatesAutoresizingMaskIntoConstraints=NO;self.latencyBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2);self.latencyBadge.textAlignment=NSTextAlignmentCenter;self.latencyBadge.layer.cornerRadius=8.0;self.latencyBadge.layer.cornerCurve=kCACornerCurveContinuous;self.latencyBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.latencyBadge,HostBorder());self.latencyBadge.clipsToBounds=YES;self.latencyBadge.backgroundColor=HostRaisedSurface();self.latencyBadge.textColor=HostSecondaryText();self.latencyBadge.userInteractionEnabled=YES;self.latencyBadge.accessibilityIdentifier=@"resource.latency.badge";
         self.latencyBadge.isAccessibilityElement=YES;self.latencyBadge.accessibilityTraits=UIAccessibilityTraitButton;__weak typeof(self) weakLatencyCell=self;
@@ -111,17 +111,22 @@ static NSAttributedString *CCTVResourceSymbolBadgeText(NSString *symbolName, NSS
         self.statusBadge=[UILabel new];self.statusBadge.translatesAutoresizingMaskIntoConstraints=NO;self.statusBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2);self.statusBadge.textAlignment=NSTextAlignmentCenter;self.statusBadge.layer.cornerRadius=8.0;self.statusBadge.layer.cornerCurve=kCACornerCurveContinuous;self.statusBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.statusBadge,HostBorder());self.statusBadge.clipsToBounds=YES;self.statusBadge.backgroundColor=HostNeutralSurface();self.statusBadge.textColor=HostSecondaryText();self.statusBadge.accessibilityIdentifier=@"resource.status.badge";
         self.capabilityBadge=[UILabel new];self.capabilityBadge.translatesAutoresizingMaskIntoConstraints=NO;self.capabilityBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2);self.capabilityBadge.textAlignment=NSTextAlignmentCenter;self.capabilityBadge.layer.cornerRadius=8.0;self.capabilityBadge.layer.cornerCurve=kCACornerCurveContinuous;self.capabilityBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.capabilityBadge,HostBorder());self.capabilityBadge.clipsToBounds=YES;self.capabilityBadge.backgroundColor=HostRaisedSurface();self.capabilityBadge.textColor=HostSecondaryText();self.capabilityBadge.accessibilityIdentifier=@"resource.capability.badge";
         self.moreButton=[UIButton buttonWithType:UIButtonTypeSystem];self.moreButton.translatesAutoresizingMaskIntoConstraints=NO;[self.moreButton setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];self.moreButton.showsMenuAsPrimaryAction=YES;self.moreButton.accessibilityLabel=@"更多资源操作";self.moreButton.tintColor=HostSecondaryText();self.moreButton.backgroundColor=HostNeutralSurface();self.moreButton.layer.cornerRadius=12;self.moreButton.layer.cornerCurve=kCACornerCurveContinuous;self.moreButton.layer.borderWidth=0.6;HostSetLayerBorderColor(self.moreButton,HostBorder());HostInstallPressFeedback(self.moreButton);
-        self.trailingControlsStack=[[UIStackView alloc] initWithArrangedSubviews:@[self.dragHandleView,self.moreButton]];self.trailingControlsStack.translatesAutoresizingMaskIntoConstraints=NO;self.trailingControlsStack.axis=UILayoutConstraintAxisHorizontal;self.trailingControlsStack.alignment=UIStackViewAlignmentCenter;self.trailingControlsStack.spacing=8;[self.trailingControlsStack setCustomSpacing:12.0 afterView:self.dragHandleView];
-        [self.contentView addSubview:self.topSpecularLine];[self.contentView addSubview:self.iconBadgeContainer];[self.contentView addSubview:self.leadingAccentBar];[self.contentView addSubview:self.trailingControlsStack];[self.contentView addSubview:self.profileTitleLabel];[self.contentView addSubview:self.protocolBadge];[self.contentView addSubview:self.latencyBadge];[self.contentView addSubview:self.statusBadge];[self.contentView addSubview:self.capabilityBadge];[self.contentView addSubview:self.profileDetailLabel];
+        self.latencyBadge.hidden=YES;
+        self.capabilityBadge.hidden=YES;
+        self.inlineBadgeStack=[[UIStackView alloc] initWithArrangedSubviews:@[self.statusBadge,self.protocolBadge]];self.inlineBadgeStack.translatesAutoresizingMaskIntoConstraints=NO;self.inlineBadgeStack.axis=UILayoutConstraintAxisHorizontal;self.inlineBadgeStack.alignment=UIStackViewAlignmentCenter;self.inlineBadgeStack.spacing=4;
+        self.trailingControlsStack=[[UIStackView alloc] initWithArrangedSubviews:@[self.moreButton]];self.trailingControlsStack.translatesAutoresizingMaskIntoConstraints=NO;self.trailingControlsStack.axis=UILayoutConstraintAxisHorizontal;self.trailingControlsStack.alignment=UIStackViewAlignmentCenter;self.trailingControlsStack.spacing=8;
+        [self.contentView addSubview:self.topSpecularLine];[self.contentView addSubview:self.iconBadgeContainer];[self.contentView addSubview:self.leadingAccentBar];[self.contentView addSubview:self.trailingControlsStack];[self.contentView addSubview:self.profileTitleLabel];[self.contentView addSubview:self.inlineBadgeStack];[self.contentView addSubview:self.profileDetailLabel];
         [self.profileTitleLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
         [self.profileDetailLabel setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisVertical];
+        [self.profileTitleLabel setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
         [self.profileTitleLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
         [self.profileDetailLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
         [self.protocolBadge setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [self.protocolBadge setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        [self.capabilityBadge setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-        [self.dragHandleView setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        [self.dragHandleView setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [self.statusBadge setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [self.statusBadge setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [self.inlineBadgeStack setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [self.inlineBadgeStack setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [self.moreButton setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [self.moreButton setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [self.trailingControlsStack setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
@@ -143,33 +148,20 @@ static NSAttributedString *CCTVResourceSymbolBadgeText(NSString *symbolName, NSS
             [self.leadingAccentBar.centerYAnchor constraintEqualToAnchor:self.profileTitleLabel.centerYAnchor],
             [self.leadingAccentBar.widthAnchor constraintEqualToConstant:3.5],
             [self.leadingAccentBar.heightAnchor constraintEqualToConstant:16],
-            [self.dragHandleView.widthAnchor constraintEqualToConstant:20],
-            [self.dragHandleView.heightAnchor constraintEqualToConstant:20],
             [self.moreButton.widthAnchor constraintEqualToConstant:44],
             [self.moreButton.heightAnchor constraintEqualToConstant:44],
             [self.trailingControlsStack.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
-            [self.trailingControlsStack.topAnchor constraintEqualToAnchor:self.profileTitleLabel.topAnchor],
+            [self.trailingControlsStack.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
             [self.profileTitleLabel.leadingAnchor constraintEqualToAnchor:self.leadingAccentBar.trailingAnchor constant:8],
-            [self.profileTitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-10],
             [self.profileTitleLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:14],
-            [self.protocolBadge.leadingAnchor constraintEqualToAnchor:self.profileTitleLabel.leadingAnchor],
-            [self.protocolBadge.topAnchor constraintEqualToAnchor:self.profileTitleLabel.bottomAnchor constant:6],
+            [self.inlineBadgeStack.leadingAnchor constraintEqualToAnchor:self.profileTitleLabel.trailingAnchor constant:6],
+            [self.inlineBadgeStack.centerYAnchor constraintEqualToAnchor:self.profileTitleLabel.centerYAnchor],
+            [self.inlineBadgeStack.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-8],
             [self.protocolBadge.heightAnchor constraintEqualToConstant:20],
-            [self.latencyBadge.leadingAnchor constraintEqualToAnchor:self.protocolBadge.trailingAnchor constant:4],
-            [self.latencyBadge.centerYAnchor constraintEqualToAnchor:self.protocolBadge.centerYAnchor],
-            [self.latencyBadge.widthAnchor constraintGreaterThanOrEqualToConstant:40],
-            [self.latencyBadge.heightAnchor constraintEqualToConstant:20],
-            [self.statusBadge.leadingAnchor constraintEqualToAnchor:self.latencyBadge.trailingAnchor constant:4],
-            [self.statusBadge.centerYAnchor constraintEqualToAnchor:self.protocolBadge.centerYAnchor],
             [self.statusBadge.heightAnchor constraintEqualToConstant:20],
-            [self.capabilityBadge.leadingAnchor constraintEqualToAnchor:self.statusBadge.trailingAnchor constant:4],
-            [self.capabilityBadge.centerYAnchor constraintEqualToAnchor:self.protocolBadge.centerYAnchor],
-            [self.capabilityBadge.heightAnchor constraintEqualToConstant:20],
-            [self.capabilityBadge.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-8],
-            [self.statusBadge.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-8],
             [self.profileDetailLabel.leadingAnchor constraintEqualToAnchor:self.profileTitleLabel.leadingAnchor],
             [self.profileDetailLabel.trailingAnchor constraintEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-10],
-            [self.profileDetailLabel.topAnchor constraintEqualToAnchor:self.protocolBadge.bottomAnchor constant:8],
+            [self.profileDetailLabel.topAnchor constraintEqualToAnchor:self.profileTitleLabel.bottomAnchor constant:6],
             [self.profileDetailLabel.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-14]
         ]];
     }
@@ -200,7 +192,7 @@ static NSAttributedString *CCTVResourceSymbolBadgeText(NSString *symbolName, NSS
     [rowSwitch setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     CGSize switchSize = CCTVResourceRowSwitchSize(rowSwitch);
     self.rowSwitch = rowSwitch;
-    [self.trailingControlsStack insertArrangedSubview:rowSwitch atIndex:1];
+    [self.trailingControlsStack insertArrangedSubview:rowSwitch atIndex:0];
     NSMutableArray<NSLayoutConstraint *> *constraints = [NSMutableArray arrayWithArray:@[
         [rowSwitch.widthAnchor constraintEqualToConstant:switchSize.width],
         [rowSwitch.heightAnchor constraintEqualToConstant:switchSize.height]
@@ -1028,24 +1020,13 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 - (NSAttributedString *)attributedDetailForText:(NSString *)detailText font:(UIFont *)font {
     if(!detailText.length)return nil;
     NSMutableParagraphStyle *detailPara=[NSMutableParagraphStyle new];
-    detailPara.lineBreakMode=NSLineBreakByWordWrapping;
-    detailPara.lineBreakStrategy=NSLineBreakStrategyPushOut;
-    detailPara.lineSpacing=3.4;
-    detailPara.paragraphSpacing=2.5;
+    detailPara.lineBreakMode=NSLineBreakByTruncatingTail;
     UIFont *baseFont=font?:HostMonospacedDigitFont(12.5,UIFontWeightRegular,UIFontTextStyleFootnote);
-    UIFont *firstLineFont=HostMonospacedDigitFont(12.5,UIFontWeightSemibold,UIFontTextStyleFootnote);
-    NSMutableAttributedString *attrDetail=[[NSMutableAttributedString alloc] initWithString:detailText attributes:@{
+    return [[NSAttributedString alloc] initWithString:detailText attributes:@{
         NSFontAttributeName:baseFont,
         NSForegroundColorAttributeName:HostSecondaryText(),
         NSParagraphStyleAttributeName:detailPara
     }];
-    NSRange firstNewline=[detailText rangeOfString:@"\n"];
-    NSRange firstLineRange=firstNewline.location!=NSNotFound?NSMakeRange(0,firstNewline.location):NSMakeRange(0,detailText.length);
-    [attrDetail addAttributes:@{
-        NSForegroundColorAttributeName:[HostText() colorWithAlphaComponent:0.90],
-        NSFontAttributeName:firstLineFont
-    } range:firstLineRange];
-    return attrDetail;
 }
 
 - (void)updateSortPillButton {
@@ -1356,38 +1337,22 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     BOOL plugin=[profile[@"type"] isEqual:@"plugin"],tvbox=[profile[@"type"] isEqual:@"tvbox"];
     if(plugin){
         NSString *kind=[profile[@"resourceKind"] isEqual:@"live"]?@"直播服务":([profile[@"resourceKind"] isEqual:@"vod"]?@"影视服务":([profile[@"resourceKind"] isEqual:@"both"]?@"影视 / 直播服务":@"待识别能力"));
-        NSString *rawStatus=[profile[@"status"] isKindOfClass:NSString.class]?profile[@"status"]:@"未启动";
-        if([rawStatus isEqualToString:@"已停止 · HTTP 健康状态未知"])rawStatus=@"已停止 · 按需启动";
+        NSString *rawStatus=[profile[@"status"] isKindOfClass:NSString.class]&&[profile[@"status"] length]?profile[@"status"]:@"已停止";
+        if([rawStatus hasPrefix:@"已停止"])rawStatus=@"已停止";
         NSString *rtRaw=[profile[@"runtime"] isKindOfClass:NSString.class]?profile[@"runtime"]:@"";
         NSString *rtLower=rtRaw.lowercaseString;
         NSString *shortRt=[rtLower isEqualToString:@"javascript"]?@"JS":([rtLower isEqualToString:@"python"]?@"PY":([rtLower isEqualToString:@"node"]?@"Node":(rtRaw.length?rtRaw:@"引擎未知")));
-        NSMutableArray *lines=[NSMutableArray arrayWithObjects:[NSString stringWithFormat:@"%@ · %@",kind,shortRt],rawStatus,nil];
-        NSTimeInterval updated=[profile[@"updatedAt"] doubleValue];if(updated>0){NSDateFormatter *formatter=CCTVResourceListDateFormatter();[lines addObject:[NSString stringWithFormat:@"最近更新 %@",[formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:updated]]]];}
-        if([profile[@"subscriptionURL"] length]){
-            [lines addObject:[NSString stringWithFormat:@"%@ 个缓存频道 · %@",profile[@"channelCount"]?:@0,profile[@"subscriptionStatus"]?:@"尚未读取清单"]];
-            NSTimeInterval last=[profile[@"playlistUpdatedAt"] doubleValue];
-            if(last>0){NSDateFormatter *formatter=CCTVResourceListDateFormatter();[lines addObject:[NSString stringWithFormat:@"最近成功：%@",[formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:last]]]];}
-            [lines addObject:[NSString stringWithFormat:@"订阅：%@",CCTVResourceDisplayEndpoint(profile[@"subscriptionURL"])]];
-        }
-        if([profile[@"healthResult"] isKindOfClass:NSString.class]){NSTimeInterval checked=[profile[@"healthCheckedAt"] doubleValue];NSDateFormatter *formatter=CCTVResourceListDateFormatter();NSString *time=checked>0?[formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:checked]]:@"未知时间";[lines addObject:[NSString stringWithFormat:@"最近接口检测 %@ · %@",time,profile[@"healthResult"]]];}
-        if([profile[@"epgURL"] length])[lines addObject:[NSString stringWithFormat:@"节目单：%@",CCTVResourceDisplayEndpoint(profile[@"epgURL"])]];
-        NSString *pluginResult=[lines componentsJoinedByString:@"\n"];if(cacheKey.length)self.detailSummaryCache[cacheKey]=pluginResult;return pluginResult;
+        NSString *pluginResult=[NSString stringWithFormat:@"%@ · %@ · %@",kind,shortRt,rawStatus];
+        if(cacheKey.length)self.detailSummaryCache[cacheKey]=pluginResult;return pluginResult;
     }
     if(tvbox){
         BOOL macCMS=[profile[@"catalogKind"] isEqual:@"maccms"];NSString *catalogTitle=macCMS?@"MacCMS 影视接口":@"资源合集";
-        NSTimeInterval updated=[profile[@"updatedAt"] doubleValue];NSDateFormatter *savedFormatter=CCTVResourceListDateFormatter();NSString *saved=updated>0?[NSString stringWithFormat:@"最近保存 %@",[savedFormatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:updated]]]:@"尚无保存时间";
-        NSString *tvboxResult=macCMS?[NSString stringWithFormat:@"%@ · 选中后浏览 · 仅请求当前接口\n%@",catalogTitle,saved]:[NSString stringWithFormat:@"%@ · %lu 个站点 · %lu 个已识别 · %lu 个直播列表\n%@",catalogTitle,(unsigned long)[profile[@"siteCount"] unsignedIntegerValue],(unsigned long)[profile[@"supportedCount"] unsignedIntegerValue],(unsigned long)[profile[@"liveCount"] unsignedIntegerValue],saved];if(cacheKey.length)self.detailSummaryCache[cacheKey]=tvboxResult;return tvboxResult;
+        NSString *tvboxResult=macCMS?[NSString stringWithFormat:@"%@ · 选中后浏览",catalogTitle]:[NSString stringWithFormat:@"%@ · %lu 个站点 · %lu 个已识别",catalogTitle,(unsigned long)[profile[@"siteCount"] unsignedIntegerValue],(unsigned long)[profile[@"supportedCount"] unsignedIntegerValue]];
+        if(cacheKey.length)self.detailSummaryCache[cacheKey]=tvboxResult;return tvboxResult;
     }
-    NSTimeInterval updated=[profile[@"updatedAt"] doubleValue];NSString *refreshInfo=[profile[@"native"] boolValue]?@"实时同步":@"尚无成功刷新记录";
+    NSTimeInterval updated=[profile[@"updatedAt"] doubleValue];NSString *refreshInfo=[profile[@"native"] boolValue]?@"实时同步":@"尚未刷新";
     if(updated>0){NSDateFormatter *formatter=CCTVResourceListDateFormatter();refreshInfo=[NSString stringWithFormat:@"最近成功 %@",[formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:updated]]];}
-    NSString *source=[profile[@"source"] isKindOfClass:NSString.class]?profile[@"source"]:@"";
-    NSString *location=[source hasPrefix:@"local-playlist:"]?@"本机文件":(source.length?[NSURL URLWithString:source].host?:@"直播订阅":@"官方频道目录");
-    NSString *summary=[NSString stringWithFormat:@"%@ 个频道 · EPG %@ · %@\n%@",profile[@"count"]?:@0,profile[@"epgStatus"]?:@"自动匹配",refreshInfo,location];
-    if([profile[@"status"] isKindOfClass:NSString.class]&&[profile[@"status"] length])summary=[summary stringByAppendingFormat:@" · %@",profile[@"status"]];
-    NSString *logoBadge=!logoOn?@"台标已关闭":(cornerOn?@"台标：列表+右上角":@"台标：仅列表");
-    NSString *previewBadge=previewOn?@"预览图:开":@"预览图:关";
-    NSString *telemetryBadge=telemetryOn?@"速率延迟:开":@"速率延迟:关";
-    summary=[summary stringByAppendingFormat:@"\n%@ · %@ · %@",logoBadge,previewBadge,telemetryBadge];
+    NSString *summary=[NSString stringWithFormat:@"%@ 个频道 · EPG %@ · %@",profile[@"count"]?:@0,profile[@"epgStatus"]?:@"自动匹配",refreshInfo];
     if(cacheKey.length)self.detailSummaryCache[cacheKey]=summary;
     return summary;
 }
@@ -1669,26 +1634,11 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     return self.profiles.count;
 }
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if(indexPath.row<0||indexPath.row>=self.profiles.count)return 96;
-    NSDictionary *profile=self.profiles[indexPath.row];
-    NSString *title=[self resourceTitleForProfile:profile];
-    NSString *detail=[self resourceDetailForProfile:profile];
-    NSString *source=[profile[@"source"] isKindOfClass:NSString.class]?profile[@"source"]:@"";
-    CGFloat cardWidth=MAX(1,tableView.bounds.size.width-40);
-    NSString *cacheKey=[NSString stringWithFormat:@"%@|%ld|%lu|%lu|%@",source,(long)lrint(cardWidth),(unsigned long)title.hash,(unsigned long)detail.hash,self.traitCollection.preferredContentSizeCategory?:@""];
+    NSString *cacheKey=self.traitCollection.preferredContentSizeCategory?:@"default";
     NSNumber *cached=[self.rowHeightCache objectForKey:cacheKey];
     if(cached)return cached.doubleValue;
-    BOOL plugin=[profile[@"type"] isEqual:@"plugin"],tvbox=[profile[@"type"] isEqual:@"tvbox"],hasExportMenu=plugin||[profile[@"source"] length]||[profile[@"native"] boolValue];
-    BOOL hasSwitch=plugin||(!tvbox&&([profile[@"source"] length]||[profile[@"native"] boolValue]||!hasExportMenu));
-    CGFloat trailingClusterWidth=20+12+44+(hasSwitch?(8+CCTVResourceRowSwitchWidth()):0);
-    CGFloat textWidth=MAX(44,cardWidth-16-3.5-8-10-trailingClusterWidth-16);
     UIFont *titleFont=HostRoundedFont(16, UIFontWeightBold, UIFontTextStyleHeadline),*detailFont=HostMonospacedDigitFont(12.5, UIFontWeightRegular, UIFontTextStyleFootnote);
-    CGRect titleBounds=[title boundingRectWithSize:CGSizeMake(textWidth,ceil(titleFont.lineHeight*2)) options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading attributes:@{NSFontAttributeName:titleFont} context:nil];
-    NSMutableParagraphStyle *paragraph=[NSMutableParagraphStyle new];paragraph.lineBreakMode=NSLineBreakByWordWrapping;paragraph.lineBreakStrategy=NSLineBreakStrategyPushOut;paragraph.lineSpacing=3.4;paragraph.paragraphSpacing=2.5;
-    CGRect detailBounds=[detail boundingRectWithSize:CGSizeMake(textWidth,CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading attributes:@{NSFontAttributeName:detailFont,NSParagraphStyleAttributeName:paragraph} context:nil];
-    CGFloat titleHeight=MIN(ceil(titleFont.lineHeight*2),MAX(ceil(titleFont.lineHeight),ceil(titleBounds.size.height)));
-    CGFloat detailHeight=MAX(ceil(detailFont.lineHeight),ceil(detailBounds.size.height));
-    CGFloat computedHeight=MAX(96,ceil(14+titleHeight+6+20+8+detailHeight+14+4));
+    CGFloat computedHeight=MAX(68,ceil(14+ceil(titleFont.lineHeight)+6+ceil(detailFont.lineHeight)+14));
     [self.rowHeightCache setObject:@(computedHeight) forKey:cacheKey];
     return computedHeight;
 }
@@ -1714,20 +1664,15 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     c.detailTextLabel.font = HostMonospacedDigitFont(12.5, UIFontWeightRegular, UIFontTextStyleFootnote);
     c.textLabel.adjustsFontForContentSizeCategory=YES;
     c.detailTextLabel.adjustsFontForContentSizeCategory=YES;
-    c.textLabel.numberOfLines=2;
+    c.textLabel.numberOfLines=1;
     c.textLabel.lineBreakMode=NSLineBreakByTruncatingTail;
     c.detailTextLabel.textColor = HostSecondaryText();
-    // Subscription endpoints and service health details can wrap to several
-    // lines. Let Auto Layout size the cell from the complete, bounded summary
-    // so a long URL cannot paint over the following resource row.
-    c.detailTextLabel.numberOfLines = 0;
-    c.detailTextLabel.lineBreakMode=NSLineBreakByWordWrapping;
+    c.detailTextLabel.numberOfLines = 1;
+    c.detailTextLabel.lineBreakMode=NSLineBreakByTruncatingTail;
     c.imageView.tintColor = HostAccent();
     c.iconBadgeContainer.hidden = YES;
     c.profileIconView.hidden = YES;
     c.imageView.image = nil;
-    c.dragHandleView.tintColor = HostSecondaryText();
-    c.dragHandleView.alpha = 0.80;
     c.accessoryView = nil;
     c.accessoryType = UITableViewCellAccessoryNone;
     [c setTrailingRowSwitch:nil];
@@ -1770,6 +1715,11 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         NSString *rtLower=rawRuntime.lowercaseString;
         NSString *shortRuntime=[rtLower isEqualToString:@"javascript"]?@"JS":([rtLower isEqualToString:@"python"]?@"PY":([rtLower isEqualToString:@"node"]?@"Node":(rawRuntime.length>4?[[rawRuntime substringToIndex:3] uppercaseString]:(rawRuntime.length?rawRuntime:@"插件"))));
         NSString *protoTag=plugin?shortRuntime:(tvbox?([p[@"catalogKind"] isEqual:@"maccms"]?@"MacCMS":@"合集"):@"M3U");c.protocolBadge.text=[NSString stringWithFormat:@" %@ ",protoTag];
+        BOOL showStatusInline=isCurrent||[self profile:p matchesKind:@"attention"]||[statusText isEqualToString:@"运行中"];
+        c.statusBadge.hidden=!showStatusInline;
+        c.protocolBadge.hidden=showStatusInline;
+        c.latencyBadge.hidden=YES;
+        c.capabilityBadge.hidden=YES;
         [c setNeedsLayout];
         UISwitch *pendingRowSwitch=nil;
         if(!plugin&&!tvbox){

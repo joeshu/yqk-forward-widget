@@ -782,6 +782,18 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     self.hiddenRoutePicker.userInteractionEnabled = NO;
     [self.playerBox addSubview:self.hiddenRoutePicker];
     self.playerBottomScrim=[UIView new];self.playerBottomScrim.userInteractionEnabled=NO;self.playerBottomGradient=[CAGradientLayer layer];self.playerBottomGradient.colors=@[(id)UIColor.clearColor.CGColor,(id)[UIColor colorWithWhite:0 alpha:.48].CGColor,(id)[UIColor colorWithWhite:0 alpha:.84].CGColor];self.playerBottomGradient.locations=@[@0,@0.45,@1];self.playerBottomGradient.startPoint=CGPointMake(.5,0);self.playerBottomGradient.endPoint=CGPointMake(.5,1);[self.playerBottomScrim.layer addSublayer:self.playerBottomGradient];[self.playerBox addSubview:self.playerBottomScrim];
+    self.playbackFailureOverlay=[[UIView alloc] initWithFrame:self.playerBox.bounds];
+    self.playbackFailureOverlay.backgroundColor=[UIColor colorWithRed:0.06 green:0.06 blue:0.08 alpha:1.0];
+    self.playbackFailureOverlay.hidden=YES;
+    self.playbackFailureOverlay.accessibilityIdentifier=@"player.failure.overlay";
+    self.playbackFailureLabel=[UILabel new];self.playbackFailureLabel.translatesAutoresizingMaskIntoConstraints=NO;self.playbackFailureLabel.textColor=[UIColor colorWithWhite:0.96 alpha:1.0];self.playbackFailureLabel.font=HostRoundedFont(14,UIFontWeightSemibold,UIFontTextStyleSubheadline);self.playbackFailureLabel.textAlignment=NSTextAlignmentCenter;self.playbackFailureLabel.numberOfLines=2;self.playbackFailureLabel.accessibilityIdentifier=@"player.failure.message";
+    self.playbackFailureRetryBtn=[UIButton buttonWithType:UIButtonTypeSystem];self.playbackFailureRetryBtn.translatesAutoresizingMaskIntoConstraints=NO;[self.playbackFailureRetryBtn setTitle:@"重试" forState:UIControlStateNormal];[self.playbackFailureRetryBtn setTitleColor:HostOnAccent() forState:UIControlStateNormal];self.playbackFailureRetryBtn.titleLabel.font=HostRoundedFont(13,UIFontWeightSemibold,UIFontTextStyleFootnote);self.playbackFailureRetryBtn.backgroundColor=HostAccentFill();self.playbackFailureRetryBtn.layer.cornerRadius=16;self.playbackFailureRetryBtn.contentEdgeInsets=UIEdgeInsetsMake(7,18,7,18);self.playbackFailureRetryBtn.accessibilityIdentifier=@"player.failure.retry";[self.playbackFailureRetryBtn addTarget:self action:@selector(retryPlaybackFromFailureOverlay) forControlEvents:UIControlEventTouchUpInside];
+    self.playbackFailureRouteBtn=[UIButton buttonWithType:UIButtonTypeSystem];self.playbackFailureRouteBtn.translatesAutoresizingMaskIntoConstraints=NO;[self.playbackFailureRouteBtn setTitle:@"换线路" forState:UIControlStateNormal];[self.playbackFailureRouteBtn setTitleColor:[UIColor colorWithWhite:0.95 alpha:1.0] forState:UIControlStateNormal];self.playbackFailureRouteBtn.titleLabel.font=HostRoundedFont(13,UIFontWeightSemibold,UIFontTextStyleFootnote);self.playbackFailureRouteBtn.backgroundColor=[UIColor colorWithWhite:1.0 alpha:0.16];self.playbackFailureRouteBtn.layer.cornerRadius=16;self.playbackFailureRouteBtn.contentEdgeInsets=UIEdgeInsetsMake(7,16,7,16);self.playbackFailureRouteBtn.accessibilityIdentifier=@"player.failure.route";[self.playbackFailureRouteBtn addTarget:self action:@selector(switchRouteFromFailureOverlay) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *failureBtns=[[UIStackView alloc] initWithArrangedSubviews:@[self.playbackFailureRetryBtn,self.playbackFailureRouteBtn]];failureBtns.translatesAutoresizingMaskIntoConstraints=NO;failureBtns.axis=UILayoutConstraintAxisHorizontal;failureBtns.spacing=12;
+    UIStackView *failureStack=[[UIStackView alloc] initWithArrangedSubviews:@[self.playbackFailureLabel,failureBtns]];failureStack.translatesAutoresizingMaskIntoConstraints=NO;failureStack.axis=UILayoutConstraintAxisVertical;failureStack.alignment=UIStackViewAlignmentCenter;failureStack.spacing=12;
+    [self.playbackFailureOverlay addSubview:failureStack];
+    [NSLayoutConstraint activateConstraints:@[[failureStack.centerXAnchor constraintEqualToAnchor:self.playbackFailureOverlay.centerXAnchor],[failureStack.centerYAnchor constraintEqualToAnchor:self.playbackFailureOverlay.centerYAnchor constant:-8],[failureStack.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.playbackFailureOverlay.leadingAnchor constant:20],[failureStack.trailingAnchor constraintLessThanOrEqualToAnchor:self.playbackFailureOverlay.trailingAnchor constant:-20]]];
+    [self.playerBox addSubview:self.playbackFailureOverlay];
     [self.playerBox addSubview:self.controlBar];
 
     self.volumeView = [[MPVolumeView alloc] initWithFrame:CGRectMake(-2000, -2000, 10, 10)];
@@ -1345,6 +1357,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     self.playerBottomGradient.frame = self.playerBottomScrim.bounds;
     self.controlBar.frame = CGRectMake(8 + safe.left, CGRectGetHeight(self.playerBox.bounds) - bottom - 52,
                                       MAX(0, w - safe.left - safe.right - 16), 44);
+    self.playbackFailureOverlay.frame=self.playerBox.bounds;
     self.spinner.center=CGPointMake(CGRectGetMidX(self.playerBox.bounds),CGRectGetMidY(self.playerBox.bounds));
     self.avLayer.frame = self.playerBox.bounds;
     [self attachVideoView];
@@ -1391,7 +1404,28 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     // overlayInsets 算出后统一写，这里只保留 spinner 居中（toggleFullscreen
     // 路径下 setNeedsLayout 尚未执行时也需要它）。
     CGRect b = self.playerBox.bounds;
+    self.playbackFailureOverlay.frame = b;
     self.spinner.center = CGPointMake(b.size.width / 2, b.size.height / 2);
+}
+- (void)showPlaybackFailureOverlayWithMessage:(NSString *)message {
+    self.playbackFailureLabel.text = message.length ? message : @"当前频道暂不可播";
+    self.playbackFailureRetryBtn.backgroundColor = HostAccentFill();
+    self.playbackFailureOverlay.frame = self.playerBox.bounds;
+    self.playbackFailureOverlay.hidden = NO;
+    [self.playerBox bringSubviewToFront:self.playbackFailureOverlay];
+    if (self.controlBar.superview == self.playerBox) [self.playerBox bringSubviewToFront:self.controlBar];
+}
+- (void)hidePlaybackFailureOverlay {
+    self.playbackFailureOverlay.hidden = YES;
+    self.playbackFailureLabel.text = @"";
+}
+- (void)retryPlaybackFromFailureOverlay {
+    [self hidePlaybackFailureOverlay];
+    [self togglePlayPause];
+}
+- (void)switchRouteFromFailureOverlay {
+    [self hidePlaybackFailureOverlay];
+    [self showRoutes];
 }
 
 #pragma mark - 内置插件
