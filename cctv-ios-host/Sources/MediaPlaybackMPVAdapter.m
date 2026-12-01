@@ -300,6 +300,7 @@ enum {
     // T20：轨道数变化——轨道缓存重建的触发器（选中态变化不改总数，
     // 由 selectTrack 成功后乐观更新缓存，见 rebuildCachedTracks）。
     CCTVMPVReplyTrackListCount = 10,
+    CCTVMPVReplyVideoAspect = 11,
 };
 
 @interface MediaPlaybackMPVAdapter () <AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate> {
@@ -336,6 +337,14 @@ enum {
 @property (nonatomic) BOOL destroyed;
 @property (nonatomic) BOOL preparedNotified;
 @property (nonatomic) BOOL firstFrameNotified;
+@property (nonatomic) double lastVideoAspect;
+@property (nonatomic) CFTimeInterval loadPrepareStartedAt;
+@property (nonatomic) CFTimeInterval loadFileIssuedAt;
+@property (nonatomic) CFTimeInterval loadStartFileAt;
+@property (nonatomic) CFTimeInterval loadFileLoadedAt;
+@property (nonatomic) CFTimeInterval loadFirstCacheAt;
+@property (nonatomic) CFTimeInterval loadFirstVideoParamsAt;
+@property (nonatomic) CFTimeInterval loadFirstFrameAt;
 @property (nonatomic) BOOL audioOnlyNotified;
 @property (nonatomic) BOOL hasInitialPosition;
 @property (nonatomic) double initialPosition;
@@ -685,6 +694,53 @@ enum {
     }
 }
 
++ (void)prewarmSymbolsAsync {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        (void)CCTVMPVLoadSymbols();
+    });
+}
+- (void)syncRenderSurfaceGeometry {
+    [self runOnMain:^{
+        if (self.destroyed) return;
+        [self.metalView syncMetalDrawableMetrics];
+    }];
+}
+- (NSDictionary *)diagnosticVideoGeometrySnapshot {
+    UIView *mv = self.metalView;
+    CAMetalLayer *ml = [mv.layer isKindOfClass:CAMetalLayer.class] ? (CAMetalLayer *)mv.layer : nil;
+    CGRect rf = mv ? mv.frame : CGRectZero;
+    CGSize ds = ml ? ml.drawableSize : CGSizeZero;
+    CGSize hs = mv.superview ? mv.superview.bounds.size : CGSizeZero;
+    return @{
+        @"video_params_w": @(MAX(0, (NSInteger)llround(self.lastVideoSize.width))),
+        @"video_params_h": @(MAX(0, (NSInteger)llround(self.lastVideoSize.height))),
+        @"video_params_rotate": @(self.lastVideoRotation),
+        @"video_params_aspect": @(isfinite(self.lastVideoAspect) && self.lastVideoAspect > 0 ? self.lastVideoAspect : 0),
+        @"render_view_w": @(MAX(0, (NSInteger)llround(rf.size.width))),
+        @"render_view_h": @(MAX(0, (NSInteger)llround(rf.size.height))),
+        @"render_view_x": @((NSInteger)llround(rf.origin.x)),
+        @"render_view_y": @((NSInteger)llround(rf.origin.y)),
+        @"metal_drawable_w": @(MAX(0, (NSInteger)llround(ds.width))),
+        @"metal_drawable_h": @(MAX(0, (NSInteger)llround(ds.height))),
+        @"metal_contents_scale": @(ml ? ml.contentsScale : 0),
+        @"host_view_w": @(MAX(0, (NSInteger)llround(hs.width))),
+        @"host_view_h": @(MAX(0, (NSInteger)llround(hs.height)))
+    };
+}
+- (NSDictionary *)diagnosticLoadTimingSnapshot {
+    CFTimeInterval base = self.loadPrepareStartedAt;
+    NSInteger (^msSince)(CFTimeInterval) = ^NSInteger(CFTimeInterval t) {
+        return (base > 0 && t >= base) ? (NSInteger)llround((t - base) * 1000.0) : -1;
+    };
+    return @{
+        @"mpv_prepare_ms": @(msSince(self.loadFileIssuedAt)),
+        @"mpv_start_file_ms": @(msSince(self.loadStartFileAt)),
+        @"mpv_file_loaded_ms": @(msSince(self.loadFileLoadedAt)),
+        @"mpv_first_cache_ms": @(msSince(self.loadFirstCacheAt)),
+        @"mpv_first_video_params_ms": @(msSince(self.loadFirstVideoParamsAt)),
+        @"mpv_first_frame_ms": @(msSince(self.loadFirstFrameAt))
+    };
+}
 - (void)prepare {
     [self prepareWithHardwareDecoder:YES];
 }
@@ -712,6 +768,12 @@ enum {
     self.loading = YES;
     self.preparedNotified = NO;
     self.firstFrameNotified = NO;
+    self.lastVideoAspect = 0;
+    self.lastVideoSize = CGSizeZero;
+    self.lastVideoRotation = 0;
+    self.loadPrepareStartedAt = CACurrentMediaTime();
+    self.loadFileIssuedAt = 0; self.loadStartFileAt = 0; self.loadFileLoadedAt = 0;
+    self.loadFirstCacheAt = 0; self.loadFirstVideoParamsAt = 0; self.loadFirstFrameAt = 0;
     self.audioOnlyNotified = NO;
     self.firstFrameRemaining = MediaPlaybackMPVFirstFrameTimeout;
     [self cancelFirstFrameWatchdog];
@@ -826,6 +888,7 @@ enum {
     [self mpvObserveProperty:ctx tag:CCTVMPVReplyVideoWidth name:"video-params/w" format:MPV_FORMAT_INT64];
     [self mpvObserveProperty:ctx tag:CCTVMPVReplyVideoHeight name:"video-params/h" format:MPV_FORMAT_INT64];
     [self mpvObserveProperty:ctx tag:CCTVMPVReplyVideoRotate name:"video-params/rotate" format:MPV_FORMAT_INT64];
+    [self mpvObserveProperty:ctx tag:CCTVMPVReplyVideoAspect name:"video-params/aspect" format:MPV_FORMAT_DOUBLE];
     [self mpvObserveProperty:ctx tag:CCTVMPVReplyEOFReached name:"eof-reached" format:MPV_FORMAT_FLAG];
     [self mpvObserveProperty:ctx tag:CCTVMPVReplyTrackListCount name:"track-list/count" format:MPV_FORMAT_INT64];
 
@@ -876,6 +939,7 @@ enum {
     [thread start];
 
     NSString *loadTarget = self.url.isFileURL ? self.url.path : self.url.absoluteString;
+    self.loadFileIssuedAt = CACurrentMediaTime();
     const char *loadCmd[] = {"loadfile", loadTarget.UTF8String, "replace", NULL};
     loadErr = syms->command_async(ctx, 0, loadCmd);
     if (loadErr >= 0) {
@@ -1693,7 +1757,12 @@ enum {
                 if (ev->event_id == MPV_EVENT_SHUTDOWN) break;
 
             switch (ev->event_id) {
+                case MPV_EVENT_START_FILE: {
+                    if (self.loadStartFileAt <= 0) self.loadStartFileAt = CACurrentMediaTime();
+                    break;
+                }
                 case MPV_EVENT_FILE_LOADED: {
+                    if (self.loadFileLoadedAt <= 0) self.loadFileLoadedAt = CACurrentMediaTime();
                     // T20：文件加载完成即重建轨道缓存（命令队列上枚举）。
                     [self rebuildCachedTracksOnCommandQueue];
                     [self runOnMain:^{ [self handleFileLoadedOnMain]; }];
@@ -1768,6 +1837,7 @@ enum {
                         }
                     } else if (tag == CCTVMPVReplyCacheTime && prop->format == MPV_FORMAT_DOUBLE) {
                         double buf = *(double *)prop->data;
+                        if (self.loadFirstCacheAt <= 0 && isfinite(buf) && buf > 0) self.loadFirstCacheAt = CACurrentMediaTime();
                         // T20：与 time-pos 同款 4Hz 合并。
                         CFTimeInterval now = CACurrentMediaTime();
                         if (now - self.lastCacheTimeDispatchAt >= MediaPlaybackMPVEventCoalesceInterval) {
@@ -1790,6 +1860,7 @@ enum {
                         }];
                     } else if (tag == CCTVMPVReplyCacheSpeed && prop->format == MPV_FORMAT_INT64) {
                         int64_t bytesPerSec = *(int64_t *)prop->data;
+                        if (self.loadFirstCacheAt <= 0 && bytesPerSec > 0) self.loadFirstCacheAt = CACurrentMediaTime();
                         // T20：网速回调与 time-pos 同款 4Hz 合并。
                         CFTimeInterval now = CACurrentMediaTime();
                         if (now - self.lastSpeedDispatchAt >= MediaPlaybackMPVEventCoalesceInterval) {
@@ -1822,6 +1893,12 @@ enum {
                             if (self.destroyed) return;
                             self.lastVideoRotation = (NSInteger)rot;
                             [self handleVideoGeometryUpdate];
+                        }];
+                    } else if (tag == CCTVMPVReplyVideoAspect && prop->format == MPV_FORMAT_DOUBLE) {
+                        double asp = *(double *)prop->data;
+                        [self runOnMain:^{
+                            if (self.destroyed || !isfinite(asp) || asp <= 0) return;
+                            self.lastVideoAspect = asp;
                         }];
                     } else if (tag == CCTVMPVReplyEOFReached && prop->format == MPV_FORMAT_FLAG) {
                         BOOL reached = (*(int *)prop->data) != 0;
@@ -1861,6 +1938,8 @@ enum {
 - (void)handleFirstFrameOnMain {
     if (self.destroyed || self.firstFrameNotified) return;
     self.firstFrameNotified = YES;
+    if (self.loadFirstFrameAt <= 0) self.loadFirstFrameAt = CACurrentMediaTime();
+    [self.metalView syncMetalDrawableMetrics];
     self.loading = NO;
     [self cancelFirstFrameWatchdog];
     if (self.wantStartAfterPrepare) self.state = MediaPlaybackCicadaAdapterStatePlaying;
@@ -1968,6 +2047,7 @@ enum {
 }
 
 - (void)handleVideoGeometryUpdate {
+    if (self.loadFirstVideoParamsAt <= 0 && self.lastVideoSize.width > 0 && self.lastVideoSize.height > 0) self.loadFirstVideoParamsAt = CACurrentMediaTime();
     if (self.destroyed || self.lastVideoSize.width <= 0 || self.lastVideoSize.height <= 0) return;
     id<MediaPlaybackCicadaAdapterDelegate> d = self.delegate;
     if ([d respondsToSelector:@selector(cicadaAdapter:didUpdateVideoSize:rotation:)]) {

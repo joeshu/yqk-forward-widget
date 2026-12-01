@@ -393,7 +393,8 @@ class SelfSelectedLiveRoutesFixTests(unittest.TestCase):
         self.assertIn("@property(nonatomic, assign) float fpsAtOutput;", self.stub)
         self.assertIn("@property(nonatomic, assign) float fps;", self.stub)
         self.assertIn("+ (void)smokeSetEmitFirstFrame:(BOOL)emit", self.stub)
-        self.assertIn("if (emitFirstFrame) { self.playerCore.fpsAtOutput = 25.0f;", self.stub)
+        self.assertIn("CNPlayerSmokeInnerCore", self.stub)
+        self.assertIn("if (emitFirstFrame) { self.playerCore.playerCore.fpsAtOutput = 25.0f;", self.stub)
         # F-UDRM-5: stub fails bare UDRM URLs with -12909 and accepts contentid-bearing UDRM URLs.
         self.assertIn('BOOL bareUDRM = [lowerURL containsString:@"/udrm"] && ![lowerURL containsString:@"?contentid="] && ![lowerURL containsString:@"&contentid="];', self.stub)
         self.assertIn("code:-12909", self.stub)
@@ -407,6 +408,158 @@ class SelfSelectedLiveRoutesFixTests(unittest.TestCase):
         self.assertIn('check([[root valueForKey:@"nativeFirstRenderStartObserved"] boolValue]', self.driver)
         self.assertIn('check([root valueForKey:@"watchdog"]!=nil', self.driver)
         self.assertIn("[CNPlayer smokeSetEmitFirstFrame:YES];", self.driver)
+
+
+
+class InnerCoreAndGraceGateModel:
+    """Behavior mirror of 2-level midCore->innerCore gate + 2s grace fallback + 25s watchdog disarm."""
+
+    def __init__(self, core_supports_fps=True):
+        self.core_supports_fps = core_supports_fps
+        self.first_render = False
+        self.first_render_start_observed = False
+        self.first_render_start_at = 0.0
+        self.prepared_observed = False
+        self.playback_state_playing = False
+        self.playback_failed = False
+        self.watchdog_armed = True
+        self.spinner_animating = True
+        self.kvc_exceptions = 0
+        self.disarmed_events = []
+
+    def evaluate_gate(self, now, inner_fps=0.0, inner_monitor_fps=0.0):
+        if self.playback_failed:
+            return False
+        if self.core_supports_fps:
+            # Uses respondsToSelector: on innerCore -> 0 KVC exceptions on midCore.
+            return (inner_fps > 0.0) or (inner_monitor_fps > 0.0)
+        # Non-fps core fallback: requires event 3 + playing state + >= 2.0s grace without errors.
+        if self.first_render_start_observed and self.playback_state_playing and self.first_render_start_at > 0:
+            return (now - self.first_render_start_at) >= 2.0
+        return False
+
+    def on_stat_event_3(self, now, inner_fps=0.0, inner_monitor_fps=0.0):
+        self.first_render_start_observed = True
+        if self.first_render_start_at <= 0:
+            self.first_render_start_at = now
+        if self.evaluate_gate(now, inner_fps, inner_monitor_fps):
+            self.first_render = True
+            self.watchdog_armed = False
+            self.spinner_animating = False
+            return "committed"
+        return "deferred"
+
+    def on_25s_watchdog(self):
+        if self.first_render_start_observed and self.prepared_observed and not self.playback_failed:
+            self.watchdog_armed = False
+            self.spinner_animating = False
+            self.disarmed_events.append("native_watchdog_disarmed_playing")
+            return "disarmed_playing"
+        self.watchdog_armed = False
+        self.spinner_animating = False
+        self.playback_failed = True
+        return "timeout_failure"
+
+
+class FpsGate1101ReworkTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.playback = _read(SOURCES / "RootViewController+Playback.m")
+        cls.header = _read(SOURCES / "RootViewController_Internal.h")
+        cls.stub = _read(UISMOKE / "SDKStub.m")
+
+    def _method_body(self, signature, next_marker):
+        start = self.playback.index(signature)
+        end = self.playback.index(next_marker, start)
+        return self.playback[start:end]
+
+    def test_non_fps_core_rejects_bare_event_3_and_requires_playing_plus_2s_grace(self):
+        m = InnerCoreAndGraceGateModel(core_supports_fps=False)
+        # Bare event 3 without playing state: rejected even after 5s.
+        self.assertEqual(m.on_stat_event_3(10.0), "deferred")
+        self.assertFalse(m.evaluate_gate(15.0))
+        # Playing state arrives at 10.5s, still inside 2s grace window -> rejected.
+        m.playback_state_playing = True
+        self.assertFalse(m.evaluate_gate(11.5))
+        # At 12.0s (>= 2.0s after event 3) with no error -> commits.
+        self.assertTrue(m.evaluate_gate(12.0))
+        self.assertEqual(m.kvc_exceptions, 0)
+
+    def test_non_fps_core_does_not_swallow_12909_within_2s_grace_window(self):
+        m = InnerCoreAndGraceGateModel(core_supports_fps=False)
+        m.on_stat_event_3(10.0)
+        m.playback_state_playing = True
+        # Real -12909 arrives at 11.2s (within 2s grace): gate must stay False forever.
+        m.playback_failed = True
+        self.assertFalse(m.evaluate_gate(15.0))
+        self.assertFalse(m.first_render)
+
+    def test_25s_watchdog_disarms_without_killing_playing_stream_when_event3_and_prepared_seen(self):
+        m = InnerCoreAndGraceGateModel(core_supports_fps=True)
+        m.on_stat_event_3(1.0, inner_fps=0.0)
+        m.prepared_observed = True
+        self.assertEqual(m.on_25s_watchdog(), "disarmed_playing")
+        self.assertFalse(m.watchdog_armed)
+        self.assertFalse(m.spinner_animating)
+        self.assertFalse(m.playback_failed)
+        self.assertEqual(m.disarmed_events, ["native_watchdog_disarmed_playing"])
+
+        # Truly stalled stream (no PrepareDone / no FirstRenderDidStart) still fails at 25s.
+        stalled = InnerCoreAndGraceGateModel(core_supports_fps=True)
+        self.assertEqual(stalled.on_25s_watchdog(), "timeout_failure")
+        self.assertTrue(stalled.playback_failed)
+
+    def test_gate_probes_inner_core_via_responds_to_selector_with_one_shot_log(self):
+        gate = self._method_body(
+            "- (BOOL)nativePlayerHasRenderedVideoFrame:(id)player {",
+            "- (void)togglePlayPause {",
+        )
+        self.assertIn("respondsToSelector:selCore", gate)
+        self.assertIn("respondsToSelector:selFps", gate)
+        self.assertIn("respondsToSelector:selMon", gate)
+        self.assertIn("respondsToSelector:selMonFps", gate)
+        self.assertIn("id innerCore = (midCore && [midCore respondsToSelector:selCore])", gate)
+        self.assertIn("if (!self.nativeCoreProbeLogged && midCore)", gate)
+        # The no-error guard the 2s grace rule requires lives at the top of
+        # this method (pre-existing since the 1.100 self-selected rework):
+        # a failed stream returns NO before any branch can promote it, so
+        # the grace condition itself needs no duplicate check.
+        self.assertIn("if (!player || player != self.currentPlayer || self.nativePlaybackFailed) return NO;", gate)
+        self.assertIn("SDK 内核探测", gate)
+        self.assertIn("self.nativeCoreSupportsFPS", gate)
+        self.assertIn("self.nativePlaybackStatePlaying", gate)
+        self.assertIn(">= 2.0", gate)
+
+    def test_diagnostic_logging_for_playback_state_and_stat_event_value_dict(self):
+        pb_state = self._method_body(
+            "- (void)player:(id)player playBackStateDidChanged:(NSUInteger)state {",
+            "- (void)player:(id)player playbackFailed:(NSError *)error {",
+        )
+        self.assertIn("SDK 播放状态变更 state=%lu", pb_state)
+        self.assertIn("self.nativePlaybackStatePlaying = (state == 1);", pb_state)
+
+        stat = self._method_body(
+            "- (void)player:(id)player statEvent:(NSUInteger)event value:(id)value {",
+            "- (void)refreshVisibleChannelSelectionFromID:",
+        )
+        self.assertIn('if (value) [self log:@"SDK statEvent=%lu value=%@"', stat)
+        self.assertIn("self.nativeFirstRenderStartAt = CACurrentMediaTime();", stat)
+
+    def test_tick_disarms_25s_watchdog_for_event3_plus_prepared_without_error(self):
+        tick = self._method_body(
+            "- (void)tick:(NSTimer *)timer {",
+            "#pragma mark - 通用调用",
+        )
+        self.assertIn(
+            'if(self.nativeFirstRenderStartObserved && self.startupTrace.stages[@"prepared"]!=nil && !self.nativePlaybackFailed)',
+            tick,
+        )
+        self.assertIn('@"native_watchdog_disarmed_playing"', tick)
+        # Disarm guard must run BEFORE recoverNativeStartupForReason / displayNativePlaybackFailure:@"起播超时"
+        self.assertLess(
+            tick.index('@"native_watchdog_disarmed_playing"'),
+            tick.index('[self displayNativePlaybackFailure:@"起播超时" error:nil];'),
+        )
 
 
 if __name__ == "__main__":

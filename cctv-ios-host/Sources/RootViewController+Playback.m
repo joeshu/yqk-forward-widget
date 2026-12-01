@@ -125,7 +125,7 @@
     [self updatePlayerChannelLogoForChannel:ch];
     [self selectPlayerPanel];
     self.firstRender = NO;
-    self.nativeFirstRenderStartObserved = NO;
+    self.nativeFirstRenderStartObserved = NO; self.nativeFirstRenderStartAt = 0; self.nativePlaybackStatePlaying = NO; self.nativeCoreProbeLogged = NO; self.nativeCoreSupportsFPS = NO;
     self.nativeVideoViewNilLogged = NO;
     self.nativeVideoViewAttachedLogged = NO;
     self.nativeRouteFallbackNotice = nil;
@@ -271,7 +271,7 @@
     NSMethodSignature *signature=[player methodSignatureForSelector:selector];
     BOOL supported=player&&[player respondsToSelector:selector]&&signature&&signature.numberOfArguments==5&&signature.methodReturnType[0]=='B'&&strcmp([signature getArgumentTypeAtIndex:2],"@")==0&&strcmp([signature getArgumentTypeAtIndex:3],"@")==0&&strcmp([signature getArgumentTypeAtIndex:4],"@")==0;
     if(!supported){[self displayNativePlaybackFailure:@"SDK 不支持自选地址起播" error:nil];return;}
-    self.currentPlayer=player;self.cicadaPlayer=nil;self.nativePlaybackFailed=NO;self.firstRender=NO;self.nativeFirstRenderStartObserved=NO;self.nativeVideoViewNilLogged=NO;self.nativeVideoViewAttachedLogged=NO;
+    self.currentPlayer=player;self.cicadaPlayer=nil;self.nativePlaybackFailed=NO;self.firstRender=NO;self.nativeFirstRenderStartObserved=NO;self.nativeFirstRenderStartAt=0;self.nativePlaybackStatePlaying=NO;self.nativeCoreProbeLogged=NO;self.nativeCoreSupportsFPS=NO;self.nativeVideoViewNilLogged=NO;self.nativeVideoViewAttachedLogged=NO;
     [self rebuildTimeshiftController];
     [self guardedSetValue:@YES forKey:@"autoPlay" onObject:player];
     self.nativeStartupTuner=CCTVBoolPreference(@"fastNativeStartup",YES)?[NativeStartupTuner new]:nil;
@@ -302,7 +302,7 @@
     [RuntimeDiagnostics.shared recordEvent:@"native_playback_start_requested" category:@"playback" fields:startFields];
     if([ProfileStore isHTTP:cid]){[self playRemote:@{@"id":cid,@"name":title?:cid,@"remoteURL":cid}];return;}
     [self beginPlaybackPriority];
-    self.nativeRetryPending=NO;self.nativePlaybackFailed=NO;self.nativeUserPaused=NO;self.firstRender=NO;self.nativeFirstRenderStartObserved=NO;[self.remoteAttemptedURLs removeAllObjects];self.remoteRetryCount=0;self.playPauseBtn.enabled=YES;[self.playPauseBtn setTitle:@"暂停" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];self.titleLabel.text=[NSString stringWithFormat:@"%@ · 连接中",title?:cid];self.titleLabel.hidden=NO;self.infoLabel.hidden=NO;self.infoLabel.text=self.nativeRouteFallbackNotice.length?self.nativeRouteFallbackNotice:@"";[self.spinner startAnimating];
+    self.nativeRetryPending=NO;self.nativePlaybackFailed=NO;self.nativeUserPaused=NO;self.firstRender=NO;self.nativeFirstRenderStartObserved=NO;self.nativeFirstRenderStartAt=0;self.nativePlaybackStatePlaying=NO;self.nativeCoreProbeLogged=NO;self.nativeCoreSupportsFPS=NO;[self.remoteAttemptedURLs removeAllObjects];self.remoteRetryCount=0;self.playPauseBtn.enabled=YES;[self.playPauseBtn setTitle:@"暂停" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];self.titleLabel.text=[NSString stringWithFormat:@"%@ · 连接中",title?:cid];self.titleLabel.hidden=NO;self.infoLabel.hidden=NO;self.infoLabel.text=self.nativeRouteFallbackNotice.length?self.nativeRouteFallbackNotice:@"";[self.spinner startAnimating];
     // Default matches v0.12: stop the old playback, reset the retained wrapper,
     // then playLIVEWithChannelID + prepareToPlay. Fresh wrappers remain an A/B option.
     if(self.currentPlayer){[self stopPlayback];[self recordStartupStage:@"teardown"];}
@@ -409,7 +409,7 @@
     self.avLayer = nil;
     self.currentPlayer = nil;
     self.cicadaPlayer = nil;
-    self.nativeFirstRenderStartObserved = NO;
+    self.nativeFirstRenderStartObserved = NO; self.nativeFirstRenderStartAt = 0; self.nativePlaybackStatePlaying = NO; self.nativeCoreProbeLogged = NO; self.nativeCoreSupportsFPS = NO;
     [self.liveControlsOverlay invalidate];
     self.liveMuted = NO;
     [self.muteBtn setTitle:@"静音" forState:UIControlStateNormal];
@@ -464,16 +464,33 @@
     if (![view isKindOfClass:UIView.class]) return NO;
     UIView *v = view;
     if (v.superview != self.playerBox || CGRectIsEmpty(v.bounds)) return NO;
-    // Frame-measured signals only: size metadata (width/height/naturalSize) and
-    // periodic clock ticks can fire before any frame decodes on failed UDRM streams.
-    id core = [self guardedValueForKey:@"playerCore" ofObject:player];
-    if (!core) return NO;
-    double fps = [[self guardedValueForKey:@"fpsAtOutput" ofObject:core] doubleValue];
-    if (isfinite(fps) && fps > 0) return YES;
-    id mon = [self guardedValueForKey:@"monitor" ofObject:core];
-    if (mon) {
-        double mfps = [[self guardedValueForKey:@"fps" ofObject:mon] doubleValue];
-        if (isfinite(mfps) && mfps > 0) return YES;
+    SEL selCore = NSSelectorFromString(@"playerCore"), selFps = NSSelectorFromString(@"fpsAtOutput"), selMeta = NSSelectorFromString(@"fpsInMeta"), selMon = NSSelectorFromString(@"monitor"), selMonFps = NSSelectorFromString(@"fps");
+    id midCore = [player respondsToSelector:selCore] ? [self guardedValueForKey:@"playerCore" ofObject:player] : nil;
+    id innerCore = (midCore && [midCore respondsToSelector:selCore]) ? [self guardedValueForKey:@"playerCore" ofObject:midCore] : nil;
+    BOOL midFps = midCore && [midCore respondsToSelector:selFps], midMon = midCore && [midCore respondsToSelector:selMon];
+    BOOL inFps = innerCore && [innerCore respondsToSelector:selFps], inMon = innerCore && [innerCore respondsToSelector:selMon];
+    id fpsTarget = (inFps || inMon) ? innerCore : ((midFps || midMon) ? midCore : nil);
+    if (!self.nativeCoreProbeLogged && midCore) {
+        self.nativeCoreProbeLogged = YES;
+        self.nativeCoreSupportsFPS = (fpsTarget != nil);
+        [self log:@"SDK 内核探测 mid=%@(fps=%d,meta=%d,mon=%d) inner=%@(fps=%d,meta=%d,mon=%d)", NSStringFromClass([midCore class]), midFps, [midCore respondsToSelector:selMeta], midMon, innerCore ? NSStringFromClass([innerCore class]) : @"nil", inFps, innerCore && [innerCore respondsToSelector:selMeta], inMon];
+    }
+    if (fpsTarget) {
+        if ([fpsTarget respondsToSelector:selFps]) {
+            double fps = [[self guardedValueForKey:@"fpsAtOutput" ofObject:fpsTarget] doubleValue];
+            if (isfinite(fps) && fps > 0) return YES;
+        }
+        if ([fpsTarget respondsToSelector:selMon]) {
+            id mon = [self guardedValueForKey:@"monitor" ofObject:fpsTarget];
+            if (mon && [mon respondsToSelector:selMonFps]) {
+                double mfps = [[self guardedValueForKey:@"fps" ofObject:mon] doubleValue];
+                if (isfinite(mfps) && mfps > 0) return YES;
+            }
+        }
+        return NO;
+    }
+    if (self.nativeCoreProbeLogged && !self.nativeCoreSupportsFPS && self.nativeFirstRenderStartObserved && self.nativePlaybackStatePlaying && self.nativeFirstRenderStartAt > 0) {
+        return (CACurrentMediaTime() - self.nativeFirstRenderStartAt) >= 2.0;
     }
     return NO;
 }
@@ -942,6 +959,13 @@
             [self failNativeTransition:@"时移定位响应超时，已保留当前直播会话。"];
             return;
         }
+        if(self.nativeFirstRenderStartObserved && self.startupTrace.stages[@"prepared"]!=nil && !self.nativePlaybackFailed){
+            [timer invalidate];self.watchdog=nil;[self.spinner stopAnimating];
+            if(!self.nativeTimeShiftActive){self.titleLabel.hidden=YES;self.infoLabel.hidden=YES;self.playerTopScrim.hidden=YES;}
+            [RuntimeDiagnostics.shared recordEvent:@"native_watchdog_disarmed_playing" category:@"playback" fields:@{@"playback_generation":@(self.playbackGeneration),@"correlation_id":self.currentPlaybackTraceID?:@"",@"elapsed_seconds":@(elapsed),@"route_type":self.directNativeRouteActive?@"user_selected":@"sdk_auto"}];
+            [self log:@"SDK 已收到 FirstRenderDidStart + PrepareDone 且无错误，25s 看门狗已解除（不误杀正在播放的流）"];
+            return;
+        }
         if(elapsed<50 && [self recoverNativeStartupForReason:@"first_frame_timeout"])return;
         [timer invalidate];[self log:@"%@ · 总计 %.2fs / 本次 %.2fs · %@",self.nativeStartupRecoveryUsed?@"SDK 默认配置恢复后仍未首帧":@"原生起播等待超时",elapsed,attemptElapsed,self.startupTrace.summary];
         [self displayNativePlaybackFailure:@"起播超时" error:nil];
@@ -1060,6 +1084,7 @@
 - (void)player:(id)player statEvent:(NSUInteger)event value:(id)value {
     if (![NSThread isMainThread]) { NSTimeInterval received=CACurrentMediaTime();NSUInteger generation=self.playbackGeneration; dispatch_async(dispatch_get_main_queue(), ^{ if(generation!=self.playbackGeneration)return; [self log:@"SDK stat callback %@ · raw +%.3fs · mainLag %.3fs",@(event),received-self.playStartedAt,CACurrentMediaTime()-received];[self player:player statEvent:event value:value]; }); return; }
     if (player != self.currentPlayer) return;
+    if (value) [self log:@"SDK statEvent=%lu value=%@", (unsigned long)event, value];
     if ([value isKindOfClass:NSDictionary.class]) {
         NSDictionary *sv = (NSDictionary *)value;
         double sw = [sv[@"width"] doubleValue], sh = [sv[@"height"] doubleValue];
@@ -1093,6 +1118,7 @@
     }
     if (event == 3 && !self.firstRender) {
         self.nativeFirstRenderStartObserved = YES;
+        if (self.nativeFirstRenderStartAt <= 0) self.nativeFirstRenderStartAt = CACurrentMediaTime();
         [self recordStartupStage:@"firstRenderStart"];
         [self attachVideoView];
         if (![self nativePlayerHasRenderedVideoFrame:player]) {
@@ -1231,7 +1257,9 @@
 - (void)player:(id)player playBackStateDidChanged:(NSUInteger)state {
     if (![NSThread isMainThread]) { NSUInteger generation=self.playbackGeneration; dispatch_async(dispatch_get_main_queue(), ^{ if(generation!=self.playbackGeneration)return; [self player:player playBackStateDidChanged:state]; }); return; }
     if (player != self.currentPlayer || self.nativePlaybackFailed) return;
-    if (state == 1) { self.nativeUserPaused = NO; [self.playPauseBtn setTitle:@"暂停" forState:UIControlStateNormal]; [self syncPlayPauseButtonIcon]; }
+    [self log:@"SDK 播放状态变更 state=%lu · +%.2fs", (unsigned long)state, CACurrentMediaTime() - self.playStartedAt];
+    self.nativePlaybackStatePlaying = (state == 1);
+    if (state == 1) { self.nativeUserPaused = NO; [self.playPauseBtn setTitle:@"暂停" forState:UIControlStateNormal]; [self syncPlayPauseButtonIcon]; if (!self.firstRender && self.nativeFirstRenderStartObserved && [self nativePlayerHasRenderedVideoFrame:player]) [self player:player statEvent:3 value:nil]; }
     if (state == 2) {
         if (!self.nativeUserPaused && (self.nativeTimeShiftActive || self.nativeTransitionKind.length || self.timeshiftController.state == CCTVTimeshiftStateSeeking || self.timeshiftController.state == CCTVTimeshiftStatePlayingReplay || self.timeshiftController.state == CCTVTimeshiftStateReturningToLive)) {
             [self ensureNativeTimeshiftPlayingForTrigger:@"playback_paused_during_timeshift"];

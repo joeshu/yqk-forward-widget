@@ -765,7 +765,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applicationWillEnterForeground:) name:UIApplicationDidBecomeActiveNotification object:nil];
     [self buildLines];[self buildQualityButtons];[self updateEpisodeTitle];self.pendingEpisodeResult=self.result;self.pendingEpisodeGeneration=self.generation;
 }
-- (void)viewDidLayoutSubviews {[super viewDidLayoutSubviews];[self updatePlaybackLayoutForSize:self.view.bounds.size];self.videoTopScrim.frame=CGRectZero;self.videoTopScrim.hidden=YES;if(!self.observingVideoLayer)[self observePlayerLayerIfAvailable];}
+- (void)viewDidLayoutSubviews {[super viewDidLayoutSubviews];[self updatePlaybackLayoutForSize:self.view.bounds.size];if([self.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class])[(MediaPlaybackMPVAdapter *)self.cicadaAdapter syncRenderSurfaceGeometry];self.videoTopScrim.frame=CGRectZero;self.videoTopScrim.hidden=YES;if(!self.observingVideoLayer)[self observePlayerLayerIfAvailable];}
 - (void)installFloatingInlineSurfaceInHost:(UIView *)videoHost controlsStack:(UIStackView *)controlsStack {
     if(!self.embeddedMode||self.floatingInlineSurfaceInstalled||!videoHost||!controlsStack||!self.isViewLoaded)return;
     self.floatingInlineSurfaceInstalled=YES;
@@ -1998,7 +1998,11 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     if(self.playbackSuspendedForVisibility)return;BOOL useMPV=(route==MediaPlaybackDecodeRouteMPV);
     // 工厂只建已决定的 route：不重读偏好、不重选核；MPV 被禁用时协调器工厂返回 nil（fail-closed）。
     [HostPictureInPictureCoordinator clearPendingPiPAfterSwitchForOwner:self];self.attemptedRoutes|=(useMPV?MediaPlaybackDecodeRouteAttemptedMPV:MediaPlaybackDecodeRouteAttemptedCicadaPlayer);
-    NSMutableDictionary *handoffFields=[@{@"player":MediaPlaybackDecodeRouteName(route), @"playback_attempt_id":self.playbackAttemptID?:@"", @"line_index":@(self.lineIndex), @"episode_index":@(self.episodeIndex), @"correlation_id":self.diagnosticTraceID?:@""} mutableCopy];
+    BOOL isCENCDirect=[sourceURL.scheme.lowercaseString isEqualToString:@"cenc"];
+    BOOL urlIsLoopback=[@[@"127.0.0.1",@"localhost",@"::1"] containsObject:(url.host.lowercaseString?:@"")];
+    BOOL relayBypassed=isCENCDirect||!urlIsLoopback||[result[@"dashRemuxed"] boolValue];
+    NSString *relayBypassReason=isCENCDirect?@"cenc_direct_source":([result[@"dashRemuxed"] boolValue]?@"dash_remux_bypass":(urlIsLoopback?@"none":@"direct_http_source"));
+    NSMutableDictionary *handoffFields=[@{@"player":MediaPlaybackDecodeRouteName(route), @"playback_attempt_id":self.playbackAttemptID?:@"", @"line_index":@(self.lineIndex), @"episode_index":@(self.episodeIndex), @"correlation_id":self.diagnosticTraceID?:@"", @"relay_bypassed":@(relayBypassed), @"relay_bypass_reason":relayBypassReason} mutableCopy];
     [handoffFields addEntriesFromDictionary:MediaPlaybackDiagnosticHeaderFields(MediaPlaybackHeadersFromResult(result))];
     [handoffFields addEntriesFromDictionary:MediaPlaybackDiagnosticSourceFields(sourceURL)];
     [RuntimeDiagnostics.shared recordEvent:@"episode_player_handoff" category:@"playback" fields:handoffFields];
@@ -2277,6 +2281,16 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     self.status.text=[NSString stringWithFormat:@"视频首帧已就绪 · %@ 正在播放",[self.cicadaAdapter isKindOfClass:[MediaPlaybackMPVAdapter class]]?@"MPV":@"CicadaPlayer"];self.status.accessibilityLabel=self.status.text;
     NSMutableDictionary *fields=[@{@"player":([self.cicadaAdapter isKindOfClass:[MediaPlaybackMPVAdapter class]]?@"mpv":@"cicada"), @"playback_attempt_id":self.playbackAttemptID?:@"", @"elapsed_ms":@(MAX(0,(NSInteger)((CACurrentMediaTime()-self.playbackStartedAt)*1000))), @"line_index":@(self.lineIndex), @"episode_index":@(self.episodeIndex), @"correlation_id":self.diagnosticTraceID?:@""} mutableCopy];
     [fields addEntriesFromDictionary:MediaPlaybackDiagnosticSourceFields(MediaPlaybackOriginalSourceURL(self.result))];
+    if([self.cicadaAdapter isKindOfClass:[MediaPlaybackMPVAdapter class]]){
+        MediaPlaybackMPVAdapter *mpv=(MediaPlaybackMPVAdapter *)self.cicadaAdapter;
+        [fields addEntriesFromDictionary:[mpv diagnosticVideoGeometrySnapshot]];
+        NSDictionary *timing=[mpv diagnosticLoadTimingSnapshot];
+        [fields addEntriesFromDictionary:timing];
+        NSMutableDictionary *timingEvent=[timing mutableCopy];
+        timingEvent[@"playback_attempt_id"]=self.playbackAttemptID?:@"";timingEvent[@"correlation_id"]=self.diagnosticTraceID?:@"";timingEvent[@"line_index"]=@(self.lineIndex);timingEvent[@"episode_index"]=@(self.episodeIndex);
+        [timingEvent addEntriesFromDictionary:MediaPlaybackDiagnosticSourceFields(MediaPlaybackOriginalSourceURL(self.result))];
+        [RuntimeDiagnostics.shared recordEvent:@"mpv_load_timing" category:@"playback" fields:timingEvent];
+    }
     [RuntimeDiagnostics.shared recordEvent:@"media_first_frame_ready" category:@"playback" fields:fields];
 }
 - (void)advanceFromCicadaFailureWithError:(NSError *)error {
@@ -2484,7 +2498,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     // 与直连路径 onVideoSizeChanged: 同款换算：旋转 90/270 时宽高对调。
     CGFloat ratio=size.width/size.height;
     if(rotation==90||rotation==270)ratio=1.0/ratio;
-    if(isfinite(ratio)&&ratio>0.1&&ratio<10){self.videoAspectRatio=ratio;if([self.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class])[self.cicadaFullscreenHost updateAspectFitRenderViewAspectRatio:ratio];[self updatePlaybackLayoutForSize:self.view.bounds.size];if(self.onVideoAspectRatioChanged)self.onVideoAspectRatioChanged(ratio);}
+    if(isfinite(ratio)&&ratio>0.1&&ratio<10){self.videoAspectRatio=ratio;if([self.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class])[self.cicadaFullscreenHost updateAspectFitRenderViewAspectRatio:ratio];[self updatePlaybackLayoutForSize:self.view.bounds.size];if(self.onVideoAspectRatioChanged)self.onVideoAspectRatioChanged(ratio);if([self.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class]){MediaPlaybackMPVAdapter *mpv=(MediaPlaybackMPVAdapter *)self.cicadaAdapter;[mpv syncRenderSurfaceGeometry];NSMutableDictionary *gf=[[mpv diagnosticVideoGeometrySnapshot] mutableCopy];gf[@"playback_attempt_id"]=self.playbackAttemptID?:@"";gf[@"correlation_id"]=self.diagnosticTraceID?:@"";[RuntimeDiagnostics.shared recordEvent:@"mpv_video_geometry_updated" category:@"playback" fields:gf];}}
 }
 - (void)cicadaAdapter:(id)adapter didUpdateLoading:(BOOL)loading progress:(float)progress {
     if(adapter!=self.cicadaAdapter)return;
@@ -2498,10 +2512,17 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
         __weak typeof(self) weakSelf=self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,12*NSEC_PER_SEC),dispatch_get_main_queue(),^{
             MediaPlaybackViewController *owner=weakSelf;
-            if(!owner||generation!=owner.playerGeneration||owner.cicadaAdapter!=adapter||!owner.cicadaAdapter.loading||owner.cicadaAdapter.state!=MediaPlaybackCicadaAdapterStatePlaying||owner.resolving||owner.stallRecoveryAttempts>=1)return;
-            double position=[owner activeEngineCurrentPosition];if(!isfinite(position)||fabs(position-stalledAt)>0.5)return;
+            if(!owner||generation!=owner.playerGeneration||owner.cicadaAdapter!=adapter)return;
+            NSString *eng=[owner.cicadaAdapter isKindOfClass:[MediaPlaybackMPVAdapter class]]?@"mpv":@"cicada";
+            double position=[owner activeEngineCurrentPosition];
+            NSString *skipReason=nil;
+            if(owner.cicadaAdapter.state!=MediaPlaybackCicadaAdapterStatePlaying)skipReason=@"not_playing";
+            else if(owner.resolving)skipReason=@"already_resolving";
+            else if(owner.stallRecoveryAttempts>=1)skipReason=@"attempt_limit_reached";
+            else if(isfinite(position)&&fabs(position-stalledAt)>0.5)skipReason=@"playback_progress_resumed";
+            if(skipReason){[RuntimeDiagnostics.shared recordEvent:@"playback_stall_recovery_skipped" category:@"playback" fields:@{@"player":eng,@"correlation_id":owner.diagnosticTraceID?:@"",@"playback_attempt_id":owner.playbackAttemptID?:@"",@"line_index":@(owner.lineIndex),@"episode_index":@(owner.episodeIndex),@"reason":skipReason,@"stalled_position_seconds":@(stalledAt),@"current_position_seconds":@(isfinite(position)?position:-1),@"still_loading":@(owner.cicadaAdapter.loading),@"attempts_used":@(owner.stallRecoveryAttempts)}];return;}
             owner.stallRecoveryAttempts++;owner.pendingQualitySeekTime=@(stalledAt);owner.pendingQualityWasPlaying=YES;owner.pendingQualityRestorePlaybackState=YES;owner.pendingResolutionReason=@"stall_recovery";
-            [RuntimeDiagnostics.shared recordEvent:@"playback_stall_recovery_started" category:@"playback" fields:@{@"player":([owner.cicadaAdapter isKindOfClass:[MediaPlaybackMPVAdapter class]]?@"mpv":@"cicada"),@"playback_attempt_id":owner.playbackAttemptID?:@"",@"correlation_id":owner.diagnosticTraceID?:@"",@"attempt":@(owner.stallRecoveryAttempts),@"stalled_position_seconds":@(stalledAt)}];
+            [RuntimeDiagnostics.shared recordEvent:@"playback_stall_recovery_started" category:@"playback" fields:@{@"player":eng,@"playback_attempt_id":owner.playbackAttemptID?:@"",@"correlation_id":owner.diagnosticTraceID?:@"",@"attempt":@(owner.stallRecoveryAttempts),@"stalled_position_seconds":@(stalledAt),@"current_position_seconds":@(isfinite(position)?position:-1),@"still_loading":@(owner.cicadaAdapter.loading)}];
             [owner resolveAndPlay];
         });
     }
@@ -2728,6 +2749,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     return NO;
 }
 - (void)resolveAndPlay {
+    if(MediaPlaybackMPVRouteEnabled())[MediaPlaybackMPVAdapter prewarmSymbolsAsync];
     self.attemptedRoutes=0;
     NSArray *lines=self.lines,*episodes=self.episodes;
     if(self.lineIndex<0||self.lineIndex>=lines.count||self.episodeIndex<0||self.episodeIndex>=episodes.count){
@@ -2917,7 +2939,9 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     if(self.resolving||self.prefetchInFlight||!self.videoFrameReady||self.pendingPlaybackSeekTime||self.resumePromptPending||![HostMemoryBudgetCoordinator shouldAllowBackgroundWarmup])return;
     double buffered=self.cicadaAdapter?MAX(0,self.cicadaAdapter.bufferedPosition-self.cicadaAdapter.currentPosition):[self bufferedAheadForItem:self.observedItem];
     BOOL waiting=self.cicadaAdapter?(self.cicadaAdapter.loading||self.cicadaAdapter.state!=MediaPlaybackCicadaAdapterStatePlaying):self.player.timeControlStatus!=AVPlayerTimeControlStatusPlaying;
-    if(!MediaPlaybackShouldPrefetch([self activeEngineCurrentPosition],[self activeEngineDuration],buffered,waiting,[self playbackBufferConstrained]))return;
+    BOOL inTailPrefetchWindow=MediaPlaybackShouldPrefetch([self activeEngineCurrentPosition],[self activeEngineDuration],buffered,waiting,[self playbackBufferConstrained]);
+    BOOL steadyPreResolve=!waiting&&![self playbackBufferConstrained]&&buffered>=2.0&&self->_progressEvidence.observed>=5.0;
+    if(!inTailPrefetchWindow&&!steadyPreResolve)return;
     if(self.prefetchLastAttemptAt>0&&CACurrentMediaTime()-self.prefetchLastAttemptAt<30)return;
     NSArray *lines=self.lines,*episodes=self.episodes;
     NSInteger nextEpIndex=self.episodeIndex+1;
@@ -2948,6 +2972,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
             owner.prefetchedLineIndex=targetLine;
             owner.prefetchedEpisodeIndex=nextEpIndex;
             owner.prefetchedAt=CACurrentMediaTime();owner.prefetchedEpisodeIdentity=targetIdentity;
+            [RuntimeDiagnostics.shared recordEvent:@"episode_prefetch_completed" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"",@"line_index":@(targetLine),@"episode_index":@(nextEpIndex)}];
             [owner prepareAssetForPrefetchedResult:result identity:targetIdentity];
         }
         if(promotedCompletion)promotedCompletion(result,error);

@@ -486,6 +486,10 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 @property (nonatomic, copy) NSString *routeName;
 @property (nonatomic, assign) BOOL firstRender;
 @property (nonatomic, assign) BOOL nativeFirstRenderStartObserved;
+@property (nonatomic, assign) NSTimeInterval nativeFirstRenderStartAt;
+@property (nonatomic, assign) BOOL nativePlaybackStatePlaying;
+@property (nonatomic, assign) BOOL nativeCoreProbeLogged;
+@property (nonatomic, assign) BOOL nativeCoreSupportsFPS;
 @property (nonatomic, assign) BOOL nativeVideoViewNilLogged;
 @property (nonatomic, assign) BOOL nativeVideoViewAttachedLogged;
 @property (nonatomic, copy) NSString *nativeRouteFallbackNotice;

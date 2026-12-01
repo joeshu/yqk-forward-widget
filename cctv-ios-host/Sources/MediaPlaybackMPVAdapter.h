@@ -21,6 +21,10 @@ NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT NSString * const MediaPlaybackMPVAdapterErrorDomain;
 
 @interface MediaPlaybackMPVAdapter : NSObject <CCTVPlaybackEngine>
++ (void)prewarmSymbolsAsync;
+- (void)syncRenderSurfaceGeometry;
+- (NSDictionary *)diagnosticVideoGeometrySnapshot;
+- (NSDictionary *)diagnosticLoadTimingSnapshot;
 
 /// 运行时检测 CCTVMPVCore.framework 是否存在并成功通过 RTLD_LOCAL 加载。
 + (BOOL)isAvailable;
