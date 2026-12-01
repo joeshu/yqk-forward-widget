@@ -152,6 +152,20 @@ void HostStyleVideoOverlayGlassContainer(UIView * _Nullable view, CGFloat corner
     HostStyleVideoOverlayGlassContainerWithTint(view, cornerRadius, nil);
 }
 
+void HostClearVideoOverlayGlassContainer(UIView * _Nullable view) {
+    if (!view) return;
+    UIVisualEffectView *existingGlass = objc_getAssociatedObject(view, kHostVideoGlassBackdropKey);
+    if ([existingGlass isKindOfClass:UIVisualEffectView.class]) {
+        [existingGlass removeFromSuperview];
+        objc_setAssociatedObject(view, kHostVideoGlassBackdropKey, nil, OBJC_ASSOCIATION_ASSIGN);
+    }
+    view.backgroundColor = nil;
+    view.layer.cornerRadius = 0;
+    view.layer.borderWidth = 0;
+    view.layer.borderColor = nil;
+    view.clipsToBounds = NO;
+}
+
 void HostStyleGlassBadge(UIView * _Nullable view, UIColor *tintColor, CGFloat cornerRadius) {
     if (!view) return;
     HostApplyContinuousCorners(view, cornerRadius);

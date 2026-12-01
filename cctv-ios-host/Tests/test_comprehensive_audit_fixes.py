@@ -279,7 +279,7 @@ class ComprehensiveAuditRegressionTests(unittest.TestCase):
     def test_12_media_web_view_pauses_html5_media_on_close_and_touch_targets_enlarged(self):
         self.assertIn("- (void)stopWebMediaPlayback", self.media_web_m)
         self.assertGreaterEqual(self.media_web_m.count("[self stopWebMediaPlayback];") + self.media_web_m.count("[page stopWebMediaPlayback];"), 4)
-        self.assertIn("CGRectMake(0,0,82,44)", self.config_center_m)
+        self.assertIn("CGRectMake(0,0,86,44)", self.config_center_m)
         self.assertIn("CGRectMake(0,0,48,36)", self.sub_resource_m)
         self.assertIn("CGRectMake(0,0,MAX(62,CGRectGetWidth(editBtn.bounds)+10),44)", self.import_workflow_m)
 

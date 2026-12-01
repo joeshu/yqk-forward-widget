@@ -127,7 +127,7 @@ class Round19MPVOptionsDramaResourcesTests(unittest.TestCase):
             "[rowSwitch.widthAnchor constraintEqualToConstant:switchSize.width]",
             "[rowSwitch.heightAnchor constraintEqualToConstant:switchSize.height]",
             "[rowSwitch.trailingAnchor constraintEqualToAnchor:self.moreButton.leadingAnchor constant:-8]",
-            "CGFloat trailingClusterWidth=16+8+44+(hasSwitch?(8+CCTVResourceRowSwitchWidth()):0);",
+            "CGFloat trailingClusterWidth=20+12+44+(hasSwitch?(8+CCTVResourceRowSwitchWidth()):0);",
             "[c setTrailingRowSwitch:nil];",
             "[c setTrailingRowSwitch:pendingRowSwitch];",
         ):
@@ -138,9 +138,9 @@ class Round19MPVOptionsDramaResourcesTests(unittest.TestCase):
 
         # 2. Redundant "当前使用 · " prefix removed from detail first line; status badge & multi-line wrapping kept
         self.assertNotIn('@"当前使用 · "', cc_m)
-        self.assertIn('@"  ● 当前使用  "', cc_m)
+        self.assertIn('text=@"当前使用";', cc_m)
         self.assertIn("c.detailTextLabel.numberOfLines = 0;", cc_m)
-        self.assertIn("c.detailTextLabel.lineBreakMode=NSLineBreakByCharWrapping;", cc_m)
+        self.assertIn("c.detailTextLabel.lineBreakMode=NSLineBreakByWordWrapping;", cc_m)
 
         # 3. Cell-layout geometry harness: verify non-overlap and symmetric 16pt margins
         # across device widths (iPhone SE 320, 375, 390) and switch intrinsic widths (iOS <=18: 51pt, iOS 26: 62pt).

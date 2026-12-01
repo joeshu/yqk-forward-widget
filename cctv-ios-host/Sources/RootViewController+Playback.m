@@ -139,8 +139,8 @@
     self.firstFrameSeconds = 0;
     self.titleLabel.text = [NSString stringWithFormat:@"%@ · 连接中", self.channelName];
     self.titleLabel.hidden = NO;
-    self.infoLabel.hidden = NO;
-    self.infoLabel.text = @"";
+    HostClearVideoOverlayGlassContainer(self.infoLabel);
+    self.infoLabel.text = @""; self.infoLabel.hidden = YES;
     [self.spinner startAnimating];
     [self log:@"起播 %@ (%@) 线路=%@ · Python %@ · variant %@",self.channelName,cid,self.routeName,PyHost.running?@"running":@"idle",[NSBundle.mainBundle objectForInfoDictionaryKey:@"CCTVHostBuildVariant"]?:@"full"];
 
@@ -238,7 +238,7 @@
     if (needsBitrateWindow) {
         NSString *lowerCID = cid.lowercaseString ?: @"";
         BOOL narrowWindow = [lowerCID isEqualToString:@"cctv3"] || [lowerCID isEqualToString:@"cctv6"] || [lowerCID isEqualToString:@"cctv8"];
-        bWindow = narrowWindow ? @"200-1200" : @"200-2100";
+        bWindow = narrowWindow ? @"200-1200" : @"200-8000";
     }
     NSString *sep = [url containsString:@"?"] ? @"&" : @"?";
     NSString *enriched = bWindow.length
@@ -263,7 +263,7 @@
     }
     [self beginPlaybackPriority];
     self.nativeRetryPending=NO;self.nativePlaybackFailed=NO;self.nativeUserPaused=NO;[self.remoteAttemptedURLs removeAllObjects];self.remoteRetryCount=0;self.playPauseBtn.enabled=YES;[self.playPauseBtn setTitle:@"暂停" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];
-    self.titleLabel.text=[NSString stringWithFormat:@"%@ · 连接中",title?:cid];self.titleLabel.hidden=NO;self.infoLabel.hidden=NO;self.infoLabel.text=@"所选地址交给央视 SDK 播放";[self.spinner startAnimating];
+    HostClearVideoOverlayGlassContainer(self.infoLabel);self.titleLabel.text=[NSString stringWithFormat:@"%@ · 连接中",title?:cid];self.titleLabel.hidden=NO;self.infoLabel.hidden=NO;self.infoLabel.text=@"所选地址交给央视 SDK 播放";[self.spinner startAnimating];
     if(self.currentPlayer){[self stopPlayback];[self recordStartupStage:@"teardown"];}
     [self.nativePreloader cancel];self.sdkPlayer=nil;self.sdkPlayerUsed=NO;
     Class cls=NSClassFromString(@"CNPlayer");SEL selector=NSSelectorFromString(@"playLIVEWithUrl:delegate:configOptions:");
@@ -302,7 +302,7 @@
     [RuntimeDiagnostics.shared recordEvent:@"native_playback_start_requested" category:@"playback" fields:startFields];
     if([ProfileStore isHTTP:cid]){[self playRemote:@{@"id":cid,@"name":title?:cid,@"remoteURL":cid}];return;}
     [self beginPlaybackPriority];
-    self.nativeRetryPending=NO;self.nativePlaybackFailed=NO;self.nativeUserPaused=NO;self.firstRender=NO;self.nativeFirstRenderStartObserved=NO;self.nativeFirstRenderStartAt=0;self.nativePlaybackStatePlaying=NO;self.nativeCoreProbeLogged=NO;self.nativeCoreSupportsFPS=NO;[self.remoteAttemptedURLs removeAllObjects];self.remoteRetryCount=0;self.playPauseBtn.enabled=YES;[self.playPauseBtn setTitle:@"暂停" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];self.titleLabel.text=[NSString stringWithFormat:@"%@ · 连接中",title?:cid];self.titleLabel.hidden=NO;self.infoLabel.hidden=NO;self.infoLabel.text=self.nativeRouteFallbackNotice.length?self.nativeRouteFallbackNotice:@"";[self.spinner startAnimating];
+    self.nativeRetryPending=NO;self.nativePlaybackFailed=NO;self.nativeUserPaused=NO;self.firstRender=NO;self.nativeFirstRenderStartObserved=NO;self.nativeFirstRenderStartAt=0;self.nativePlaybackStatePlaying=NO;self.nativeCoreProbeLogged=NO;self.nativeCoreSupportsFPS=NO;[self.remoteAttemptedURLs removeAllObjects];self.remoteRetryCount=0;self.playPauseBtn.enabled=YES;[self.playPauseBtn setTitle:@"暂停" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];HostClearVideoOverlayGlassContainer(self.infoLabel);self.titleLabel.text=[NSString stringWithFormat:@"%@ · 连接中",title?:cid];self.titleLabel.hidden=NO;self.infoLabel.text=self.nativeRouteFallbackNotice.length?self.nativeRouteFallbackNotice:@"";self.infoLabel.hidden=!self.infoLabel.text.length;[self.spinner startAnimating];
     // Default matches v0.12: stop the old playback, reset the retained wrapper,
     // then playLIVEWithChannelID + prepareToPlay. Fresh wrappers remain an A/B option.
     if(self.currentPlayer){[self stopPlayback];[self recordStartupStage:@"teardown"];}
@@ -633,13 +633,13 @@
     self.firstRender=NO;self.retryCount=0;self.playStartedAt=requestedAt;self.firstFrameSeconds=0;
     self.startupTrace=[[PlaybackStartupTrace alloc] initWithStartTime:self.playStartedAt attemptID:self.currentRemotePlaybackAttemptID generation:self.playbackGeneration];[HostPerfMetrics.shared beginPlaybackAttemptWithSessionID:self.currentPlaybackTraceID attemptID:self.currentRemotePlaybackAttemptID generation:self.playbackGeneration sourceRevision:self.selectionVersion engine:nil userAction:@"select" expectsVideo:YES];
     [self recordStartupStage:@"teardown"];
-    self.titleLabel.text=[NSString stringWithFormat:@"%@ · 连接中",self.channelName];self.titleLabel.hidden=NO;self.infoLabel.hidden=NO;self.infoLabel.text=@"";[self.spinner startAnimating];
+    HostClearVideoOverlayGlassContainer(self.infoLabel);self.titleLabel.text=[NSString stringWithFormat:@"%@ · 连接中",self.channelName];self.titleLabel.hidden=NO;self.infoLabel.text=@"";self.infoLabel.hidden=YES;[self.spinner startAnimating];
     [self reloadActiveCatalogView];[self log:@"订阅起播 %@ [%lu]",CCTVServiceLogAddress(u),(unsigned long)generation];
     NSDictionary *service=[self localServiceForChannel:ch URL:[NSURL URLWithString:u]];
     if(!service){[self startRemoteURL:u generation:generation];return;}
     if(![PyHost isRunningServiceIdentifier:service[@"id"]]){
         self.titleLabel.text=[NSString stringWithFormat:@"%@ · 正在启动本机服务",self.channelName];
-        self.infoLabel.text=@"频道请求会启动其所属服务，并在接口就绪后继续播放。";
+        self.infoLabel.hidden=NO;self.infoLabel.text=@"频道请求会启动其所属服务，并在接口就绪后继续播放。";
         NSMutableDictionary *fields=[@{@"correlation_id":self.currentPlaybackTraceID?:@"", @"playback_generation":@(generation), @"service_id":service[@"id"]?:@"", @"service_name":service[@"name"]?:@"", @"engine":service[@"engine"]?:@"unknown", @"port":service[@"port"]?:@0, @"trigger":@"channel_playback"} mutableCopy];[fields addEntriesFromDictionary:CCTVDiagnosticURLFields([NSURL URLWithString:u])];[RuntimeDiagnostics.shared recordEvent:@"local_service_start_for_playback_requested" category:@"service" fields:fields];
         [self logPluginLine:@"收到频道播放请求，正在启动本机服务" identifier:service[@"id"] name:service[@"name"]];
         __weak typeof(self) weakSelf=self;
@@ -674,7 +674,7 @@
         [self startRemoteURL:u generation:generation];return;
     }
     self.titleLabel.text=[NSString stringWithFormat:@"%@ · 等待本机服务",self.channelName];
-    self.infoLabel.text=@"正在检查此频道的本机接口，成功后开始请求视频。";
+    self.infoLabel.hidden=NO;self.infoLabel.text=@"正在检查此频道的本机接口，成功后开始请求视频。";
     LocalServiceReadiness *probe=[self readinessForURL:[NSURL URLWithString:u] service:service];self.playbackReadiness=probe;__weak typeof(self) w=self;
     [probe start:^(NSError *error,NSTimeInterval elapsed){
         if(generation!=w.playbackGeneration||w.playbackReadiness!=probe)return;
@@ -699,7 +699,7 @@
 - (void)cicadaAdapterDidShowFirstFrame:(id)adapter {
     if(adapter!=self.remoteAdapter)return;self.firstRender=YES;self.remotePlaybackFailed=NO;self.firstFrameSeconds=CACurrentMediaTime()-self.playStartedAt;
     [RuntimeDiagnostics.shared recordEvent:@"playback_first_frame_ready" category:@"playback" fields:@{@"player":@"CicadaPlayer",@"playback_attempt_id":self.currentRemotePlaybackAttemptID?:@"",@"correlation_id":self.currentPlaybackTraceID?:@"",@"elapsed_ms":@(MAX(0,self.firstFrameSeconds*1000))}];
-    [self.spinner stopAnimating];if(self.remoteCatchupActive){self.titleLabel.text=[NSString stringWithFormat:@"%@ · 回看",self.channelName?:@"频道"];self.titleLabel.hidden=NO;self.infoLabel.text=self.activeCatchupProgramTitle.length?[NSString stringWithFormat:@"回看中 · %@（点更多可返回直播）",self.activeCatchupProgramTitle]:@"回看中 · 点更多可返回直播";self.infoLabel.hidden=NO;HostStyleVideoOverlayGlassContainerWithTint(self.infoLabel,kHostRadiusChip,[UIColor.systemOrangeColor colorWithAlphaComponent:0.32]);self.playerTopScrim.hidden=NO;}else{self.titleLabel.text=self.channelName;}[self recordStartupStage:@"frame"];[self endPlaybackPriority];[self updateNowPlaying];[self startLiveQualityBadgeTimer];
+    [self.spinner stopAnimating];if(self.remoteCatchupActive){self.titleLabel.text=[NSString stringWithFormat:@"%@ · 回看",self.channelName?:@"频道"];self.titleLabel.hidden=NO;self.infoLabel.text=self.activeCatchupProgramTitle.length?[NSString stringWithFormat:@"回看中 · %@（点更多可返回直播）",self.activeCatchupProgramTitle]:@"回看中 · 点更多可返回直播";self.infoLabel.hidden=NO;HostStyleVideoOverlayGlassContainerWithTint(self.infoLabel,kHostRadiusChip,[UIColor.systemOrangeColor colorWithAlphaComponent:0.32]);self.playerTopScrim.hidden=NO;}else{HostClearVideoOverlayGlassContainer(self.infoLabel);self.infoLabel.hidden=YES;self.titleLabel.text=self.channelName;}[self recordStartupStage:@"frame"];[self endPlaybackPriority];[self updateNowPlaying];[self startLiveQualityBadgeTimer];
 }
 - (void)cicadaAdapter:(id)adapter didUpdateVideoSize:(CGSize)size rotation:(NSInteger)rotation {
     (void)rotation;
@@ -714,13 +714,13 @@
 }
 - (void)cicadaAdapter:(id)adapter didFailWithError:(NSError *)error {
     if(adapter!=self.remoteAdapter)return;[RuntimeDiagnostics.shared recordEvent:@"playback_failed" category:@"playback" fields:@{@"player":@"CicadaPlayer",@"playback_attempt_id":self.currentRemotePlaybackAttemptID?:@"",@"error_domain":error.domain?:@"",@"error_code":@(error.code)}];[HostPerfMetrics.shared recordPlaybackAttemptFailed:self.currentRemotePlaybackAttemptID generation:self.playbackGeneration engine:@"cicada" stage:@"playback_failed"];self.remotePlaybackFailed=YES;self.remotePlaybackWanted=NO;[self.spinner stopAnimating];
-    self.titleLabel.hidden=NO;self.titleLabel.text=self.remoteCatchupActive?@"回看源加载失败 · 可重试或返回直播":@"播放失败 · 可重试或切换线路";self.infoLabel.hidden=NO;self.infoLabel.text=error.localizedDescription;self.playPauseBtn.enabled=YES;[self.playPauseBtn setTitle:@"重试" forState:UIControlStateNormal];
+    self.titleLabel.hidden=NO;self.titleLabel.text=self.remoteCatchupActive?@"回看源加载失败 · 可重试或返回直播":@"播放失败 · 可重试或切换线路";HostClearVideoOverlayGlassContainer(self.infoLabel);self.infoLabel.hidden=NO;self.infoLabel.text=error.localizedDescription;if(self.remoteCatchupActive)HostStyleVideoOverlayGlassContainerWithTint(self.infoLabel,kHostRadiusChip,[UIColor.systemOrangeColor colorWithAlphaComponent:0.32]);self.playPauseBtn.enabled=YES;[self.playPauseBtn setTitle:@"重试" forState:UIControlStateNormal];
     self.remoteAdapter.delegate=nil;[self.remoteAdapter destroy];self.remoteAdapter=nil;[self setLiveOverlayHidden:NO];[self endPlaybackPriority];
     if(self.remoteRetryCount==0&&CCTVRemotePlaybackErrorCanRetrySameURL(error)){self.remoteRetryCount++;[self startRemoteChannel:@{@"id":self.channelID?:@"",@"name":self.channelName?:@"直播",@"remoteURL":self.currentRemoteURL?:@"",@"headers":self.currentRemoteHeaders?:@{},@"nativePlainRoute":@(self.nativePlainRouteActive),@"catchupReplay":@(self.remoteCatchupActive)}];return;}
     NSDictionary *alternate=self.remoteCatchupActive?[self nextUntriedAlternateCatchupChannel]:[self nextUntriedAlternateChannel];
     if(alternate)[self startRemoteChannel:alternate];
 }
-- (void)cicadaAdapterDidComplete:(id)adapter {if(adapter!=self.remoteAdapter)return;self.remotePlaybackWanted=NO;[self.playPauseBtn setTitle:@"重播" forState:UIControlStateNormal];self.titleLabel.hidden=NO;self.infoLabel.hidden=NO;self.infoLabel.text=self.remoteCatchupActive?@"本段回看已播完 · 可重播或点更多返回实时直播":@"播放已结束 · 可重新连接";[self setLiveOverlayHidden:NO];[self updateNowPlaying];}
+- (void)cicadaAdapterDidComplete:(id)adapter {if(adapter!=self.remoteAdapter)return;self.remotePlaybackWanted=NO;[self.playPauseBtn setTitle:@"重播" forState:UIControlStateNormal];self.titleLabel.hidden=NO;HostClearVideoOverlayGlassContainer(self.infoLabel);self.infoLabel.hidden=NO;self.infoLabel.text=self.remoteCatchupActive?@"本段回看已播完 · 可重播或点更多返回实时直播":@"播放已结束 · 可重新连接";if(self.remoteCatchupActive)HostStyleVideoOverlayGlassContainerWithTint(self.infoLabel,kHostRadiusChip,[UIColor.systemOrangeColor colorWithAlphaComponent:0.32]);[self setLiveOverlayHidden:NO];[self updateNowPlaying];}
 - (void)startRemoteURL:(NSString *)url generation:(NSUInteger)generation {
     if(generation!=self.playbackGeneration)return;[[PlaybackCoordinator shared] acquireSession:(id<PlaybackSession>)self];
     NSDictionary *headers=self.nativePlainRouteActive?@{@"User-Agent":@"qqlive",@"Referer":@"https://live.cctv.cn/"}:(self.currentRemoteHeaders?:@{});
@@ -734,7 +734,7 @@
     if([telemetry[@"headerBytes"] isKindOfClass:NSData.class])descriptor[@"headerBytes"]=telemetry[@"headerBytes"];
     MediaPlaybackDecodeRoute liveFirst=MediaPlaybackDecodeRouteNextForLiveResult(descriptor,0);
     if(liveFirst==MediaPlaybackDecodeRouteCicadaPlayer&&[self startRemoteCicada:url generation:generation])return;
-    if(liveFirst==MediaPlaybackDecodeRouteNone){[self.spinner stopAnimating];self.remotePlaybackFailed=YES;self.titleLabel.hidden=NO;self.titleLabel.text=@"该直播源没有可用的播放方式";self.infoLabel.hidden=NO;self.infoLabel.text=@"可重试或切换线路";[self.playPauseBtn setTitle:@"重试" forState:UIControlStateNormal];self.playPauseBtn.enabled=YES;return;}
+    if(liveFirst==MediaPlaybackDecodeRouteNone){[self.spinner stopAnimating];self.remotePlaybackFailed=YES;self.titleLabel.hidden=NO;self.titleLabel.text=@"该直播源没有可用的播放方式";HostClearVideoOverlayGlassContainer(self.infoLabel);self.infoLabel.hidden=NO;self.infoLabel.text=@"可重试或切换线路";[self.playPauseBtn setTitle:@"重试" forState:UIControlStateNormal];self.playPauseBtn.enabled=YES;return;}
     AVURLAsset *asset=[AVURLAsset URLAssetWithURL:[NSURL URLWithString:url] options:headers.count?@{@"AVURLAssetHTTPHeaderFieldsKey":headers,@"AVURLAssetPreferPreciseDurationAndTimingKey":@NO}:@{@"AVURLAssetPreferPreciseDurationAndTimingKey":@NO}];
     AVPlayerItem *item=[AVPlayerItem playerItemWithAsset:asset];item.preferredForwardBufferDuration=1.0;
     // 直播 AVPlayer 回退路径也按默认清晰度偏好约束 HLS 自适应码率，
@@ -777,14 +777,14 @@
         if(hasAudio&&!hasVideo&&isfinite(audioPosition)&&audioPosition>0.5){
             [w.spinner stopAnimating];
             w.titleLabel.hidden=NO;w.titleLabel.text=[NSString stringWithFormat:@"%@ · 音频播放中",w.channelName?:@"频道"];
-            w.infoLabel.hidden=NO;w.infoLabel.text=@"当前来源为音频流";
+            HostClearVideoOverlayGlassContainer(w.infoLabel);w.infoLabel.hidden=NO;w.infoLabel.text=@"当前来源为音频流";
             [w endPlaybackPriority];
             return;
         }
         NSDictionary *liveDescriptor=@{@"url":w.currentRemoteURL?:@"",@"headers":w.currentRemoteHeaders?:@{}};
         if(MediaPlaybackDecodeRouteNextForLiveResult(liveDescriptor,MediaPlaybackDecodeRouteAttemptedAVPlayer)==MediaPlaybackDecodeRouteCicadaPlayer&&[w startRemoteCicada:w.currentRemoteURL generation:generation])return;
         NSMutableDictionary *timeoutFields=[@{@"player":@"AVPlayer", @"timeout_seconds":@12, @"playback_generation":@(generation), @"playback_attempt_id":w.currentRemotePlaybackAttemptID?:@"", @"correlation_id":w.currentPlaybackTraceID?:@""} mutableCopy];[timeoutFields addEntriesFromDictionary:MediaPlaybackDiagnosticHeaderFields(w.currentRemoteHeaders)];[timeoutFields addEntriesFromDictionary:CCTVDiagnosticURLFields([NSURL URLWithString:w.currentRemoteURL])];CCTVAddAVPlayerFailureFields(timeoutFields,item,w.avPlayer,item.error);[RuntimeDiagnostics.shared recordEvent:@"playback_first_frame_timeout" category:@"playback" fields:timeoutFields];
-        [w.spinner stopAnimating];w.remotePlaybackFailed=YES;w.titleLabel.hidden=NO;w.titleLabel.text=[NSString stringWithFormat:@"%@ · 等待视频首帧",w.channelName];w.infoLabel.hidden=NO;w.infoLabel.text=@"仍可等待，或点按“重试”重新连接";[w.playPauseBtn setTitle:@"重试" forState:UIControlStateNormal];w.playPauseBtn.enabled=YES;NSDictionary *service=[w localServiceForURL:[NSURL URLWithString:w.currentRemoteURL?:@""]];if(service)[w logPluginLine:@"接口已请求，但 12 秒内未收到视频首帧" identifier:service[@"id"] name:service[@"name"]];[w log:@"订阅 12 秒未渲染首帧（并非播放器就绪时间）"];
+        [w.spinner stopAnimating];w.remotePlaybackFailed=YES;w.titleLabel.hidden=NO;w.titleLabel.text=[NSString stringWithFormat:@"%@ · 等待视频首帧",w.channelName];HostClearVideoOverlayGlassContainer(w.infoLabel);w.infoLabel.hidden=NO;w.infoLabel.text=@"仍可等待，或点按“重试”重新连接";[w.playPauseBtn setTitle:@"重试" forState:UIControlStateNormal];w.playPauseBtn.enabled=YES;NSDictionary *service=[w localServiceForURL:[NSURL URLWithString:w.currentRemoteURL?:@""]];if(service)[w logPluginLine:@"接口已请求，但 12 秒内未收到视频首帧" identifier:service[@"id"] name:service[@"name"]];[w log:@"订阅 12 秒未渲染首帧（并非播放器就绪时间）"];
     });
 }
 
@@ -828,7 +828,7 @@
     [self recoverRemoteFailureForItem:n.object error:e];
 }
 
-- (void)avItemDidPlayToEnd:(NSNotification *)n {if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{[self avItemDidPlayToEnd:n];});return;}if(n.object!=self.avPlayer.currentItem)return;self.remotePlaybackWanted=NO;[self.spinner stopAnimating];[self.playPauseBtn setTitle:@"重播" forState:UIControlStateNormal];self.playPauseBtn.enabled=YES;self.titleLabel.hidden=NO;self.infoLabel.hidden=NO;self.playerTopScrim.hidden=NO;self.titleLabel.text=self.remoteCatchupActive?[NSString stringWithFormat:@"%@ · 回看已播完",self.channelName?:@"频道"]:[NSString stringWithFormat:@"%@ · 播放已结束",self.channelName?:@"频道"];self.infoLabel.text=self.remoteCatchupActive?@"本段回看已播完 · 可重播或点更多返回实时直播":@"播放已结束 · 可重新连接";[self setLiveOverlayHidden:NO];[self updateNowPlaying];}
+- (void)avItemDidPlayToEnd:(NSNotification *)n {if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{[self avItemDidPlayToEnd:n];});return;}if(n.object!=self.avPlayer.currentItem)return;self.remotePlaybackWanted=NO;[self.spinner stopAnimating];[self.playPauseBtn setTitle:@"重播" forState:UIControlStateNormal];self.playPauseBtn.enabled=YES;self.titleLabel.hidden=NO;HostClearVideoOverlayGlassContainer(self.infoLabel);self.infoLabel.hidden=NO;self.playerTopScrim.hidden=NO;self.titleLabel.text=self.remoteCatchupActive?[NSString stringWithFormat:@"%@ · 回看已播完",self.channelName?:@"频道"]:[NSString stringWithFormat:@"%@ · 播放已结束",self.channelName?:@"频道"];self.infoLabel.text=self.remoteCatchupActive?@"本段回看已播完 · 可重播或点更多返回实时直播":@"播放已结束 · 可重新连接";if(self.remoteCatchupActive)HostStyleVideoOverlayGlassContainerWithTint(self.infoLabel,kHostRadiusChip,[UIColor.systemOrangeColor colorWithAlphaComponent:0.32]);[self setLiveOverlayHidden:NO];[self updateNowPlaying];}
 
 - (NSDictionary *)nextUntriedAlternateChannel {
     // SDK 播放失败耗尽重试后也可复用：按同名找一条未试过、且订阅源未被禁用的远端地址。
@@ -858,9 +858,9 @@
         return;
     }
     self.remotePlaybackWanted=NO;self.remotePlaybackFailed=YES;[self.avPlayer pause];[self.spinner stopAnimating];[self.playPauseBtn setTitle:@"重试" forState:UIControlStateNormal];self.playPauseBtn.enabled=YES;
-    self.titleLabel.hidden=NO;self.infoLabel.hidden=NO;
+    self.titleLabel.hidden=NO;HostClearVideoOverlayGlassContainer(self.infoLabel);self.infoLabel.hidden=NO;
     self.titleLabel.text=self.remoteCatchupActive?[NSString stringWithFormat:@"%@ · 回看失败",self.channelName?:@"频道"]:[NSString stringWithFormat:@"%@ · 播放失败",self.channelName?:@"频道"];
-    self.infoLabel.text=self.remoteCatchupActive?@"回看源加载失败 · 点按“重试”或点更多返回实时直播":(self.nativePlainRouteActive?@"所选线路播放失败 · 点按“重试”或在线路面板换线":@"自动换源已结束 · 点按“重试”再试一次");
+    self.infoLabel.text=self.remoteCatchupActive?@"回看源加载失败 · 点按“重试”或点更多返回实时直播":(self.nativePlainRouteActive?@"所选线路播放失败 · 点按“重试”或在线路面板换线":@"自动换源已结束 · 点按“重试”再试一次");if(self.remoteCatchupActive)HostStyleVideoOverlayGlassContainerWithTint(self.infoLabel,kHostRadiusChip,[UIColor.systemOrangeColor colorWithAlphaComponent:0.32]);
 }
 
 - (void)observeValueForKeyPath:(NSString *)kp ofObject:(id)obj change:(NSDictionary *)change context:(void *)context {
@@ -873,7 +873,7 @@
         // Round 41 starts AVPlayer with automaticallyWaitsToMinimizeStalling=NO for a fast first frame; restore it once the frame is on screen so later stalls rebuffer instead of stalling the session.
         self.avPlayer.automaticallyWaitsToMinimizeStalling=YES;if(self.remotePlaybackWanted&&self.avPlayer.rate==0)[self.avPlayer playImmediatelyAtRate:1.0];[self.playPauseBtn setTitle:@"暂停" forState:UIControlStateNormal];self.playPauseBtn.enabled=YES;[self endPlaybackPriority];self.firstFrameSeconds=CACurrentMediaTime()-self.playStartedAt;[self recordStartupStage:@"frame"];
         NSMutableDictionary *frameFields=[@{@"player":@"AVPlayer", @"elapsed_ms":@((NSInteger)(self.firstFrameSeconds*1000)), @"playback_generation":@(self.playbackGeneration), @"playback_attempt_id":self.currentRemotePlaybackAttemptID?:@"", @"correlation_id":self.currentPlaybackTraceID?:@""} mutableCopy];[frameFields addEntriesFromDictionary:MediaPlaybackDiagnosticHeaderFields(self.currentRemoteHeaders)];[frameFields addEntriesFromDictionary:CCTVDiagnosticURLFields([NSURL URLWithString:self.currentRemoteURL])];CCTVAddAVPlayerFailureFields(frameFields,self.avPlayer.currentItem,self.avPlayer,nil);[RuntimeDiagnostics.shared recordEvent:@"playback_first_frame" category:@"playback" fields:frameFields];if(service)[self logPluginLine:[NSString stringWithFormat:@"视频首帧已渲染 · %.2f 秒 · %@",self.firstFrameSeconds,self.startupTrace.summary] identifier:service[@"id"] name:service[@"name"]];
-        [self.spinner stopAnimating];if(self.remoteCatchupActive){self.titleLabel.text=[NSString stringWithFormat:@"%@ · 回看",self.channelName?:@"频道"];self.titleLabel.hidden=NO;self.infoLabel.text=self.activeCatchupProgramTitle.length?[NSString stringWithFormat:@"回看中 · %@（点更多可返回直播）",self.activeCatchupProgramTitle]:@"回看中 · 点更多可返回直播";self.infoLabel.hidden=NO;HostStyleVideoOverlayGlassContainerWithTint(self.infoLabel,kHostRadiusChip,[UIColor.systemOrangeColor colorWithAlphaComponent:0.32]);self.playerTopScrim.hidden=NO;}else{self.titleLabel.hidden=YES;self.infoLabel.hidden=YES;self.playerTopScrim.hidden=YES;}[self loadPlayerChannelLogoAfterFirstFrame];[self captureLivePreviewSnapshotForChannelID:self.channelID];[self startLiveQualityBadgeTimer];[self updateNowPlaying];[self refreshNowNext];[self restartEPGTimer];
+        [self.spinner stopAnimating];if(self.remoteCatchupActive){self.titleLabel.text=[NSString stringWithFormat:@"%@ · 回看",self.channelName?:@"频道"];self.titleLabel.hidden=NO;self.infoLabel.text=self.activeCatchupProgramTitle.length?[NSString stringWithFormat:@"回看中 · %@（点更多可返回直播）",self.activeCatchupProgramTitle]:@"回看中 · 点更多可返回直播";self.infoLabel.hidden=NO;HostStyleVideoOverlayGlassContainerWithTint(self.infoLabel,kHostRadiusChip,[UIColor.systemOrangeColor colorWithAlphaComponent:0.32]);self.playerTopScrim.hidden=NO;}else{HostClearVideoOverlayGlassContainer(self.infoLabel);self.titleLabel.hidden=YES;self.infoLabel.hidden=YES;self.playerTopScrim.hidden=YES;}[self loadPlayerChannelLogoAfterFirstFrame];[self captureLivePreviewSnapshotForChannelID:self.channelID];[self startLiveQualityBadgeTimer];[self updateNowPlaying];[self refreshNowNext];[self restartEPGTimer];
         [self log:@"订阅视频首帧 %.2fs · %@",self.firstFrameSeconds,self.startupTrace.summary];return;
     }
     if(context==kAVItemStatusContext){
@@ -961,7 +961,7 @@
         }
         if(self.nativeFirstRenderStartObserved && self.startupTrace.stages[@"prepared"]!=nil && !self.nativePlaybackFailed){
             [timer invalidate];self.watchdog=nil;[self.spinner stopAnimating];
-            if(!self.nativeTimeShiftActive){self.titleLabel.hidden=YES;self.infoLabel.hidden=YES;self.playerTopScrim.hidden=YES;}
+            if(!self.nativeTimeShiftActive){HostClearVideoOverlayGlassContainer(self.infoLabel);self.titleLabel.hidden=YES;self.infoLabel.hidden=YES;self.playerTopScrim.hidden=YES;}
             [RuntimeDiagnostics.shared recordEvent:@"native_watchdog_disarmed_playing" category:@"playback" fields:@{@"playback_generation":@(self.playbackGeneration),@"correlation_id":self.currentPlaybackTraceID?:@"",@"elapsed_seconds":@(elapsed),@"route_type":self.directNativeRouteActive?@"user_selected":@"sdk_auto"}];
             [self log:@"SDK 已收到 FirstRenderDidStart + PrepareDone 且无错误，25s 看门狗已解除（不误杀正在播放的流）"];
             return;
@@ -1134,7 +1134,7 @@
         [self.spinner stopAnimating];
         self.playPauseBtn.enabled=YES;[self.playPauseBtn setTitle:@"暂停" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];
         self.titleLabel.text = self.nativeTimeShiftActive ? [NSString stringWithFormat:@"%@ · 回看", self.channelName ?: @"频道"] : self.channelName;
-        if(!self.nativeTimeShiftActive){self.titleLabel.hidden=YES;self.infoLabel.hidden=YES;}if(!self.nativeTimeShiftActive){self.playerTopScrim.hidden=YES;}
+        if(!self.nativeTimeShiftActive){self.titleLabel.hidden=YES;self.infoLabel.hidden=YES;}if(!self.nativeTimeShiftActive){HostClearVideoOverlayGlassContainer(self.infoLabel);self.playerTopScrim.hidden=YES;}
         if(self.nativeTimeShiftActive){
             self.titleLabel.hidden=NO;
             NSTimeInterval behind=self.timeshiftController.behindLiveSeconds>0?self.timeshiftController.behindLiveSeconds:(self.activeCatchupStart>0?MAX(0,NSDate.date.timeIntervalSince1970-self.activeCatchupStart):0);
@@ -1298,7 +1298,7 @@
         self.nativeRetryPending=YES;
         double delay = self.retryCount == 1 ? 1.0 : 3.0;
         [self log:@"断流重连 第 %ld 次（%.0fs 后）", (long)self.retryCount, delay];
-        self.titleLabel.text=[NSString stringWithFormat:@"%@ · 正在重连",self.channelName?:@"频道"];self.titleLabel.hidden=NO;self.infoLabel.text=[NSString stringWithFormat:@"第 %ld / 2 次自动恢复",(long)self.retryCount];self.infoLabel.hidden=NO;[self.spinner startAnimating];[self.playPauseBtn setTitle:@"重连中" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];self.playPauseBtn.enabled=NO;
+        HostClearVideoOverlayGlassContainer(self.infoLabel);self.titleLabel.text=[NSString stringWithFormat:@"%@ · 正在重连",self.channelName?:@"频道"];self.titleLabel.hidden=NO;self.infoLabel.text=[NSString stringWithFormat:@"第 %ld / 2 次自动恢复",(long)self.retryCount];self.infoLabel.hidden=NO;[self.spinner startAnimating];[self.playPauseBtn setTitle:@"重连中" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];self.playPauseBtn.enabled=NO;
         NSUInteger generation = self.playbackGeneration;
         NSString *cid = self.channelID;
         NSString *name = self.channelName;
@@ -1352,7 +1352,7 @@
         displayStage=[NSString stringWithFormat:@"自选地址 %@ %@",provider,displayStage];
     }
     self.titleLabel.text=error.code?[NSString stringWithFormat:@"%@ · %@ (%ld)",channel,displayStage,(long)error.code]:[NSString stringWithFormat:@"%@ · %@",channel,displayStage];
-    self.titleLabel.hidden=NO;NSString *failureDetail=error.localizedDescription.length?[HostLogRedactor redactText:error.localizedDescription]:nil;self.infoLabel.text=failureDetail?[NSString stringWithFormat:@"%@ · 点按“重试”再次播放，或点“线路”换源后重试",failureDetail]:@"点按“重试”再次播放，或点“线路”换源后重试";self.infoLabel.hidden=NO;self.controlBar.hidden=NO;
+    HostClearVideoOverlayGlassContainer(self.infoLabel);self.titleLabel.hidden=NO;NSString *failureDetail=error.localizedDescription.length?[HostLogRedactor redactText:error.localizedDescription]:nil;self.infoLabel.text=failureDetail?[NSString stringWithFormat:@"%@ · 点按“重试”再次播放，或点“线路”换源后重试",failureDetail]:@"点按“重试”再次播放，或点“线路”换源后重试";self.infoLabel.hidden=NO;self.controlBar.hidden=NO;
     [self.playPauseBtn setTitle:@"重试" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];self.playPauseBtn.enabled=YES;
     [self.channelGrid reloadData];[self.table reloadData];
 }
@@ -1539,10 +1539,11 @@
 }
 - (void)failNativeTransition:(NSString *)message {
     [self.nativeTimeshift cancel];[self.timeshiftController cancel];self.nativeTimeShiftActive=NO;self.nativeTransitionKind=nil;self.nativePlaybackFailed=(self.currentPlayer==nil);if(self.currentPlayer)self.firstRender=YES;[self.watchdog invalidate];self.watchdog=nil;[self.spinner stopAnimating];[self endPlaybackPriority];
-    self.titleLabel.text=[NSString stringWithFormat:@"%@ · 时移操作失败",self.channelName];self.titleLabel.hidden=NO;self.infoLabel.text=message;self.infoLabel.hidden=NO;[self log:@"%@",message];[self showServiceError:message];
+    HostClearVideoOverlayGlassContainer(self.infoLabel);self.titleLabel.text=[NSString stringWithFormat:@"%@ · 时移操作失败",self.channelName];self.titleLabel.hidden=NO;self.infoLabel.text=message;self.infoLabel.hidden=NO;[self log:@"%@",message];[self showServiceError:message];
 }
 - (void)returnToNativeLive {
     if (!self.currentPlayer || self.avPlayer) return;
+    HostClearVideoOverlayGlassContainer(self.infoLabel);self.infoLabel.hidden=YES;
     if (!self.timeshiftController) [self rebuildTimeshiftController];
     [self beginNativeTransition:@"返回直播"];
     self.nativeTimeShiftActive = NO;
@@ -1641,12 +1642,12 @@
         if (self.castBtn) { [self.castBtn setTitle:isAirPlayVideo ? @"投屏中" : @"投屏" forState:UIControlStateNormal]; self.castBtn.layer.borderColor = isAirPlayVideo ? HostAccent().CGColor : [UIColor colorWithWhite:1 alpha:0.22].CGColor; }
         if (isAirPlay && self.currentPlayer && !self.avPlayer && self.channelID.length) {
             if (![self switchToAirPlayCompatibleRouteIfPossible]) {
-                self.infoLabel.hidden = NO; self.infoLabel.text = [NSString stringWithFormat:@"📺 已连接 %@ · 加密频道建议使用系统「屏幕镜像」", airPlayDevice];
+                HostClearVideoOverlayGlassContainer(self.infoLabel); self.infoLabel.hidden = NO; self.infoLabel.text = [NSString stringWithFormat:@"📺 已连接 %@ · 加密频道建议使用系统「屏幕镜像」", airPlayDevice];
             }
         } else if (isAirPlayVideo) {
-            self.infoLabel.hidden = NO; self.infoLabel.text = [NSString stringWithFormat:@"📺 正在投屏至 %@", airPlayDevice];
+            HostClearVideoOverlayGlassContainer(self.infoLabel); self.infoLabel.hidden = NO; self.infoLabel.text = [NSString stringWithFormat:@"📺 正在投屏至 %@", airPlayDevice];
         } else if (isAirPlay) {
-            self.infoLabel.hidden = NO; self.infoLabel.text = [NSString stringWithFormat:@"🔊 音频已连接至 %@，视频仍在本机播放", airPlayDevice];
+            HostClearVideoOverlayGlassContainer(self.infoLabel); self.infoLabel.hidden = NO; self.infoLabel.text = [NSString stringWithFormat:@"🔊 音频已连接至 %@，视频仍在本机播放", airPlayDevice];
         }
     });
 }
@@ -1674,7 +1675,7 @@
         NSArray<HostGlassSheetAction *> *lanActions = @[
             [HostGlassSheetAction actionWithTitle:@"复制局域网 / 电视端投屏地址" subtitle:@"可粘贴至电视端 VLC / Kodi / 第三方播放器" value:nil icon:@"doc.on.doc" tint:UIColor.systemTealColor destructive:NO selected:NO handler:^{
                 [UIPasteboard generalPasteboard].string = castURL;
-                weakSelf.infoLabel.hidden = NO;
+                HostClearVideoOverlayGlassContainer(weakSelf.infoLabel); weakSelf.infoLabel.hidden = NO;
                 weakSelf.infoLabel.text = @"已复制投屏流地址 · 可粘贴至电视端 VLC / Kodi / 播放器";
                 [weakSelf log:@"已复制投屏流地址"];
             }],

@@ -23,7 +23,7 @@ Covers BRIEF.md §4 requirements, R1–R4 first-frame gate rework, and F-UDRM-1.
   with configurable smokeSetEmitFirstFrame:, and SmokeDriver.m exercises
   smokeSetEmitFirstFrame:NO to verify firstRender stays NO and watchdog stays armed.
 - F-UDRM-1..5: playViaSDKURL: enriches bare UDRM URLs with contentid=2820180516001
-  (plus b=200-2100 for CCTV /ldncctvcpud/, /ldocctvcpud/, /ldcctvcpud/ groups,
+  (plus b=200-8000 for CCTV /ldncctvcpud/, /ldocctvcpud/, /ldcctvcpud/ groups,
   except b=200-1200 for CCTV-3/6/8 per the SDK's own fallback data),
   emits udrm_url_authorized + native_playback_start_requested authorization fields,
   and SDKStub models bare UDRM URLs failing with -12909 while contentid-bearing
@@ -87,7 +87,7 @@ class UDRMURLAuthorizerModel:
     """Behavior mirror of authorizedUDRMURLForURL:channelID:didAppendParams:..."""
 
     CONTENT_ID = "2820180516001"
-    CCTV_BITRATE_WINDOW = "200-2100"
+    CCTV_BITRATE_WINDOW = "200-8000"
 
     @classmethod
     def authorize(cls, url, route_requires_sdk=False, channel_id=""):
@@ -104,7 +104,7 @@ class UDRMURLAuthorizerModel:
             and ("&b=" not in lower)
         )
         # Mirror of the ObjC authorizer: the SDK's own fallback data uses
-        # b=200-1200 for CCTV-3/6/8 and b=200-2100 for the other CCTV groups.
+        # b=200-1200 for CCTV-3/6/8 and b=200-8000 for the other CCTV groups.
         b_win = ""
         if needs_b:
             narrow = (channel_id or "").lower() in ("cctv3", "cctv6", "cctv8")
@@ -205,10 +205,10 @@ class SelfSelectedLiveRoutesFixTests(unittest.TestCase):
         enriched, appended, has_cid, b_win = UDRMURLAuthorizerModel.authorize(cctv2_ws, channel_id="cctv2")
         self.assertTrue(appended)
         self.assertTrue(has_cid)
-        self.assertEqual(b_win, "200-2100")
+        self.assertEqual(b_win, "200-8000")
         self.assertEqual(
             enriched,
-            cctv2_ws + "?contentid=2820180516001&b=200-2100",
+            cctv2_ws + "?contentid=2820180516001&b=200-8000",
         )
         # Bare UDRM fails with -12909 in stub model; enriched URL is accepted.
         self.assertEqual(UDRMURLAuthorizerModel.stub_accepts_udrm_url(cctv2_ws), (False, -12909))
@@ -242,8 +242,8 @@ class SelfSelectedLiveRoutesFixTests(unittest.TestCase):
         out2, appended2, has_cid2, b_win2 = UDRMURLAuthorizerModel.authorize(with_other_q)
         self.assertTrue(appended2)
         self.assertTrue(has_cid2)
-        self.assertEqual(b_win2, "200-2100")
-        self.assertEqual(out2, with_other_q + "&contentid=2820180516001&b=200-2100")
+        self.assertEqual(b_win2, "200-8000")
+        self.assertEqual(out2, with_other_q + "&contentid=2820180516001&b=200-8000")
 
         plain = "https://example.com/live/cctv1.m3u8"
         out3, appended3, has_cid3, _ = UDRMURLAuthorizerModel.authorize(plain)
@@ -336,7 +336,7 @@ class SelfSelectedLiveRoutesFixTests(unittest.TestCase):
         self.assertIn('@"&contentid="', auth_helper)
         self.assertIn('@"/ldncctvcpud/"', auth_helper)
         self.assertIn('@"/ldocctvcpud/"', auth_helper)
-        self.assertIn('@"200-2100"', auth_helper)
+        self.assertIn('@"200-8000"', auth_helper)
 
         sdk_url = self._method_body(
             "- (void)playViaSDKURL:(NSString *)url channelID:(NSString *)cid title:(NSString *)title {",

@@ -261,10 +261,10 @@ static inline void HostStylePillButton(UIButton *button, BOOL primary) {
     [button setTitleColor:HostSecondaryText() forState:UIControlStateHighlighted];
     button.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
     button.titleLabel.adjustsFontForContentSizeCategory=YES;
-    button.titleLabel.layer.shadowColor = primary ? [UIColor colorWithWhite:0 alpha:0.35].CGColor : UIColor.clearColor.CGColor;
-    button.titleLabel.layer.shadowOffset = CGSizeMake(0, 0.5);
-    button.titleLabel.layer.shadowRadius = primary ? 1.5 : 0;
-    button.titleLabel.layer.shadowOpacity = primary ? 1.0 : 0;
+    button.titleLabel.layer.shadowColor = UIColor.clearColor.CGColor;
+    button.titleLabel.layer.shadowOffset = CGSizeZero;
+    button.titleLabel.layer.shadowRadius = 0;
+    button.titleLabel.layer.shadowOpacity = 0;
     button.accessibilityTraits |= UIAccessibilityTraitButton;
 }
 

@@ -151,7 +151,7 @@ static const NSUInteger CCTVOfficialEPGMaximumBytes = 2 * 1024 * 1024;
         NSMutableArray *cachedParts = [NSMutableArray array];
         if ([cached[@"now"] length]) [cachedParts addObject:[NSString stringWithFormat:@"正在播：%@", cached[@"now"]]];
         if ([cached[@"next"] length]) [cachedParts addObject:[NSString stringWithFormat:@"接下来：%@", cached[@"next"]]];
-        if (cachedParts.count) self.infoLabel.text = [cachedParts componentsJoinedByString:@"  "];
+        if (cachedParts.count) { HostClearVideoOverlayGlassContainer(self.infoLabel); self.infoLabel.text = [cachedParts componentsJoinedByString:@"  "]; }
     }
     NSString *officialID=[self epgIDForChannel:[self channelWithID:cid]];if(!officialID.length)return;
     NSUInteger epgGeneration = self.playbackGeneration;
@@ -196,7 +196,7 @@ static const NSUInteger CCTVOfficialEPGMaximumBytes = 2 * 1024 * 1024;
                 NSMutableArray *parts = [NSMutableArray array];
                 if (cur) [parts addObject:[NSString stringWithFormat:@"正在播：%@", cur]];
                 if (next) [parts addObject:[NSString stringWithFormat:@"接下来：%@", next]];
-                if (parts.count) weakSelf.infoLabel.text = [parts componentsJoinedByString:@"  "];
+                if (parts.count) { HostClearVideoOverlayGlassContainer(weakSelf.infoLabel); weakSelf.infoLabel.text = [parts componentsJoinedByString:@"  "]; }
             }
         });
     });
@@ -236,6 +236,7 @@ static const NSUInteger CCTVOfficialEPGMaximumBytes = 2 * 1024 * 1024;
     self.titleLabel.hidden=NO;
     self.infoLabel.text=[NSString stringWithFormat:@"回看中 · %@（点更多可返回直播）",progTitle];
     self.infoLabel.hidden=NO;
+    HostStyleVideoOverlayGlassContainerWithTint(self.infoLabel,kHostRadiusChip,[UIColor.systemOrangeColor colorWithAlphaComponent:0.32]);
     self.playerTopScrim.hidden=NO;
     [self log:@"已开启订阅回看：%@ · %@",self.channelName?:@"",progTitle];
     return YES;

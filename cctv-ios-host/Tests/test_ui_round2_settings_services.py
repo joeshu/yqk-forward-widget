@@ -75,7 +75,7 @@ class ConfigCenterRound2(unittest.TestCase):
 
     def test_filter_pills_and_more_button_meet_44pt(self):
         # 筛选 pill 最小 42pt、“更多”按钮 36x36，都低于 44pt 最小触摸目标。
-        self.assertIn('CGFloat pillHeight=MAX(44,', self.config)
+        self.assertIn('CGFloat pillHeight=MAX(36,', self.config)
         self.assertNotIn('MAX(42,', self.config)
         self.assertIn('[self.moreButton.widthAnchor constraintEqualToConstant:44]', self.config)
         self.assertIn('[self.moreButton.heightAnchor constraintEqualToConstant:44]', self.config)

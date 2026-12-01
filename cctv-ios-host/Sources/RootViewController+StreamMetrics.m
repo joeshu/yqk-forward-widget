@@ -47,6 +47,7 @@
     self.titleLabel.hidden=NO;
     self.infoLabel.hidden=NO;
     self.titleLabel.text=[NSString stringWithFormat:@"%@ · 正在恢复",self.channelName?:@"频道"];
+    HostClearVideoOverlayGlassContainer(self.infoLabel);
     self.infoLabel.text=@"播放长时间未推进，正在尝试恢复。";
     if(self.remoteRetryCount<1){
         self.remoteRetryCount++;

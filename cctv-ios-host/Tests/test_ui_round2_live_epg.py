@@ -30,14 +30,14 @@ def method_body(text, signature):
 class LivePageAccentContrastContracts(unittest.TestCase):
     def test_selected_text_on_accent_uses_theme_on_accent(self):
         # 深海蓝（teal #2DD4BF）与鎏金棕（gold #E8A33D）的 onAccent 是深色，
-        # 白字放在上面对比度不足；三处“选中态写在 accent 底色上”的文字都要走
-        # HostOnAccent()，而不是写死 whiteColor。
+        # 白字放在上面对比度不足；写在 accent 底色上的文字要走 HostOnAccent()，
+        # 而不是写死 whiteColor。底部栏选中态已按 P-20/P-21 改走浅底 + 红字。
         build_list = method_body(TEXT, "- (void)buildList {")
         self.assertIn("NSForegroundColorAttributeName:HostOnAccent()", build_list)
         bottom_bar = method_body(TEXT, "- (void)buildBottomBar {")
-        self.assertIn("cfg.baseForegroundColor=(i==0?HostOnAccent():HostMutedText())", bottom_bar)
+        self.assertIn("cfg.baseForegroundColor=(i==0?HostAccent():HostSecondaryText())", bottom_bar)
         selection = method_body(TEXT, "- (void)updateBottomBarSelection {")
-        self.assertIn("configuration.baseForegroundColor=selected?HostOnAccent():HostMutedText()", selection)
+        self.assertIn("configuration.baseForegroundColor=selected?HostAccent():HostSecondaryText()", selection)
 
     def test_only_intentional_white_text_is_the_video_scrim_button(self):
         # 唯一剩下的 whiteColor 是播放区控制条按钮：它写在黑色半透明遮罩上，

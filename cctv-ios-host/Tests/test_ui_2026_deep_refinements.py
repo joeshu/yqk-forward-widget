@@ -106,7 +106,7 @@ class UI2026DeepRefinementsTests(unittest.TestCase):
         self.assertIn("[self.profileTitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-10]", cc)
         self.assertIn("[self.latencyBadge.leadingAnchor constraintEqualToAnchor:self.protocolBadge.trailingAnchor constant:4]", cc)
         self.assertIn("[self.profileDetailLabel.trailingAnchor constraintEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-10]", cc)
-        self.assertIn('@"共 %lu 项 · 合集 %lu · 订阅启用 %lu · 服务启用 %lu · 运行中 %lu"', cc)
+        self.assertIn('return @"资源列表";', cc)
 
     def test_ref15_media_detail_and_inline_player_dedup_and_unclipped_controls(self):
         mp = (SOURCES / "MediaPlaybackViewController.m").read_text(encoding="utf-8")
@@ -170,7 +170,7 @@ class UI2026DeepRefinementsTests(unittest.TestCase):
         self.assertIn("HostMonospacedDigitFont(12,UIFontWeightMedium,UIFontTextStyleCaption1)", mb)
 
         cc = (SOURCES / "ConfigCenterViewController.m").read_text(encoding="utf-8")
-        self.assertIn("HostMonospacedDigitFont(10.5,UIFontWeightBold,UIFontTextStyleCaption2)", cc)
+        self.assertIn("HostMonospacedDigitFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2)", cc)
         self.assertIn("HostStyleSectionHeaderView(view);", cc)
 
 

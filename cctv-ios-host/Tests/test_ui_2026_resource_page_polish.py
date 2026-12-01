@@ -20,23 +20,25 @@ class ResourcePage2026PolishTests(unittest.TestCase):
         self.assertIn("- (void)handleLatencyBadgeTap", cc)
         self.assertIn("HostAnimateSelection(self.latencyBadge);", cc)
         self.assertIn("- (NSString *)statusBadgeTextForProfile:(NSDictionary *)profile", cc)
-        self.assertIn('@"  ● 当前使用  "', cc)
-        self.assertIn('@"  ● 运行中  "', cc)
-        self.assertIn('@"  ⚠ 待处理  "', cc)
+        self.assertIn('CCTVResourceSymbolBadgeText(', cc)
+        self.assertIn('text=@"当前使用";', cc)
+        self.assertIn('text=@"运行中";', cc)
+        self.assertIn('text=@"待处理";', cc)
 
     def test_02_resource_card_tactile_spring_highlight_and_active_border(self):
         cc = read_source("ConfigCenterViewController.m")
         self.assertIn("- (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated", cc)
         self.assertIn("CGAffineTransformMakeScale(0.985,0.985)", cc)
-        self.assertIn("if(isCurrent){c.layer.borderWidth=1.15;HostSetLayerBorderColor(c,HostAccent());", cc)
+        self.assertIn("if(isCurrent){c.layer.cornerRadius=12;c.layer.borderWidth=1.15;HostSetLayerBorderColor(c,HostAccent());", cc)
 
     def test_03_inline_search_quick_sort_pill_and_specular_border(self):
         cc = read_source("ConfigCenterViewController.m")
         self.assertIn("@property(nonatomic,strong) UIButton *sortFilterButton;", cc)
         self.assertIn('self.sortFilterButton.accessibilityIdentifier=@"resource-sort-pill";', cc)
         self.assertIn("- (void)updateSortPillButton", cc)
-        self.assertIn('@"manual":@"⇅ 手动",@"name":@"⇅ A–Z",@"recent":@"⇅ 最近",@"attention":@"⇅ 待处理"', cc)
-        self.assertIn("self.resourceSearchField.rightViewMode=UITextFieldViewModeUnlessEditing;", cc)
+        self.assertIn('@"manual":@"手动",@"name":@"A–Z",@"recent":@"最近",@"attention":@"待处理"', cc)
+        self.assertIn('@"arrow.up.arrow.down"', cc)
+        self.assertIn("self.resourceSearchField.rightViewMode=UITextFieldViewModeAlways;", cc)
 
     def test_04_sticky_compact_header_frosted_glass_and_separator(self):
         cc = read_source("ConfigCenterViewController.m")

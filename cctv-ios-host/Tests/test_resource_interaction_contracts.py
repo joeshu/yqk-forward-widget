@@ -149,7 +149,7 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertIn('return MAX(34,ceil(bounds.size.height)+8);', self.catalog)
         self.assertIn('c.textLabel.numberOfLines=2', self.catalog)
         self.assertIn('c.detailTextLabel.numberOfLines = 0', self.catalog)
-        self.assertIn('c.detailTextLabel.lineBreakMode=NSLineBreakByCharWrapping', self.catalog)
+        self.assertIn('c.detailTextLabel.lineBreakMode=NSLineBreakByWordWrapping', self.catalog)
         self.assertIn('UIFontTextStyleFootnote', self.catalog)
         self.assertIn('[NSURL URLWithString:source].host', self.catalog)
         self.assertIn('if(name.length)return name;', self.catalog)
@@ -157,7 +157,7 @@ class ResourceInteractionContracts(unittest.TestCase):
 
     def test_resource_rows_measure_and_keep_all_summary_fields_visible(self):
         self.assertIn('- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:', self.catalog)
-        self.assertIn('CGFloat computedHeight=MAX(98,ceil(14+titleHeight+6+20+12+detailHeight+14+4));', self.catalog)
+        self.assertIn('CGFloat computedHeight=MAX(96,ceil(14+titleHeight+6+20+8+detailHeight+14+4));', self.catalog)
         self.assertIn('- (NSString *)resourceTitleForProfile:(NSDictionary *)profile', self.catalog)
         self.assertIn('- (NSString *)resourceDetailForProfile:(NSDictionary *)profile', self.catalog)
         self.assertIn('个缓存频道', self.catalog)
@@ -165,7 +165,7 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertIn('最近更新', self.catalog)
         self.assertIn('检测中…', self.catalog)
         self.assertIn('profile[@"count"]?:@0,profile[@"epgStatus"]?:@"自动匹配"', self.catalog)
-        self.assertIn('summary=[summary stringByAppendingFormat:@"\\n%@",profile[@"status"]]', self.catalog)
+        self.assertIn('summary=[summary stringByAppendingFormat:@" · %@",profile[@"status"]]', self.catalog)
         self.assertIn('c.detailTextLabel.text=[self resourceDetailForProfile:p]', self.catalog)
 
     def test_five_tab_navigation_is_clear_and_pages_scroll_under_it(self):
@@ -1748,11 +1748,12 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertIn('搜索名称、端口或协议', self.services)
 
     def test_resource_header_counts_running_services(self):
-        # 资源页头部此前只统计“已启用”，已启用 ≠ 运行中：现单独计运行中。
-        header = self.catalog.split('titleForHeaderInSection', 1)[1].split('- (UITableViewCell *)tableView:', 1)[0]
-        self.assertIn('运行中', header)
-        self.assertIn('isRunningServiceIdentifier', header)
-        self.assertIn('runningServices', header)
+        # P-12：分组头已改为固定文案“资源列表”，不再计运行中；运行中计数
+        # 仍在总览卡 updateDashboardCard 里（P-06：数值 + “运行服务 · 共 %lu”）。
+        card = self.catalog.split('- (void)updateDashboardCard {', 1)[1].split('\n- (', 1)[0]
+        self.assertIn('runningServices', card)
+        self.assertIn('isRunningServiceIdentifier', card)
+        self.assertIn('"运行服务 · 共 %lu"', card)
 
     def test_service_editor_warns_on_port_collision_before_saving(self):
         # 端口冲突此前只在启动时才报错：保存时先提示，点“仍要保存”才继续。

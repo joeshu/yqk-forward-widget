@@ -1056,7 +1056,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     NSArray *icons=@[@"tv.fill",@"play.rectangle.on.rectangle",@"house.fill",@"square.stack.3d.up.fill",@"gearshape.fill"];
     for (NSInteger i=0;i<titles.count;i++) {
         UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem]; b.tag=i;HostInstallPressFeedback(b);
-        UIButtonConfiguration *cfg=[UIButtonConfiguration plainButtonConfiguration]; cfg.title=titles[i]; cfg.image=[UIImage systemImageNamed:icons[i]]; cfg.imagePlacement=NSDirectionalRectEdgeTop; cfg.imagePadding=3; cfg.cornerStyle=UIButtonConfigurationCornerStyleCapsule; cfg.contentInsets=NSDirectionalEdgeInsetsMake(6,3,6,3); cfg.preferredSymbolConfigurationForImage=[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium]; cfg.baseForegroundColor=(i==0?HostOnAccent():HostMutedText()); cfg.background.backgroundColor=i==0?HostAccentFill():UIColor.clearColor; cfg.titleTextAttributesTransformer=^(NSDictionary<NSAttributedStringKey,id> *attributes){NSMutableDictionary *result=[attributes mutableCopy];result[NSFontAttributeName]=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption2] scaledFontForFont:[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold]];return result;}; b.configuration=cfg;
+        UIButtonConfiguration *cfg=[UIButtonConfiguration plainButtonConfiguration]; cfg.title=titles[i]; cfg.image=[UIImage systemImageNamed:icons[i]]; cfg.imagePlacement=NSDirectionalRectEdgeTop; cfg.imagePadding=3; cfg.cornerStyle=UIButtonConfigurationCornerStyleCapsule; cfg.contentInsets=NSDirectionalEdgeInsetsMake(6,3,6,3); cfg.preferredSymbolConfigurationForImage=[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium]; cfg.baseForegroundColor=(i==0?HostAccent():HostSecondaryText()); cfg.background.backgroundColor=i==0?HostSelectedSurface():UIColor.clearColor; cfg.titleTextAttributesTransformer=^(NSDictionary<NSAttributedStringKey,id> *attributes){NSMutableDictionary *result=[attributes mutableCopy];result[NSFontAttributeName]=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption2] scaledFontForFont:[UIFont systemFontOfSize:11 weight:(i==0?UIFontWeightSemibold:UIFontWeightMedium)]];return result;}; b.configuration=cfg;
         b.accessibilityLabel=accessibilityLabels[i]; b.accessibilityIdentifier=identifiers[i];
         b.accessibilityHint=accessibilityHints[i];
         b.accessibilityTraits=UIAccessibilityTraitButton|(i==0?UIAccessibilityTraitSelected:0);b.accessibilityValue=i==0?@"已选中":@"未选中";
@@ -1109,6 +1109,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     self.titleLabel.hidden=NO;
     self.titleLabel.text=@"直播已暂停 · 返回后点继续播放";
     self.infoLabel.hidden=NO;
+    HostClearVideoOverlayGlassContainer(self.infoLabel);
     self.infoLabel.text=@"直播与点播不会同时播放";
     self.playPauseBtn.enabled=YES;
     [self.playPauseBtn setTitle:@"继续播放" forState:UIControlStateNormal];[self syncPlayPauseButtonIcon];
@@ -1146,9 +1147,9 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     for (UIButton *button in self.bottomBar.arrangedSubviews) {
         UIButtonConfiguration *configuration=button.configuration;
         BOOL selected=button.tag==self.activeTab;
-        if(button.tag>=0&&button.tag<titles.count){configuration.title=titles[button.tag];__weak typeof(self) weakSelf=self;configuration.titleTextAttributesTransformer=^NSDictionary<NSAttributedStringKey,id> *(NSDictionary<NSAttributedStringKey,id> *attributes){NSMutableDictionary *result=[attributes mutableCopy];RootViewController *owner=weakSelf;UITraitCollection *traits=owner?owner.traitCollection:UITraitCollection.currentTraitCollection;result[NSFontAttributeName]=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption2] scaledFontForFont:[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold] compatibleWithTraitCollection:traits];return result;};}
-        configuration.baseForegroundColor=selected?HostOnAccent():HostMutedText();
-        configuration.background.backgroundColor=selected?HostAccentFill():UIColor.clearColor;
+        if(button.tag>=0&&button.tag<titles.count){configuration.title=titles[button.tag];__weak typeof(self) weakSelf=self;configuration.titleTextAttributesTransformer=^NSDictionary<NSAttributedStringKey,id> *(NSDictionary<NSAttributedStringKey,id> *attributes){NSMutableDictionary *result=[attributes mutableCopy];RootViewController *owner=weakSelf;UITraitCollection *traits=owner?owner.traitCollection:UITraitCollection.currentTraitCollection;result[NSFontAttributeName]=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption2] scaledFontForFont:[UIFont systemFontOfSize:11 weight:(selected?UIFontWeightSemibold:UIFontWeightMedium)] compatibleWithTraitCollection:traits];return result;};}
+        configuration.baseForegroundColor=selected?HostAccent():HostSecondaryText();
+        configuration.background.backgroundColor=selected?HostSelectedSurface():UIColor.clearColor;
         configuration.background.strokeColor=selected?[HostAccent() colorWithAlphaComponent:0.35]:UIColor.clearColor;
         configuration.background.strokeWidth=selected?0.5:0;
         button.configuration=configuration;
@@ -1494,8 +1495,8 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
         BOOL selected=i==self.activeTab;
         b.selected=selected;
         UIButtonConfiguration *cfg=b.configuration;
-        cfg.baseForegroundColor=selected?HostOnAccent():HostMutedText();
-        cfg.background.backgroundColor=selected?HostAccentFill():UIColor.clearColor;
+        cfg.baseForegroundColor=selected?HostAccent():HostSecondaryText();
+        cfg.background.backgroundColor=selected?HostSelectedSurface():UIColor.clearColor;
         cfg.background.strokeColor=selected?[HostAccent() colorWithAlphaComponent:0.35]:UIColor.clearColor;
         b.configuration=cfg;
     }
@@ -1560,7 +1561,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
             weakSelf.avPlayer.currentItem.preferredPeakBitRate = peak;
         }
         if ([key isEqualToString:@"allowBackgroundAudio"]) [weakSelf activateAudioSession];
-        if ([key isEqualToString:@"autoLoadEPG"]) { [weakSelf.epgTimer invalidate]; weakSelf.epgTimer=nil; weakSelf.epgRefreshDesired=value;if(value) [weakSelf restartEPGTimer]; else weakSelf.infoLabel.text=@"节目单自动获取已关闭"; }
+        if ([key isEqualToString:@"autoLoadEPG"]) { [weakSelf.epgTimer invalidate]; weakSelf.epgTimer=nil; weakSelf.epgRefreshDesired=value;if(value) [weakSelf restartEPGTimer]; else {HostClearVideoOverlayGlassContainer(weakSelf.infoLabel);weakSelf.infoLabel.text=@"节目单自动获取已关闭";} }
         if ([key isEqualToString:@"nativeChannelsEnabled"]) { [weakSelf configureCatalogNavigation]; [weakSelf applyFilter]; [weakSelf updateLiveResourceCapsule]; }
         if ([key isEqualToString:@"nativeChannelLogoEnabled"]) { [weakSelf applyResourceChannelLogoToggleForSource:@"builtin:cctv" enabled:value cornerOnly:NO]; }
         if ([key isEqualToString:@"nativePlayerCornerLogoEnabled"]) { [weakSelf applyResourceChannelLogoToggleForSource:@"builtin:cctv" enabled:value cornerOnly:YES]; }

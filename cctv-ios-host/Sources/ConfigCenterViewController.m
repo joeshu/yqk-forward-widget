@@ -37,6 +37,28 @@ static CGFloat CCTVResourceRowSwitchWidth(void) {
     return cachedWidth;
 }
 
+static NSAttributedString *CCTVResourceSymbolBadgeText(NSString *symbolName, NSString *labelText, UIColor *tintColor, UIFont *font) {
+    UIFont *useFont = font ?: HostMonospacedDigitFont(10.5, UIFontWeightSemibold, UIFontTextStyleCaption2);
+    UIColor *useColor = tintColor ?: HostSecondaryText();
+    NSMutableAttributedString *out = [[NSMutableAttributedString alloc] initWithString:@"  " attributes:@{NSFontAttributeName: useFont, NSForegroundColorAttributeName: useColor}];
+    if (symbolName.length) {
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:9.0 weight:UIImageSymbolWeightSemibold];
+        UIImage *img = [[UIImage systemImageNamed:symbolName withConfiguration:cfg] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        if (img) {
+            NSTextAttachment *att = [NSTextAttachment new];
+            att.image = img;
+            CGFloat yOffset = round((useFont.capHeight - img.size.height) * 0.5);
+            att.bounds = CGRectMake(0, yOffset, img.size.width, img.size.height);
+            NSMutableAttributedString *iconStr = [[NSAttributedString attributedStringWithAttachment:att] mutableCopy];
+            [iconStr addAttribute:NSForegroundColorAttributeName value:useColor range:NSMakeRange(0, iconStr.length)];
+            [out appendAttributedString:iconStr];
+            [out appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:@{NSFontAttributeName: useFont, NSForegroundColorAttributeName: useColor}]];
+        }
+    }
+    [out appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@  ", labelText ?: @""] attributes:@{NSFontAttributeName: useFont, NSForegroundColorAttributeName: useColor}]];
+    return out;
+}
+
 @interface HostResourceActionLabel : UILabel
 @property(nonatomic,copy) BOOL (^activation)(void);
 @end
@@ -57,7 +79,6 @@ static CGFloat CCTVResourceRowSwitchWidth(void) {
 @property(nonatomic,strong) UILabel *latencyBadge;
 @property(nonatomic,strong) UILabel *statusBadge;
 @property(nonatomic,strong) UILabel *capabilityBadge;
-@property(nonatomic,strong) UIView *detailDivider;
 @property(nonatomic,strong) UIStackView *trailingControlsStack;
 @property(nonatomic,strong) UIButton *moreButton;
 @property(nonatomic,strong,nullable) UISwitch *rowSwitch;
@@ -79,24 +100,25 @@ static CGFloat CCTVResourceRowSwitchWidth(void) {
         self.profileIconView=[UIImageView new];self.profileIconView.translatesAutoresizingMaskIntoConstraints=NO;self.profileIconView.contentMode=UIViewContentModeScaleAspectFit;
         [self.iconBadgeContainer addSubview:self.profileIconView];
         self.leadingAccentBar=[UIView new];self.leadingAccentBar.translatesAutoresizingMaskIntoConstraints=NO;self.leadingAccentBar.backgroundColor=HostAccent();self.leadingAccentBar.layer.cornerRadius=1.75;self.leadingAccentBar.layer.cornerCurve=kCACornerCurveContinuous;self.leadingAccentBar.userInteractionEnabled=NO;
-        self.dragHandleView=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"line.3.horizontal" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightMedium]]];self.dragHandleView.translatesAutoresizingMaskIntoConstraints=NO;self.dragHandleView.tintColor=HostMutedText();self.dragHandleView.alpha=0.52;self.dragHandleView.contentMode=UIViewContentModeScaleAspectFit;self.dragHandleView.userInteractionEnabled=NO;self.dragHandleView.accessibilityIdentifier=@"resource.drag.handle";
+        self.dragHandleView=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"line.3.horizontal" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightMedium]]];self.dragHandleView.translatesAutoresizingMaskIntoConstraints=NO;self.dragHandleView.tintColor=HostSecondaryText();self.dragHandleView.alpha=0.80;self.dragHandleView.contentMode=UIViewContentModeScaleAspectFit;self.dragHandleView.userInteractionEnabled=NO;self.dragHandleView.accessibilityIdentifier=@"resource.drag.handle";
         self.profileTitleLabel=[UILabel new];self.profileTitleLabel.translatesAutoresizingMaskIntoConstraints=NO;self.profileTitleLabel.numberOfLines=2;self.profileTitleLabel.lineBreakMode=NSLineBreakByTruncatingTail;self.profileTitleLabel.adjustsFontForContentSizeCategory=YES;
-        self.profileDetailLabel=[UILabel new];self.profileDetailLabel.translatesAutoresizingMaskIntoConstraints=NO;self.profileDetailLabel.numberOfLines=0;self.profileDetailLabel.lineBreakMode=NSLineBreakByCharWrapping;self.profileDetailLabel.adjustsFontForContentSizeCategory=YES;
-        self.protocolBadge=[UILabel new];self.protocolBadge.translatesAutoresizingMaskIntoConstraints=NO;self.protocolBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightBold,UIFontTextStyleCaption2);self.protocolBadge.textAlignment=NSTextAlignmentCenter;self.protocolBadge.layer.cornerRadius=6.5;self.protocolBadge.layer.cornerCurve=kCACornerCurveContinuous;self.protocolBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.protocolBadge,[HostAccent() colorWithAlphaComponent:0.32]);self.protocolBadge.clipsToBounds=YES;self.protocolBadge.backgroundColor=HostSelectedSurface();self.protocolBadge.textColor=HostAccent();self.protocolBadge.accessibilityIdentifier=@"resource.protocol.badge";
-        self.latencyBadge=[HostResourceActionLabel new];self.latencyBadge.translatesAutoresizingMaskIntoConstraints=NO;self.latencyBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2);self.latencyBadge.textAlignment=NSTextAlignmentCenter;self.latencyBadge.layer.cornerRadius=6.5;self.latencyBadge.layer.cornerCurve=kCACornerCurveContinuous;self.latencyBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.latencyBadge,HostBorder());self.latencyBadge.clipsToBounds=YES;self.latencyBadge.backgroundColor=HostRaisedSurface();self.latencyBadge.textColor=HostSecondaryText();self.latencyBadge.userInteractionEnabled=YES;self.latencyBadge.accessibilityIdentifier=@"resource.latency.badge";
+        self.profileDetailLabel=[UILabel new];self.profileDetailLabel.translatesAutoresizingMaskIntoConstraints=NO;self.profileDetailLabel.numberOfLines=0;self.profileDetailLabel.lineBreakMode=NSLineBreakByWordWrapping;self.profileDetailLabel.adjustsFontForContentSizeCategory=YES;
+        self.protocolBadge=[UILabel new];self.protocolBadge.translatesAutoresizingMaskIntoConstraints=NO;self.protocolBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2);self.protocolBadge.textAlignment=NSTextAlignmentCenter;self.protocolBadge.layer.cornerRadius=8.0;self.protocolBadge.layer.cornerCurve=kCACornerCurveContinuous;self.protocolBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.protocolBadge,[HostAccent() colorWithAlphaComponent:0.32]);self.protocolBadge.clipsToBounds=YES;self.protocolBadge.backgroundColor=HostSelectedSurface();self.protocolBadge.textColor=HostAccent();self.protocolBadge.accessibilityIdentifier=@"resource.protocol.badge";
+        self.latencyBadge=[HostResourceActionLabel new];self.latencyBadge.translatesAutoresizingMaskIntoConstraints=NO;self.latencyBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2);self.latencyBadge.textAlignment=NSTextAlignmentCenter;self.latencyBadge.layer.cornerRadius=8.0;self.latencyBadge.layer.cornerCurve=kCACornerCurveContinuous;self.latencyBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.latencyBadge,HostBorder());self.latencyBadge.clipsToBounds=YES;self.latencyBadge.backgroundColor=HostRaisedSurface();self.latencyBadge.textColor=HostSecondaryText();self.latencyBadge.userInteractionEnabled=YES;self.latencyBadge.accessibilityIdentifier=@"resource.latency.badge";
         self.latencyBadge.isAccessibilityElement=YES;self.latencyBadge.accessibilityTraits=UIAccessibilityTraitButton;__weak typeof(self) weakLatencyCell=self;
         ((HostResourceActionLabel *)self.latencyBadge).activation=^BOOL{CCTVResourceProfileCell *owner=weakLatencyCell;if(!owner.onTapLatency||!owner.profileSource.length)return NO;[owner handleLatencyBadgeTap];return YES;};
         UITapGestureRecognizer *latencyTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleLatencyBadgeTap)];[self.latencyBadge addGestureRecognizer:latencyTap];
-        self.statusBadge=[UILabel new];self.statusBadge.translatesAutoresizingMaskIntoConstraints=NO;self.statusBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2);self.statusBadge.textAlignment=NSTextAlignmentCenter;self.statusBadge.layer.cornerRadius=6.5;self.statusBadge.layer.cornerCurve=kCACornerCurveContinuous;self.statusBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.statusBadge,HostBorder());self.statusBadge.clipsToBounds=YES;self.statusBadge.backgroundColor=HostNeutralSurface();self.statusBadge.textColor=HostSecondaryText();self.statusBadge.accessibilityIdentifier=@"resource.status.badge";
-        self.capabilityBadge=[UILabel new];self.capabilityBadge.translatesAutoresizingMaskIntoConstraints=NO;self.capabilityBadge.font=HostMonospacedDigitFont(10.0,UIFontWeightMedium,UIFontTextStyleCaption2);self.capabilityBadge.textAlignment=NSTextAlignmentCenter;self.capabilityBadge.layer.cornerRadius=6.5;self.capabilityBadge.layer.cornerCurve=kCACornerCurveContinuous;self.capabilityBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.capabilityBadge,HostBorder());self.capabilityBadge.clipsToBounds=YES;self.capabilityBadge.backgroundColor=HostRaisedSurface();self.capabilityBadge.textColor=HostSecondaryText();self.capabilityBadge.accessibilityIdentifier=@"resource.capability.badge";
-        self.detailDivider=[UIView new];self.detailDivider.translatesAutoresizingMaskIntoConstraints=NO;self.detailDivider.backgroundColor=[HostSeparator() colorWithAlphaComponent:0.42];
+        self.statusBadge=[UILabel new];self.statusBadge.translatesAutoresizingMaskIntoConstraints=NO;self.statusBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2);self.statusBadge.textAlignment=NSTextAlignmentCenter;self.statusBadge.layer.cornerRadius=8.0;self.statusBadge.layer.cornerCurve=kCACornerCurveContinuous;self.statusBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.statusBadge,HostBorder());self.statusBadge.clipsToBounds=YES;self.statusBadge.backgroundColor=HostNeutralSurface();self.statusBadge.textColor=HostSecondaryText();self.statusBadge.accessibilityIdentifier=@"resource.status.badge";
+        self.capabilityBadge=[UILabel new];self.capabilityBadge.translatesAutoresizingMaskIntoConstraints=NO;self.capabilityBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2);self.capabilityBadge.textAlignment=NSTextAlignmentCenter;self.capabilityBadge.layer.cornerRadius=8.0;self.capabilityBadge.layer.cornerCurve=kCACornerCurveContinuous;self.capabilityBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.capabilityBadge,HostBorder());self.capabilityBadge.clipsToBounds=YES;self.capabilityBadge.backgroundColor=HostRaisedSurface();self.capabilityBadge.textColor=HostSecondaryText();self.capabilityBadge.accessibilityIdentifier=@"resource.capability.badge";
         self.moreButton=[UIButton buttonWithType:UIButtonTypeSystem];self.moreButton.translatesAutoresizingMaskIntoConstraints=NO;[self.moreButton setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];self.moreButton.showsMenuAsPrimaryAction=YES;self.moreButton.accessibilityLabel=@"更多资源操作";self.moreButton.tintColor=HostSecondaryText();self.moreButton.backgroundColor=HostNeutralSurface();self.moreButton.layer.cornerRadius=12;self.moreButton.layer.cornerCurve=kCACornerCurveContinuous;self.moreButton.layer.borderWidth=0.6;HostSetLayerBorderColor(self.moreButton,HostBorder());HostInstallPressFeedback(self.moreButton);
-        self.trailingControlsStack=[[UIStackView alloc] initWithArrangedSubviews:@[self.dragHandleView,self.moreButton]];self.trailingControlsStack.translatesAutoresizingMaskIntoConstraints=NO;self.trailingControlsStack.axis=UILayoutConstraintAxisHorizontal;self.trailingControlsStack.alignment=UIStackViewAlignmentCenter;self.trailingControlsStack.spacing=8;
-        [self.contentView addSubview:self.topSpecularLine];[self.contentView addSubview:self.iconBadgeContainer];[self.contentView addSubview:self.leadingAccentBar];[self.contentView addSubview:self.trailingControlsStack];[self.contentView addSubview:self.profileTitleLabel];[self.contentView addSubview:self.protocolBadge];[self.contentView addSubview:self.latencyBadge];[self.contentView addSubview:self.statusBadge];[self.contentView addSubview:self.capabilityBadge];[self.contentView addSubview:self.detailDivider];[self.contentView addSubview:self.profileDetailLabel];
+        self.trailingControlsStack=[[UIStackView alloc] initWithArrangedSubviews:@[self.dragHandleView,self.moreButton]];self.trailingControlsStack.translatesAutoresizingMaskIntoConstraints=NO;self.trailingControlsStack.axis=UILayoutConstraintAxisHorizontal;self.trailingControlsStack.alignment=UIStackViewAlignmentCenter;self.trailingControlsStack.spacing=8;[self.trailingControlsStack setCustomSpacing:12.0 afterView:self.dragHandleView];
+        [self.contentView addSubview:self.topSpecularLine];[self.contentView addSubview:self.iconBadgeContainer];[self.contentView addSubview:self.leadingAccentBar];[self.contentView addSubview:self.trailingControlsStack];[self.contentView addSubview:self.profileTitleLabel];[self.contentView addSubview:self.protocolBadge];[self.contentView addSubview:self.latencyBadge];[self.contentView addSubview:self.statusBadge];[self.contentView addSubview:self.capabilityBadge];[self.contentView addSubview:self.profileDetailLabel];
         [self.profileTitleLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
         [self.profileDetailLabel setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisVertical];
         [self.profileTitleLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
         [self.profileDetailLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [self.protocolBadge setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [self.protocolBadge setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [self.capabilityBadge setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
         [self.dragHandleView setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [self.dragHandleView setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
@@ -121,12 +143,12 @@ static CGFloat CCTVResourceRowSwitchWidth(void) {
             [self.leadingAccentBar.centerYAnchor constraintEqualToAnchor:self.profileTitleLabel.centerYAnchor],
             [self.leadingAccentBar.widthAnchor constraintEqualToConstant:3.5],
             [self.leadingAccentBar.heightAnchor constraintEqualToConstant:16],
-            [self.dragHandleView.widthAnchor constraintEqualToConstant:16],
-            [self.dragHandleView.heightAnchor constraintEqualToConstant:16],
+            [self.dragHandleView.widthAnchor constraintEqualToConstant:20],
+            [self.dragHandleView.heightAnchor constraintEqualToConstant:20],
             [self.moreButton.widthAnchor constraintEqualToConstant:44],
             [self.moreButton.heightAnchor constraintEqualToConstant:44],
             [self.trailingControlsStack.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
-            [self.trailingControlsStack.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+            [self.trailingControlsStack.topAnchor constraintEqualToAnchor:self.profileTitleLabel.topAnchor],
             [self.profileTitleLabel.leadingAnchor constraintEqualToAnchor:self.leadingAccentBar.trailingAnchor constant:8],
             [self.profileTitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-10],
             [self.profileTitleLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:14],
@@ -145,13 +167,9 @@ static CGFloat CCTVResourceRowSwitchWidth(void) {
             [self.capabilityBadge.heightAnchor constraintEqualToConstant:20],
             [self.capabilityBadge.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-8],
             [self.statusBadge.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-8],
-            [self.detailDivider.leadingAnchor constraintEqualToAnchor:self.profileTitleLabel.leadingAnchor],
-            [self.detailDivider.trailingAnchor constraintEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-10],
-            [self.detailDivider.topAnchor constraintEqualToAnchor:self.protocolBadge.bottomAnchor constant:7],
-            [self.detailDivider.heightAnchor constraintEqualToConstant:0.5],
             [self.profileDetailLabel.leadingAnchor constraintEqualToAnchor:self.profileTitleLabel.leadingAnchor],
             [self.profileDetailLabel.trailingAnchor constraintEqualToAnchor:self.trailingControlsStack.leadingAnchor constant:-10],
-            [self.profileDetailLabel.topAnchor constraintEqualToAnchor:self.protocolBadge.bottomAnchor constant:12],
+            [self.profileDetailLabel.topAnchor constraintEqualToAnchor:self.protocolBadge.bottomAnchor constant:8],
             [self.profileDetailLabel.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-14]
         ]];
     }
@@ -282,7 +300,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 - (NSString *)capabilityTagForProfile:(NSDictionary *)profile;
 - (NSString *)semanticIconNameForProfile:(NSDictionary *)profile tintColor:(UIColor * __autoreleasing *)tintColorOut;
 - (void)updateSortPillButton;
-- (NSString *)statusBadgeTextForProfile:(NSDictionary *)profile textColor:(UIColor * __autoreleasing *)textColorOut backgroundColor:(UIColor * __autoreleasing *)bgColorOut borderColor:(UIColor * __autoreleasing *)borderColorOut;
+- (NSString *)statusBadgeTextForProfile:(NSDictionary *)profile symbolName:(NSString * __autoreleasing *)symbolOut textColor:(UIColor * __autoreleasing *)textColorOut backgroundColor:(UIColor * __autoreleasing *)bgColorOut borderColor:(UIColor * __autoreleasing *)borderColorOut;
 - (void)layoutCompactHeader;
 - (void)updateResourceHeaderLayout;
 - (void)updateResourceHeaderLayoutReattaching:(BOOL)reattach;
@@ -321,7 +339,9 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.tableView.backgroundColor = HostBackground();
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     self.tableView.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
-    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
+    self.tableView.separatorColor = HostSeparator();
+    self.tableView.separatorInset = UIEdgeInsetsMake(0, 16, 0, 16);
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     // Resource rows vary greatly in height (native lists, scripts and service
     // endpoints). Estimating them creates visible scroll jumps when returning
@@ -337,15 +357,16 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.resourceHeader=[[UIView alloc] initWithFrame:CGRectMake(0,0,MAX(1,self.tableView.bounds.size.width),220)];
     self.resourceHeader.backgroundColor=HostBackground();
 
-    self.topActionsStack=[UIStackView new];self.topActionsStack.translatesAutoresizingMaskIntoConstraints=NO;self.topActionsStack.axis=UILayoutConstraintAxisHorizontal;self.topActionsStack.alignment=UIStackViewAlignmentCenter;self.topActionsStack.distribution=UIStackViewDistributionFillEqually;self.topActionsStack.spacing=0;HostStyleGlassCard(self.topActionsStack,kHostRadiusToolbar);[self.resourceHeader addSubview:self.topActionsStack];
+    self.topActionsStack=[UIStackView new];self.topActionsStack.translatesAutoresizingMaskIntoConstraints=NO;self.topActionsStack.axis=UILayoutConstraintAxisHorizontal;self.topActionsStack.alignment=UIStackViewAlignmentCenter;self.topActionsStack.distribution=UIStackViewDistributionFill;self.topActionsStack.spacing=0;HostStyleGlassCard(self.topActionsStack,kHostRadiusToolbar);[self.resourceHeader addSubview:self.topActionsStack];
     NSArray *actions=@[@{ @"icon":@"plus", @"label":@"添加资源", @"selector":NSStringFromSelector(@selector(add)) }];
-    for(NSDictionary *item in actions){UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];button.translatesAutoresizingMaskIntoConstraints=NO;button.accessibilityLabel=item[@"label"];button.accessibilityIdentifier=[@"resource-action." stringByAppendingString:item[@"label"]];UIButtonConfiguration *config=[UIButtonConfiguration plainButtonConfiguration];config.image=[UIImage systemImageNamed:item[@"icon"]];config.baseForegroundColor=HostText();config.contentInsets=NSDirectionalEdgeInsetsMake(8,8,8,8);button.configuration=config;HostInstallPressFeedback(button);SEL selector=NSSelectorFromString(item[@"selector"]);[button addTarget:self action:selector forControlEvents:UIControlEventTouchUpInside];[self.topActionsStack addArrangedSubview:button];[button.widthAnchor constraintEqualToConstant:44].active=YES;[button.heightAnchor constraintEqualToConstant:44].active=YES;}
+    for(NSDictionary *item in actions){UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];button.translatesAutoresizingMaskIntoConstraints=NO;button.accessibilityLabel=item[@"label"];button.accessibilityIdentifier=[@"resource-action." stringByAppendingString:item[@"label"]];UIButtonConfiguration *config=[UIButtonConfiguration plainButtonConfiguration];config.image=[UIImage systemImageNamed:item[@"icon"]];config.baseForegroundColor=HostAccent();config.contentInsets=NSDirectionalEdgeInsetsMake(8,8,8,8);button.configuration=config;HostInstallPressFeedback(button);SEL selector=NSSelectorFromString(item[@"selector"]);[button addTarget:self action:selector forControlEvents:UIControlEventTouchUpInside];[self.topActionsStack addArrangedSubview:button];[button.widthAnchor constraintEqualToConstant:44].active=YES;[button.heightAnchor constraintEqualToConstant:44].active=YES;}
+    UIView *topActionsDivider=[UIView new];topActionsDivider.translatesAutoresizingMaskIntoConstraints=NO;topActionsDivider.backgroundColor=HostSeparator();topActionsDivider.userInteractionEnabled=NO;topActionsDivider.accessibilityIdentifier=@"resource-action.divider";[self.topActionsStack addArrangedSubview:topActionsDivider];[topActionsDivider.widthAnchor constraintEqualToConstant:0.5].active=YES;[topActionsDivider.heightAnchor constraintEqualToConstant:20].active=YES;
     UIButton *moreButton=[UIButton buttonWithType:UIButtonTypeSystem];moreButton.translatesAutoresizingMaskIntoConstraints=NO;moreButton.accessibilityLabel=@"更多资源操作";moreButton.accessibilityIdentifier=@"resource-action.more";UIButtonConfiguration *moreConfig=[UIButtonConfiguration plainButtonConfiguration];moreConfig.image=[UIImage systemImageNamed:@"ellipsis"];moreConfig.baseForegroundColor=HostText();moreConfig.contentInsets=NSDirectionalEdgeInsetsMake(8,8,8,8);moreButton.configuration=moreConfig;HostInstallPressFeedback(moreButton);[moreButton.widthAnchor constraintEqualToConstant:44].active=YES;[moreButton.heightAnchor constraintEqualToConstant:44].active=YES;__weak typeof(self) weakSelf=self;UIAction *servicesAction=[UIAction actionWithTitle:@"脚本与服务" image:[UIImage systemImageNamed:@"slider.horizontal.3"] identifier:nil handler:^(UIAction *action){[weakSelf openServices];}];UIAction *filterAction=[UIAction actionWithTitle:@"筛选与排序" image:[UIImage systemImageNamed:@"line.3.horizontal.decrease"] identifier:nil handler:^(UIAction *action){[weakSelf showResourceFilters];}];UIAction *probeAction=[UIAction actionWithTitle:@"检查全部资源连接" image:[UIImage systemImageNamed:@"network"] identifier:nil handler:^(UIAction *action){[weakSelf probeResources];}];UIAction *monitorAction=[UIAction actionWithTitle:@"站点与播放适配监测" image:[UIImage systemImageNamed:@"waveform.path.ecg"] identifier:nil handler:^(UIAction *action){[weakSelf openAdaptationMonitor];}];moreButton.menu=[UIMenu menuWithChildren:@[filterAction,probeAction,monitorAction,servicesAction]];moreButton.showsMenuAsPrimaryAction=YES;[self.topActionsStack addArrangedSubview:moreButton];
 
     self.resourceTitleLabel=[UILabel new];self.resourceTitleLabel.translatesAutoresizingMaskIntoConstraints=NO;self.resourceTitleLabel.text=@"资源";self.resourceTitleLabel.textColor=HostText();self.resourceTitleLabel.font=HostRoundedFont(34,UIFontWeightBold,UIFontTextStyleLargeTitle);self.resourceTitleLabel.adjustsFontForContentSizeCategory=YES;[self.resourceHeader addSubview:self.resourceTitleLabel];
-    self.resourceSearchField=[UITextField new];self.resourceSearchField.translatesAutoresizingMaskIntoConstraints=NO;self.resourceSearchField.accessibilityIdentifier=@"resource-search-field";self.resourceSearchField.accessibilityLabel=@"搜索资源";self.resourceSearchField.placeholder=@"搜索资源";self.resourceSearchField.clearButtonMode=UITextFieldViewModeWhileEditing;self.resourceSearchField.returnKeyType=UIReturnKeySearch;self.resourceSearchField.delegate=self;self.resourceSearchField.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];self.resourceSearchField.adjustsFontForContentSizeCategory=YES;self.resourceSearchField.textColor=HostText();self.resourceSearchField.tintColor=HostAccent();self.resourceSearchField.backgroundColor=HostRaisedSurface();self.resourceSearchField.layer.cornerRadius=14;self.resourceSearchField.layer.cornerCurve=kCACornerCurveContinuous;self.resourceSearchField.layer.borderWidth=0.65;HostSetLayerBorderColor(self.resourceSearchField,HostBorder());self.resourceSearchField.leftViewMode=UITextFieldViewModeAlways;UIView *searchIconContainer=[[UIView alloc] initWithFrame:CGRectMake(0,0,38,44)];UIImageView *searchIcon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];searchIcon.tintColor=HostMutedText();searchIcon.frame=CGRectMake(12,13,18,18);searchIconContainer.userInteractionEnabled=NO;[searchIconContainer addSubview:searchIcon];self.resourceSearchField.leftView=searchIconContainer;
-    self.sortFilterButton=[UIButton buttonWithType:UIButtonTypeSystem];self.sortFilterButton.accessibilityIdentifier=@"resource-sort-pill";self.sortFilterButton.titleLabel.font=HostMonospacedDigitFont(11.5,UIFontWeightSemibold,UIFontTextStyleCaption1);HostStyleGlassCard(self.sortFilterButton,kHostRadiusChip);self.sortFilterButton.tintColor=HostSecondaryText();self.sortFilterButton.contentEdgeInsets=UIEdgeInsetsMake(4,9,4,9);self.sortFilterButton.showsMenuAsPrimaryAction=YES;HostInstallPressFeedback(self.sortFilterButton);
-    UIView *sortRightContainer=[[UIView alloc] initWithFrame:CGRectMake(0,0,82,44)];self.sortFilterButton.frame=CGRectMake(0,5,74,34);[sortRightContainer addSubview:self.sortFilterButton];self.resourceSearchField.rightView=sortRightContainer;self.resourceSearchField.rightViewMode=UITextFieldViewModeUnlessEditing;
+    self.resourceSearchField=[UITextField new];self.resourceSearchField.translatesAutoresizingMaskIntoConstraints=NO;self.resourceSearchField.accessibilityIdentifier=@"resource-search-field";self.resourceSearchField.accessibilityLabel=@"搜索资源";self.resourceSearchField.placeholder=@"搜索资源";self.resourceSearchField.clearButtonMode=UITextFieldViewModeWhileEditing;self.resourceSearchField.returnKeyType=UIReturnKeySearch;self.resourceSearchField.delegate=self;self.resourceSearchField.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];self.resourceSearchField.adjustsFontForContentSizeCategory=YES;self.resourceSearchField.textColor=HostText();self.resourceSearchField.tintColor=HostAccent();self.resourceSearchField.backgroundColor=HostRaisedSurface();self.resourceSearchField.layer.cornerRadius=12;self.resourceSearchField.layer.cornerCurve=kCACornerCurveContinuous;self.resourceSearchField.layer.borderWidth=0.65;HostSetLayerBorderColor(self.resourceSearchField,HostBorder());self.resourceSearchField.leftViewMode=UITextFieldViewModeAlways;UIView *searchIconContainer=[[UIView alloc] initWithFrame:CGRectMake(0,0,38,44)];UIImageView *searchIcon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];searchIcon.tintColor=HostMutedText();searchIcon.frame=CGRectMake(12,13,18,18);searchIconContainer.userInteractionEnabled=NO;[searchIconContainer addSubview:searchIcon];self.resourceSearchField.leftView=searchIconContainer;
+    self.sortFilterButton=[UIButton buttonWithType:UIButtonTypeSystem];self.sortFilterButton.accessibilityIdentifier=@"resource-sort-pill";self.sortFilterButton.titleLabel.font=HostMonospacedDigitFont(13.0,UIFontWeightSemibold,UIFontTextStyleFootnote);[self.sortFilterButton setImage:[UIImage systemImageNamed:@"arrow.up.arrow.down" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];self.sortFilterButton.layer.cornerRadius=8.0;self.sortFilterButton.layer.cornerCurve=kCACornerCurveContinuous;self.sortFilterButton.layer.borderWidth=0.5;HostSetLayerBorderColor(self.sortFilterButton,HostBorder());self.sortFilterButton.tintColor=HostSecondaryText();self.sortFilterButton.contentEdgeInsets=UIEdgeInsetsMake(4,8,4,8);self.sortFilterButton.imageEdgeInsets=UIEdgeInsetsMake(0,-3,0,3);self.sortFilterButton.showsMenuAsPrimaryAction=YES;HostInstallPressFeedback(self.sortFilterButton);
+    UIView *sortRightContainer=[[UIView alloc] initWithFrame:CGRectMake(0,0,86,44)];self.sortFilterButton.frame=CGRectMake(0,5,78,34);[sortRightContainer addSubview:self.sortFilterButton];self.resourceSearchField.rightView=sortRightContainer;self.resourceSearchField.rightViewMode=UITextFieldViewModeAlways;
     [self updateSortPillButton];
     [self.resourceSearchField addTarget:self action:@selector(searchTextChanged) forControlEvents:UIControlEventEditingChanged];[self.resourceHeader addSubview:self.resourceSearchField];
 
@@ -354,8 +375,8 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.kindStack=[UIStackView new];self.kindStack.translatesAutoresizingMaskIntoConstraints=NO;self.kindStack.axis=UILayoutConstraintAxisHorizontal;self.kindStack.spacing=8;[self.kindScroll addSubview:self.kindStack];[self.resourceHeader addSubview:self.kindScroll];
     self.kindScrollHeightConstraint=[self.kindScroll.heightAnchor constraintEqualToConstant:48];
     self.resourceHeaderTopConstraint=[self.topActionsStack.topAnchor constraintEqualToAnchor:self.resourceHeader.topAnchor constant:4];
-    [NSLayoutConstraint activateConstraints:@[self.resourceHeaderTopConstraint,[self.topActionsStack.trailingAnchor constraintEqualToAnchor:self.resourceHeader.trailingAnchor constant:-16],[self.topActionsStack.widthAnchor constraintEqualToConstant:88],[self.topActionsStack.heightAnchor constraintEqualToConstant:44],[self.resourceTitleLabel.leadingAnchor constraintEqualToAnchor:self.resourceHeader.leadingAnchor constant:20],[self.resourceTitleLabel.topAnchor constraintEqualToAnchor:self.topActionsStack.topAnchor],[self.resourceTitleLabel.heightAnchor constraintGreaterThanOrEqualToConstant:42],[self.resourceSearchField.leadingAnchor constraintEqualToAnchor:self.resourceHeader.leadingAnchor constant:20],[self.resourceSearchField.trailingAnchor constraintEqualToAnchor:self.resourceHeader.trailingAnchor constant:-20],[self.resourceSearchField.topAnchor constraintEqualToAnchor:self.resourceTitleLabel.bottomAnchor constant:6],[self.resourceSearchField.heightAnchor constraintGreaterThanOrEqualToConstant:44],[self.dashboardCard.leadingAnchor constraintEqualToAnchor:self.resourceHeader.leadingAnchor constant:20],[self.dashboardCard.trailingAnchor constraintEqualToAnchor:self.resourceHeader.trailingAnchor constant:-20],[self.dashboardCard.topAnchor constraintEqualToAnchor:self.resourceSearchField.bottomAnchor constant:10],[self.kindScroll.leadingAnchor constraintEqualToAnchor:self.resourceHeader.leadingAnchor constant:10],[self.kindScroll.trailingAnchor constraintEqualToAnchor:self.resourceHeader.trailingAnchor],[self.kindScroll.topAnchor constraintEqualToAnchor:self.dashboardCard.bottomAnchor constant:10],self.kindScrollHeightConstraint,[self.kindStack.leadingAnchor constraintEqualToAnchor:self.kindScroll.contentLayoutGuide.leadingAnchor],[self.kindStack.trailingAnchor constraintEqualToAnchor:self.kindScroll.contentLayoutGuide.trailingAnchor constant:-10],[self.kindStack.topAnchor constraintEqualToAnchor:self.kindScroll.contentLayoutGuide.topAnchor],[self.kindStack.bottomAnchor constraintEqualToAnchor:self.kindScroll.contentLayoutGuide.bottomAnchor],[self.kindStack.heightAnchor constraintEqualToAnchor:self.kindScroll.frameLayoutGuide.heightAnchor]]];
-    self.importTaskContainer=[UIView new];self.importTaskContainer.translatesAutoresizingMaskIntoConstraints=NO;self.importTaskContainer.backgroundColor=HostRaisedSurface();self.importTaskContainer.layer.cornerRadius=14;self.importTaskContainer.layer.cornerCurve=kCACornerCurveContinuous;self.importTaskContainer.layer.borderWidth=0.65;HostSetLayerBorderColor(self.importTaskContainer,[HostAccent() colorWithAlphaComponent:0.32]);self.importTaskContainer.clipsToBounds=YES;[self.resourceHeader addSubview:self.importTaskContainer];self.importTaskHeight=[self.importTaskContainer.heightAnchor constraintEqualToConstant:0];
+    [NSLayoutConstraint activateConstraints:@[self.resourceHeaderTopConstraint,[self.topActionsStack.trailingAnchor constraintEqualToAnchor:self.resourceHeader.trailingAnchor constant:-16],[self.topActionsStack.widthAnchor constraintEqualToConstant:89],[self.topActionsStack.heightAnchor constraintEqualToConstant:44],[self.resourceTitleLabel.leadingAnchor constraintEqualToAnchor:self.resourceHeader.leadingAnchor constant:20],[self.resourceTitleLabel.topAnchor constraintEqualToAnchor:self.topActionsStack.topAnchor],[self.resourceTitleLabel.heightAnchor constraintGreaterThanOrEqualToConstant:42],[self.resourceSearchField.leadingAnchor constraintEqualToAnchor:self.resourceHeader.leadingAnchor constant:20],[self.resourceSearchField.trailingAnchor constraintEqualToAnchor:self.resourceHeader.trailingAnchor constant:-20],[self.resourceSearchField.topAnchor constraintEqualToAnchor:self.resourceTitleLabel.bottomAnchor constant:6],[self.resourceSearchField.heightAnchor constraintGreaterThanOrEqualToConstant:44],[self.dashboardCard.leadingAnchor constraintEqualToAnchor:self.resourceHeader.leadingAnchor constant:20],[self.dashboardCard.trailingAnchor constraintEqualToAnchor:self.resourceHeader.trailingAnchor constant:-20],[self.dashboardCard.topAnchor constraintEqualToAnchor:self.resourceSearchField.bottomAnchor constant:10],[self.kindScroll.leadingAnchor constraintEqualToAnchor:self.resourceHeader.leadingAnchor constant:20],[self.kindScroll.trailingAnchor constraintEqualToAnchor:self.resourceHeader.trailingAnchor],[self.kindScroll.topAnchor constraintEqualToAnchor:self.dashboardCard.bottomAnchor constant:10],self.kindScrollHeightConstraint,[self.kindStack.leadingAnchor constraintEqualToAnchor:self.kindScroll.contentLayoutGuide.leadingAnchor],[self.kindStack.trailingAnchor constraintEqualToAnchor:self.kindScroll.contentLayoutGuide.trailingAnchor constant:-20],[self.kindStack.topAnchor constraintEqualToAnchor:self.kindScroll.contentLayoutGuide.topAnchor],[self.kindStack.bottomAnchor constraintEqualToAnchor:self.kindScroll.contentLayoutGuide.bottomAnchor],[self.kindStack.heightAnchor constraintEqualToAnchor:self.kindScroll.frameLayoutGuide.heightAnchor]]];
+    self.importTaskContainer=[UIView new];self.importTaskContainer.translatesAutoresizingMaskIntoConstraints=NO;self.importTaskContainer.backgroundColor=HostRaisedSurface();self.importTaskContainer.layer.cornerRadius=12;self.importTaskContainer.layer.cornerCurve=kCACornerCurveContinuous;self.importTaskContainer.layer.borderWidth=0.65;HostSetLayerBorderColor(self.importTaskContainer,[HostAccent() colorWithAlphaComponent:0.32]);self.importTaskContainer.clipsToBounds=YES;[self.resourceHeader addSubview:self.importTaskContainer];self.importTaskHeight=[self.importTaskContainer.heightAnchor constraintEqualToConstant:0];
     self.importTaskButton=[UIButton buttonWithType:UIButtonTypeSystem];self.importTaskButton.translatesAutoresizingMaskIntoConstraints=NO;self.importTaskButton.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];self.importTaskButton.titleLabel.lineBreakMode=NSLineBreakByTruncatingTail;self.importTaskButton.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;self.importTaskButton.contentEdgeInsets=UIEdgeInsetsMake(0,12,0,8);self.importTaskButton.tintColor=HostAccent();self.importTaskButton.accessibilityIdentifier=@"resource-import-task";[self.importTaskButton addTarget:self action:@selector(add) forControlEvents:UIControlEventTouchUpInside];[self.importTaskContainer addSubview:self.importTaskButton];
     self.importTaskToggleButton=[UIButton buttonWithType:UIButtonTypeSystem];self.importTaskToggleButton.translatesAutoresizingMaskIntoConstraints=NO;self.importTaskToggleButton.accessibilityLabel=@"展开或收起导入任务";[self.importTaskToggleButton setImage:[UIImage systemImageNamed:@"chevron.down"] forState:UIControlStateNormal];self.importTaskToggleButton.tintColor=HostSecondaryText();[self.importTaskToggleButton addTarget:self action:@selector(toggleImportTaskExpanded) forControlEvents:UIControlEventTouchUpInside];[self.importTaskContainer addSubview:self.importTaskToggleButton];
     self.importTaskDetailLabel=[UILabel new];self.importTaskDetailLabel.translatesAutoresizingMaskIntoConstraints=NO;self.importTaskDetailLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption2];self.importTaskDetailLabel.textColor=HostSecondaryText();self.importTaskDetailLabel.numberOfLines=2;self.importTaskDetailLabel.hidden=YES;[self.importTaskContainer addSubview:self.importTaskDetailLabel];
@@ -386,7 +407,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.compactHeader=[UIView new];self.compactHeader.backgroundColor=[HostBackground() colorWithAlphaComponent:.94];self.compactHeader.hidden=YES;[self.tableView addSubview:self.compactHeader];
     self.compactBlur=[[UIVisualEffectView alloc] initWithEffect:HostGlassBlur()];HostRegisterGlassEffectView(self.compactBlur);self.compactBlur.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;self.compactBlur.userInteractionEnabled=NO;[self.compactHeader addSubview:self.compactBlur];
     self.compactSeparator=[UIView new];self.compactSeparator.backgroundColor=HostSeparator();self.compactSeparator.userInteractionEnabled=NO;[self.compactHeader addSubview:self.compactSeparator];
-    self.compactTitle=[UILabel new];self.compactTitle.text=@"资源";self.compactTitle.font=HostRoundedFont(17,UIFontWeightSemibold,UIFontTextStyleHeadline);self.compactTitle.textColor=HostText();self.compactTitle.userInteractionEnabled=YES;self.compactTitle.accessibilityHint=@"轻点返回页面顶部";UITapGestureRecognizer *compactTopTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(scrollToTopFromCompactHeader)];[self.compactTitle addGestureRecognizer:compactTopTap];[self.compactHeader addSubview:self.compactTitle];self.compactAdd=[UIButton buttonWithType:UIButtonTypeSystem];[self.compactAdd setImage:[UIImage systemImageNamed:@"plus"] forState:UIControlStateNormal];self.compactAdd.accessibilityLabel=@"添加资源";[self.compactAdd addTarget:self action:@selector(add) forControlEvents:UIControlEventTouchUpInside];self.compactMore=[UIButton buttonWithType:UIButtonTypeSystem];[self.compactMore setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];self.compactMore.menu=moreButton.menu;self.compactMore.showsMenuAsPrimaryAction=YES;self.compactMore.accessibilityLabel=@"更多资源操作";for(UIButton *button in @[self.compactAdd,self.compactMore]){HostStyleGlassCard(button,18.0);button.tintColor=HostText();HostInstallPressFeedback(button);[self.compactHeader addSubview:button];}
+    self.compactTitle=[UILabel new];self.compactTitle.text=@"资源";self.compactTitle.font=HostRoundedFont(17,UIFontWeightSemibold,UIFontTextStyleHeadline);self.compactTitle.textColor=HostText();self.compactTitle.userInteractionEnabled=YES;self.compactTitle.accessibilityHint=@"轻点返回页面顶部";UITapGestureRecognizer *compactTopTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(scrollToTopFromCompactHeader)];[self.compactTitle addGestureRecognizer:compactTopTap];[self.compactHeader addSubview:self.compactTitle];self.compactAdd=[UIButton buttonWithType:UIButtonTypeSystem];[self.compactAdd setImage:[UIImage systemImageNamed:@"plus"] forState:UIControlStateNormal];self.compactAdd.accessibilityLabel=@"添加资源";[self.compactAdd addTarget:self action:@selector(add) forControlEvents:UIControlEventTouchUpInside];self.compactMore=[UIButton buttonWithType:UIButtonTypeSystem];[self.compactMore setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];self.compactMore.menu=moreButton.menu;self.compactMore.showsMenuAsPrimaryAction=YES;self.compactMore.accessibilityLabel=@"更多资源操作";for(UIButton *button in @[self.compactAdd,self.compactMore]){HostStyleGlassCard(button,18.0);button.tintColor=(button==self.compactAdd)?HostAccent():HostText();HostInstallPressFeedback(button);[self.compactHeader addSubview:button];}
     [self reloadProfiles];
 }
 - (void)reloadThemeAppearance {
@@ -394,13 +415,16 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();
     self.view.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();
     self.tableView.backgroundColor=HostBackground();
+    self.tableView.separatorColor=HostSeparator();
     self.resourceHeader.backgroundColor=HostBackground();
     HostStyleGlassCard(self.topActionsStack,kHostRadiusToolbar);
     for(UIView *sub in self.topActionsStack.arrangedSubviews){
         if([sub isKindOfClass:UIButton.class]){
             UIButton *btn=(UIButton *)sub;
             UIButtonConfiguration *cfg=btn.configuration;
-            if(cfg){cfg.baseForegroundColor=HostText();btn.configuration=cfg;}
+            if(cfg){cfg.baseForegroundColor=[btn.accessibilityIdentifier isEqualToString:@"resource-action.添加资源"]?HostAccent():HostText();btn.configuration=cfg;}
+        }else if([sub.accessibilityIdentifier isEqualToString:@"resource-action.divider"]){
+            sub.backgroundColor=HostSeparator();
         }
     }
     self.resourceTitleLabel.textColor=HostText();
@@ -418,21 +442,21 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.compactSeparator.backgroundColor=HostSeparator();
     self.compactTitle.textColor=HostText();
     for(UIButton *button in @[self.compactAdd,self.compactMore]){
-        button.tintColor=HostText();
+        button.tintColor=(button==self.compactAdd)?HostAccent():HostText();
         button.backgroundColor=HostRaisedSurface();
         HostSetLayerBorderColor(button,HostBorder());
     }
-    self.dashboardCard.backgroundColor=HostRaisedSurface();
+    self.dashboardCard.backgroundColor=HostCard();
     HostSetLayerBorderColor(self.dashboardCard,HostBorder());
     self.dashboardSummaryLabel.textColor=HostText();
     for(UILabel *valLbl in self.dashboardMetricValueLabels)valLbl.textColor=HostText();
     for(UILabel *ttlLbl in self.dashboardMetricTitleLabels)ttlLbl.textColor=HostSecondaryText();
     for(UIButton *metricBtn in self.dashboardMetricButtons){
-        metricBtn.backgroundColor=HostCard();
+        metricBtn.backgroundColor=HostNeutralSurface();
         HostSetLayerBorderColor(metricBtn,HostBorder());
     }
     for(UIButton *quickBtn in self.dashboardQuickActionButtons){
-        quickBtn.backgroundColor=HostNeutralSurface();
+        quickBtn.backgroundColor=HostRaisedSurface();
         quickBtn.tintColor=HostText();
         HostSetLayerBorderColor(quickBtn,HostBorder());
     }
@@ -580,7 +604,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     CGFloat oldHeight=CGRectGetHeight(oldHeader.frame);
     CGPoint oldOffset=table.contentOffset;
     BOOL wasAtTop=oldOffset.y<=-table.adjustedContentInset.top+1;
-    self.resourceHeaderTopConstraint.constant=MAX(0,self.statusBarSafeInset)+4;
+    self.resourceHeaderTopConstraint.constant=HostStatusBarSafeTop(self.view,MAX(self.statusBarSafeInset,self.view.safeAreaInsets.top))+4;
     // UITableView caches tableHeaderView's frame independently from its Auto
     // Layout subtree. Re-measure after width/safe-area changes and explicitly
     // reattach after navigation transitions; this controller is embedded below
@@ -672,17 +696,18 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         button.accessibilityIdentifier=[@"resource-filter-" stringByAppendingString:identifier];
         BOOL selected=[identifier isEqual:self.selectedKind];
         HostStylePillButton(button,selected);
-        button.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+        UIFont *pillFont=HostRoundedFont(15,UIFontWeightSemibold,UIFontTextStyleSubheadline);
+        button.titleLabel.font=pillFont;
         button.titleLabel.adjustsFontForContentSizeCategory=YES;
-        button.contentEdgeInsets=UIEdgeInsetsMake(7,12,7,12);
-        button.layer.cornerRadius=16;
+        button.contentEdgeInsets=UIEdgeInsetsMake(6,12,6,12);
+        button.layer.cornerRadius=18;
         button.accessibilityLabel=[NSString stringWithFormat:@"%@，%lu 项",definition[@"name"],(unsigned long)count];
         button.accessibilityTraits=selected?(UIAccessibilityTraitButton|UIAccessibilityTraitSelected):UIAccessibilityTraitButton;
         [button setTitle:[NSString stringWithFormat:@"%@ %lu",definition[@"name"],(unsigned long)count] forState:UIControlStateNormal];
     }
-    CGFloat pillHeight=MAX(44,ceil([UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline].lineHeight)+18);
+    CGFloat pillHeight=MAX(36,ceil(HostRoundedFont(15,UIFontWeightSemibold,UIFontTextStyleSubheadline).lineHeight)+14);
     self.kindScrollHeightConstraint.constant=pillHeight+4;
-    for(UIButton *button in self.kindFilterButtons)button.layer.cornerRadius=MIN(20,pillHeight/2);
+    for(UIButton *button in self.kindFilterButtons)button.layer.cornerRadius=MIN(18,pillHeight/2);
 }
 - (void)copyResourceDiagnosticSummary {
     NSUInteger enabledSubscriptions=0,enabledServices=0,catalogs=0,runningServices=0,attentionCount=0;
@@ -707,17 +732,21 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 - (void)buildDashboardCard {
     self.dashboardCard=[UIView new];
     self.dashboardCard.translatesAutoresizingMaskIntoConstraints=NO;
-    self.dashboardCard.backgroundColor=HostRaisedSurface();
+    self.dashboardCard.backgroundColor=HostCard();
     self.dashboardCard.layer.cornerRadius=16;
     self.dashboardCard.layer.cornerCurve=kCACornerCurveContinuous;
     self.dashboardCard.layer.borderWidth=0.65;
+    self.dashboardCard.layer.shadowColor=UIColor.blackColor.CGColor;
+    self.dashboardCard.layer.shadowOpacity=0.04;
+    self.dashboardCard.layer.shadowRadius=8.0;
+    self.dashboardCard.layer.shadowOffset=CGSizeMake(0,2);
     HostSetLayerBorderColor(self.dashboardCard,HostBorder());
     self.dashboardCard.accessibilityIdentifier=@"resource.dashboard.card";
     [self.resourceHeader addSubview:self.dashboardCard];
 
     self.dashboardSummaryLabel=[UILabel new];
     self.dashboardSummaryLabel.translatesAutoresizingMaskIntoConstraints=NO;
-    self.dashboardSummaryLabel.font=HostRoundedFont(13,UIFontWeightSemibold,UIFontTextStyleSubheadline);
+    self.dashboardSummaryLabel.font=HostRoundedFont(15,UIFontWeightSemibold,UIFontTextStyleSubheadline);
     self.dashboardSummaryLabel.numberOfLines=0;
     self.dashboardSummaryLabel.adjustsFontForContentSizeCategory=YES;
     self.dashboardSummaryLabel.textColor=HostText();
@@ -726,9 +755,9 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 
     self.dashboardHealthBadge=[UILabel new];
     self.dashboardHealthBadge.translatesAutoresizingMaskIntoConstraints=NO;
-    self.dashboardHealthBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightBold,UIFontTextStyleCaption2);
+    self.dashboardHealthBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2);
     self.dashboardHealthBadge.textAlignment=NSTextAlignmentCenter;
-    self.dashboardHealthBadge.layer.cornerRadius=7;
+    self.dashboardHealthBadge.layer.cornerRadius=8.0;
     self.dashboardHealthBadge.layer.cornerCurve=kCACornerCurveContinuous;
     self.dashboardHealthBadge.layer.borderWidth=0.5;
     self.dashboardHealthBadge.clipsToBounds=YES;
@@ -756,7 +785,10 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         UIButton *tile=[UIButton buttonWithType:UIButtonTypeCustom];
         tile.translatesAutoresizingMaskIntoConstraints=NO;
         tile.tag=(NSInteger)i;
-        HostStyleSolidContentCard(tile, kHostRadiusChip);
+        tile.backgroundColor=HostNeutralSurface();
+        HostApplyContinuousCorners(tile, 12.0);
+        tile.layer.borderWidth=0.55;
+        HostSetLayerBorderColor(tile, HostBorder());
         tile.accessibilityIdentifier=[@"resource-metric-" stringByAppendingString:spec[@"id"]];
         tile.accessibilityLabel=spec[@"title"];
         HostInstallPressFeedback(tile);
@@ -806,19 +838,21 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     [self.dashboardCard addSubview:self.dashboardActionsStack];
 
     NSArray<NSDictionary *> *quickSpecs=@[
-        @{@"id":@"services",@"title":@"脚本服务",@"sel":NSStringFromSelector(@selector(openServices))},
-        @{@"id":@"probe",@"title":@"连接测速",@"sel":NSStringFromSelector(@selector(probeResources))}
+        @{@"id":@"services",@"title":@"脚本服务",@"icon":@"terminal.fill",@"sel":NSStringFromSelector(@selector(openServices))},
+        @{@"id":@"probe",@"title":@"一键测速",@"icon":@"bolt.fill",@"sel":NSStringFromSelector(@selector(probeResources))}
     ];
     NSMutableArray<UIButton *> *qButtons=[NSMutableArray arrayWithCapacity:4];
     for(NSDictionary *qSpec in quickSpecs){
         UIButton *qBtn=[UIButton buttonWithType:UIButtonTypeSystem];
         qBtn.translatesAutoresizingMaskIntoConstraints=NO;
         [qBtn setTitle:qSpec[@"title"] forState:UIControlStateNormal];
-        qBtn.titleLabel.font=[UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
+        [qBtn setImage:[UIImage systemImageNamed:qSpec[@"icon"] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12.5 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
+        qBtn.imageEdgeInsets=UIEdgeInsetsMake(0,-4,0,4);
+        qBtn.titleLabel.font=HostRoundedFont(12.5,UIFontWeightSemibold,UIFontTextStyleFootnote);
         qBtn.titleLabel.lineBreakMode=NSLineBreakByTruncatingTail;
         qBtn.tintColor=HostText();
-        qBtn.backgroundColor=HostNeutralSurface();
-        HostApplyContinuousCorners(qBtn, kHostRadiusChip);
+        qBtn.backgroundColor=HostRaisedSurface();
+        HostApplyContinuousCorners(qBtn, 12.0);
         qBtn.layer.borderWidth=0.55;
         HostSetLayerBorderColor(qBtn,HostBorder());
         qBtn.accessibilityIdentifier=[@"resource-quick." stringByAppendingString:qSpec[@"id"]];
@@ -834,7 +868,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         [self.dashboardSummaryLabel.leadingAnchor constraintEqualToAnchor:self.dashboardCard.leadingAnchor constant:13],
         [self.dashboardSummaryLabel.topAnchor constraintEqualToAnchor:self.dashboardCard.topAnchor constant:11],
         [self.dashboardHealthBadge.trailingAnchor constraintEqualToAnchor:self.dashboardCard.trailingAnchor constant:-12],
-        [self.dashboardHealthBadge.centerYAnchor constraintEqualToAnchor:self.dashboardSummaryLabel.centerYAnchor],
+        [self.dashboardHealthBadge.topAnchor constraintEqualToAnchor:self.dashboardSummaryLabel.topAnchor],
         [self.dashboardHealthBadge.heightAnchor constraintEqualToConstant:20],
         [self.dashboardSummaryLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.dashboardHealthBadge.leadingAnchor constant:-8],
         [self.dashboardMetricsStack.leadingAnchor constraintEqualToAnchor:self.dashboardCard.leadingAnchor constant:11],
@@ -858,20 +892,24 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 
 - (void)updateDashboardCard {
     if(!self.dashboardCard)return;
-    NSUInteger total=self.allProfiles.count,enabledSubs=0,totalServices=0,runningServices=0,catalogs=0,attention=0,unprobed=0,failed=0;
+    NSUInteger total=self.allProfiles.count,enabledSubs=0,totalServices=0,runningServices=0,catalogs=0,attention=0,probeable=0,probed=0,unprobed=0,failed=0;
     NSTimeInterval latestCheck=0;
     for(NSDictionary *p in self.allProfiles){
         if([self profile:p matchesKind:@"attention"])attention++;
         NSString *source=[p[@"source"] isKindOfClass:NSString.class]?p[@"source"]:@"";
         if([self probeURLForProfile:p]){
+            probeable++;
             NSDictionary *result=self.latencyResults[source];
             latestCheck=MAX(latestCheck,[result[@"checkedAt"] doubleValue]);
-            if(!result)unprobed++;
-            else if(![result[@"probing"] boolValue] && ![result[@"notProbeable"] boolValue] && ![result[@"ok"] boolValue])failed++;
+            if(!result){
+                unprobed++;
+            }else{
+                probed++;
+                if(![result[@"probing"] boolValue] && ![result[@"notProbeable"] boolValue] && ![result[@"ok"] boolValue])failed++;
+            }
         }
         if([p[@"type"] isEqual:@"plugin"]){
             totalServices++;
-            NSString *source=[p[@"source"] isKindOfClass:NSString.class]?p[@"source"]:@"";
             NSString *identifier=[source hasPrefix:@"plugin:"]?[source substringFromIndex:7]:@"";
             if(identifier.length&&[PyHost isRunningServiceIdentifier:identifier])runningServices++;
         }else if([p[@"type"] isEqual:@"tvbox"]){
@@ -880,47 +918,71 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
             enabledSubs++;
         }
     }
-    NSString *lastChecked=@"尚无检测记录";
-    if(latestCheck>0){NSDateFormatter *formatter=CCTVResourceListDateFormatter();lastChecked=[NSString stringWithFormat:@"最近检测 %@",[formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:latestCheck]]];}
-    self.dashboardSummaryLabel.text=[NSString stringWithFormat:@"资源架构总览\n未检测 %lu · 检测失败 %lu\n%@",(unsigned long)unprobed,(unsigned long)failed,lastChecked];
-    self.dashboardSummaryLabel.accessibilityLabel=[NSString stringWithFormat:@"资源架构总览，订阅启用 %lu 项，未检测 %lu 项，检测失败 %lu 项。检测结果仅表示连接状态。",(unsigned long)enabledSubs,(unsigned long)unprobed,(unsigned long)failed];
+    NSString *coverageLine=@"尚无检测记录";
+    if(latestCheck>0){
+        NSDateFormatter *formatter=CCTVResourceListDateFormatter();
+        coverageLine=[NSString stringWithFormat:@"最近检测 %@ · 已检测 %lu/%lu",[formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:latestCheck]],(unsigned long)probed,(unsigned long)probeable];
+    }else if(probeable>0){
+        coverageLine=[NSString stringWithFormat:@"已检测 %lu/%lu",(unsigned long)probed,(unsigned long)probeable];
+    }
+    NSMutableParagraphStyle *summaryPara=[NSMutableParagraphStyle new];
+    summaryPara.lineSpacing=4.0;
+    UIFont *titleFont=HostRoundedFont(15,UIFontWeightSemibold,UIFontTextStyleSubheadline);
+    UIFont *metricFont=HostMonospacedDigitFont(13,UIFontWeightRegular,UIFontTextStyleFootnote);
+    UIFont *metricNumFont=HostMonospacedDigitFont(13,UIFontWeightBold,UIFontTextStyleFootnote);
+    UIFont *metaFont=HostMonospacedDigitFont(12.5,UIFontWeightRegular,UIFontTextStyleFootnote);
+    NSMutableAttributedString *summaryAttr=[[NSMutableAttributedString alloc] initWithString:@"资源架构总览\n" attributes:@{NSFontAttributeName:titleFont,NSForegroundColorAttributeName:HostText(),NSParagraphStyleAttributeName:summaryPara}];
+    [summaryAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@"未检测 " attributes:@{NSFontAttributeName:metricFont,NSForegroundColorAttributeName:HostSecondaryText(),NSParagraphStyleAttributeName:summaryPara}]];
+    [summaryAttr appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%lu",(unsigned long)unprobed] attributes:@{NSFontAttributeName:metricNumFont,NSForegroundColorAttributeName:HostText(),NSParagraphStyleAttributeName:summaryPara}]];
+    [summaryAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" · 检测失败 " attributes:@{NSFontAttributeName:metricFont,NSForegroundColorAttributeName:HostSecondaryText(),NSParagraphStyleAttributeName:summaryPara}]];
+    [summaryAttr appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%lu\n",(unsigned long)failed] attributes:@{NSFontAttributeName:metricNumFont,NSForegroundColorAttributeName:(failed>0?UIColor.systemOrangeColor:HostText()),NSParagraphStyleAttributeName:summaryPara}]];
+    [summaryAttr appendAttributedString:[[NSAttributedString alloc] initWithString:coverageLine attributes:@{NSFontAttributeName:metaFont,NSForegroundColorAttributeName:HostMutedText(),NSParagraphStyleAttributeName:summaryPara}]];
+    self.dashboardSummaryLabel.attributedText=summaryAttr;
+    self.dashboardSummaryLabel.accessibilityLabel=[NSString stringWithFormat:@"资源架构总览，订阅启用 %lu 项，未检测 %lu 项，检测失败 %lu 项，%@。检测结果仅表示连接状态。",(unsigned long)enabledSubs,(unsigned long)unprobed,(unsigned long)failed,coverageLine];
+    UIFont *healthFont=self.dashboardHealthBadge.font;
     if(self.probingResources){
-        self.dashboardHealthBadge.text=@"  ⚡ 测速中…  ";
-        self.dashboardHealthBadge.textColor=UIColor.systemOrangeColor;
-        self.dashboardHealthBadge.backgroundColor=[UIColor.systemOrangeColor colorWithAlphaComponent:0.14];
-        HostSetLayerBorderColor(self.dashboardHealthBadge,[UIColor.systemOrangeColor colorWithAlphaComponent:0.35]);
+        UIColor *c=UIColor.systemOrangeColor;
+        self.dashboardHealthBadge.attributedText=CCTVResourceSymbolBadgeText(@"bolt.fill",@"测速中…",c,healthFont);
+        self.dashboardHealthBadge.accessibilityLabel=@"测速中";
+        self.dashboardHealthBadge.backgroundColor=[c colorWithAlphaComponent:0.14];
+        HostSetLayerBorderColor(self.dashboardHealthBadge,[c colorWithAlphaComponent:0.35]);
     }else if(attention>0){
-        self.dashboardHealthBadge.text=[NSString stringWithFormat:@"  ⚠ %lu 待处理  ",(unsigned long)attention];
-        self.dashboardHealthBadge.textColor=UIColor.systemOrangeColor;
-        self.dashboardHealthBadge.backgroundColor=[UIColor.systemOrangeColor colorWithAlphaComponent:0.14];
-        HostSetLayerBorderColor(self.dashboardHealthBadge,[UIColor.systemOrangeColor colorWithAlphaComponent:0.35]);
+        UIColor *c=UIColor.systemOrangeColor;
+        NSString *lbl=[NSString stringWithFormat:@"%lu 待处理",(unsigned long)attention];
+        self.dashboardHealthBadge.attributedText=CCTVResourceSymbolBadgeText(@"exclamationmark.triangle.fill",lbl,c,healthFont);
+        self.dashboardHealthBadge.accessibilityLabel=lbl;
+        self.dashboardHealthBadge.backgroundColor=[c colorWithAlphaComponent:0.14];
+        HostSetLayerBorderColor(self.dashboardHealthBadge,[c colorWithAlphaComponent:0.35]);
     }else{
-        self.dashboardHealthBadge.text=@"  ● 无待处理项  ";
         UIColor *okColor=[UIColor colorWithRed:0.19 green:0.82 blue:0.35 alpha:1.0];
-        self.dashboardHealthBadge.textColor=okColor;
+        self.dashboardHealthBadge.attributedText=CCTVResourceSymbolBadgeText(@"circle.fill",@"无待处理项",okColor,healthFont);
+        self.dashboardHealthBadge.accessibilityLabel=@"无待处理项";
         self.dashboardHealthBadge.backgroundColor=HostSuccessSurface();
         HostSetLayerBorderColor(self.dashboardHealthBadge,[okColor colorWithAlphaComponent:0.36]);
     }
     NSArray<NSString *> *values=@[
         [NSString stringWithFormat:@"%lu",(unsigned long)total],
-        [NSString stringWithFormat:@"%lu/%lu",(unsigned long)runningServices,(unsigned long)totalServices],
+        [NSString stringWithFormat:@"%lu",(unsigned long)runningServices],
         [NSString stringWithFormat:@"%lu",(unsigned long)catalogs],
         [NSString stringWithFormat:@"%lu",(unsigned long)attention]
     ];
+    if(self.dashboardMetricTitleLabels.count>1){
+        self.dashboardMetricTitleLabels[1].text=[NSString stringWithFormat:@"运行服务 · 共 %lu",(unsigned long)totalServices];
+    }
     NSArray<NSString *> *kinds=@[@"all",@"script",@"catalog",@"attention"];
     for(NSUInteger i=0;i<self.dashboardMetricValueLabels.count&&i<values.count;i++){
         self.dashboardMetricValueLabels[i].text=values[i];
         BOOL active=[self.selectedKind isEqualToString:kinds[i]];
         UIButton *tile=self.dashboardMetricButtons[i];
-        tile.accessibilityValue=values[i];
+        tile.accessibilityValue=(i==1)?[NSString stringWithFormat:@"%lu / %lu",(unsigned long)runningServices,(unsigned long)totalServices]:values[i];
         tile.accessibilityTraits=UIAccessibilityTraitButton | (active?UIAccessibilityTraitSelected:0);
-        tile.backgroundColor=active?HostSelectedSurface():HostCard();
+        tile.backgroundColor=active?HostSelectedSurface():HostNeutralSurface();
         HostSetLayerBorderColor(tile,active?[HostAccent() colorWithAlphaComponent:0.45]:HostBorder());
         self.dashboardMetricValueLabels[i].textColor=active?HostAccent():(i==3&&attention>0?UIColor.systemOrangeColor:HostText());
     }
     if(self.dashboardQuickActionButtons.count>0){
         UIButton *probeBtn=self.dashboardQuickActionButtons.lastObject;
-        [probeBtn setTitle:self.probingResources?@"⚡ 测速中…":@"⚡ 一键测速" forState:UIControlStateNormal];
+        [probeBtn setTitle:self.probingResources?@"测速中…":@"一键测速" forState:UIControlStateNormal];
     }
 }
 
@@ -966,7 +1028,8 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 - (NSAttributedString *)attributedDetailForText:(NSString *)detailText font:(UIFont *)font {
     if(!detailText.length)return nil;
     NSMutableParagraphStyle *detailPara=[NSMutableParagraphStyle new];
-    detailPara.lineBreakMode=NSLineBreakByCharWrapping;
+    detailPara.lineBreakMode=NSLineBreakByWordWrapping;
+    detailPara.lineBreakStrategy=NSLineBreakStrategyPushOut;
     detailPara.lineSpacing=3.4;
     detailPara.paragraphSpacing=2.5;
     UIFont *baseFont=font?:HostMonospacedDigitFont(12.5,UIFontWeightRegular,UIFontTextStyleFootnote);
@@ -982,23 +1045,13 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         NSForegroundColorAttributeName:[HostText() colorWithAlphaComponent:0.90],
         NSFontAttributeName:firstLineFont
     } range:firstLineRange];
-    for(NSString *okWord in @[@"运行中",@"已启用",@"健康",@"内置官方源 · 实时同步"]){
-        NSRange r=[detailText rangeOfString:okWord];
-        if(r.location!=NSNotFound)[attrDetail addAttribute:NSForegroundColorAttributeName value:[UIColor colorWithRed:0.19 green:0.82 blue:0.35 alpha:0.95] range:r];
-    }
-    for(NSString *warnWord in @[@"失败",@"异常",@"错误",@"超时",@"不可用"]){
-        NSRange r=[detailText rangeOfString:warnWord];
-        if(r.location!=NSNotFound)[attrDetail addAttribute:NSForegroundColorAttributeName value:UIColor.systemOrangeColor range:r];
-    }
-    NSRange currentRange=[detailText rangeOfString:@"当前使用"];
-    if(currentRange.location!=NSNotFound)[attrDetail addAttribute:NSForegroundColorAttributeName value:HostAccent() range:currentRange];
     return attrDetail;
 }
 
 - (void)updateSortPillButton {
     if(!self.sortFilterButton)return;
-    NSDictionary *shortLabels=@{@"manual":@"⇅ 手动",@"name":@"⇅ A–Z",@"recent":@"⇅ 最近",@"attention":@"⇅ 待处理",@"latency":@"⇅ 测速"};
-    NSString *shortTitle=shortLabels[self.sortMode]?:@"⇅ 手动";
+    NSDictionary *shortLabels=@{@"manual":@"手动",@"name":@"A–Z",@"recent":@"最近",@"attention":@"待处理",@"latency":@"测速"};
+    NSString *shortTitle=shortLabels[self.sortMode]?:@"手动";
     BOOL customSort=![self.sortMode isEqual:@"manual"];
     [self.sortFilterButton setTitle:shortTitle forState:UIControlStateNormal];
     self.sortFilterButton.backgroundColor=customSort?HostSelectedSurface():HostNeutralSurface();
@@ -1023,19 +1076,22 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     [children addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[moreFilter]]];
     self.sortFilterButton.menu=[UIMenu menuWithTitle:@"资源排序方式" children:children];
 }
-- (NSString *)statusBadgeTextForProfile:(NSDictionary *)profile textColor:(UIColor * __autoreleasing *)textColorOut backgroundColor:(UIColor * __autoreleasing *)bgColorOut borderColor:(UIColor * __autoreleasing *)borderColorOut {
+- (NSString *)statusBadgeTextForProfile:(NSDictionary *)profile symbolName:(NSString * __autoreleasing *)symbolOut textColor:(UIColor * __autoreleasing *)textColorOut backgroundColor:(UIColor * __autoreleasing *)bgColorOut borderColor:(UIColor * __autoreleasing *)borderColorOut {
     BOOL isCurrent=[profile[@"current"] boolValue];
     BOOL plugin=[profile[@"type"] isEqual:@"plugin"],tvbox=[profile[@"type"] isEqual:@"tvbox"];
     BOOL attention=[self profile:profile matchesKind:@"attention"];
     UIColor *textColor=HostSecondaryText(),*bgColor=HostNeutralSurface(),*borderColor=HostBorder();
-    NSString *text=@"  ● 就绪  ";
+    NSString *symbol=@"circle.fill";
+    NSString *text=@"就绪";
     if(isCurrent){
-        text=@"  ● 当前使用  ";
+        symbol=@"circle.fill";
+        text=@"当前使用";
         textColor=HostAccent();
         bgColor=HostSelectedSurface();
         borderColor=[HostAccent() colorWithAlphaComponent:0.38];
     }else if(attention){
-        text=@"  ⚠ 待处理  ";
+        symbol=@"exclamationmark.triangle.fill";
+        text=@"待处理";
         textColor=UIColor.systemOrangeColor;
         bgColor=[UIColor.systemOrangeColor colorWithAlphaComponent:0.14];
         borderColor=[UIColor.systemOrangeColor colorWithAlphaComponent:0.35];
@@ -1044,34 +1100,40 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         NSString *identifier=[source hasPrefix:@"plugin:"]?[source substringFromIndex:7]:@"";
         BOOL running=identifier.length&&[PyHost isRunningServiceIdentifier:identifier];
         if(running){
-            text=@"  ● 运行中  ";
+            symbol=@"circle.fill";
+            text=@"运行中";
             textColor=[UIColor colorWithRed:0.19 green:0.82 blue:0.35 alpha:1.0];
             bgColor=HostSuccessSurface();
             borderColor=[textColor colorWithAlphaComponent:0.36];
         }else if([profile[@"enabled"] boolValue]){
-            text=@"  ● 已启用  ";
+            symbol=@"circle.fill";
+            text=@"已启用";
             textColor=HostAccent();
             bgColor=HostSelectedSurface();
             borderColor=[HostAccent() colorWithAlphaComponent:0.28];
         }else{
-            text=@"  ○ 按需启动  ";
+            symbol=@"circle";
+            text=@"按需启动";
             textColor=HostMutedText();
             bgColor=HostNeutralSurface();
             borderColor=HostBorder();
         }
     }else if(tvbox){
         NSUInteger supported=[profile[@"supportedCount"] unsignedIntegerValue];
-        text=supported>0?[NSString stringWithFormat:@"  ● %lu 可用  ",(unsigned long)supported]:@"  ● 按需加载  ";
+        symbol=@"circle.fill";
+        text=supported>0?[NSString stringWithFormat:@"%lu 可用",(unsigned long)supported]:@"按需加载";
         textColor=HostSecondaryText();
         bgColor=HostRaisedSurface();
         borderColor=HostBorder();
     }else{
         BOOL enabled=[profile[@"enabled"] boolValue];
-        text=enabled?@"  ● 已启用  ":@"  ○ 已停用  ";
+        symbol=enabled?@"circle.fill":@"circle";
+        text=enabled?@"已启用":@"已停用";
         textColor=enabled?HostAccent():HostMutedText();
         bgColor=enabled?HostSelectedSurface():HostNeutralSurface();
         borderColor=enabled?[HostAccent() colorWithAlphaComponent:0.28]:HostBorder();
     }
+    if(symbolOut)*symbolOut=symbol;
     if(textColorOut)*textColorOut=textColor;
     if(bgColorOut)*bgColorOut=bgColor;
     if(borderColorOut)*borderColorOut=borderColor;
@@ -1296,7 +1358,10 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         NSString *kind=[profile[@"resourceKind"] isEqual:@"live"]?@"直播服务":([profile[@"resourceKind"] isEqual:@"vod"]?@"影视服务":([profile[@"resourceKind"] isEqual:@"both"]?@"影视 / 直播服务":@"待识别能力"));
         NSString *rawStatus=[profile[@"status"] isKindOfClass:NSString.class]?profile[@"status"]:@"未启动";
         if([rawStatus isEqualToString:@"已停止 · HTTP 健康状态未知"])rawStatus=@"已停止 · 按需启动";
-        NSMutableArray *lines=[NSMutableArray arrayWithObject:[NSString stringWithFormat:@"%@ · %@ · %@",kind,profile[@"runtime"]?:@"引擎未知",rawStatus]];
+        NSString *rtRaw=[profile[@"runtime"] isKindOfClass:NSString.class]?profile[@"runtime"]:@"";
+        NSString *rtLower=rtRaw.lowercaseString;
+        NSString *shortRt=[rtLower isEqualToString:@"javascript"]?@"JS":([rtLower isEqualToString:@"python"]?@"PY":([rtLower isEqualToString:@"node"]?@"Node":(rtRaw.length?rtRaw:@"引擎未知")));
+        NSMutableArray *lines=[NSMutableArray arrayWithObjects:[NSString stringWithFormat:@"%@ · %@",kind,shortRt],rawStatus,nil];
         NSTimeInterval updated=[profile[@"updatedAt"] doubleValue];if(updated>0){NSDateFormatter *formatter=CCTVResourceListDateFormatter();[lines addObject:[NSString stringWithFormat:@"最近更新 %@",[formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:updated]]]];}
         if([profile[@"subscriptionURL"] length]){
             [lines addObject:[NSString stringWithFormat:@"%@ 个缓存频道 · %@",profile[@"channelCount"]?:@0,profile[@"subscriptionStatus"]?:@"尚未读取清单"]];
@@ -1313,16 +1378,16 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         NSTimeInterval updated=[profile[@"updatedAt"] doubleValue];NSDateFormatter *savedFormatter=CCTVResourceListDateFormatter();NSString *saved=updated>0?[NSString stringWithFormat:@"最近保存 %@",[savedFormatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:updated]]]:@"尚无保存时间";
         NSString *tvboxResult=macCMS?[NSString stringWithFormat:@"%@ · 选中后浏览 · 仅请求当前接口\n%@",catalogTitle,saved]:[NSString stringWithFormat:@"%@ · %lu 个站点 · %lu 个已识别 · %lu 个直播列表\n%@",catalogTitle,(unsigned long)[profile[@"siteCount"] unsignedIntegerValue],(unsigned long)[profile[@"supportedCount"] unsignedIntegerValue],(unsigned long)[profile[@"liveCount"] unsignedIntegerValue],saved];if(cacheKey.length)self.detailSummaryCache[cacheKey]=tvboxResult;return tvboxResult;
     }
-    NSTimeInterval updated=[profile[@"updatedAt"] doubleValue];NSString *refreshInfo=[profile[@"native"] boolValue]?@"内置官方源 · 实时同步":@"尚无成功刷新记录";
+    NSTimeInterval updated=[profile[@"updatedAt"] doubleValue];NSString *refreshInfo=[profile[@"native"] boolValue]?@"实时同步":@"尚无成功刷新记录";
     if(updated>0){NSDateFormatter *formatter=CCTVResourceListDateFormatter();refreshInfo=[NSString stringWithFormat:@"最近成功 %@",[formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:updated]]];}
     NSString *source=[profile[@"source"] isKindOfClass:NSString.class]?profile[@"source"]:@"";
     NSString *location=[source hasPrefix:@"local-playlist:"]?@"本机文件":(source.length?[NSURL URLWithString:source].host?:@"直播订阅":@"官方频道目录");
-    NSString *summary=[NSString stringWithFormat:@"%@ 个频道 · EPG %@\n%@ · %@",profile[@"count"]?:@0,profile[@"epgStatus"]?:@"自动匹配",location,refreshInfo];
-    if([profile[@"status"] isKindOfClass:NSString.class]&&[profile[@"status"] length])summary=[summary stringByAppendingFormat:@"\n%@",profile[@"status"]];
+    NSString *summary=[NSString stringWithFormat:@"%@ 个频道 · EPG %@ · %@\n%@",profile[@"count"]?:@0,profile[@"epgStatus"]?:@"自动匹配",refreshInfo,location];
+    if([profile[@"status"] isKindOfClass:NSString.class]&&[profile[@"status"] length])summary=[summary stringByAppendingFormat:@" · %@",profile[@"status"]];
     NSString *logoBadge=!logoOn?@"台标已关闭":(cornerOn?@"台标：列表+右上角":@"台标：仅列表");
     NSString *previewBadge=previewOn?@"预览图:开":@"预览图:关";
     NSString *telemetryBadge=telemetryOn?@"速率延迟:开":@"速率延迟:关";
-    summary=[summary stringByAppendingFormat:@" · %@ · %@ · %@",logoBadge,previewBadge,telemetryBadge];
+    summary=[summary stringByAppendingFormat:@"\n%@ · %@ · %@",logoBadge,previewBadge,telemetryBadge];
     if(cacheKey.length)self.detailSummaryCache[cacheKey]=summary;
     return summary;
 }
@@ -1615,23 +1680,20 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     if(cached)return cached.doubleValue;
     BOOL plugin=[profile[@"type"] isEqual:@"plugin"],tvbox=[profile[@"type"] isEqual:@"tvbox"],hasExportMenu=plugin||[profile[@"source"] length]||[profile[@"native"] boolValue];
     BOOL hasSwitch=plugin||(!tvbox&&([profile[@"source"] length]||[profile[@"native"] boolValue]||!hasExportMenu));
-    CGFloat trailingClusterWidth=16+8+44+(hasSwitch?(8+CCTVResourceRowSwitchWidth()):0);
+    CGFloat trailingClusterWidth=20+12+44+(hasSwitch?(8+CCTVResourceRowSwitchWidth()):0);
     CGFloat textWidth=MAX(44,cardWidth-16-3.5-8-10-trailingClusterWidth-16);
     UIFont *titleFont=HostRoundedFont(16, UIFontWeightBold, UIFontTextStyleHeadline),*detailFont=HostMonospacedDigitFont(12.5, UIFontWeightRegular, UIFontTextStyleFootnote);
     CGRect titleBounds=[title boundingRectWithSize:CGSizeMake(textWidth,ceil(titleFont.lineHeight*2)) options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading attributes:@{NSFontAttributeName:titleFont} context:nil];
-    NSMutableParagraphStyle *paragraph=[NSMutableParagraphStyle new];paragraph.lineBreakMode=NSLineBreakByCharWrapping;paragraph.lineSpacing=3.2;paragraph.paragraphSpacing=2.0;
+    NSMutableParagraphStyle *paragraph=[NSMutableParagraphStyle new];paragraph.lineBreakMode=NSLineBreakByWordWrapping;paragraph.lineBreakStrategy=NSLineBreakStrategyPushOut;paragraph.lineSpacing=3.4;paragraph.paragraphSpacing=2.5;
     CGRect detailBounds=[detail boundingRectWithSize:CGSizeMake(textWidth,CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading attributes:@{NSFontAttributeName:detailFont,NSParagraphStyleAttributeName:paragraph} context:nil];
     CGFloat titleHeight=MIN(ceil(titleFont.lineHeight*2),MAX(ceil(titleFont.lineHeight),ceil(titleBounds.size.height)));
     CGFloat detailHeight=MAX(ceil(detailFont.lineHeight),ceil(detailBounds.size.height));
-    CGFloat computedHeight=MAX(98,ceil(14+titleHeight+6+20+12+detailHeight+14+4));
+    CGFloat computedHeight=MAX(96,ceil(14+titleHeight+6+20+8+detailHeight+14+4));
     [self.rowHeightCache setObject:@(computedHeight) forKey:cacheKey];
     return computedHeight;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    NSUInteger enabledSubscriptions=0,enabledServices=0,catalogs=0,runningServices=0;
-    for(NSDictionary *p in self.profiles){if([p[@"type"] isEqual:@"plugin"]){if([p[@"enabled"] boolValue])enabledServices++;NSString *source=[p[@"source"] isKindOfClass:NSString.class]?p[@"source"]:@"";NSString *identifier=[source hasPrefix:@"plugin:"]?[source substringFromIndex:7]:@"";if(identifier.length&&[PyHost isRunningServiceIdentifier:identifier])runningServices++;}else if([p[@"type"] isEqual:@"tvbox"])catalogs++;else if([p[@"enabled"] boolValue])enabledSubscriptions++;}
-    // 这里统计的是“已启用”，不是“正在运行”：已启用 ≠ 进程运行中 ≠ 接口健康 ≠ 能播；运行中单独计数。
-    return [NSString stringWithFormat:@"共 %lu 项 · 合集 %lu · 订阅启用 %lu · 服务启用 %lu · 运行中 %lu",(unsigned long)self.profiles.count,(unsigned long)catalogs,(unsigned long)enabledSubscriptions,(unsigned long)enabledServices,(unsigned long)runningServices];
+    return @"资源列表";
 }
 - (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
     HostStyleSectionHeaderView(view);
@@ -1642,10 +1704,10 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         c = [[CCTVResourceProfileCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"profile"];
     if(ip.row<0||ip.row>=self.profiles.count)return c;
     c.backgroundColor = HostCard();
-    c.layer.cornerRadius = 14;
+    c.layer.cornerRadius = 0;
     c.layer.cornerCurve = kCACornerCurveContinuous;
-    c.layer.borderWidth = 0.6;
-    HostSetLayerBorderColor(c, HostBorder());
+    c.layer.borderWidth = 0;
+    HostSetLayerBorderColor(c, UIColor.clearColor);
     c.clipsToBounds = YES;
     c.textLabel.textColor = HostText();
     c.textLabel.font = HostRoundedFont(16, UIFontWeightBold, UIFontTextStyleHeadline);
@@ -1659,12 +1721,13 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     // lines. Let Auto Layout size the cell from the complete, bounded summary
     // so a long URL cannot paint over the following resource row.
     c.detailTextLabel.numberOfLines = 0;
-    c.detailTextLabel.lineBreakMode=NSLineBreakByCharWrapping;
+    c.detailTextLabel.lineBreakMode=NSLineBreakByWordWrapping;
     c.imageView.tintColor = HostAccent();
     c.iconBadgeContainer.hidden = YES;
     c.profileIconView.hidden = YES;
     c.imageView.image = nil;
-    c.dragHandleView.tintColor = HostMutedText();
+    c.dragHandleView.tintColor = HostSecondaryText();
+    c.dragHandleView.alpha = 0.80;
     c.accessoryView = nil;
     c.accessoryType = UITableViewCellAccessoryNone;
     [c setTrailingRowSwitch:nil];
@@ -1681,7 +1744,6 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         c.textLabel.text=profileName;
         c.detailTextLabel.text=[self resourceDetailForProfile:p];
         if(c.detailTextLabel.text.length){c.detailTextLabel.attributedText=[self attributedDetailForText:c.detailTextLabel.text font:c.detailTextLabel.font];}else{c.detailTextLabel.attributedText=nil;}
-        c.detailDivider.backgroundColor=[HostSeparator() colorWithAlphaComponent:0.42];
         UIColor *iconTint=nil;
         NSString *iconSymbol=[self semanticIconNameForProfile:p tintColor:&iconTint];
         c.profileIconView.image=[UIImage systemImageNamed:iconSymbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold]];
@@ -1695,15 +1757,19 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         c.profileSource=rowSource;
         __weak typeof(self) weakLatencySelf=self;
         c.onTapLatency=^(NSString *tappedSource){[weakLatencySelf probeSingleProfile:tappedSource];};
+        NSString *statusSymbol=nil;
         UIColor *statusTextColor=nil,*statusBgColor=nil,*statusBorderColor=nil;
-        NSString *statusText=[self statusBadgeTextForProfile:p textColor:&statusTextColor backgroundColor:&statusBgColor borderColor:&statusBorderColor];
-        c.statusBadge.text=statusText;c.statusBadge.textColor=statusTextColor?:HostSecondaryText();c.statusBadge.backgroundColor=statusBgColor?:HostNeutralSurface();HostSetLayerBorderColor(c.statusBadge,statusBorderColor?:HostBorder());
+        NSString *statusText=[self statusBadgeTextForProfile:p symbolName:&statusSymbol textColor:&statusTextColor backgroundColor:&statusBgColor borderColor:&statusBorderColor];
+        c.statusBadge.attributedText=CCTVResourceSymbolBadgeText(statusSymbol,statusText,statusTextColor?:HostSecondaryText(),c.statusBadge.font);c.statusBadge.accessibilityLabel=statusText;c.statusBadge.backgroundColor=statusBgColor?:HostNeutralSurface();HostSetLayerBorderColor(c.statusBadge,statusBorderColor?:HostBorder());
         c.capabilityBadge.text=[self capabilityTagForProfile:p];c.capabilityBadge.hidden=!c.capabilityBadge.text.length;c.capabilityBadge.textColor=HostSecondaryText();c.capabilityBadge.backgroundColor=HostRaisedSurface();HostSetLayerBorderColor(c.capabilityBadge,HostBorder());
         BOOL isCurrent=[p[@"current"] boolValue];
-        c.leadingAccentBar.backgroundColor=isCurrent?HostAccent():([p[@"enabled"] boolValue]?[(iconTint?:HostAccent()) colorWithAlphaComponent:0.82]:[HostMutedText() colorWithAlphaComponent:0.38]);
-        c.topSpecularLine.backgroundColor=[UIColor colorWithWhite:1.0 alpha:isCurrent?0.18:0.08];if(isCurrent){c.layer.borderWidth=1.15;HostSetLayerBorderColor(c,HostAccent());c.iconBadgeContainer.backgroundColor=[HostAccent() colorWithAlphaComponent:0.22];}
+        c.leadingAccentBar.backgroundColor=isCurrent?[HostSecondaryText() colorWithAlphaComponent:0.55]:([p[@"enabled"] boolValue]?[(iconTint?:HostAccent()) colorWithAlphaComponent:0.82]:[HostMutedText() colorWithAlphaComponent:0.38]);
+        c.topSpecularLine.backgroundColor=[UIColor colorWithWhite:1.0 alpha:isCurrent?0.18:0.08];if(isCurrent){c.layer.cornerRadius=12;c.layer.borderWidth=1.15;HostSetLayerBorderColor(c,HostAccent());c.iconBadgeContainer.backgroundColor=[HostAccent() colorWithAlphaComponent:0.22];}
         c.protocolBadge.backgroundColor=HostSelectedSurface();c.protocolBadge.textColor=HostAccent();HostSetLayerBorderColor(c.protocolBadge,[HostAccent() colorWithAlphaComponent:0.32]);
-        NSString *protoTag=plugin?(p[@"runtime"]?:@"插件"):(tvbox?([p[@"catalogKind"] isEqual:@"maccms"]?@"MacCMS":@"合集"):@"M3U");c.protocolBadge.text=[NSString stringWithFormat:@" %@ ",protoTag];
+        NSString *rawRuntime=[p[@"runtime"] isKindOfClass:NSString.class]?p[@"runtime"]:@"";
+        NSString *rtLower=rawRuntime.lowercaseString;
+        NSString *shortRuntime=[rtLower isEqualToString:@"javascript"]?@"JS":([rtLower isEqualToString:@"python"]?@"PY":([rtLower isEqualToString:@"node"]?@"Node":(rawRuntime.length>4?[[rawRuntime substringToIndex:3] uppercaseString]:(rawRuntime.length?rawRuntime:@"插件"))));
+        NSString *protoTag=plugin?shortRuntime:(tvbox?([p[@"catalogKind"] isEqual:@"maccms"]?@"MacCMS":@"合集"):@"M3U");c.protocolBadge.text=[NSString stringWithFormat:@" %@ ",protoTag];
         [c setNeedsLayout];
         UISwitch *pendingRowSwitch=nil;
         if(!plugin&&!tvbox){
@@ -1995,13 +2061,12 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     label.lineBreakStrategy=NSLineBreakStrategyPushOut;
     label.accessibilityIdentifier=@"resource-list-summary";
     [container addSubview:label];
-    [NSLayoutConstraint activateConstraints:@[[label.leadingAnchor constraintEqualToAnchor:container.leadingAnchor constant:22],[label.trailingAnchor constraintEqualToAnchor:container.trailingAnchor constant:-16],[label.topAnchor constraintEqualToAnchor:container.topAnchor],[label.bottomAnchor constraintEqualToAnchor:container.bottomAnchor]]];
+    [NSLayoutConstraint activateConstraints:@[[label.leadingAnchor constraintEqualToAnchor:container.leadingAnchor constant:20],[label.trailingAnchor constraintEqualToAnchor:container.trailingAnchor constant:-20],[label.topAnchor constraintEqualToAnchor:container.topAnchor],[label.bottomAnchor constraintEqualToAnchor:container.bottomAnchor]]];
     return container;
 }
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
-    // 汇总文案在大字体/窄屏下会换成两行：按实际文本测高，最小 34pt。
     NSString *text=[self tableView:tableView titleForHeaderInSection:section]?:@"";
-    CGFloat width=MAX(1,tableView.bounds.size.width-22-16);
+    CGFloat width=MAX(1,tableView.bounds.size.width-40);
     UIFont *font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     CGRect bounds=[text boundingRectWithSize:CGSizeMake(width,CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading attributes:@{NSFontAttributeName:font} context:nil];
     return MAX(34,ceil(bounds.size.height)+8);

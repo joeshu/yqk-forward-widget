@@ -51,7 +51,7 @@ class SpatialImmersion2026Tests(unittest.TestCase):
     def test_item3_pill_button_contrast_shadow_and_border_refinement(self):
         theme_h = read_source("HostTheme.h")
         self.assertIn("button.titleLabel.layer.shadowColor", theme_h)
-        self.assertIn("button.titleLabel.layer.shadowRadius = primary ? 1.5 : 0;", theme_h)
+        self.assertIn("button.titleLabel.layer.shadowRadius = 0;", theme_h)
 
     def test_item4_bottom_dock_glass_and_live_mini_player_bar(self):
         root = read_source("RootViewController.m")

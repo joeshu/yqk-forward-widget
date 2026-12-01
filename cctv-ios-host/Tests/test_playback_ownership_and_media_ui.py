@@ -264,7 +264,7 @@ class PlaybackOwnershipAndMediaUIContracts(unittest.TestCase):
         self.assertIn('table.tableHeaderView=header', RESOURCE_SOURCE)
         self.assertIn('- (void)prepareForNavigationTransition;', RESOURCE_HEADER)
         self.assertIn('- (void)refreshHeaderAfterNavigationTransition;', RESOURCE_HEADER)
-        self.assertIn('self.resourceHeaderTopConstraint.constant=MAX(0,self.statusBarSafeInset)+4', RESOURCE_SOURCE)
+        self.assertIn('self.resourceHeaderTopConstraint.constant=HostStatusBarSafeTop(self.view,MAX(self.statusBarSafeInset,self.view.safeAreaInsets.top))+4', RESOURCE_SOURCE)
         self.assertIn('constraintEqualToAnchor:self.resourceHeader.topAnchor constant:4', RESOURCE_SOURCE)
         self.assertIn('- (void)setTopSafeAreaInset:(CGFloat)inset', RESOURCE_SOURCE)
         layout = method_body(ROOT_SOURCE, '- (void)viewDidLayoutSubviews')

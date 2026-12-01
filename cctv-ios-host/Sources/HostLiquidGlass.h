@@ -39,6 +39,9 @@ FOUNDATION_EXTERN void HostStyleVideoOverlayGlassContainerWithTint(UIView * _Nul
                                                                    CGFloat cornerRadius,
                                                                    UIColor * _Nullable tintColor);
 
+/// Clears any background tint, corner radius, border, or glass backdrop applied by HostStyleVideoOverlayGlassContainerWithTint.
+FOUNDATION_EXTERN void HostClearVideoOverlayGlassContainer(UIView * _Nullable view);
+
 /// Styles a micro status badge / pill (LIVE, 4K, route health, engine tag) with continuous corners and crisp border.
 FOUNDATION_EXTERN void HostStyleGlassBadge(UIView * _Nullable view, UIColor *tintColor, CGFloat cornerRadius);
 
