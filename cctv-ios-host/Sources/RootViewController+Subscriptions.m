@@ -723,7 +723,8 @@
     }];
     self.subscriptionEditTasks[source]=(id)task;
     [progress addAction:[UIAlertAction actionWithTitle:@"取消验证" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action){RootViewController *owner=weakSelf;if(owner.subscriptionEditTasks[source]==(id)task)[owner.subscriptionEditTasks removeObjectForKey:source];[task cancel];completion([NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]);}]];
-    [self.navigationController.topViewController presentViewController:progress animated:YES completion:^{[task resume];}];
+    [task resume];
+    [self.navigationController.topViewController presentViewController:progress animated:YES completion:nil];
 }
 - (void)editProfile:(NSString *)source {[self openSubscriptionProfile:source editing:YES];}
 - (void)openSubscriptionProfile:(NSString *)source editing:(BOOL)editing {
