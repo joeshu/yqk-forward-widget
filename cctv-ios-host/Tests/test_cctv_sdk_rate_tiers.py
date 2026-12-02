@@ -65,8 +65,12 @@ class CCTVSDKRateTiersContractTests(unittest.TestCase):
     def test_02_narrow_window_protection_for_cctv3_6_8_and_sdk_option_keys(self):
         self.assertIn('[lower isEqualToString:@"cctv3"] || [lower isEqualToString:@"cctv6"] || [lower isEqualToString:@"cctv8"]', self.rate_m)
         self.assertIn('if ([self isNarrowBitrateChannelID:channelID]) return @"b=200-1200";', self.rate_m)
+        # Non-overlapping SDK CDN bands prevent IJK/Cicada from dropping to 360P (600kbps)
+        for band in ('@"b=2200-4000"', '@"b=1600-2100"', '@"b=1300-1600"', '@"b=800-1200"', '@"b=200-700"'):
+            self.assertIn(band, self.rate_m)
         for key in (
             'CNPlayerConfigOptionKey_DefaultRate',
+            'CNPlayerConfigOptionKey_DefaultRateBitrate',
             'CNPlayerConfigOptionKey_VipRatePermission',
             'CNPlayerConfigOptionKey_LIVEBitrate_ADRange',
             'CNPlayerConfigOptionKey_CDNBitrate_info',
@@ -75,14 +79,18 @@ class CCTVSDKRateTiersContractTests(unittest.TestCase):
         ):
             self.assertIn(key, self.rate_m)
         self.assertIn('opts[kSDKOptVipRatePermission] = @"1";', self.rate_m)
+        self.assertNotIn('opts[kSDKOptDefaultRate] = @"AD";', self.rate_m)
         self.assertIn("+ (NSString *)adjustedUDRMURL:(NSString *)url channelID:(NSString *)channelID", self.rate_m)
 
     def test_03_cicada_track_selection_hls_variant_fix_and_descending_clamp(self):
         self.assertIn('NSSelectorFromString(@"getMediaInfo")', self.rate_m)
         self.assertIn('NSSelectorFromString(@"selectTrack:")', self.rate_m)
         self.assertIn('NSSelectorFromString(@"configVipRatePermission:")', self.rate_m)
-        self.assertIn('NSSelectorFromString(@"setBitratesArr:")', self.rate_m)
         self.assertIn('NSSelectorFromString(@"switchToRate:completionBlock:")', self.rate_m)
+        # Must NOT blindly inject fake rates into channelConfigItem.bitratesArr; must read real videoRateItems
+        self.assertNotIn('NSSelectorFromString(@"setBitratesArr:")', self.rate_m)
+        self.assertIn('CCTVRateCollectSDKVideoRates', self.rate_m)
+        self.assertIn('enforceRealSDKRateIfNeededForPlayer:', self.rate_m)
         # Must accept Cicada HLS variant trackType == 3 and exclude audio(1)/subtitle(2)
         self.assertIn("if (trackType == 1 || trackType == 2) continue;", self.rate_m)
         self.assertIn("(trackType == 3)", self.rate_m)
@@ -98,7 +106,7 @@ class CCTVSDKRateTiersContractTests(unittest.TestCase):
         self.assertIn("kRateSingleStallThreshold = 4.5;", self.rate_m)
         self.assertIn("kRateSwitchCooldownSeconds = 12.0;", self.rate_m)
         self.assertIn("kRateRecoveryStableSeconds = 60.0;", self.rate_m)
-        self.assertIn("if (self.observedVideoTracks.count == 1)", self.rate_m)
+        self.assertIn("if (self.observedVideoTracks.count == 1 || self.observedSDKRates.count == 1)", self.rate_m)
         self.assertIn("noteFirstRenderForPlayer:", self.rate_m)
         self.assertIn("noteLoadState:", self.rate_m)
         self.assertIn("notePeriodicTickForPlayer:", self.rate_m)

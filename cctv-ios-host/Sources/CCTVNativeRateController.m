@@ -15,6 +15,7 @@ NSString *const CCTVNativeRateTier360P = @"LD";
 NSString *const CCTVNativeRateTierAuto = @"AD";
 
 static NSString *const kSDKOptDefaultRate = @"CNPlayerConfigOptionKey_DefaultRate";
+static NSString *const kSDKOptDefaultRateBitrate = @"CNPlayerConfigOptionKey_DefaultRateBitrate";
 static NSString *const kSDKOptVipRatePermission = @"CNPlayerConfigOptionKey_VipRatePermission";
 static NSString *const kSDKOptLiveBitrateADRange = @"CNPlayerConfigOptionKey_LIVEBitrate_ADRange";
 static NSString *const kSDKOptCDNBitrateInfo = @"CNPlayerConfigOptionKey_CDNBitrate_info";
@@ -39,6 +40,9 @@ static const NSUInteger     kRateMaxRecoveryAttempts = 2;         // 单频道�
 @property (nonatomic, assign, readwrite) BOOL autoDowngraded;
 @property (nonatomic, copy, readwrite) NSString *autoDowngradeReason;
 
+@property (nonatomic, copy) NSArray<NSDictionary *> *observedSDKRates; // 频道真实 VDN videoRateItems（按码率降序，不含 AD）
+@property (nonatomic, copy) NSString *activeSDKRateCode;
+@property (nonatomic, assign) BOOL didEnforceSDKRateThisSession;
 @property (nonatomic, assign) NSTimeInterval firstRenderTime;
 @property (nonatomic, assign) NSTimeInterval stallStartTime;
 @property (nonatomic, assign) BOOL currentlyStalled;
@@ -56,6 +60,8 @@ static const NSUInteger     kRateMaxRecoveryAttempts = 2;         // 单频道�
         _activeTierID = [CCTVNativeRateController preferredTierID];
         _activeBitrateWindow = @"";
         _observedVideoTracks = @[];
+        _observedSDKRates = @[];
+        _activeSDKRateCode = @"";
         _selectedTrackIndex = -1;
         _autoDowngradeReason = @"";
         _stallTimestamps = [NSMutableArray array];
@@ -69,18 +75,23 @@ static const NSUInteger     kRateMaxRecoveryAttempts = 2;         // 单频道�
     static NSArray<NSDictionary *> *defs = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        // 对齐央视 CDN 实测 5 档（b=200-4000 覆盖全部 1080P/720P/576P/480P/360P）：
-        // 默认 1080P，源站无 1080P 时自动取最高可用轨（如 720P/540P），绝不掉最低档。
+        // 对齐 CNPlayerSDK 二进制内置非重叠 CDN 码率段与央视 CDN 实测 5 档变体：
+        // - HSD (b=2200-4000) -> 仅返回 _pd (1080P 3.2M)，IJK/Cicada 均不可能回落 360P
+        // - SD  (b=1600-2100) -> 仅返回 _td (720P 1.8M)
+        // - HD  (b=1300-1600) -> 仅返回 _ud (576P/540P 1.35M)
+        // - STD (b=800-1200)  -> 仅返回 _hd (480P 0.9M)
+        // - LD  (b=200-700)   -> 仅返回 _md (360P 0.6M)
+        // - AD  (b=200-4000)  -> 完整 5 档 ABR 自适应（仅在用户主动选择「自动」时使用）
         defs = @[
-            @{@"id": CCTVNativeRateTier1080P, @"title": @"1080P 超清（推荐）", @"short": @"1080P", @"subtitle": @"默认优选 1080P（3.2M，无 1080P 时取最高可用，弱网逐级下调）", @"sdkRate": @"HSD", @"window": @"b=200-4000", @"maxKbps": @4000, @"maxHeight": @1080, @"maxBps": @4000000, @"icon": @"sparkles"},
-            @{@"id": CCTVNativeRateTier720P, @"title": @"720P 高清", @"short": @"720P", @"subtitle": @"1280×720 高清均衡（约 1.8–2.1 Mbps）", @"sdkRate": @"SD", @"window": @"b=200-2100", @"maxKbps": @2100, @"maxHeight": @720, @"maxBps": @2100000, @"icon": @"display"},
-            @{@"id": CCTVNativeRateTier540P, @"title": @"576P 标清+", @"short": @"576P", @"subtitle": @"1024×576 / 540P 流畅均衡（约 1.1–1.6 Mbps）", @"sdkRate": @"HD", @"window": @"b=200-1600", @"maxKbps": @1600, @"maxHeight": @576, @"maxBps": @1600000, @"icon": @"rectangle.on.rectangle"},
-            @{@"id": CCTVNativeRateTier480P, @"title": @"480P 标清", @"short": @"480P", @"subtitle": @"854×480 弱网稳态画质（约 0.9 Mbps）", @"sdkRate": @"STD", @"window": @"b=200-1000", @"maxKbps": @1000, @"maxHeight": @480, @"maxBps": @1000000, @"icon": @"cellularbars"},
-            @{@"id": CCTVNativeRateTier360P, @"title": @"360P 流畅", @"short": @"360P", @"subtitle": @"640×360 极速省流兜底（约 0.6 Mbps）", @"sdkRate": @"LD", @"window": @"b=200-700", @"maxKbps": @700, @"maxHeight": @360, @"maxBps": @700000, @"icon": @"tortoise"},
-            @{@"id": CCTVNativeRateTier1080P50, @"title": @"1080P 高帧率", @"short": @"1080P50", @"subtitle": @"1080P 50帧高码率（约 4–8 Mbps，无高帧率时取 1080P/最高）", @"sdkRate": @"HSDH", @"window": @"b=200-8000", @"maxKbps": @8000, @"maxHeight": @1080, @"maxBps": @8000000, @"icon": @"tv.fill"},
-            @{@"id": CCTVNativeRateTier4K, @"title": @"4K 超高清", @"short": @"4K", @"subtitle": @"2160P 超高清（仅 4K 频道可用，否则取最高可用轨）", @"sdkRate": @"4K", @"window": @"b=200-20000", @"maxKbps": @20000, @"maxHeight": @2160, @"maxBps": @20000000, @"icon": @"4k.tv"},
-            @{@"id": CCTVNativeRateTierMax, @"title": @"原画最高", @"short": @"最高", @"subtitle": @"不设上限锁定源站最高轨（无高码率时取最高可用）", @"sdkRate": @"AD", @"window": @"b=200-20000", @"maxKbps": @20000, @"maxHeight": @0, @"maxBps": @0, @"icon": @"tv"},
-            @{@"id": CCTVNativeRateTierAuto, @"title": @"自动（ABR 自适应）", @"short": @"自动", @"subtitle": @"在 360P–1080P 间由播放器随实时网速自动升降档", @"sdkRate": @"AD", @"window": @"b=200-4000", @"maxKbps": @4000, @"maxHeight": @0, @"maxBps": @0, @"icon": @"waveform.path.ecg"}
+            @{@"id": CCTVNativeRateTier1080P, @"title": @"1080P 超清（推荐）", @"short": @"1080P", @"subtitle": @"默认直锁 1080P（3.2M，无 1080P 时取最高可用，弱网逐级下调）", @"sdkRate": @"HSD", @"targetKbps": @3200, @"window": @"b=200-4000", @"cdnBand": @"b=2200-4000", @"maxKbps": @4000, @"maxHeight": @1080, @"maxBps": @4000000, @"icon": @"sparkles"},
+            @{@"id": CCTVNativeRateTier720P, @"title": @"720P 高清", @"short": @"720P", @"subtitle": @"1280×720 高清均衡（约 1.8–2.1 Mbps）", @"sdkRate": @"SD", @"targetKbps": @1800, @"window": @"b=200-2100", @"cdnBand": @"b=1600-2100", @"maxKbps": @2100, @"maxHeight": @720, @"maxBps": @2100000, @"icon": @"display"},
+            @{@"id": CCTVNativeRateTier540P, @"title": @"576P 标清+", @"short": @"576P", @"subtitle": @"1024×576 / 540P 流畅均衡（约 1.1–1.6 Mbps）", @"sdkRate": @"HD", @"targetKbps": @1350, @"window": @"b=200-1600", @"cdnBand": @"b=1300-1600", @"maxKbps": @1600, @"maxHeight": @576, @"maxBps": @1600000, @"icon": @"rectangle.on.rectangle"},
+            @{@"id": CCTVNativeRateTier480P, @"title": @"480P 标清", @"short": @"480P", @"subtitle": @"854×480 弱网稳态画质（约 0.9 Mbps）", @"sdkRate": @"STD", @"targetKbps": @900, @"window": @"b=200-1000", @"cdnBand": @"b=800-1200", @"maxKbps": @1200, @"maxHeight": @480, @"maxBps": @1200000, @"icon": @"cellularbars"},
+            @{@"id": CCTVNativeRateTier360P, @"title": @"360P 流畅", @"short": @"360P", @"subtitle": @"640×360 极速省流兜底（约 0.6 Mbps）", @"sdkRate": @"LD", @"targetKbps": @600, @"window": @"b=200-700", @"cdnBand": @"b=200-700", @"maxKbps": @700, @"maxHeight": @360, @"maxBps": @700000, @"icon": @"tortoise"},
+            @{@"id": CCTVNativeRateTier1080P50, @"title": @"1080P 高帧率", @"short": @"1080P50", @"subtitle": @"1080P 50帧高码率（约 4–8 Mbps，无高帧率时取 1080P/最高）", @"sdkRate": @"HSDH", @"targetKbps": @6000, @"window": @"b=200-8000", @"cdnBand": @"b=4000-8000", @"maxKbps": @8000, @"maxHeight": @1080, @"maxBps": @8000000, @"icon": @"tv.fill"},
+            @{@"id": CCTVNativeRateTier4K, @"title": @"4K 超高清", @"short": @"4K", @"subtitle": @"2160P 超高清（仅 4K 频道可用，否则取最高可用轨）", @"sdkRate": @"4K", @"targetKbps": @15000, @"window": @"b=200-20000", @"cdnBand": @"b=8000-20000", @"maxKbps": @20000, @"maxHeight": @2160, @"maxBps": @20000000, @"icon": @"4k.tv"},
+            @{@"id": CCTVNativeRateTierMax, @"title": @"原画最高", @"short": @"最高", @"subtitle": @"不设上限锁定源站最高轨（无高码率时取最高可用）", @"sdkRate": @"HSD", @"targetKbps": @15000, @"window": @"b=200-20000", @"cdnBand": @"b=2200-20000", @"maxKbps": @20000, @"maxHeight": @0, @"maxBps": @0, @"icon": @"tv"},
+            @{@"id": CCTVNativeRateTierAuto, @"title": @"自动（ABR 自适应）", @"short": @"自动", @"subtitle": @"在 360P–1080P 间由播放器随实时网速自动升降档", @"sdkRate": @"AD", @"targetKbps": @0, @"window": @"b=200-4000", @"cdnBand": @"b=200-4000", @"maxKbps": @4000, @"maxHeight": @0, @"maxBps": @0, @"icon": @"waveform.path.ecg"}
         ];
     });
     return defs;
@@ -156,30 +167,41 @@ static const NSUInteger     kRateMaxRecoveryAttempts = 2;         // 单频道�
 + (NSDictionary *)enrichedConfigOptionsForChannelID:(NSString *)channelID baseOptions:(NSDictionary *)baseOptions {
     NSMutableDictionary *opts = baseOptions ? [baseOptions mutableCopy] : [NSMutableDictionary dictionary];
     NSString *tierID = [self preferredTierID];
+    NSDictionary *def = [self definitionForTierID:tierID];
     NSString *window = [self bitrateWindowForTierID:tierID channelID:channelID];
     BOOL narrow = [self isNarrowBitrateChannelID:channelID];
 
-    // 1. 解除未登录 NLOGIN (b=200-1600) 限速并开启 VIP 档位权限，保证 Master M3U8 返回完整变体。
-    //    CNPlayerPolicyManager configWithOptions: 对 VipRatePermission 检查 NSString.length 再调 boolValue，
-    //    传 NSNumber(@YES) 会被静默置为 NO，必须传 @"1"。
-    //    默认 1080P 下 LIVEBitrate_ADRange = @"b=200-4000"（实测恰好覆盖 1080P/720P/576P/480P/360P 全部 5 档，
-    //    且对 540P 频道安全无害，不会因超高参数触发 CDN/SDK 回退最低码率）。
+    // 1. 解除未登录 NLOGIN 限速并开启 VIP 档位权限（VipRatePermission 必须传 NSString @"1"）。
+    // 2. 关键修复：不再强塞 DefaultRate=@"AD"！
+    //    此前 DefaultRate=@"AD" + b=200-4000 会让 CDN 返回 5 档 Master M3U8，
+    //    而 IJK 内核无 selectTrack:，会直接挑选最低的 360P (600kbps) 变体播放！
+    //    改为按目标档位传入精确 DefaultRate（默认 @"HSD"）+ DefaultRateBitrate（@"3200"），
+    //    并搭配非重叠 CDNBitrate_info（与 CNPlayerSDK 二进制内置一致）：
+    //    - 1080P 频道（如 CCTV-5/5+/16）直接命中 HSD -> b=2200-4000 -> CDN 仅返回 1080P 单轨，绝不掉最低；
+    //    - 540P 频道（如 CCTV-1/2）VDN 真实 bitratesArr 不含 HSD，SDK 自动回退最高可用固定档（HD/STD），
+    //      并在 handleVDNReadyForPlayer: 二次校准确保绝不落入 AD/360P！
     opts[kSDKOptVipRatePermission] = @"1";
-    opts[kSDKOptDefaultRate] = @"AD";
+    NSString *defaultRate = narrow ? ([tierID isEqualToString:CCTVNativeRateTier360P] ? @"LD" : @"STD") : (def[@"sdkRate"] ?: @"HSD");
+    opts[kSDKOptDefaultRate] = defaultRate;
+    NSInteger targetKbps = narrow ? ([tierID isEqualToString:CCTVNativeRateTier360P] ? 600 : 1000) : [def[@"targetKbps"] integerValue];
+    if (targetKbps > 0) {
+        opts[kSDKOptDefaultRateBitrate] = [NSString stringWithFormat:@"%ld", (long)targetKbps];
+    }
     opts[kSDKOptLiveBitrateADRange] = window;
 
-    // 2. 注入宽底线 (200-) 的 CDN 档位窗口、中文名与排序码率表，与实测变体一一对齐。
+    // 3. 精确非重叠 CDN 码率窗口（与 CNPlayerSDK 二进制 b=200-700 / 800-1200 / 1300-1600 / 1600-2100 / 2200-3600 对齐）：
+    //    确保每个固定档位向 CDN 请求单一清晰度变体，彻底杜绝 IJK / Cicada 误选 360P 最低档。
     opts[kSDKOptCDNBitrateInfo] = narrow
-        ? @{@"LD": @"b=200-700", @"STD": @"b=200-1000", @"HD": @"b=200-1200", @"SD": @"b=200-1200"}
+        ? @{@"LD": @"b=200-700", @"STD": @"b=800-1200", @"HD": @"b=800-1200", @"SD": @"b=800-1200"}
         : @{
             @"LD": @"b=200-700",
-            @"STD": @"b=200-1000",
-            @"HD": @"b=200-1600",
-            @"SD": @"b=200-2100",
-            @"HSD": @"b=200-4000",
-            @"HSDH": @"b=200-8000",
-            @"2K": @"b=200-12000",
-            @"4K": @"b=200-20000"
+            @"STD": @"b=800-1200",
+            @"HD": @"b=1300-1600",
+            @"SD": @"b=1600-2100",
+            @"HSD": @"b=2200-4000",
+            @"HSDH": @"b=4000-8000",
+            @"2K": @"b=8000-12000",
+            @"4K": @"b=12000-20000"
         };
     opts[kSDKOptRateNameInfo] = @{
         @"AD": @"自动",
@@ -194,10 +216,10 @@ static const NSUInteger     kRateMaxRecoveryAttempts = 2;         // 单频道�
     };
     opts[kSDKOptRateBitrateInfo] = @{
         @"LD": @"200,700",
-        @"STD": @"700,1000",
-        @"HD": @"1000,1600",
+        @"STD": @"800,1200",
+        @"HD": @"1300,1600",
         @"SD": @"1600,2100",
-        @"HSD": @"2100,4000",
+        @"HSD": @"2200,4000",
         @"HSDH": @"4000,8000",
         @"2K": @"8000,12000",
         @"4K": @"12000,20000"
@@ -266,6 +288,11 @@ static NSInteger CCTVRateSafeIntForKey(id target, NSString *key, NSInteger fallb
     return [val integerValue];
 }
 
+static NSString *CCTVRateSafeStringForKey(id target, NSString *key) {
+    id val = CCTVRateSafeValueForKey(target, key);
+    return ([val isKindOfClass:NSString.class] && [(NSString *)val length]) ? (NSString *)val : @"";
+}
+
 static id CCTVRateFindCicadaCore(id player) {
     if (!player) return nil;
     id cursor = player;
@@ -304,6 +331,106 @@ static BOOL CCTVRateInvokeSelectTrack(id cicadaCore, int trackIndex) {
     return YES;
 }
 
+static BOOL CCTVRateInvokeSwitchToRate(id player, NSString *sdkRate, void (^completion)(NSError *_Nullable error)) {
+    if (!player || !sdkRate.length) return NO;
+    SEL switchSel = NSSelectorFromString(@"switchToRate:completionBlock:");
+    if (![player respondsToSelector:switchSel]) return NO;
+    NSMethodSignature *sig = [player methodSignatureForSelector:switchSel];
+    if (!sig || sig.numberOfArguments != 4) return NO;
+    void (^cb)(NSError *) = ^(NSError *err) {
+        if (completion) {
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(err); });
+        }
+    };
+    ((void (*)(id, SEL, id, id))objc_msgSend)(player, switchSel, sdkRate, cb);
+    return YES;
+}
+
+static NSInteger CCTVRateRankForSDKRateCode(NSString *code) {
+    NSString *u = [code isKindOfClass:NSString.class] ? code.uppercaseString : @"";
+    if ([u isEqualToString:@"4K"] || [u isEqualToString:@"8K"]) return 700;
+    if ([u isEqualToString:@"2K"]) return 600;
+    if ([u isEqualToString:@"HSDH"]) return 500;
+    if ([u isEqualToString:@"HSD"]) return 400;
+    if ([u isEqualToString:@"SD"]) return 300;
+    if ([u isEqualToString:@"HD"]) return 200;
+    if ([u isEqualToString:@"STD"]) return 100;
+    if ([u isEqualToString:@"LD"]) return 50;
+    return 0;
+}
+
+static NSString *CCTVRateTierIDForSDKRateCode(NSString *code) {
+    NSString *u = [code isKindOfClass:NSString.class] ? code.uppercaseString : @"";
+    if ([u isEqualToString:@"4K"] || [u isEqualToString:@"8K"]) return CCTVNativeRateTier4K;
+    if ([u isEqualToString:@"HSDH"]) return CCTVNativeRateTier1080P50;
+    if ([u isEqualToString:@"HSD"]) return CCTVNativeRateTier1080P;
+    if ([u isEqualToString:@"SD"]) return CCTVNativeRateTier720P;
+    if ([u isEqualToString:@"HD"]) return CCTVNativeRateTier540P;
+    if ([u isEqualToString:@"STD"]) return CCTVNativeRateTier480P;
+    if ([u isEqualToString:@"LD"]) return CCTVNativeRateTier360P;
+    if ([u isEqualToString:@"AD"]) return CCTVNativeRateTierAuto;
+    return CCTVNativeRateTier1080P;
+}
+
+static NSArray<NSDictionary *> *CCTVRateCollectSDKVideoRates(id player, NSString **currentRateOut) {
+    if (currentRateOut) *currentRateOut = @"";
+    if (!player) return @[];
+    id item = CCTVRateSafeValueForKey(player, @"currentPlayerItem");
+    id rateMgr = CCTVRateSafeValueForKey(item, @"rateManager");
+    if (!rateMgr) return @[];
+    id curItem = CCTVRateSafeValueForKey(rateMgr, @"currentRateItem");
+    NSString *curCode = CCTVRateSafeStringForKey(curItem, @"rate");
+    if (currentRateOut) *currentRateOut = curCode;
+
+    id rawItems = CCTVRateSafeValueForKey(rateMgr, @"videoRateItems");
+    if (![rawItems isKindOfClass:NSArray.class] || ![(NSArray *)rawItems count]) {
+        rawItems = CCTVRateSafeValueForKey(rateMgr, @"rateItems");
+    }
+    if (![rawItems isKindOfClass:NSArray.class]) return @[];
+    NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    for (id ri in (NSArray *)rawItems) {
+        NSString *code = CCTVRateSafeStringForKey(ri, @"rate");
+        if (!code.length || [code.uppercaseString isEqualToString:@"AD"]) continue;
+        if ([seen containsObject:code.uppercaseString]) continue;
+        [seen addObject:code.uppercaseString];
+        NSInteger br = CCTVRateSafeIntForKey(ri, @"bitrate", 0);
+        NSString *name = CCTVRateSafeStringForKey(ri, @"name_cn");
+        [out addObject:@{
+            @"rate": code,
+            @"bitrate": @(br),
+            @"rank": @(CCTVRateRankForSDKRateCode(code)),
+            @"name": name.length ? name : code
+        }];
+    }
+    // 严格按画质等级 + 码率降序排列（index 0 = 频道最高固定清晰度，lastObject = 最低）
+    [out sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        NSInteger ra = [a[@"rank"] integerValue], rb = [b[@"rank"] integerValue];
+        if (ra != rb) return ra > rb ? NSOrderedAscending : NSOrderedDescending;
+        NSInteger ba = [a[@"bitrate"] integerValue], bb = [b[@"bitrate"] integerValue];
+        if (ba != bb) return ba > bb ? NSOrderedAscending : NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+    return out.copy;
+}
+
+static NSDictionary *CCTVRatePickSDKRateForTier(NSArray<NSDictionary *> *sortedRates, NSString *tierID) {
+    if (!sortedRates.count) return nil;
+    if ([tierID isEqualToString:CCTVNativeRateTierAuto]) return nil;
+    if ([tierID isEqualToString:CCTVNativeRateTierMax]) return sortedRates.firstObject;
+    NSDictionary *def = [CCTVNativeRateController definitionForTierID:tierID];
+    NSString *wantCode = def[@"sdkRate"] ?: @"HSD";
+    NSInteger wantRank = CCTVRateRankForSDKRateCode(wantCode);
+    // 降序列表中选择第一个 rank <= wantRank 的最高可用固定档（如无 1080P 则取 720P/576P，绝不掉 360P！）
+    for (NSDictionary *entry in sortedRates) {
+        NSInteger r = [entry[@"rank"] integerValue];
+        if (r > 0 && r <= wantRank) return entry;
+    }
+    // 若用户目标 >= 1080P 且源站码率代码非标准，兜底取最高可用固定档
+    if (wantRank >= 400) return sortedRates.firstObject;
+    return sortedRates.lastObject;
+}
+
 static NSArray<NSDictionary *> *CCTVRateCollectCicadaVideoTracks(id cicadaCore) {
     if (!cicadaCore) return @[];
     SEL infoSel = NSSelectorFromString(@"getMediaInfo");
@@ -332,7 +459,6 @@ static NSArray<NSDictionary *> *CCTVRateCollectCicadaVideoTracks(id cicadaCore) 
             @"bitrateBps": @(bps)
         }];
     }
-    // 严格按分辨率/码率降序排列：index 0 永远是最高画质轨，lastObject 是最低画质轨
     [videoTracks sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         NSInteger ha = [a[@"height"] integerValue], hb = [b[@"height"] integerValue];
         if (ha != hb) return ha > hb ? NSOrderedAscending : NSOrderedDescending;
@@ -353,10 +479,6 @@ static NSDictionary *CCTVRatePickTrackForTier(NSArray<NSDictionary *> *sortedTra
     NSInteger maxHeight = [def[@"maxHeight"] integerValue];
     double maxBps = [def[@"maxBps"] doubleValue];
 
-    // Pass 1：在降序列表中选择第一个同时满足分辨率上限与码率上限的最高可用轨。
-    // 例如目标 1080P (maxHeight=1080, maxBps=4.0M)：
-    // - 含 1080P(_pd 3.2M) 频道 → 命中 1080P；
-    // - 最高仅 720P/540P 频道 → 720<=1080 / 540<=1080，命中最高可用轨，绝不掉最低 360P！
     for (NSDictionary *tr in sortedTracks) {
         NSInteger h = [tr[@"height"] integerValue];
         double bps = [tr[@"bitrateBps"] doubleValue];
@@ -364,17 +486,12 @@ static NSDictionary *CCTVRatePickTrackForTier(NSArray<NSDictionary *> *sortedTra
         BOOL bpsOK = (maxBps <= 0) || (bps <= 0) || (bps <= maxBps * 1.25);
         if (heightOK && bpsOK) return tr;
     }
-
-    // Pass 2：若码率元数据偏高导致 Pass 1 未命中，按分辨率上限取最高可用轨。
     if (maxHeight > 0) {
         for (NSDictionary *tr in sortedTracks) {
             NSInteger h = [tr[@"height"] integerValue];
             if (h > 0 && h <= maxHeight + 24) return tr;
         }
     }
-
-    // Pass 3：高档位目标（1080P/1080P50/4K）兜底取最高可用轨（绝不回退最低轨）；
-    // 仅当用户主动选择低档上限（720P 及以下）且所有轨均高于上限时，才取最低可用轨。
     if (maxHeight >= 1080 || maxHeight <= 0) {
         return sortedTracks.firstObject;
     }
@@ -416,6 +533,9 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
     self.activeTierID = [CCTVNativeRateController preferredTierID];
     self.activeBitrateWindow = [CCTVNativeRateController bitrateWindowForTierID:self.activeTierID channelID:channelID];
     self.observedVideoTracks = @[];
+    self.observedSDKRates = @[];
+    self.activeSDKRateCode = @"";
+    self.didEnforceSDKRateThisSession = NO;
     self.selectedTrackIndex = -1;
     self.autoDowngraded = NO;
     self.autoDowngradeReason = @"";
@@ -444,22 +564,49 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
             [inv invoke];
         }
     }
-    if ([CCTVNativeRateController isNarrowBitrateChannelID:channelID]) return;
-    id item = CCTVRateSafeValueForKey(player, @"currentPlayerItem");
-    id vdnData = CCTVRateSafeValueForKey(item, @"vdnDataItem");
-    id chCfg = CCTVRateSafeValueForKey(vdnData, @"channelConfigItem");
-    SEL setArrSel = NSSelectorFromString(@"setBitratesArr:");
-    if (chCfg && [chCfg respondsToSelector:setArrSel]) {
-        NSMethodSignature *sig = [chCfg methodSignatureForSelector:setArrSel];
-        if (sig && sig.numberOfArguments == 3 && strcmp([sig getArgumentTypeAtIndex:2], "@") == 0) {
-            id rawArr = CCTVRateSafeValueForKey(chCfg, @"bitratesArr");
-            NSMutableArray<NSString *> *merged = [rawArr isKindOfClass:NSArray.class] ? [rawArr mutableCopy] : [NSMutableArray array];
-            for (NSString *code in @[@"AD", @"LD", @"STD", @"HD", @"SD", @"HSD", @"HSDH", @"4K"]) {
-                if (![merged containsObject:code]) [merged addObject:code];
-            }
-            ((void (*)(id, SEL, id))objc_msgSend)(chCfg, setArrSel, merged.copy);
+    // 重要：不再向 channelConfigItem.bitratesArr 强行注入频道源站并不存在的高档位，
+    // 避免 540P 频道误请求 b=2200-4000 空清单；改为读取 VDN 返回的真实 videoRateItems。
+    NSString *curCode = @"";
+    NSArray<NSDictionary *> *sdkRates = CCTVRateCollectSDKVideoRates(player, &curCode);
+    if (sdkRates.count) self.observedSDKRates = sdkRates;
+    if (curCode.length) self.activeSDKRateCode = curCode;
+}
+
+- (nullable NSString *)enforceRealSDKRateIfNeededForPlayer:(id)player trigger:(NSString *)trigger {
+    if (!player || self.didEnforceSDKRateThisSession) return nil;
+    NSString *tierID = self.activeTierID.length ? self.activeTierID : [CCTVNativeRateController preferredTierID];
+    if ([tierID isEqualToString:CCTVNativeRateTierAuto]) return nil;
+
+    NSString *curCode = @"";
+    NSArray<NSDictionary *> *sdkRates = CCTVRateCollectSDKVideoRates(player, &curCode);
+    if (sdkRates.count) self.observedSDKRates = sdkRates;
+    if (curCode.length) self.activeSDKRateCode = curCode;
+    if (!self.observedSDKRates.count) return nil;
+
+    NSDictionary *best = CCTVRatePickSDKRateForTier(self.observedSDKRates, tierID);
+    NSString *bestCode = best[@"rate"] ?: @"";
+    if (!bestCode.length) return nil;
+
+    NSInteger curRank = CCTVRateRankForSDKRateCode(curCode);
+    NSInteger bestRank = CCTVRateRankForSDKRateCode(bestCode);
+    BOOL isAD = [curCode.uppercaseString isEqualToString:@"AD"];
+    // 若 SDK 因无 1080P 而默认落到了 AD 或比最高可用固定档更低的档位（如 LD 360P），
+    // 立即通过 switchToRate: 切到该频道真实支持的最高可用固定档（如 HD 576P / SD 720P / HSD 1080P）！
+    if (isAD || (curRank < bestRank)) {
+        self.didEnforceSDKRateThisSession = YES;
+        if (CCTVRateInvokeSwitchToRate(player, bestCode, nil)) {
+            self.activeSDKRateCode = bestCode;
+            self.activeTierID = CCTVRateTierIDForSDKRateCode(bestCode);
+            return [NSString stringWithFormat:@"SDK(%@) 检测到当前档位 %@ 低于频道最高可用固定档，已直切至 %@（共 %lu 档可选）",
+                    trigger,
+                    curCode.length ? curCode : @"AD",
+                    [CCTVNativeRateController shortBadgeForTierID:self.activeTierID],
+                    (unsigned long)self.observedSDKRates.count];
         }
+    } else if (curCode.length) {
+        self.activeTierID = CCTVRateTierIDForSDKRateCode(curCode);
     }
+    return nil;
 }
 
 - (NSString *)lockPreferredTrackForPlayer:(id)player channelID:(NSString *)channelID trigger:(NSString *)trigger {
@@ -467,18 +614,23 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
     if (channelID.length) self.activeChannelID = channelID;
     NSString *tierID = self.activeTierID.length ? self.activeTierID : [CCTVNativeRateController preferredTierID];
     self.activeTierID = tierID;
+
+    // 1. 先检查 VDN 真实固定档位表（同时覆盖 IJK 与 Cicada 内核，彻底避免落入 AD/最低档）
+    NSString *sdkEnforceNote = [self enforceRealSDKRateIfNeededForPlayer:player trigger:trigger];
+
+    // 2. 若底层为 CicadaPlayer 且当前 Master M3U8 含多条视频轨，继续按目标档位精准 selectTrack:
     id cicada = CCTVRateFindCicadaCore(player);
-    if (!cicada) return nil;
+    if (!cicada) return sdkEnforceNote;
     NSArray<NSDictionary *> *tracks = CCTVRateCollectCicadaVideoTracks(cicada);
-    if (!tracks.count) return nil;
+    if (!tracks.count) return sdkEnforceNote;
     self.observedVideoTracks = tracks;
     if ([tierID isEqualToString:CCTVNativeRateTierAuto]) {
         self.selectedTrackIndex = -1;
         CCTVRateInvokeSelectTrack(cicada, -1);
-        return [NSString stringWithFormat:@"SDK(%@) 检测到 %lu 档视频轨，保持自动自适应（ABR）", trigger, (unsigned long)tracks.count];
+        return sdkEnforceNote ?: [NSString stringWithFormat:@"SDK(%@) 检测到 %lu 档视频轨，保持自动自适应（ABR）", trigger, (unsigned long)tracks.count];
     }
     NSDictionary *chosen = CCTVRatePickTrackForTier(tracks, tierID);
-    if (!chosen) return nil;
+    if (!chosen) return sdkEnforceNote;
     int idx = [chosen[@"trackIndex"] intValue];
     if (CCTVRateInvokeSelectTrack(cicada, idx)) {
         self.selectedTrackIndex = idx;
@@ -489,7 +641,7 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
                 idx,
                 CCTVRateFormatTrackSummary(chosen)];
     }
-    return nil;
+    return sdkEnforceNote;
 }
 
 - (NSString *)applyPreferredTrackOnPrepareDoneForPlayer:(id)player channelID:(NSString *)channelID {
@@ -501,7 +653,6 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
         self.firstRenderTime = now;
         self.stableSinceTime = now;
     }
-    // 若 PrepareDone 时 HLS 多轨尚未就绪导致未锁定目标轨，在首帧立即补锁，防止停留在最低 360P 轨。
     if (![self.activeTierID isEqualToString:CCTVNativeRateTierAuto] &&
         (self.observedVideoTracks.count == 0 || self.selectedTrackIndex < 0)) {
         return [self lockPreferredTrackForPlayer:player channelID:channelID trigger:@"FirstRender补锁"];
@@ -543,10 +694,10 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
         NSArray<NSDictionary *> *fresh = CCTVRateCollectCicadaVideoTracks(cicada);
         if (fresh.count) self.observedVideoTracks = fresh;
     }
-    // 单档频道（如仅 540P 的 CCTV-1/2）无可降轨道，不做无意义切档或重连。
-    if (self.observedVideoTracks.count == 1) {
-        return nil;
-    }
+    NSString *curCode = @"";
+    NSArray<NSDictionary *> *freshRates = CCTVRateCollectSDKVideoRates(player, &curCode);
+    if (freshRates.count) self.observedSDKRates = freshRates;
+    if (curCode.length) self.activeSDKRateCode = curCode;
 
     // 1. 优先在实测 Cicada 多轨中精确下调 1 轨（零重连秒切，绝不跳至最低档）
     if (cicada && self.observedVideoTracks.count > 1) {
@@ -583,10 +734,50 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
         return nil;
     }
 
-    // 2. 非 Cicada 内核回退：按阶梯下调 1 档，不污染用户持久首选
+    // 2. SDK 真实固定档位列表（IJK 内核或单变体直连）：按真实支持列表逐级下调 1 档
+    if (self.observedSDKRates.count > 1) {
+        NSInteger curPos = -1;
+        for (NSUInteger i = 0; i < self.observedSDKRates.count; i++) {
+            if ([self.observedSDKRates[i][@"rate"] caseInsensitiveCompare:self.activeSDKRateCode] == NSOrderedSame) {
+                curPos = (NSInteger)i;
+                break;
+            }
+        }
+        if (curPos < 0) curPos = 0;
+        if (curPos + 1 < (NSInteger)self.observedSDKRates.count) {
+            NSDictionary *nextEntry = self.observedSDKRates[(NSUInteger)(curPos + 1)];
+            NSString *nextCode = nextEntry[@"rate"] ?: @"";
+            if (nextCode.length && CCTVRateInvokeSwitchToRate(player, nextCode, nil)) {
+                NSString *prevBadge = [CCTVNativeRateController shortBadgeForTierID:self.activeTierID];
+                self.activeSDKRateCode = nextCode;
+                self.activeTierID = CCTVRateTierIDForSDKRateCode(nextCode);
+                self.autoDowngraded = YES;
+                self.autoDowngradeReason = reason ?: @"网速波动";
+                self.lastStepTime = now;
+                self.stableSinceTime = now;
+                self.currentlyStalled = NO;
+                self.stallStartTime = 0;
+                [self.stallTimestamps removeAllObjects];
+                return [NSString stringWithFormat:@"网速自适应降档（%@）：%@ → %@（保留用户首选 %@）",
+                        self.autoDowngradeReason,
+                        prevBadge,
+                        [CCTVNativeRateController shortBadgeForTierID:self.activeTierID],
+                        [CCTVNativeRateController shortBadgeForTierID:[CCTVNativeRateController preferredTierID]]];
+            }
+        }
+        return nil;
+    }
+
+    // 单档频道（无任何更低可用轨或 SDK 档位）不做无意义降档或重连
+    if (self.observedVideoTracks.count == 1 || self.observedSDKRates.count == 1) {
+        return nil;
+    }
+
+    // 3. 最终兜底：按阶梯下调 1 档
     NSString *nextTier = [self stepDownTierIDBelow:self.activeTierID];
     if (!nextTier) return nil;
     NSString *prevBadge = [CCTVNativeRateController shortBadgeForTierID:self.activeTierID];
+    NSDictionary *def = [CCTVNativeRateController definitionForTierID:nextTier];
     self.activeTierID = nextTier;
     self.autoDowngraded = YES;
     self.autoDowngradeReason = reason ?: @"网速波动";
@@ -595,15 +786,9 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
     self.currentlyStalled = NO;
     self.stallStartTime = 0;
     [self.stallTimestamps removeAllObjects];
-    SEL switchSel = NSSelectorFromString(@"switchToRate:completionBlock:");
-    NSDictionary *def = [CCTVNativeRateController definitionForTierID:nextTier];
-    if (player && [player respondsToSelector:switchSel]) {
-        NSMethodSignature *sig = [player methodSignatureForSelector:switchSel];
-        if (sig && sig.numberOfArguments == 4) {
-            void (^noop)(NSError *) = ^(__unused NSError *e) {};
-            ((void (*)(id, SEL, id, id))objc_msgSend)(player, switchSel, def[@"sdkRate"] ?: @"SD", noop);
-            return [NSString stringWithFormat:@"网速自适应降档（%@）：%@ → %@", self.autoDowngradeReason, prevBadge, def[@"short"]];
-        }
+    if (CCTVRateInvokeSwitchToRate(player, def[@"sdkRate"] ?: @"SD", nil)) {
+        self.activeSDKRateCode = def[@"sdkRate"] ?: @"SD";
+        return [NSString stringWithFormat:@"网速自适应降档（%@）：%@ → %@", self.autoDowngradeReason, prevBadge, def[@"short"]];
     }
     if (reconfigFallback) {
         self.activeBitrateWindow = [CCTVNativeRateController bitrateWindowForTierID:nextTier channelID:channelID];
@@ -618,42 +803,79 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
     if (self.lastStepTime > 0 && (now - self.lastStepTime) < kRateSwitchCooldownSeconds) return nil;
     NSString *preferred = [CCTVNativeRateController preferredTierID];
     if ([preferred isEqualToString:CCTVNativeRateTierAuto]) return nil;
+
+    // 1. Cicada 多轨零重连回升 1 轨
     id cicada = CCTVRateFindCicadaCore(player);
-    if (!cicada || self.observedVideoTracks.count <= 1) return nil;
-
-    NSDictionary *preferredTrack = CCTVRatePickTrackForTier(self.observedVideoTracks, preferred);
-    NSInteger prefPos = preferredTrack ? (NSInteger)[self.observedVideoTracks indexOfObject:preferredTrack] : 0;
-    NSInteger curPos = -1;
-    for (NSUInteger i = 0; i < self.observedVideoTracks.count; i++) {
-        if ([self.observedVideoTracks[i][@"trackIndex"] integerValue] == self.selectedTrackIndex) {
-            curPos = (NSInteger)i;
-            break;
+    if (cicada && self.observedVideoTracks.count > 1) {
+        NSDictionary *preferredTrack = CCTVRatePickTrackForTier(self.observedVideoTracks, preferred);
+        NSInteger prefPos = preferredTrack ? (NSInteger)[self.observedVideoTracks indexOfObject:preferredTrack] : 0;
+        NSInteger curPos = -1;
+        for (NSUInteger i = 0; i < self.observedVideoTracks.count; i++) {
+            if ([self.observedVideoTracks[i][@"trackIndex"] integerValue] == self.selectedTrackIndex) {
+                curPos = (NSInteger)i;
+                break;
+            }
         }
+        if (curPos <= prefPos || curPos <= 0) {
+            self.autoDowngraded = NO;
+            self.autoDowngradeReason = @"";
+            return nil;
+        }
+        NSDictionary *upTrack = self.observedVideoTracks[(NSUInteger)(curPos - 1)];
+        int upIdx = [upTrack[@"trackIndex"] intValue];
+        if (!CCTVRateInvokeSelectTrack(cicada, upIdx)) return nil;
+        NSString *prevBadge = [CCTVNativeRateController shortBadgeForTierID:self.activeTierID];
+        self.selectedTrackIndex = upIdx;
+        self.activeTierID = CCTVRateInferTierIDForTrack(upTrack, [self stepUpTierIDAbove:self.activeTierID cappedBy:preferred]);
+        self.recoveryAttempts += 1;
+        self.lastStepTime = now;
+        self.stableSinceTime = now;
+        if (curPos - 1 <= prefPos) {
+            self.autoDowngraded = NO;
+            self.autoDowngradeReason = @"";
+        }
+        return [NSString stringWithFormat:@"网络恢复流畅（连续 %.0fs 无卡顿）：%@ → %@（%@）",
+                kRateRecoveryStableSeconds,
+                prevBadge,
+                [CCTVNativeRateController shortBadgeForTierID:self.activeTierID],
+                CCTVRateFormatTrackSummary(upTrack)];
     }
-    if (curPos <= prefPos || curPos <= 0) {
-        self.autoDowngraded = NO;
-        self.autoDowngradeReason = @"";
-        return nil;
-    }
-    NSDictionary *upTrack = self.observedVideoTracks[(NSUInteger)(curPos - 1)];
-    int upIdx = [upTrack[@"trackIndex"] intValue];
-    if (!CCTVRateInvokeSelectTrack(cicada, upIdx)) return nil;
 
-    NSString *prevBadge = [CCTVNativeRateController shortBadgeForTierID:self.activeTierID];
-    self.selectedTrackIndex = upIdx;
-    self.activeTierID = CCTVRateInferTierIDForTrack(upTrack, [self stepUpTierIDAbove:self.activeTierID cappedBy:preferred]);
-    self.recoveryAttempts += 1;
-    self.lastStepTime = now;
-    self.stableSinceTime = now;
-    if (curPos - 1 <= prefPos) {
-        self.autoDowngraded = NO;
-        self.autoDowngradeReason = @"";
+    // 2. SDK 固定档位回升 1 档（IJK 或单轨模式）
+    if (self.observedSDKRates.count > 1) {
+        NSDictionary *prefEntry = CCTVRatePickSDKRateForTier(self.observedSDKRates, preferred);
+        NSInteger prefPos = prefEntry ? (NSInteger)[self.observedSDKRates indexOfObject:prefEntry] : 0;
+        NSInteger curPos = -1;
+        for (NSUInteger i = 0; i < self.observedSDKRates.count; i++) {
+            if ([self.observedSDKRates[i][@"rate"] caseInsensitiveCompare:self.activeSDKRateCode] == NSOrderedSame) {
+                curPos = (NSInteger)i;
+                break;
+            }
+        }
+        if (curPos <= prefPos || curPos <= 0) {
+            self.autoDowngraded = NO;
+            self.autoDowngradeReason = @"";
+            return nil;
+        }
+        NSDictionary *upEntry = self.observedSDKRates[(NSUInteger)(curPos - 1)];
+        NSString *upCode = upEntry[@"rate"] ?: @"";
+        if (!upCode.length || !CCTVRateInvokeSwitchToRate(player, upCode, nil)) return nil;
+        NSString *prevBadge = [CCTVNativeRateController shortBadgeForTierID:self.activeTierID];
+        self.activeSDKRateCode = upCode;
+        self.activeTierID = CCTVRateTierIDForSDKRateCode(upCode);
+        self.recoveryAttempts += 1;
+        self.lastStepTime = now;
+        self.stableSinceTime = now;
+        if (curPos - 1 <= prefPos) {
+            self.autoDowngraded = NO;
+            self.autoDowngradeReason = @"";
+        }
+        return [NSString stringWithFormat:@"网络恢复流畅（连续 %.0fs 无卡顿）：%@ → %@",
+                kRateRecoveryStableSeconds,
+                prevBadge,
+                [CCTVNativeRateController shortBadgeForTierID:self.activeTierID]];
     }
-    return [NSString stringWithFormat:@"网络恢复流畅（连续 %.0fs 无卡顿）：%@ → %@（%@）",
-            kRateRecoveryStableSeconds,
-            prevBadge,
-            [CCTVNativeRateController shortBadgeForTierID:self.activeTierID],
-            CCTVRateFormatTrackSummary(upTrack)];
+    return nil;
 }
 
 - (NSString *)noteLoadState:(NSUInteger)loadState
@@ -676,7 +898,6 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
         self.stallStartTime = now;
         [self.stallTimestamps addObject:@(now)];
     }
-    // 清理 30s 滑动窗口外的历史卡顿记录
     NSMutableArray<NSNumber *> *recent = [NSMutableArray array];
     for (NSNumber *ts in self.stallTimestamps) {
         if (now - ts.doubleValue <= kRateStallWindowSeconds) [recent addObject:ts];
@@ -697,7 +918,6 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
                        reconfigFallback:(void (^)(void))reconfigFallback {
     if (!player || isTimeshifting) return nil;
 
-    // 1. 首帧后若仍未探测到视频轨（部分 HLS 流轨道列表晚于 PrepareDone 到达），最多补检 3 次
     if (isPlaying && ![self.activeTierID isEqualToString:CCTVNativeRateTierAuto] &&
         (self.observedVideoTracks.count == 0 || self.selectedTrackIndex < 0) &&
         self.trackLockRetryCount < 3) {
@@ -710,13 +930,11 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
         return nil;
     }
 
-    // 2. 单次持续缓冲超时（>= 4.5s）→ 立即逐级下调 1 档
     if (self.currentlyStalled && self.stallStartTime > 0 && (now - self.stallStartTime) >= kRateSingleStallThreshold) {
         NSString *reason = [NSString stringWithFormat:@"持续缓冲%.1fs", now - self.stallStartTime];
         return [self performSessionStepDownForPlayer:player channelID:channelID reason:reason now:now reconfigFallback:reconfigFallback];
     }
 
-    // 3. 曾自动降档且连续流畅播放 >= 60s → 尝试逐级回升 1 档（保守滞回，防抖动）
     if (isPlaying && !self.currentlyStalled && self.autoDowngraded) {
         if (self.stableSinceTime <= 0) self.stableSinceTime = now;
         if ((now - self.stableSinceTime) >= kRateRecoveryStableSeconds) {
@@ -742,6 +960,7 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
     self.currentlyStalled = NO;
     self.stallStartTime = 0;
     self.recoveryAttempts = 0;
+    self.didEnforceSDKRateThisSession = YES;
     [self.stallTimestamps removeAllObjects];
 
     NSString *targetWindow = [CCTVNativeRateController bitrateWindowForTierID:normalizedTier channelID:channelID];
@@ -749,18 +968,18 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
     NSInteger targetMaxKbps = [CCTVNativeRateController maxKbpsFromWindowString:targetWindow];
     BOOL needsWiderWindow = (targetMaxKbps > currentMaxKbps && currentMaxKbps > 0);
 
-    // 1. 优先尝试 CicadaPlayer 零重连多轨秒切（当前 Master M3U8 已覆盖目标码率上限）
+    // 1. 优先尝试 CicadaPlayer 零重连多轨秒切（当前 Master M3U8 含多轨且覆盖目标码率上限）
     id cicada = CCTVRateFindCicadaCore(player);
     if (cicada && !needsWiderWindow) {
         NSArray<NSDictionary *> *tracks = CCTVRateCollectCicadaVideoTracks(cicada);
         if (tracks.count) self.observedVideoTracks = tracks;
-        if ([normalizedTier isEqualToString:CCTVNativeRateTierAuto]) {
+        if ([normalizedTier isEqualToString:CCTVNativeRateTierAuto] && self.observedVideoTracks.count > 1) {
             if (CCTVRateInvokeSelectTrack(cicada, -1)) {
                 self.selectedTrackIndex = -1;
                 if (completion) completion(YES, @"已切换为自动（ABR 自适应）", nil);
                 return;
             }
-        } else if (self.observedVideoTracks.count) {
+        } else if (self.observedVideoTracks.count > 1) {
             NSDictionary *chosen = CCTVRatePickTrackForTier(self.observedVideoTracks, normalizedTier);
             if (chosen && CCTVRateInvokeSelectTrack(cicada, [chosen[@"trackIndex"] intValue])) {
                 self.selectedTrackIndex = [chosen[@"trackIndex"] integerValue];
@@ -771,9 +990,32 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
         }
     }
 
-    // 2. 若需扩展码率窗口（如从 360P 切向 1080P/4K）或底层为 IJK 内核：
-    //    优先走重起播以按新 LIVEBitrate_ADRange 拉取完整高码率 Master M3U8；
-    //    若未提供 reconfigFallback 则尝试 SDK 原生 switchToRate:completionBlock:。
+    // 2. 尝试 SDK 原生 switchToRate:completionBlock:（按频道真实支持档位向下贴近，绝不掉最低）
+    NSString *curCode = @"";
+    NSArray<NSDictionary *> *sdkRates = CCTVRateCollectSDKVideoRates(player, &curCode);
+    if (sdkRates.count) self.observedSDKRates = sdkRates;
+    NSString *sdkRate = [normalizedTier isEqualToString:CCTVNativeRateTierAuto]
+        ? @"AD"
+        : (CCTVRatePickSDKRateForTier(self.observedSDKRates, normalizedTier)[@"rate"] ?: (def[@"sdkRate"] ?: @"HSD"));
+    if (player && sdkRate.length && self.observedSDKRates.count > 0 && !needsWiderWindow) {
+        __weak typeof(self) weakSelf = self;
+        if (CCTVRateInvokeSwitchToRate(player, sdkRate, ^(NSError *err) {
+            if (!err) {
+                weakSelf.activeSDKRateCode = sdkRate;
+                if (completion) completion(YES, [NSString stringWithFormat:@"已切换至 %@", [CCTVNativeRateController displayTitleForTierID:CCTVRateTierIDForSDKRateCode(sdkRate)]], nil);
+            } else if (reconfigFallback) {
+                weakSelf.activeBitrateWindow = targetWindow;
+                reconfigFallback();
+                if (completion) completion(YES, [NSString stringWithFormat:@"已切换至 %@，正在按新码率加载", def[@"title"]], nil);
+            } else {
+                if (completion) completion(NO, @"档位切换失败", err);
+            }
+        })) {
+            return;
+        }
+    }
+
+    // 3. 需要扩展码率窗口或原生接口不可用时重建拉流
     if (reconfigFallback) {
         self.activeBitrateWindow = targetWindow;
         reconfigFallback();
@@ -781,27 +1023,12 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
         return;
     }
 
-    SEL switchSel = NSSelectorFromString(@"switchToRate:completionBlock:");
-    NSString *sdkRate = def[@"sdkRate"] ?: @"AD";
-    if (player && [player respondsToSelector:switchSel]) {
-        NSMethodSignature *sig = [player methodSignatureForSelector:switchSel];
-        if (sig && sig.numberOfArguments == 4) {
-            void (^sdkDone)(NSError *) = ^(NSError *err) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (completion) completion(err == nil, err ? @"档位切换失败" : [NSString stringWithFormat:@"已切换至 %@", def[@"title"]], err);
-                });
-            };
-            ((void (*)(id, SEL, id, id))objc_msgSend)(player, switchSel, sdkRate, sdkDone);
-            return;
-        }
-    }
     if (completion) completion(NO, @"当前播放会话暂不支持切换档位", nil);
 }
 
 - (void)handleVIPRateFailureForPlayer:(id)player
                             channelID:(NSString *)channelID
                      reconfigFallback:(void (^)(void))reconfigFallback {
-    // 会话级逐级降 1 档，不覆盖用户的持久化首选档位
     self.lastStepTime = 0;
     [self performSessionStepDownForPlayer:player
                                 channelID:channelID
@@ -822,13 +1049,23 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
         NSString *badgeVal = def[@"short"];
         if (narrow && ![@[CCTVNativeRateTier540P, CCTVNativeRateTier480P, CCTVNativeRateTier360P, CCTVNativeRateTierAuto] containsObject:tid]) {
             subtitle = @"该频道源站最高 540P，自动贴近最高可用轨（不掉最低）";
-        } else if (self.observedVideoTracks.count) {
+        } else if (self.observedVideoTracks.count > 1) {
             if ([tid isEqualToString:CCTVNativeRateTierAuto]) {
                 subtitle = [NSString stringWithFormat:@"实测 %lu 档轨道自适应切换", (unsigned long)self.observedVideoTracks.count];
             } else {
                 NSDictionary *matched = CCTVRatePickTrackForTier(self.observedVideoTracks, tid);
                 if (matched) {
                     subtitle = [NSString stringWithFormat:@"实测匹配 · %@", CCTVRateFormatTrackSummary(matched)];
+                }
+            }
+        } else if (self.observedSDKRates.count > 0) {
+            if ([tid isEqualToString:CCTVNativeRateTierAuto]) {
+                subtitle = [NSString stringWithFormat:@"SDK 共 %lu 档固定码率自适应", (unsigned long)self.observedSDKRates.count];
+            } else {
+                NSDictionary *matched = CCTVRatePickSDKRateForTier(self.observedSDKRates, tid);
+                if (matched) {
+                    NSString *matchedTier = CCTVRateTierIDForSDKRateCode(matched[@"rate"]);
+                    subtitle = [NSString stringWithFormat:@"频道实测匹配 · %@", [CCTVNativeRateController shortBadgeForTierID:matchedTier]];
                 }
             }
         }
@@ -850,10 +1087,11 @@ static NSString *CCTVRateFormatTrackSummary(NSDictionary *track) {
     if (self.autoDowngraded && ![activeShort isEqualToString:prefShort]) {
         return [NSString stringWithFormat:@"%@ → %@（网速自动降档）", prefShort, activeShort];
     }
-    if (self.observedVideoTracks.count > 1) {
-        return [NSString stringWithFormat:@"%@（实测 %lu 档可选）", activeShort, (unsigned long)self.observedVideoTracks.count];
+    NSUInteger tierCount = MAX(self.observedVideoTracks.count, self.observedSDKRates.count);
+    if (tierCount > 1) {
+        return [NSString stringWithFormat:@"%@（实测 %lu 档可选）", activeShort, (unsigned long)tierCount];
     }
-    if (self.observedVideoTracks.count == 1) {
+    if (tierCount == 1) {
         return [NSString stringWithFormat:@"%@（单档源流）", activeShort];
     }
     return [NSString stringWithFormat:@"%@（多档可选）", activeShort];
