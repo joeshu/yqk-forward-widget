@@ -1,5 +1,5 @@
 #import "NativeChannelPreloader.h"
-#import "CCTVNativeRateController.h"
+#import <objc/message.h>
 #import <objc/runtime.h>
 
 @protocol CCTVMetadataPlayer <NSObject>
@@ -40,7 +40,13 @@ static const NSTimeInterval NativeChannelPreloaderTTLSeconds = 90.0;
     NSUInteger generation=self.generation;NSTimeInterval started=self.clock();
     @try {
         player.autoPlay=NO;
-        NSDictionary *preloadOpts=[CCTVNativeRateController enrichedConfigOptionsForChannelID:channel baseOptions:@{@"CNPlayerConfigOptionKey_Title":title?:channel}];
+        NSDictionary *baseOpts=@{@"CNPlayerConfigOptionKey_Title":title?:channel};
+        NSDictionary *preloadOpts=baseOpts;
+        Class rateCls=NSClassFromString(@"CCTVNativeRateController");
+        SEL enrichSel=NSSelectorFromString(@"enrichedConfigOptionsForChannelID:baseOptions:");
+        if(rateCls && [rateCls respondsToSelector:enrichSel]){
+            preloadOpts=((NSDictionary *(*)(id,SEL,NSString *,NSDictionary *))objc_msgSend)(rateCls,enrichSel,channel,baseOpts)?:baseOpts;
+        }
         if(![player playLIVEWithChannelID:channel delegate:self configOptions:preloadOpts]){[self cancel];return;}
         self.preparedCount++;
         player.autoPlay=NO;

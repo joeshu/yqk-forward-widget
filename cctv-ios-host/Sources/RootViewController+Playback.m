@@ -256,7 +256,7 @@
     if(!url.length||!cid.length){[self displayNativePlaybackFailure:@"所选线路参数缺失" error:nil];return;}
     BOOL udrmParamsAppended = NO, udrmHasContentID = NO;
     NSString *udrmBitrateWindow = @"";
-    NSString *dispatchURL = [CCTVNativeRateController adjustedUDRMURL:[self authorizedUDRMURLForURL:url channelID:cid didAppendParams:&udrmParamsAppended hasContentID:&udrmHasContentID bitrateWindow:&udrmBitrateWindow] channelID:cid];
+    NSString *dispatchURL = [self authorizedUDRMURLForURL:url channelID:cid didAppendParams:&udrmParamsAppended hasContentID:&udrmHasContentID bitrateWindow:&udrmBitrateWindow]; dispatchURL = [CCTVNativeRateController adjustedUDRMURL:dispatchURL channelID:cid];
     NSMutableDictionary *traceFields=[@{@"route_type":@"user_selected", @"playback_generation":@(self.playbackGeneration), @"correlation_id":self.currentPlaybackTraceID?:@"", @"udrm_url_enriched":@(udrmParamsAppended), @"udrm_has_content_id":@(udrmHasContentID), @"udrm_bitrate_window":udrmBitrateWindow?:@"", @"udrm_cicada_license_override":@NO} mutableCopy];[traceFields addEntriesFromDictionary:CCTVDiagnosticURLFields([NSURL URLWithString:dispatchURL])];[RuntimeDiagnostics.shared recordEvent:@"native_playback_start_requested" category:@"playback" fields:traceFields];
     if (udrmParamsAppended) {
         [RuntimeDiagnostics.shared recordEvent:@"udrm_url_authorized" category:@"playback" fields:@{@"playback_generation":@(self.playbackGeneration), @"correlation_id":self.currentPlaybackTraceID?:@"", @"sdk_channel_id":cid?:@"", @"udrm_url_enriched":@YES, @"udrm_has_content_id":@YES, @"udrm_bitrate_window":udrmBitrateWindow?:@"", @"udrm_cicada_license_override":@NO}];
