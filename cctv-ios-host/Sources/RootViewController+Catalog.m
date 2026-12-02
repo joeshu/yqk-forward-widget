@@ -958,8 +958,8 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
         }]];
     }
     NSString *sub = self.nativeRateController.observedVideoTracks.count
-        ? [NSString stringWithFormat:@"当前频道实测 %lu 档视频轨 · 默认锁定最高画质；切换后自动记忆", (unsigned long)self.nativeRateController.observedVideoTracks.count]
-        : @"解除 SDK 默认 540P 限速，默认最高画质；若源站无超高规格将自动匹配最高可用轨";
+        ? [NSString stringWithFormat:@"当前频道实测 %lu 档视频轨 · 默认 1080P，无更高档时取最高可用，弱网逐级下调", (unsigned long)self.nativeRateController.observedVideoTracks.count]
+        : @"默认 1080P（b=200-4000），源站不足 1080P 时自动取最高可用轨，弱网时逐级平滑下调";
     [HostGlassActionSheetViewController presentOn:self
                                             title:(self.channelName.length ? [NSString stringWithFormat:@"%@ · 画质档位", self.channelName] : @"画质档位")
                                          subtitle:sub

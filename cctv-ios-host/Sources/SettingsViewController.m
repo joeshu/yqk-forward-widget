@@ -1995,7 +1995,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     UITableViewCell *cell=[self.table cellForRowAtIndexPath:ip];
     [HostGlassActionSheetViewController presentOn:self
                                             title:@"央视直播默认档位"
-                                         subtitle:@"解除央视 SDK 默认 540P 限速，默认锁定最高画质；若频道源站无更高规格将自动匹配最高可用轨。"
+                                         subtitle:@"默认 1080P（b=200-4000），源站不足 1080P 时自动取最高可用轨（不掉最低码率）；网速不佳时按 1080P→720P→576P→480P→360P 逐级平滑下调，网络恢复后自动回升。"
                                         badgeText:[NSString stringWithFormat:@"当前 · %@",activeTitle]
                                        badgeColor:HostAccent()
                                          sections:@[[HostGlassSheetSection sectionWithTitle:@"央视 SDK 码率档位" actions:rows]]

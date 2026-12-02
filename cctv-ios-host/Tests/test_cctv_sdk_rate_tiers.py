@@ -1,17 +1,18 @@
-"""Contract tests for CCTV SDK multi-tier high-bitrate selection and default MAX quality.
+"""Contract tests for CCTV SDK multi-tier bitrate selection, 1080P default, and adaptive step-down.
 
 Verifies:
-1. CCTVNativeRateController defines 8 tiers defaulting to MAX (highest quality),
-   lifts NLOGIN b=200-1600 ceiling via VipRatePermission + LIVEBitrate_ADRange +
-   wide-floor CDNBitrate_info, and preserves CCTV-3/6/8 b=200-1200 narrow protection.
-2. PrepareDone selects highest/target CicadaPlayer track via getMediaInfo/selectTrack:
-   and VDN ready enables configVipRatePermission: + expands channelConfigItem.bitratesArr.
-3. NativeChannelPreloader uses enrichedConfigOptionsForChannelID: so preloaded
-   channels do not regress to 540P (1.6M).
-4. CNPlayerSessionDelegate forwards vipRatePlayFailed: and RootViewController
-   handles graceful downgrade without crashing.
-5. UI entry points exist across CCTVLiveControlSheetViewController, Catalog route
-   sheet/panel, PlaybackInfo, and SettingsViewController.
+1. CCTVNativeRateController defaults to 1080P (HSD, b=200-4000) matching the CDN-verified
+   5-tier ladder (1080P _pd 3.2M / 720P _td 1.8M / 576P _ud 1.35M / 480P _hd 0.9M / 360P _md 0.6M),
+   plus optional 1080P50, 4K, MAX, and Auto ABR tiers.
+2. Descending track selection clamps to highest available <= target (never drops to lowest
+   when a channel lacks 1080P/4K), handles Cicada HLS variant trackType == 3, and retries
+   track locking on FirstRender / early periodic ticks if PrepareDone tracks are empty.
+3. Scientific network-adaptive step-down & recovery state machine:
+   5s startup grace, 30s sliding stall window (>=2 stalls) or >=4.5s continuous stall -> step down
+   1 tier at a time with 12s cooldown, session-only (never overwrites preferredTierID),
+   single-track guard, and 60s continuous smooth playback -> conservative step-up recovery.
+4. Preserves CCTV-3/6/8 b=200-1200 narrow protection, VipRatePermission @"1", dynamic
+   NativeChannelPreloader lookup, and UI entry points across Control Sheet, Catalog, Info, Settings.
 """
 
 import pathlib
@@ -41,9 +42,9 @@ class CCTVSDKRateTiersContractTests(unittest.TestCase):
         cls.sheet_m = _read("CCTVLiveControlSheetViewController.m")
         cls.settings_m = _read("SettingsViewController.m")
 
-    def test_01_controller_defaults_to_max_and_defines_full_multi_tier_ladder(self):
-        self.assertIn('NSString *const CCTVNativePreferredRatePreferenceKey = @"cctv.nativePreferredRate.v1";', self.rate_m)
-        self.assertIn("return CCTVNativeRateTierMax;", self.rate_m)
+    def test_01_controller_defaults_to_1080p_and_defines_cdn_aligned_ladder(self):
+        self.assertIn('NSString *const CCTVNativePreferredRatePreferenceKey = @"cctv.nativePreferredRate.v2";', self.rate_m)
+        self.assertIn("return CCTVNativeRateTier1080P;", self.rate_m)
         for tier in (
             "CCTVNativeRateTierMax",
             "CCTVNativeRateTier4K",
@@ -51,16 +52,15 @@ class CCTVSDKRateTiersContractTests(unittest.TestCase):
             "CCTVNativeRateTier1080P",
             "CCTVNativeRateTier720P",
             "CCTVNativeRateTier540P",
+            "CCTVNativeRateTier480P",
             "CCTVNativeRateTier360P",
             "CCTVNativeRateTierAuto",
         ):
             self.assertIn(tier, self.rate_h)
             self.assertIn(tier, self.rate_m)
-        # Wide-floor windows prevent empty M3U8 while unlocking high bitrates.
-        self.assertIn('@"b=200-25000"', self.rate_m)
-        self.assertIn('@"b=200-20000"', self.rate_m)
-        self.assertIn('@"b=200-8000"', self.rate_m)
-        self.assertIn('@"b=200-4000"', self.rate_m)
+        # Exact CDN-verified windows from CCTV live stream analysis
+        for win in ('@"b=200-4000"', '@"b=200-2100"', '@"b=200-1600"', '@"b=200-1000"', '@"b=200-700"'):
+            self.assertIn(win, self.rate_m)
 
     def test_02_narrow_window_protection_for_cctv3_6_8_and_sdk_option_keys(self):
         self.assertIn('[lower isEqualToString:@"cctv3"] || [lower isEqualToString:@"cctv6"] || [lower isEqualToString:@"cctv8"]', self.rate_m)
@@ -77,16 +77,39 @@ class CCTVSDKRateTiersContractTests(unittest.TestCase):
         self.assertIn('opts[kSDKOptVipRatePermission] = @"1";', self.rate_m)
         self.assertIn("+ (NSString *)adjustedUDRMURL:(NSString *)url channelID:(NSString *)channelID", self.rate_m)
 
-    def test_03_cicada_track_selection_and_vdn_expansion_hooks(self):
+    def test_03_cicada_track_selection_hls_variant_fix_and_descending_clamp(self):
         self.assertIn('NSSelectorFromString(@"getMediaInfo")', self.rate_m)
         self.assertIn('NSSelectorFromString(@"selectTrack:")', self.rate_m)
         self.assertIn('NSSelectorFromString(@"configVipRatePermission:")', self.rate_m)
         self.assertIn('NSSelectorFromString(@"setBitratesArr:")', self.rate_m)
         self.assertIn('NSSelectorFromString(@"switchToRate:completionBlock:")', self.rate_m)
+        # Must accept Cicada HLS variant trackType == 3 and exclude audio(1)/subtitle(2)
+        self.assertIn("if (trackType == 1 || trackType == 2) continue;", self.rate_m)
+        self.assertIn("(trackType == 3)", self.rate_m)
+        # High-tier clamp must never drop to lowest track
+        self.assertIn("if (maxHeight >= 1080 || maxHeight <= 0) {\n        return sortedTracks.firstObject;", self.rate_m)
         self.assertIn("- (void)switchToRate:(NSString *)rate completionBlock:", self.sdk_h)
         self.assertIn("- (void)configVipRatePermission:(BOOL)permission;", self.sdk_h)
 
-    def test_04_playback_and_preloader_wiring_and_line_budget(self):
+    def test_04_scientific_network_adaptive_step_down_and_recovery(self):
+        self.assertIn("kRateStartupGraceSeconds = 5.0;", self.rate_m)
+        self.assertIn("kRateStallWindowSeconds = 30.0;", self.rate_m)
+        self.assertIn("kRateStallCountThreshold = 2;", self.rate_m)
+        self.assertIn("kRateSingleStallThreshold = 4.5;", self.rate_m)
+        self.assertIn("kRateSwitchCooldownSeconds = 12.0;", self.rate_m)
+        self.assertIn("kRateRecoveryStableSeconds = 60.0;", self.rate_m)
+        self.assertIn("if (self.observedVideoTracks.count == 1)", self.rate_m)
+        self.assertIn("noteFirstRenderForPlayer:", self.rate_m)
+        self.assertIn("noteLoadState:", self.rate_m)
+        self.assertIn("notePeriodicTickForPlayer:", self.rate_m)
+        self.assertIn("performSessionStepDownForPlayer:", self.rate_m)
+        self.assertIn("performSessionStepUpForPlayer:", self.rate_m)
+        # Playback.m wires stall/recovery (11/12), periodic tick, and firstRender hooks
+        self.assertIn("noteLoadState:state player:player channelID:self.channelID", self.playback_m)
+        self.assertIn("notePeriodicTickForPlayer:player channelID:self.channelID", self.playback_m)
+        self.assertIn("noteFirstRenderForPlayer:player channelID:self.channelID", self.playback_m)
+
+    def test_05_playback_and_preloader_wiring_and_line_budget(self):
         self.assertLess(len(self.playback_m.splitlines()), 1800)
         self.assertNotIn("switchToRateNumber:", self.playback_m)
         self.assertEqual(self.playback_m.count("[CCTVNativeRateController enrichedConfigOptionsForChannelID:cid"), 2)
@@ -101,7 +124,7 @@ class CCTVSDKRateTiersContractTests(unittest.TestCase):
         self.assertIn("handleVIPRateFailureForPlayer:player channelID:self.channelID", self.metrics_m)
         self.assertIn("owner.livePeakBitrateBps = 0;", self.catalog_m)
 
-    def test_05_ui_entry_points_across_control_sheet_routes_info_and_settings(self):
+    def test_06_ui_entry_points_across_control_sheet_routes_info_and_settings(self):
         self.assertIn("@property(nonatomic, copy, nullable) NSString *qualityLabel;", self.sheet_h)
         self.assertIn("@property(nonatomic, copy, nullable) dispatch_block_t onQuality;", self.sheet_h)
         self.assertIn('makeActionRowWithTitle:@"画质档位"', self.sheet_m)

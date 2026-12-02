@@ -1049,6 +1049,8 @@
         if(!self.firstRender && (self.nativeTransitionKind.length || self.nativeTimeShiftActive)){
             [self completeNativeFirstRenderIfNeededForTrigger:@"seek_succeed"];
         }
+    } else if (state == 11 || state == 12) {
+        NSString *adaptNote=[self.nativeRateController noteLoadState:state player:player channelID:self.channelID now:CACurrentMediaTime() reconfigFallback:nil];if(adaptNote.length){[self log:@"%@",adaptNote];[self updateLiveQualityBadge];}
     } else if (state == 13) {
         [self log:@"加载取消"];
     }
@@ -1067,6 +1069,7 @@
 - (void)playerPeriodicTimeEvent:(id)player {
     if (player != self.currentPlayer) return;
     [self.timeshiftController notePeriodicTick];
+    NSString *tickRateNote=[self.nativeRateController notePeriodicTickForPlayer:player channelID:self.channelID isPlaying:(self.firstRender && !self.nativeUserPaused) isTimeshifting:self.nativeTimeShiftActive now:CACurrentMediaTime() reconfigFallback:nil];if(tickRateNote.length){[self log:@"%@",tickRateNote];[self updateLiveQualityBadge];}
     if (!self.firstRender) {
         [self attachVideoView];
         if (self.nativeFirstRenderStartObserved && [self nativePlayerHasRenderedVideoFrame:player]) {
@@ -1150,6 +1153,7 @@
         [self loadPlayerChannelLogoAfterFirstFrame];
         [self captureLivePreviewSnapshotForChannelID:self.channelID];
         [self startLiveQualityBadgeTimer];
+        NSString *frRateNote=[self.nativeRateController noteFirstRenderForPlayer:player channelID:self.channelID now:CACurrentMediaTime()];if(frRateNote.length)[self log:@"%@",frRateNote];
         [self recordStartupStage:@"frame"];
         [RuntimeDiagnostics.shared recordEvent:@"playback_first_frame" category:@"playback" fields:@{@"player":@"CNPlayerSDK", @"elapsed_ms":@((NSInteger)(self.firstFrameSeconds*1000)), @"playback_generation":@(self.playbackGeneration), @"correlation_id":self.currentPlaybackTraceID?:@"", @"route_type":self.requestedNativeRoute?@"user_selected":@"sdk_auto"}];
         if(self.nativeTransitionKind.length){[self log:@"原生%@首帧 %.2fs · %@",self.nativeTransitionKind,self.firstFrameSeconds,self.startupTrace.summary];self.nativeTransitionKind=nil;}
