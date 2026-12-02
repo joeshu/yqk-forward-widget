@@ -125,6 +125,9 @@
     NSString *statusText = self.catchupActive ? [NSString stringWithFormat:@"↺ %@", self.modeLabel ?: @"回看中"] : @"● 实时直播";
     [pillRow addArrangedSubview:[self makeStatusPill:statusText textColor:modeColor bgColor:[modeColor colorWithAlphaComponent:0.15] borderColor:[modeColor colorWithAlphaComponent:0.35]]];
     [pillRow addArrangedSubview:[self makeStatusPill:[NSString stringWithFormat:@"线路 · %@", self.routeLabel.length ? self.routeLabel : @"自动"] textColor:HostSecondaryText() bgColor:HostRaisedSurface() borderColor:HostBorder()]];
+    if (self.qualityLabel.length) {
+        [pillRow addArrangedSubview:[self makeStatusPill:[NSString stringWithFormat:@"画质 · %@", self.qualityLabel] textColor:HostAccent() bgColor:[HostAccent() colorWithAlphaComponent:0.13] borderColor:[HostAccent() colorWithAlphaComponent:0.32]]];
+    }
     UIView *pillSpacer = [UIView new];
     [pillSpacer setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [pillRow addArrangedSubview:pillSpacer];
@@ -167,6 +170,9 @@
     // 4. Primary playback & channel section
     [rootStack addArrangedSubview:[self makeSectionLabel:@"播放与频道"]];
     NSMutableArray<UIView *> *playbackRows = [NSMutableArray array];
+    if (self.onQuality) {
+        [playbackRows addObject:[self makeActionRowWithTitle:@"画质档位" subtitle:@"选择频道码率档位（默认最高画质）" value:(self.qualityLabel.length ? self.qualityLabel : @"最高") icon:@"4k.tv" tint:HostAccent() handler:self.onQuality]];
+    }
     [playbackRows addObject:[self makeActionRowWithTitle:@"切换线路" subtitle:@"选择更流畅的直播信号源" value:(self.routeLabel.length ? self.routeLabel : @"自动") icon:@"antenna.radiowaves.left.and.right" tint:HostAccent() handler:self.onRoutes]];
     [playbackRows addObject:[self makeActionRowWithTitle:@"节目单" subtitle:@"查看频道预告与 7 天回看" value:nil icon:@"calendar.badge.clock" tint:UIColor.systemBlueColor handler:self.onEPG]];
     if (self.canTimeshiftOrCatchup) {

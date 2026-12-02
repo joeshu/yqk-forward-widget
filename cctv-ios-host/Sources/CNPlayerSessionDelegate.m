@@ -10,6 +10,7 @@
 - (void)player:(id)player programPubicChanged:(BOOL)isPublic;
 - (void)player:(id)player programPubicChanged:(BOOL)isPublic type:(NSUInteger)sourceType error:(NSError *)error;
 - (void)playerPeriodicTimeEvent:(id)player;
+- (void)player:(id)player vipRatePlayFailed:(NSError *)error;
 @end
 
 @implementation CNPlayerSessionDelegate {
@@ -97,6 +98,11 @@
 - (void)playerPeriodicTimeEvent:(id)player {
     if (![self isCurrentSession]) return;
     if ([_owner respondsToSelector:@selector(playerPeriodicTimeEvent:)]) [_owner playerPeriodicTimeEvent:player];
+}
+
+- (void)player:(id)player vipRatePlayFailed:(NSError *)error {
+    if (![self isCurrentSession]) return;
+    if ([_owner respondsToSelector:@selector(player:vipRatePlayFailed:)]) [_owner player:player vipRatePlayFailed:error];
 }
 
 @end

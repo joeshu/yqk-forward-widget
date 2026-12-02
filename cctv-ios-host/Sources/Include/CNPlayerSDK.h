@@ -23,7 +23,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)play;
 - (void)pause;
 - (void)stop;
+- (void)switchToRate:(NSString *)rate completionBlock:(nullable void (^)(NSError *_Nullable))block;
 - (void)switchToRateNumber:(int)number completionBlock:(nullable void (^)(NSError *_Nullable))block;
+- (void)configVipRatePermission:(BOOL)permission;
 @end
 
 NS_ASSUME_NONNULL_END

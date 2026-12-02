@@ -912,6 +912,63 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     }
 }
 
+- (void)showNativeQualityPicker {
+    if (!self.nativeRateController) self.nativeRateController = [CCTVNativeRateController new];
+    NSString *cid = self.channelID ?: @"";
+    NSArray<NSDictionary *> *options = [self.nativeRateController availableTierOptionsForChannelID:cid];
+    NSString *currentBadge = [self.nativeRateController currentControlSheetBadgeText];
+    __weak typeof(self) weakSelf = self;
+    NSMutableArray<HostGlassSheetAction *> *rows = [NSMutableArray array];
+    for (NSDictionary *opt in options) {
+        NSString *tid = opt[@"id"];
+        BOOL selected = [opt[@"selected"] boolValue];
+        [rows addObject:[HostGlassSheetAction actionWithTitle:opt[@"title"]
+                                                     subtitle:opt[@"subtitle"]
+                                                        value:opt[@"value"]
+                                                         icon:opt[@"icon"]
+                                                         tint:HostAccent()
+                                                  destructive:NO
+                                                     selected:selected
+                                                      handler:^{
+            RootViewController *owner = weakSelf;
+            if (!owner) return;
+            [owner.nativePreloader cancel];
+            if (!owner.currentPlayer || owner.avPlayer || owner.remoteAdapter) {
+                [CCTVNativeRateController setPreferredTierID:tid];
+                [owner log:@"央视直播默认画质档位已设为 %@", [CCTVNativeRateController displayTitleForTierID:tid]];
+                return;
+            }
+            [owner.nativeRateController switchPlayer:owner.currentPlayer
+                                           channelID:owner.channelID
+                                            toTierID:tid
+                                    reconfigFallback:^{ [owner playSelectedNativeRouteOrChannel]; }
+                                          completion:^(BOOL ok, NSString *summary, NSError *err) {
+                [owner log:@"画质档位切换：%@%@", summary ?: @"", err ? [NSString stringWithFormat:@" (%ld)", (long)err.code] : @""];
+                if (ok) {
+                    owner.liveVideoSize = CGSizeZero;
+                    owner.liveBitrateBps = 0;
+                    owner.livePeakBitrateBps = 0;
+                    [owner updateLiveQualityBadge];
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        [weakSelf updateLiveQualityBadge];
+                    });
+                    if (owner.playerTabs.selectedSegmentIndex == 3) [owner selectPlayerPanel];
+                }
+            }];
+        }]];
+    }
+    NSString *sub = self.nativeRateController.observedVideoTracks.count
+        ? [NSString stringWithFormat:@"当前频道实测 %lu 档视频轨 · 默认锁定最高画质；切换后自动记忆", (unsigned long)self.nativeRateController.observedVideoTracks.count]
+        : @"解除 SDK 默认 540P 限速，默认最高画质；若源站无超高规格将自动匹配最高可用轨";
+    [HostGlassActionSheetViewController presentOn:self
+                                            title:(self.channelName.length ? [NSString stringWithFormat:@"%@ · 画质档位", self.channelName] : @"画质档位")
+                                         subtitle:sub
+                                        badgeText:[NSString stringWithFormat:@"画质 · %@", currentBadge]
+                                       badgeColor:HostAccent()
+                                         sections:@[[HostGlassSheetSection sectionWithTitle:@"央视 SDK 码率档位" actions:rows]]
+                                       sourceView:(self.moreBtn ?: self.view)];
+}
+
 - (void)presentRouteSheetForChannel:(NSDictionary *)ch fromIndexPath:(NSIndexPath *)ip {
     if([ch[@"remoteURL"] length]){[self showRemoteTools:ch];return;}
     NSArray *routes = [ch[@"routes"] isKindOfClass:NSArray.class] ? ch[@"routes"] : @[];
@@ -928,6 +985,8 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
         [routeRows addObject:[HostGlassSheetAction actionWithTitle:title subtitle:(res.length ? [NSString stringWithFormat:@"源标注分辨率 %@", res] : @"自选播放地址") value:modeTag icon:@"antenna.radiowaves.left.and.right" tint:(routeSelected ? HostAccent() : UIColor.systemBlueColor) destructive:NO selected:routeSelected handler:^{[weakSelf playChannel:ch route:r];}]];
     }
     NSMutableArray<HostGlassSheetAction *> *extraRows = [NSMutableArray array];
+    NSString *qualityTag = self.nativeRateController ? [self.nativeRateController currentControlSheetBadgeText] : [CCTVNativeRateController shortBadgeForTierID:[CCTVNativeRateController preferredTierID]];
+    [extraRows addObject:[HostGlassSheetAction actionWithTitle:@"画质档位" subtitle:@"选择多档位码率（默认最高画质）" value:qualityTag icon:@"4k.tv" tint:HostAccent() destructive:NO selected:NO handler:^{[weakSelf showNativeQualityPicker];}]];
     [extraRows addObject:[HostGlassSheetAction actionWithTitle:@"节目单与回看" subtitle:@"浏览频道今日预告与 7 天回看" value:nil icon:@"calendar.badge.clock" tint:UIColor.systemBlueColor destructive:NO selected:NO handler:^{[weakSelf openEPGforChannel:ch[@"id"] name:ch[@"name"]];}]];
     if ([ch[@"id"] isEqual:self.channelID] && self.currentPlayer && !self.avPlayer) {
         [extraRows addObject:[HostGlassSheetAction actionWithTitle:@"时移 / 回看" subtitle:@"快速回退 5/15/30/60 分钟" value:nil icon:@"clock.arrow.circlepath" tint:UIColor.systemOrangeColor destructive:NO selected:NO handler:^{[weakSelf showNativeTimeshiftActions];}]];
@@ -944,7 +1003,7 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
                                        badgeColor:HostAccent()
                                          sections:@[
                                              [HostGlassSheetSection sectionWithTitle:@"信号线路" actions:routeRows],
-                                             [HostGlassSheetSection sectionWithTitle:@"节目单与时移" actions:extraRows]
+                                             [HostGlassSheetSection sectionWithTitle:@"画质、节目单与时移" actions:extraRows]
                                          ]
                                        sourceView:(anchorCell ?: self.view)];
 }
@@ -1001,12 +1060,15 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
         for(NSString *url in alternates){NSString *stable=[self stableURLKey:url];if(!stable.length||[seen containsObject:stable])continue;[seen addObject:stable];index++;BOOL selected=[stable isEqualToString:self.currentRemoteURL];NSURL *target=[NSURL URLWithString:url];NSString *host=target.host?:@"播放源";NSString *title=alternates.count>1?[NSString stringWithFormat:@"播放源 %lu · %@",(unsigned long)index,host]:name;NSString *detail=[NSString stringWithFormat:@"%@\n%@",selected?@"当前播放中":@"点按切换至此源",[self displaySafeSourceURL:url]];[rows addObject:@{@"kind":@"remote",@"url":url,@"title":title,@"detail":detail,@"badge":selected?@"● 当前":@"切换",@"selected":@(selected),@"symbol":@"dot.radiowaves.left.and.right"}];}
     }else if(channel){
         NSArray *routes=[channel[@"routes"] isKindOfClass:NSArray.class]?channel[@"routes"]:@[];BOOL automatic=self.requestedNativeRoute==nil;
+        NSString *qualitySummary=self.nativeRateController?[self.nativeRateController playbackInfoSummaryText]:[CCTVNativeRateController displayTitleForTierID:[CCTVNativeRateController preferredTierID]];
+        NSString *qualityBadge=self.nativeRateController?[self.nativeRateController currentControlSheetBadgeText]:[CCTVNativeRateController shortBadgeForTierID:[CCTVNativeRateController preferredTierID]];
+        [rows addObject:@{@"kind":@"quality",@"title":@"画质档位（多档高码率）",@"detail":[NSString stringWithFormat:@"当前：%@ · 点按切换 4K / 1080P50 / 1080P / 720P / 540P / 360P / 自动",qualitySummary],@"badge":qualityBadge,@"selected":@NO,@"symbol":@"4k.tv"}];
         [rows addObject:@{@"kind":@"automatic",@"title":@"SDK 自动选择",@"detail":@"由央视 SDK 调度并处理版权；节点未主动探测",@"badge":automatic?@"● 当前":@"推荐",@"selected":@(automatic),@"symbol":@"sparkles"}];
         for(NSDictionary *route in routes){NSString *provider=[route[@"provider"] isKindOfClass:NSString.class]?route[@"provider"]:@"线路";NSInteger width=[route[@"w"] integerValue],height=[route[@"h"] integerValue];NSString *resolution=width>0&&height>0?[NSString stringWithFormat:@"源标注 %ld × %ld",(long)width,(long)height]:@"源标注分辨率未知";NSString *url=[route[@"url"] isKindOfClass:NSString.class]?route[@"url"]:@"";BOOL selected=[provider caseInsensitiveCompare:self.requestedNativeRoute[@"provider"]?:@""]==NSOrderedSame;NSString *badge=selected?@"● 当前":(CCTVRouteRequiresSDK(route)?@"UDRM":@"HLS");[rows addObject:@{@"kind":@"native",@"route":route,@"title":[NSString stringWithFormat:@"自选地址 %@",provider.uppercaseString],@"detail":[NSString stringWithFormat:@"%@ · 明文用 AVPlayer，其余交给央视 SDK\n%@",resolution,[self displaySafeSourceURL:url]],@"badge":badge,@"selected":@(selected),@"symbol":@"antenna.radiowaves.left.and.right"}];}
     }
     panel.items=rows;panel.emptyMessage=self.channelID.length?@"此频道没有可用的线路信息。可以使用顶部线路菜单或检查频道来源。":@"请先选择频道";__weak typeof(self) weakSelf=self;
     NSString *panelChannelID=self.channelID.copy;
-    panel.selectionHandler=^(NSDictionary *item){RootViewController *owner=weakSelf;if(!owner||![owner.channelID isEqual:panelChannelID])return;NSDictionary *active=[owner channelWithID:owner.channelID];if([item[@"kind"] isEqual:@"remote"]){NSDictionary *next=[owner alternateChannelForURL:item[@"url"] matching:active];if(next)[owner routePlayback:next];[owner configureCatalogNavigation];return;}if(!active)return;[owner playChannel:active route:[item[@"kind"] isEqual:@"native"]?item[@"route"]:nil];[owner configureCatalogNavigation];};return panel;
+    panel.selectionHandler=^(NSDictionary *item){RootViewController *owner=weakSelf;if(!owner||![owner.channelID isEqual:panelChannelID])return;if([item[@"kind"] isEqual:@"quality"]){[owner showNativeQualityPicker];return;}NSDictionary *active=[owner channelWithID:owner.channelID];if([item[@"kind"] isEqual:@"remote"]){NSDictionary *next=[owner alternateChannelForURL:item[@"url"] matching:active];if(next)[owner routePlayback:next];[owner configureCatalogNavigation];return;}if(!active)return;[owner playChannel:active route:[item[@"kind"] isEqual:@"native"]?item[@"route"]:nil];[owner configureCatalogNavigation];};return panel;
 }
 - (void)selectPlayerPanel {
     if(self.playbackPanel){[self.playbackPanel willMoveToParentViewController:nil];[self.playbackPanel.view removeFromSuperview];[self.playbackPanel removeFromParentViewController];self.playbackPanel=nil;}

@@ -185,8 +185,16 @@ static NSDictionary *cdnPreference;
     self.playerCore.playerCore.fpsAtOutput = 0; self.playerCore.playerCore.monitor.fps = 0;
     self.isPlaying = NO;
 }
+- (void)switchToRate:(NSString *)rate completionBlock:(void (^)(NSError *))block {
+    (void)rate;
+    if (block)
+        block(nil);
+}
 - (void)switchToRateNumber:(int)number completionBlock:(void (^)(NSError *))block {
     if (block)
         block(nil);
+}
+- (void)configVipRatePermission:(BOOL)permission {
+    (void)permission;
 }
 @end

@@ -2,6 +2,13 @@
 #import "HostGlassActionSheetViewController.h"
 
 @implementation RootViewController (StreamMetrics)
+- (void)player:(id)player vipRatePlayFailed:(NSError *)error {
+    if (![NSThread isMainThread]) { NSUInteger generation=self.playbackGeneration; dispatch_async(dispatch_get_main_queue(), ^{ if(generation!=self.playbackGeneration)return; [self player:player vipRatePlayFailed:error]; }); return; }
+    if (player != self.currentPlayer || !self.nativeRateController) return;
+    [self log:@"SDK 高码率档位受限 (%ld)，自动平滑降档恢复", (long)error.code];
+    __weak typeof(self) weakSelf = self;
+    [self.nativeRateController handleVIPRateFailureForPlayer:player channelID:self.channelID reconfigFallback:^{ [weakSelf playSelectedNativeRouteOrChannel]; }];
+}
 - (void)startRemoteProgressWatchdogForItem:(AVPlayerItem *)item generation:(NSUInteger)generation {
     __weak typeof(self) ownerRef=self;
     self.remoteProgressWatchdog=[NSTimer timerWithTimeInterval:5 repeats:YES block:^(NSTimer *timer){
@@ -308,6 +315,10 @@
             @{@"title": @"视频帧率", @"value": m[@"fps"]},
             @{@"title": @"编码格式", @"value": m[@"codec"]}
         ]];
+        if (w.currentPlayer && !w.avPlayer && !w.remoteAdapter) {
+            NSString *tierText = w.nativeRateController ? [w.nativeRateController playbackInfoSummaryText] : [CCTVNativeRateController displayTitleForTierID:[CCTVNativeRateController preferredTierID]];
+            [streamRows addObject:@{@"title": @"画质档位", @"value": tierText}];
+        }
 
         NSMutableArray *playerRows = [NSMutableArray arrayWithArray:@[
             @{@"title": @"频道名称", @"value": w.channelName ?: @"未选台"},

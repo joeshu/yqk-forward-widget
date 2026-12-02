@@ -11,6 +11,7 @@
 #import "ServiceStore.h"
 #import "XMLTVStore.h"
 #import "RuntimeDiagnostics.h"
+#import "CCTVNativeRateController.h"
 #import <math.h>
 #import <AVFoundation/AVFoundation.h>
 #import <UserNotifications/UserNotifications.h>
@@ -39,6 +40,10 @@ static NSString *SettingsPreferredQualityText(void) {
     if([quality isEqual:@"hd"])return @"高清";
     if([quality isEqual:@"uhd"])return @"超清";
     return @"自动";
+}
+
+static NSString *SettingsNativeRateText(void) {
+    return [CCTVNativeRateController shortBadgeForTierID:[CCTVNativeRateController preferredTierID]];
 }
 
 static NSString *SettingsDecodeModeText(void) {
@@ -387,6 +392,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
 -  (void)confirmClearSearchHistory;
 -  (void)presentPlaybackRatePicker:(NSIndexPath *)ip;
 -  (void)presentVideoGravityPicker:(NSIndexPath *)ip;
+-  (void)presentNativeRatePicker:(NSIndexPath *)ip;
 -  (void)checkForUpdateFromIndexPath:(NSIndexPath *)ip;
 @end
 
@@ -429,6 +435,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         @{ @"title":@"自动获取节目单", @"detail":@"打开频道时自动同步并刷新 EPG 节目预告", @"key":@"autoLoadEPG", @"icon":@"list.bullet.rectangle", @"default":@YES, @"subgroup":@"节目单与续播" },
         @{ @"title":@"记住上次观看频道", @"detail":@"记录最后一次播放的直播频道", @"key":@"rememberLastChannel", @"icon":@"bookmark", @"default":@YES, @"subgroup":@"节目单与续播" },
         @{ @"title":@"启动时自动续播上次频道", @"detail":@"进入应用时自动拉起上次记住的频道", @"key":@"resumeLastChannel", @"icon":@"arrow.counterclockwise", @"default":@NO, @"subgroup":@"节目单与续播" },
+        @{ @"title":@"央视直播默认档位", @"detail":SettingsNativeRateText(), @"action":@"defaultNativeRate", @"icon":@"tv.badge.wifi", @"subgroup":@"画质策略" },
         @{ @"title":@"默认清晰度", @"detail":SettingsPreferredQualityText(), @"action":@"defaultQuality", @"icon":@"4k.tv", @"subgroup":@"画质策略" }
       ]},
       @{ @"category":@"vod", @"icon":@"film.stack", @"subtitle":@"首页海报密度 · 选集视图样式 · 连播与片头片尾", @"title":@"影视与点播体验", @"footer":@"调整影视精选首页模块、海报网格列数与点播默认策略。自动跳过仅对已标记片头片尾位置的剧集生效；播放参数在播放器内也可随时调整。", @"rows":@[
@@ -1421,6 +1428,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
 - (NSString *)trailingBadgeTextForActionRow:(NSDictionary *)row {
     NSString *action=row[@"action"];
     if([action isEqualToString:@"themePalette"])return [HostThemePalette currentPalette].displayName;
+    if([action isEqualToString:@"defaultNativeRate"])return SettingsNativeRateText();
     if([action isEqualToString:@"defaultQuality"])return SettingsPreferredQualityText();
     if([action isEqualToString:@"defaultDecodeMode"])return SettingsDecodeModeText();
     if([action isEqualToString:@"defaultPlaybackRate"])return SettingsPlaybackRateText();
@@ -1551,6 +1559,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     if([row[@"action"] isEqualToString:@"clearSearchHistory"])cell.detailTextLabel.text=SettingsSearchHistorySummaryText();
     if([row[@"action"] isEqualToString:@"defaultPlaybackRate"])cell.detailTextLabel.text=SettingsPlaybackRateText();
     if([row[@"action"] isEqualToString:@"defaultVideoGravity"])cell.detailTextLabel.text=SettingsVideoGravityText();
+    if([row[@"action"] isEqualToString:@"defaultNativeRate"])cell.detailTextLabel.text=SettingsNativeRateText();
     if([row[@"action"] isEqualToString:@"defaultQuality"])cell.detailTextLabel.text=SettingsPreferredQualityText();
     if([row[@"action"] isEqualToString:@"defaultDecodeMode"])cell.detailTextLabel.text=SettingsDecodeModeText();
     if([row[@"action"] isEqualToString:@"themePalette"])cell.detailTextLabel.text=[HostThemePalette currentPalette].displayName;
@@ -1678,7 +1687,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
                 [owner tableView:owner.table didSelectRowAtIndexPath:indexPath];
             }]];
         }
-        BOOL isResettablePickerAction=[@[@"defaultQuality",@"defaultPlaybackRate",@"defaultVideoGravity",@"themePalette"] containsObject:action?:@""];
+        BOOL isResettablePickerAction=[@[@"defaultNativeRate",@"defaultQuality",@"defaultPlaybackRate",@"defaultVideoGravity",@"themePalette"] containsObject:action?:@""];
         if((key.length && row[@"default"]!=nil) || isResettablePickerAction){
             [actions addObject:[UIAction actionWithTitle:@"恢复此项默认值" image:[UIImage systemImageNamed:@"arrow.counterclockwise"] identifier:nil handler:^(__kindof UIAction * _Nonnull act) {
                 [weakSelf resetSingleRowToDefault:row atIndexPath:indexPath];
@@ -1704,7 +1713,10 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     SettingsTriggerHapticImpact(UIImpactFeedbackStyleMedium);
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
     if(!key.length && action.length){
-        if([action isEqualToString:@"defaultQuality"]){
+        if([action isEqualToString:@"defaultNativeRate"]){
+            [CCTVNativeRateController setPreferredTierID:CCTVNativeRateTierMax];
+            if(self.onPreferenceChanged)self.onPreferenceChanged(CCTVNativePreferredRatePreferenceKey,YES);
+        }else if([action isEqualToString:@"defaultQuality"]){
             [defaults setObject:@"auto" forKey:@"cctv.mediaPreferredQuality.v1"];
             if(self.onPreferenceChanged)self.onPreferenceChanged(@"cctv.mediaPreferredQuality.v1",YES);
         }else if([action isEqualToString:@"defaultPlaybackRate"]){
@@ -1857,6 +1869,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     else if([row[@"action"] isEqualToString:@"privacy"]) [self showPrivacyStatement];
     else if([row[@"action"] isEqualToString:@"defaultPlaybackRate"]) [self presentPlaybackRatePicker:ip];
     else if([row[@"action"] isEqualToString:@"defaultVideoGravity"]) [self presentVideoGravityPicker:ip];
+    else if([row[@"action"] isEqualToString:@"defaultNativeRate"]) [self presentNativeRatePicker:ip];
     else if([row[@"action"] isEqualToString:@"defaultQuality"]) [self presentPreferredQualityPicker:ip];
     else if([row[@"action"] isEqualToString:@"defaultDecodeMode"]) [self presentDecodeModePicker:ip];
     else if([row[@"action"] isEqualToString:@"themePalette"]) [self presentThemePicker:ip];
@@ -1964,6 +1977,31 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
                                        sourceView:cell?:self.view];
 }
 
+- (void)presentNativeRatePicker:(NSIndexPath *)ip {
+    if(self.presentedViewController)return;
+    NSString *current=[CCTVNativeRateController preferredTierID];
+    NSMutableArray<HostGlassSheetAction *> *rows=[NSMutableArray array];
+    NSString *activeTitle=[CCTVNativeRateController shortBadgeForTierID:current];
+    for(NSDictionary *def in [CCTVNativeRateController allTierDefinitions]){
+        NSString *tid=def[@"id"],*title=def[@"title"];
+        BOOL selected=[current isEqualToString:tid];
+        [rows addObject:[HostGlassSheetAction actionWithTitle:title subtitle:def[@"subtitle"] value:def[@"short"] icon:def[@"icon"] tint:HostAccent() destructive:NO selected:selected handler:^{
+            [CCTVNativeRateController setPreferredTierID:tid];
+            [self.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+            if(self.onPreferenceChanged)self.onPreferenceChanged(CCTVNativePreferredRatePreferenceKey,YES);
+            UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,[NSString stringWithFormat:@"央视直播默认档位已设为%@",title]);
+        }]];
+    }
+    UITableViewCell *cell=[self.table cellForRowAtIndexPath:ip];
+    [HostGlassActionSheetViewController presentOn:self
+                                            title:@"央视直播默认档位"
+                                         subtitle:@"解除央视 SDK 默认 540P 限速，默认锁定最高画质；若频道源站无更高规格将自动匹配最高可用轨。"
+                                        badgeText:[NSString stringWithFormat:@"当前 · %@",activeTitle]
+                                       badgeColor:HostAccent()
+                                         sections:@[[HostGlassSheetSection sectionWithTitle:@"央视 SDK 码率档位" actions:rows]]
+                                       sourceView:cell?:self.view];
+}
+
 - (void)presentPreferredQualityPicker:(NSIndexPath *)ip {
     if(self.presentedViewController)return;
     NSString *current=[[NSUserDefaults standardUserDefaults] stringForKey:@"cctv.mediaPreferredQuality.v1"]?:@"auto";
@@ -1990,7 +2028,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     UITableViewCell *cell=[self.table cellForRowAtIndexPath:ip];
     [HostGlassActionSheetViewController presentOn:self
                                             title:@"默认清晰度"
-                                         subtitle:@"对多码率 HLS 流生效（影视页与直播 AVPlayer 回退）；央视直播走 SDK 时由 VDN 自动选线；单文件 MP4 无多码率可选。"
+                                         subtitle:@"对多码率 HLS 流生效（影视页与直播 AVPlayer 回退）；央视 SDK 码率档位请在上方「央视直播默认档位」独立调节；单文件 MP4 无多码率可选。"
                                         badgeText:[NSString stringWithFormat:@"当前 · %@",activeTitle]
                                        badgeColor:HostAccent()
                                          sections:@[[HostGlassSheetSection sectionWithTitle:@"码率偏好" actions:rows]]
@@ -2178,7 +2216,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
             @"nativeChannelsEnabled", @"nativeChannelLogoEnabled", @"nativePlayerCornerLogoEnabled", @"nativeChannelPreviewEnabled", @"nativeChannelTelemetryEnabled", @"enabledChannelLogoSources", @"enabledPlayerCornerLogoSources", @"enabledChannelPreviewSources", @"enabledChannelTelemetrySources", @"disabledChannelLogoSources", @"disabledPlayerCornerLogoSources", @"disabledChannelPreviewSources", @"disabledChannelTelemetrySources", @"channelGridMode", @"cctv.channelGridColumns.v1", @"cctv.channelSortMode.v1",
             @"cctv.mediaEpisodeLayoutStyle.v1", @"cctv.mediaEpisodeShowBadge.v1", @"cctv.mediaEpisodeAutoExpand.v1",
             @"cctv.mediaKeepScreenAwake", @"allowBackgroundAudio", @"autoPiP", @"autoLoadEPG",
-            @"rememberLastChannel", @"resumeLastChannel", @"cctv.mediaPreferredQuality.v1",
+            @"rememberLastChannel", @"resumeLastChannel", @"cctv.mediaPreferredQuality.v1", CCTVNativePreferredRatePreferenceKey,
             @"cctv.mediaGridColumns.v1", @"cctv.mediaHome.modules.v1", @"cctv.mediaAutoPlayNext", @"cctv.mediaAutoSkipIntroOutro",
             @"cctv.mediaPlaybackRate", @"cctv.mediaVideoGravity", @"cctv.mediaDecodeMode.v1", @"media.globalSearchHistoryEnabled.v1",
             @"fastNativeStartup", @"preloadNativeChannel", @"legacyNativePlayback",

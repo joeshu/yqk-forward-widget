@@ -49,6 +49,7 @@
 #import "NativeChannelPreloader.h"
 #import "NativeTimeshiftSession.h"
 #import "CCTVTimeshiftController.h"
+#import "CCTVNativeRateController.h"
 #import "PlaybackInfoViewController.h"
 #import "LogCenterViewController.h"
 #import "PluginRunHistoryViewController.h"
@@ -569,6 +570,7 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 // playbackGeneration but keep the session, so they do not touch these.
 @property (nonatomic, assign) NSUInteger nativeSessionID;
 @property (nonatomic, strong) CNPlayerSessionDelegate *nativeSessionDelegate;
+@property (nonatomic, strong) CCTVNativeRateController *nativeRateController;
 @property (nonatomic, copy) NSString *currentPlaybackTraceID;
 // 计时
 @property (nonatomic, strong) NSTimer *watchdog;
@@ -774,6 +776,7 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 - (void)reloadVisibleCatalogItemForChannelID:(NSString *)cid;
 - (void)onLongPress:(UILongPressGestureRecognizer *)g;
 - (void)showRoutes;
+- (void)showNativeQualityPicker;
 - (void)reloadActiveCatalogView;
 - (void)ensureChannelLookupIndexes;
 - (NSDictionary *)channelWithID:(NSString *)cid;
@@ -894,6 +897,7 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 @end
 
 @interface RootViewController (StreamMetrics)
+- (void)player:(id)player vipRatePlayFailed:(NSError *)error;
 - (void)startRemoteProgressWatchdogForItem:(AVPlayerItem *)item generation:(NSUInteger)generation;
 - (void)stopRemoteProgressWatchdog;
 - (void)checkRemotePlaybackProgressForItem:(AVPlayerItem *)item generation:(NSUInteger)generation;

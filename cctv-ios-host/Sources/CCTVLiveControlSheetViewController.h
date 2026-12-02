@@ -5,6 +5,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface CCTVLiveControlSheetViewController : UIViewController
 @property(nonatomic, copy) NSString *channelTitle;
 @property(nonatomic, copy) NSString *routeLabel;
+@property(nonatomic, copy, nullable) NSString *qualityLabel;
 @property(nonatomic, copy) NSString *modeLabel;
 @property(nonatomic, assign) BOOL catchupActive;
 @property(nonatomic, assign) BOOL playbackFailed;
@@ -13,6 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, assign) BOOL pipSupported;
 @property(nonatomic, assign) NSInteger sleepMinutes;
 @property(nonatomic, copy, nullable) dispatch_block_t onRoutes;
+@property(nonatomic, copy, nullable) dispatch_block_t onQuality;
 @property(nonatomic, copy, nullable) dispatch_block_t onEPG;
 @property(nonatomic, copy, nullable) dispatch_block_t onCast;
 @property(nonatomic, copy, nullable) dispatch_block_t onToggleFullscreen;

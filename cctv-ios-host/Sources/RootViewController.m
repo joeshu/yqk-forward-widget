@@ -1594,6 +1594,12 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
             double peak = [pref isEqualToString:@"smooth"] ? 1500000 : ([pref isEqualToString:@"hd"] ? 4000000 : ([pref isEqualToString:@"uhd"] ? 8000000 : 0));
             weakSelf.avPlayer.currentItem.preferredPeakBitRate = peak;
         }
+        if ([key isEqualToString:CCTVNativePreferredRatePreferenceKey] || [key isEqualToString:@"resetDefaultPreferences"]) {
+            [weakSelf.nativePreloader cancel];
+            if (weakSelf.currentPlayer && !weakSelf.avPlayer && !weakSelf.remoteAdapter && weakSelf.nativeRateController) {
+                [weakSelf.nativeRateController switchPlayer:weakSelf.currentPlayer channelID:weakSelf.channelID toTierID:[CCTVNativeRateController preferredTierID] reconfigFallback:^{ [weakSelf playSelectedNativeRouteOrChannel]; } completion:^(BOOL ok, NSString *summary, NSError *err) { if (ok) { weakSelf.liveVideoSize = CGSizeZero; weakSelf.liveBitrateBps = 0; weakSelf.livePeakBitrateBps = 0; [weakSelf updateLiveQualityBadge]; } (void)summary; (void)err; }];
+            }
+        }
         if ([key isEqualToString:@"allowBackgroundAudio"]) [weakSelf activateAudioSession];
         if ([key isEqualToString:@"autoLoadEPG"]) { [weakSelf.epgTimer invalidate]; weakSelf.epgTimer=nil; weakSelf.epgRefreshDesired=value;if(value) [weakSelf restartEPGTimer]; else {HostClearVideoOverlayGlassContainer(weakSelf.infoLabel);weakSelf.infoLabel.text=@"节目单自动获取已关闭";} }
         if ([key isEqualToString:@"nativeChannelsEnabled"]) { [weakSelf configureCatalogNavigation]; [weakSelf applyFilter]; [weakSelf updateLiveResourceCapsule]; }

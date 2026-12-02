@@ -256,7 +256,7 @@
     if(!url.length||!cid.length){[self displayNativePlaybackFailure:@"所选线路参数缺失" error:nil];return;}
     BOOL udrmParamsAppended = NO, udrmHasContentID = NO;
     NSString *udrmBitrateWindow = @"";
-    NSString *dispatchURL = [self authorizedUDRMURLForURL:url channelID:cid didAppendParams:&udrmParamsAppended hasContentID:&udrmHasContentID bitrateWindow:&udrmBitrateWindow];
+    NSString *dispatchURL = [CCTVNativeRateController adjustedUDRMURL:[self authorizedUDRMURLForURL:url channelID:cid didAppendParams:&udrmParamsAppended hasContentID:&udrmHasContentID bitrateWindow:&udrmBitrateWindow] channelID:cid];
     NSMutableDictionary *traceFields=[@{@"route_type":@"user_selected", @"playback_generation":@(self.playbackGeneration), @"correlation_id":self.currentPlaybackTraceID?:@"", @"udrm_url_enriched":@(udrmParamsAppended), @"udrm_has_content_id":@(udrmHasContentID), @"udrm_bitrate_window":udrmBitrateWindow?:@"", @"udrm_cicada_license_override":@NO} mutableCopy];[traceFields addEntriesFromDictionary:CCTVDiagnosticURLFields([NSURL URLWithString:dispatchURL])];[RuntimeDiagnostics.shared recordEvent:@"native_playback_start_requested" category:@"playback" fields:traceFields];
     if (udrmParamsAppended) {
         [RuntimeDiagnostics.shared recordEvent:@"udrm_url_authorized" category:@"playback" fields:@{@"playback_generation":@(self.playbackGeneration), @"correlation_id":self.currentPlaybackTraceID?:@"", @"sdk_channel_id":cid?:@"", @"udrm_url_enriched":@YES, @"udrm_has_content_id":@YES, @"udrm_bitrate_window":udrmBitrateWindow?:@"", @"udrm_cicada_license_override":@NO}];
@@ -276,7 +276,8 @@
     [self rebuildTimeshiftController];
     [self guardedSetValue:@YES forKey:@"autoPlay" onObject:player];
     self.nativeStartupTuner=CCTVBoolPreference(@"fastNativeStartup",YES)?[NativeStartupTuner new]:nil;
-    NSMutableDictionary *options=[@{kOptTitle:title?:cid,kOptURLChannelIDForStats:cid,CCTVTimeshiftConfigKeyLivePublicCheck:@NO,CCTVTimeshiftConfigKeyTimeshiftingChannelID:cid} mutableCopy];
+    if(!self.nativeRateController)self.nativeRateController=[CCTVNativeRateController new];[self.nativeRateController resetForChannelID:cid];
+    NSMutableDictionary *options=[[CCTVNativeRateController enrichedConfigOptionsForChannelID:cid baseOptions:@{kOptTitle:title?:cid,kOptURLChannelIDForStats:cid,CCTVTimeshiftConfigKeyLivePublicCheck:@NO,CCTVTimeshiftConfigKeyTimeshiftingChannelID:cid}] mutableCopy];
     id dataManager=[self call:player sel:@"dataManager"];
     id userID=[self call:dataManager sel:@"userID"];
     if([userID isKindOfClass:NSString.class]&&[userID length])options[kOptUserID]=userID;
@@ -324,12 +325,13 @@
     [self guardedSetValue:@YES forKey:@"autoPlay" onObject:inst];
     self.nativePlaybackFailed=NO;
     self.nativeStartupTuner=!self.nativeSafeStartupActive && CCTVBoolPreference(@"fastNativeStartup",YES)?[NativeStartupTuner new]:nil;
-    NSDictionary *options=@{kOptTitle:title?:cid,CCTVTimeshiftConfigKeyLivePublicCheck:@NO,CCTVTimeshiftConfigKeyTimeshiftingChannelID:cid};
-    [self log:@"原生起播 %@ · %@",cid,self.nativeSafeStartupActive?@"SDK 默认配置恢复":(legacy?@"0.12 兼容复用":@"独立实例对比")];
+    if(!self.nativeRateController)self.nativeRateController=[CCTVNativeRateController new];[self.nativeRateController resetForChannelID:cid];
+    NSDictionary *options=[CCTVNativeRateController enrichedConfigOptionsForChannelID:cid baseOptions:@{kOptTitle:title?:cid,CCTVTimeshiftConfigKeyLivePublicCheck:@NO,CCTVTimeshiftConfigKeyTimeshiftingChannelID:cid}];
+    [self log:@"原生起播 %@ · %@ · 档位 %@",cid,self.nativeSafeStartupActive?@"SDK 默认配置恢复":(legacy?@"0.12 兼容复用":@"独立实例对比"),[CCTVNativeRateController shortBadgeForTierID:[CCTVNativeRateController preferredTierID]]];
     id accepted=@YES;
     if(prepared){
         if(![self guardedSetValue:session forKey:@"delegate" onObject:inst])prepared=nil;
-        if(prepared){[self recordStartupStage:@"preloadedVDN"];[self log:@"命中原生预解析 %@，保留播放信息直接 prepare",cid];}
+        if(prepared){[self.nativeRateController handleVDNReadyForPlayer:inst channelID:cid];[self recordStartupStage:@"preloadedVDN"];[self log:@"命中原生预解析 %@，保留播放信息直接 prepare",cid];}
     }
     if(!prepared)accepted=[self invokeTarget:inst selector:playSel args:@[cid,session,options]];
     if(![accepted isKindOfClass:NSNumber.class]||![accepted boolValue]){
@@ -1028,6 +1030,7 @@
     [self attachVideoView];
     if (state == 4) {                     // PrepareDone
         [self recordStartupStage:@"prepared"];
+        NSString *rateNote=[self.nativeRateController applyPreferredTrackOnPrepareDoneForPlayer:player channelID:self.channelID];if(rateNote.length)[self log:@"%@",rateNote];
         if(self.nativeTransitionKind.length || self.nativeTimeShiftActive || self.timeshiftController.state == CCTVTimeshiftStateSeeking || self.timeshiftController.state == CCTVTimeshiftStatePlayingReplay || self.timeshiftController.state == CCTVTimeshiftStateReturningToLive){
             [self log:@"PrepareDone（%@）：由时移/回看会话驱动，不重复调用 play", self.nativeTransitionKind ?: @"时移"];
             [self ensureNativeTimeshiftPlayingForTrigger:@"timeshift_prepared"];
@@ -1078,7 +1081,7 @@
 - (void)player:(id)player vdnRequestStateDidChanged:(NSUInteger)state {
     if (![NSThread isMainThread]) { NSTimeInterval received=CACurrentMediaTime();NSUInteger generation=self.playbackGeneration; dispatch_async(dispatch_get_main_queue(), ^{ if(generation!=self.playbackGeneration)return; [self log:@"SDK VDN callback %@ · raw +%.3fs · mainLag %.3fs",@(state),received-self.playStartedAt,CACurrentMediaTime()-received];[self player:player vdnRequestStateDidChanged:state]; }); return; }
     if (player != self.currentPlayer) return;
-    if (state == 3) { [self recordStartupStage:@"vdn"]; [self log:@"VDN 成功"]; }
+    if (state == 3) { [self.nativeRateController handleVDNReadyForPlayer:player channelID:self.channelID]; [self recordStartupStage:@"vdn"]; [self log:@"VDN 成功"]; }
     else if (state == 2) [self log:@"VDN 失败"];
 }
 
@@ -1724,6 +1727,8 @@
     CCTVLiveControlSheetViewController *sheet = [CCTVLiveControlSheetViewController new];
     sheet.channelTitle = self.channelName ?: @"播放控制";
     sheet.routeLabel = self.routeName.length ? self.routeName : @"自动";
+    BOOL nativeSDKActive = (self.currentPlayer && !self.avPlayer && !self.remoteAdapter);
+    if (nativeSDKActive) sheet.qualityLabel = self.nativeRateController ? [self.nativeRateController currentControlSheetBadgeText] : [CCTVNativeRateController shortBadgeForTierID:[CCTVNativeRateController preferredTierID]];
     sheet.modeLabel = modeSummary;
     sheet.catchupActive = [self isCatchupOrTimeshiftActive];
     sheet.playbackFailed = (self.nativePlaybackFailed || self.remotePlaybackFailed);
@@ -1734,24 +1739,19 @@
 
     __weak typeof(self) weakSelf = self;
     sheet.onRoutes = ^{ [weakSelf showRoutes]; };
+    if (nativeSDKActive) sheet.onQuality = ^{ [weakSelf showNativeQualityPicker]; };
     sheet.onEPG = ^{ [weakSelf openEPG]; };
     sheet.onCast = ^{ [weakSelf showCastingCenter]; };
     sheet.onToggleFullscreen = ^{ [weakSelf toggleFullscreen]; };
     sheet.onPrevChannel = ^{ [weakSelf playAdjacentChannel:-1]; };
     sheet.onNextChannel = ^{ [weakSelf playAdjacentChannel:1]; };
-    if (self.nativePlaybackFailed||self.remotePlaybackFailed) {
-        sheet.onRetryAlternate = ^{ [weakSelf retryPlaybackWithAlternateSource]; };
-    }
+    if (self.nativePlaybackFailed||self.remotePlaybackFailed) sheet.onRetryAlternate = ^{ [weakSelf retryPlaybackWithAlternateSource]; };
     if (canTimeshiftOrCatchup) {
         sheet.onTimeshift = ^{ [weakSelf showNativeTimeshiftActions]; };
-        if ([self isCatchupOrTimeshiftActive]) {
-            sheet.onReturnLive = ^{ [weakSelf returnToLivePlayback]; };
-        }
+        if ([self isCatchupOrTimeshiftActive]) sheet.onReturnLive = ^{ [weakSelf returnToLivePlayback]; };
     }
     sheet.onPlaybackInfo = ^{ [weakSelf showPlaybackInfo]; };
-    if (pipAvailable) {
-        sheet.onPiP = ^{ [weakSelf togglePiP]; };
-    }
+    if (pipAvailable) sheet.onPiP = ^{ [weakSelf togglePiP]; };
     sheet.onSelectSleepMinutes = ^(NSInteger minutes) { [weakSelf configureLiveSleepTimerMinutes:minutes]; };
     sheet.onDiagnosticLog = ^{ [weakSelf openDiagnosticLog]; };
 
