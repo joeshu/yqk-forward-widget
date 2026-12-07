@@ -671,6 +671,24 @@ function weboxNodeBuild4kvmPlayUrl(input){
   const k=xored.toString('base64').replace(/\+/g,'-').replace(/\//g,'_')
   return {url:`/video/play?p=${dataid}&v=${episodeId}&q=${quality}&s=${s}&t=${t}&k=${k}`}
 }
+function weboxNodeNorm(value){return String(value||'').toLowerCase().replace(/[^a-z0-9]/g,'')}
+function weboxNodeBytes(value,encoding){
+  const enc=weboxNodeNorm(encoding||'utf8'),text=String(value??'')
+  if(enc==='hex')return Buffer.from(text,'hex')
+  if(enc==='base64')return Buffer.from(text.replace(/\s+/g,''),'base64')
+  if(enc==='latin1')return Buffer.from(text,'latin1')
+  return Buffer.from(text,'utf8')
+}
+function weboxNodeAlg(keyBuf,mode){
+  const m=weboxNodeNorm(mode||'cbc'),bits=keyBuf.length===32?256:keyBuf.length===24?192:128
+  if(m==='ecb')return 'aes-'+bits+'-ecb'
+  if(m==='cfb')return 'aes-'+bits+'-cfb'
+  if(m==='ofb')return 'aes-'+bits+'-ofb'
+  if(m==='ctr')return 'aes-'+bits+'-ctr'
+  if(m==='gcm')return 'aes-'+bits+'-gcm'
+  return 'aes-'+bits+'-cbc'
+}
+function weboxNodeIv(alg,ivBuf){return alg.endsWith('-ecb')?null:ivBuf}
 function createNodeWeBoxPlugin(owner,spec){
   const settings={}
   if(Array.isArray(spec?.settings?.fields)){
@@ -717,6 +735,7 @@ function createNodeWeBoxPlugin(owner,spec){
   }
   const ctx={
     settings,
+    capabilities:{externalUrl:false,browserSession:false,browserHtmlCheck:false},
     fail(code,message,extra){const err=new Error(String(message||code||'WeBox Error'));err.code=String(code||'PLUGIN_ERROR');if(extra&&typeof extra==='object')Object.assign(err,extra);throw err},
     signal:{aborted:false,throwIfAborted(){}},
     cache:{generation:1,seconds(def){const n=Number(def);return Number.isFinite(n)&&n>=0?n:60}},
@@ -739,19 +758,27 @@ function createNodeWeBoxPlugin(owner,spec){
       base64Decode:s=>Buffer.from(String(s??'').replace(/\s+/g,''),'base64').toString('utf8'),
       aesEncrypt(data,key,iv,options={}){
         const inEnc=String(options.inputEncoding||'utf8').toLowerCase(),outEnc=String(options.outputEncoding||'base64').toLowerCase()
-        const keyBuf=Buffer.from(String(key??''),'utf8'),ivBuf=Buffer.from(String(iv??''),'utf8')
-        const alg=keyBuf.length===32?'aes-256-cbc':keyBuf.length===24?'aes-192-cbc':'aes-128-cbc'
-        const cipher=nodeCrypto.createCipheriv(alg,keyBuf,ivBuf)
+        const keyBuf=weboxNodeBytes(key,options.keyEncoding),ivBuf=weboxNodeBytes(iv,options.ivEncoding)
+        const alg=weboxNodeAlg(keyBuf,options.mode),isGcm=alg.endsWith('-gcm')
+        const cipher=nodeCrypto.createCipheriv(alg,keyBuf,weboxNodeIv(alg,ivBuf))
+        if(!isGcm&&weboxNodeNorm(options.padding||'pkcs7')!=='pkcs7')cipher.setAutoPadding(false)
         const inputBuf=Buffer.from(String(data??''),inEnc==='hex'?'hex':inEnc==='base64'?'base64':'utf8')
-        const outBuf=Buffer.concat([cipher.update(inputBuf),cipher.final()])
+        let outBuf=Buffer.concat([cipher.update(inputBuf),cipher.final()])
+        if(isGcm)outBuf=Buffer.concat([outBuf,cipher.getAuthTag()])
         return outBuf.toString(outEnc==='hex'?'hex':outEnc==='base64'?'base64':'utf8')
       },
       aesDecrypt(data,key,iv,options={}){
         const inEnc=String(options.inputEncoding||'base64').toLowerCase(),outEnc=String(options.outputEncoding||'utf8').toLowerCase()
-        const keyBuf=Buffer.from(String(key??''),'utf8'),ivBuf=Buffer.from(String(iv??''),'utf8')
-        const alg=keyBuf.length===32?'aes-256-cbc':keyBuf.length===24?'aes-192-cbc':'aes-128-cbc'
-        const decipher=nodeCrypto.createDecipheriv(alg,keyBuf,ivBuf)
-        const inputBuf=Buffer.from(String(data??'').replace(/\s+/g,''),inEnc==='hex'?'hex':'base64')
+        const keyBuf=weboxNodeBytes(key,options.keyEncoding),ivBuf=weboxNodeBytes(iv,options.ivEncoding)
+        const alg=weboxNodeAlg(keyBuf,options.mode),isGcm=alg.endsWith('-gcm')
+        const decipher=nodeCrypto.createDecipheriv(alg,keyBuf,weboxNodeIv(alg,ivBuf))
+        if(!isGcm&&weboxNodeNorm(options.padding||'pkcs7')!=='pkcs7')decipher.setAutoPadding(false)
+        let inputBuf=Buffer.from(String(data??'').replace(/\s+/g,''),inEnc==='hex'?'hex':'base64')
+        if(isGcm){
+          if(inputBuf.length<16)throw new Error('AES-GCM 密文过短，缺少认证标签')
+          decipher.setAuthTag(inputBuf.subarray(inputBuf.length-16))
+          inputBuf=inputBuf.subarray(0,inputBuf.length-16)
+        }
         const outBuf=Buffer.concat([decipher.update(inputBuf),decipher.final()])
         return outBuf.toString(outEnc==='hex'?'hex':outEnc==='base64'?'base64':'utf8')
       },

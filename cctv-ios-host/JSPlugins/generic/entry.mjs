@@ -341,6 +341,32 @@ function weboxBuild4kvmPlayUrl(input){
   const k=xored.toString('base64').replace(/\+/g,'-').replace(/\//g,'_')
   return {url:`/video/play?p=${dataid}&v=${episodeId}&q=${quality}&s=${s}&t=${t}&k=${k}`}
 }
+function weboxCryptoNorm(value){return String(value||'').toLowerCase().replace(/[^a-z0-9]/g,'')}
+function weboxCryptoBytes(value,encoding){
+  const enc=weboxCryptoNorm(encoding||'utf8'),text=String(value??'')
+  if(enc==='hex')return CryptoJS.enc.Hex.parse(text)
+  if(enc==='base64')return CryptoJS.enc.Base64.parse(text.replace(/\s+/g,''))
+  if(enc==='latin1')return CryptoJS.enc.Latin1.parse(text)
+  return CryptoJS.enc.Utf8.parse(text)
+}
+function weboxCryptoMode(name){
+  const mode=weboxCryptoNorm(name||'cbc')
+  if(mode==='ecb')return CryptoJS.mode.ECB
+  if(mode==='cfb')return CryptoJS.mode.CFB
+  if(mode==='ofb')return CryptoJS.mode.OFB
+  if(mode==='ctr')return CryptoJS.mode.CTR
+  if(mode==='gcm')throw new Error('AES-GCM 不受当前加密组件支持')
+  return CryptoJS.mode.CBC
+}
+function weboxCryptoPadding(name){
+  const pad=weboxCryptoNorm(name||'pkcs7')
+  if(pad==='nopadding')return CryptoJS.pad.NoPadding
+  if(pad==='zeropadding')return CryptoJS.pad.ZeroPadding
+  if(pad==='iso97971')return CryptoJS.pad.Iso97971
+  if(pad==='ansix923')return CryptoJS.pad.AnsiX923
+  if(pad==='iso10126')return CryptoJS.pad.Iso10126
+  return CryptoJS.pad.Pkcs7
+}
 function createWeBoxContext(spec,payload){
   const settings={}
   if(Array.isArray(spec?.settings?.fields)){
@@ -391,6 +417,7 @@ function createWeBoxContext(spec,payload){
   }
   return {
     settings,
+    capabilities:{externalUrl:false,browserSession:false,browserHtmlCheck:false},
     fail(code,message,extra){const err=new Error(String(message||code||'WeBox Error'));err.code=String(code||'PLUGIN_ERROR');if(extra&&typeof extra==='object')Object.assign(err,extra);throw err},
     signal:{aborted:false,throwIfAborted(){}},
     cache:{generation:1,seconds(def){const n=Number(def);return Number.isFinite(n)&&n>=0?n:60}},
@@ -414,13 +441,13 @@ function createWeBoxContext(spec,payload){
       aesEncrypt(data,key,iv,options={}){
         const inEnc=String(options.inputEncoding||'utf8').toLowerCase(),outEnc=String(options.outputEncoding||'base64').toLowerCase()
         const wordData=inEnc==='hex'?CryptoJS.enc.Hex.parse(String(data??'')):inEnc==='base64'?CryptoJS.enc.Base64.parse(String(data??'')):CryptoJS.enc.Utf8.parse(String(data??''))
-        const encrypted=CryptoJS.AES.encrypt(wordData,CryptoJS.enc.Utf8.parse(String(key??'')),{iv:CryptoJS.enc.Utf8.parse(String(iv??'')),mode:CryptoJS.mode.CBC,padding:CryptoJS.pad.Pkcs7})
+        const encrypted=CryptoJS.AES.encrypt(wordData,weboxCryptoBytes(key,options.keyEncoding),{iv:weboxCryptoBytes(iv,options.ivEncoding),mode:weboxCryptoMode(options.mode),padding:weboxCryptoPadding(options.padding)})
         return outEnc==='hex'?encrypted.ciphertext.toString(CryptoJS.enc.Hex):encrypted.ciphertext.toString(CryptoJS.enc.Base64)
       },
       aesDecrypt(data,key,iv,options={}){
         const inEnc=String(options.inputEncoding||'base64').toLowerCase(),outEnc=String(options.outputEncoding||'utf8').toLowerCase()
         const cipherParams=CryptoJS.lib.CipherParams.create({ciphertext:inEnc==='hex'?CryptoJS.enc.Hex.parse(String(data??'')):CryptoJS.enc.Base64.parse(String(data??'').replace(/\s+/g,''))})
-        const decrypted=CryptoJS.AES.decrypt(cipherParams,CryptoJS.enc.Utf8.parse(String(key??'')),{iv:CryptoJS.enc.Utf8.parse(String(iv??'')),mode:CryptoJS.mode.CBC,padding:CryptoJS.pad.Pkcs7})
+        const decrypted=CryptoJS.AES.decrypt(cipherParams,weboxCryptoBytes(key,options.keyEncoding),{iv:weboxCryptoBytes(iv,options.ivEncoding),mode:weboxCryptoMode(options.mode),padding:weboxCryptoPadding(options.padding)})
         return outEnc==='hex'?decrypted.toString(CryptoJS.enc.Hex):outEnc==='base64'?decrypted.toString(CryptoJS.enc.Base64):decrypted.toString(CryptoJS.enc.Utf8)
       },
       rsaEncrypt:weboxRsaEncrypt,
@@ -811,6 +838,8 @@ async function load(payload){
   if(!builtins['catvod-cat']&&typeof g.__cctvImport==='function')builtins['catvod-cat']=g.__cctvImport('assets://js/lib/cat.js')
   g.__cctvBuiltins=builtins;g.__cctvRequire=requireFile;g.__cctvActiveOptions=payload.options;g.__cctvActiveModuleType=payload.moduleType||'';g.__cctvActiveProtocol=payload.protocol||'';g.__JS_SPIDER__=null
   g.Buffer=Buffer;g.CryptoJS=CryptoJS;g.cheerio=cheerio;g.global=g;g.window=g;g.self=g
+  g.btoa=s=>Buffer.from(String(s??''),'latin1').toString('base64')
+  g.atob=s=>Buffer.from(String(s??'').replace(/\s+/g,''),'base64').toString('latin1')
   g.process={env:{},platform:'ios',nextTick:(fn,...args)=>Promise.resolve().then(()=>fn(...args))}
   g.req=async(url,options={})=>{
     const method=String(options.method||'GET').toUpperCase(),headers={...(options.headers||{})}
