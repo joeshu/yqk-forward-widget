@@ -1,8 +1,19 @@
 #import <XCTest/XCTest.h>
 #import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import "ShortDramaVerticalFeedController.h"
 #import "PlaybackCoordinator.h"
 #import "HostMemoryBudgetCoordinator.h"
+
+// Private cell API: exercise real Auto Layout/layer ownership without a decoder.
+@interface ShortDramaFeedCell : UICollectionViewCell
+@property(nonatomic, strong) UIView *videoHost;
+@property(nonatomic, strong) AVPlayerLayer *attachedLayer;
+- (void)attachPlayerLayer:(AVPlayerLayer *)layer;
+@end
+@interface ShortDramaVerticalFeedController (InteractionSmoke)
+- (void)teardownFeed;
+@end
 
 /// Native runtime smoke test for ShortDramaVerticalFeedController.
 /// Directly instantiates and presents the vertical feed in a live UIWindow so
@@ -14,6 +25,57 @@
 @end
 
 @implementation ShortDramaVerticalFeedSmokeTests
+
+- (void)testFirstPageHasFullSizeLayerWithoutSwiping {
+    for (NSNumber *index in @[@0, @2]) {
+        for (NSValue *size in @[[NSValue valueWithCGSize:CGSizeMake(390, 844)],
+                                [NSValue valueWithCGSize:CGSizeMake(768, 1024)]]) {
+            ShortDramaVerticalFeedController *feed = [[ShortDramaVerticalFeedController alloc]
+                initWithTitle:@"首屏布局" episodes:@[@{@"name":@"1"}, @{@"name":@"2"}, @{@"name":@"3"}]
+                initialIndex:index.integerValue episodeResolver:^ShortDramaResolveCancel(NSInteger i, void (^completion)(NSURL *, NSDictionary *, NSString *)) {
+                    // Keep resolution pending: the first visible page must be
+                    // laid out and attached even before the URL arrives.
+                    return ^{};
+                }];
+            UIWindow *window = [[UIWindow alloc] initWithFrame:(CGRect){CGPointZero, size.CGSizeValue}];
+            window.rootViewController = feed;
+            [window makeKeyAndVisible];
+            [feed.view layoutIfNeeded];
+            [feed viewDidAppear:NO];
+            UICollectionView *collection = [feed valueForKey:@"collectionView"];
+            [collection layoutIfNeeded];
+            ShortDramaFeedCell *cell = (id)[collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:index.integerValue inSection:0]];
+            XCTAssertNotNil(cell);
+            XCTAssertEqualWithAccuracy(collection.contentOffset.y, index.integerValue * collection.bounds.size.height, 0.5);
+            XCTAssertNotNil(cell.attachedLayer);
+            XCTAssertEqual(cell.attachedLayer.superlayer, cell.videoHost.layer);
+            XCTAssertGreaterThan(cell.attachedLayer.bounds.size.width, 1.0);
+            XCTAssertGreaterThan(cell.attachedLayer.bounds.size.height, 1.0);
+            XCTAssertTrue(CGRectEqualToRect(cell.attachedLayer.frame, cell.videoHost.bounds));
+            [feed teardownFeed];
+            window.hidden = YES;
+        }
+    }
+}
+
+- (void)testReusedCellCannotDetachOrResizeVisibleCellsLayer {
+    ShortDramaFeedCell *oldCell = [[ShortDramaFeedCell alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
+    ShortDramaFeedCell *visibleCell = [[ShortDramaFeedCell alloc] initWithFrame:CGRectMake(0, 0, 768, 1024)];
+    AVPlayerLayer *layer = [AVPlayerLayer playerLayerWithPlayer:[AVPlayer new]];
+    [oldCell attachPlayerLayer:layer];
+    [visibleCell attachPlayerLayer:layer];
+    CGRect visibleFrame = layer.frame;
+    [oldCell layoutSubviews];
+    XCTAssertTrue(CGRectEqualToRect(layer.frame, visibleFrame));
+    [oldCell prepareForReuse];
+    XCTAssertEqual(layer.superlayer, visibleCell.videoHost.layer);
+    XCTAssertTrue(CGRectEqualToRect(layer.frame, visibleCell.videoHost.bounds));
+    // Rebinding the same remembered layer must reclaim it if another cell took it.
+    [oldCell attachPlayerLayer:layer];
+    [visibleCell attachPlayerLayer:layer];
+    XCTAssertEqual(layer.superlayer, visibleCell.videoHost.layer);
+    XCTAssertTrue(CGRectEqualToRect(layer.frame, visibleCell.videoHost.bounds));
+}
 
 - (void)testOpenFeedAcquiresSessionAndExercisesSlidingPoolWithoutCrash {
     NSArray<NSDictionary *> *episodes = @[

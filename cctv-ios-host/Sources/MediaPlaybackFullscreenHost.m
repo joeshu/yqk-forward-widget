@@ -241,7 +241,7 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     };
     self.overlayController.canAutoHide = ^BOOL {
         MediaPlaybackFullscreenHost *owner = weakSelf;
-        return owner && owner.playingNow && !owner.controlsLocked && !owner.attachedControls.menuPresented && !UIAccessibilityIsVoiceOverRunning();
+        return owner && owner.playingNow && !owner.controlsLocked && !owner.attachedControls.seekSlider.tracking && !owner.attachedControls.menuPresented && owner.panMode == FullscreenPanModeNone && !owner.longPressActive && !UIAccessibilityIsVoiceOverRunning();
     };
     [self.overlayController show];
 

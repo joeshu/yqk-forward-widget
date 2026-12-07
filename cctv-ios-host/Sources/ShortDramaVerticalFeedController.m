@@ -367,7 +367,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (self.attachedLayer) {
+    if (self.attachedLayer && self.attachedLayer.superlayer == self.videoHost.layer) {
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         self.attachedLayer.frame = self.videoHost.bounds;
@@ -376,16 +376,23 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 }
 
 - (void)attachPlayerLayer:(AVPlayerLayer *)layer {
-    if (self.attachedLayer == layer) {
+    if (self.attachedLayer == layer && (!layer || layer.superlayer == self.videoHost.layer)) {
         [self setNeedsLayout];
         return;
     }
-    [self.attachedLayer removeFromSuperlayer];
+    // A prepared/reused cell may still remember a layer that has already moved
+    // to the visible cell. It must not detach the new owner's video.
+    if (self.attachedLayer.superlayer == self.videoHost.layer) [self.attachedLayer removeFromSuperlayer];
     self.attachedLayer = layer;
     if (layer) {
+        [self.contentView layoutIfNeeded];
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
         layer.frame = self.videoHost.bounds;
         [self.videoHost.layer addSublayer:layer];
+        [CATransaction commit];
     }
+    [self setNeedsLayout];
 }
 
 - (void)prepareForReuse {
@@ -1122,6 +1129,9 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     if (!self.feedActive) return;
+    // Resolve only after the initial page has its final presentation bounds.
+    [self.view layoutIfNeeded];
+    [self.collectionView layoutIfNeeded];
     [[PlaybackCoordinator shared] acquireSession:(id<PlaybackSession>)self];
     [self updateSlidingPoolAroundIndex:self.activeIndex];
 }
@@ -1822,6 +1832,16 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
 - (CGSize)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)collectionViewLayout sizeForItemAtIndexPath:(NSIndexPath *)indexPath {
     return collectionView.bounds.size;
+}
+
+- (void)collectionView:(UICollectionView *)collectionView willDisplayCell:(UICollectionViewCell *)cell forItemAtIndexPath:(NSIndexPath *)indexPath {
+    // cellForItem/URL resolution can run before a cell is on screen. Rebind at
+    // display time as well, including the first page and nonzero entry indices.
+    ShortDramaFeedCell *feedCell = (ShortDramaFeedCell *)cell;
+    ShortDramaPlayerSlot *slot = self.playerPool[@(indexPath.item)];
+    [feedCell attachPlayerLayer:slot.playerLayer];
+    [feedCell layoutIfNeeded];
+    if (indexPath.item == self.activeIndex) [self refreshProgressUIForSlot:slot showTimeBriefly:NO];
 }
 
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
