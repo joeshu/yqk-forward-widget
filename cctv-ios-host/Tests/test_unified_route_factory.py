@@ -484,7 +484,7 @@ class UnifiedRouteFactoryContracts(unittest.TestCase):
                      'webview_direct_media', 'no_playback_route'):
             self.assertIn(f'failureKind:@"{kind}"', self.vc,
                           f'终态 helper 未覆盖 {kind}')
-        self.assertIn('outcome:@"failed" failureKind:@"cicada_playback_failed"',
+        self.assertIn('outcome:@"failed" failureKind:failureKind',
                       self.vc, 'advance 终态分支未走 helper')
 
     def test_vc_watchdog_passes_peeked_route(self):

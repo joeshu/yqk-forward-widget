@@ -354,9 +354,6 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
 @property(nonatomic,strong) UIView *heroHeaderView;
 @property(nonatomic,strong) UIView *settingsTopImmersiveScrim;
 @property(nonatomic,strong) CAGradientLayer *settingsTopImmersiveGradient;
-@property(nonatomic,strong) UIStackView *heroSummaryChipsStack;
-@property(nonatomic,strong) UIStackView *heroQuickTilesStack;
-@property(nonatomic,strong) UIButton *heroMoreButton;
 @property(nonatomic,strong) UITextField *settingsSearchField;
 @property(nonatomic,strong) UILabel *searchMatchCountBadge;
 @property(nonatomic,strong) UIScrollView *categoryFilterScroll;
@@ -376,9 +373,9 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
 -  (void)applyCategoryFilter;
 -  (void)setupHeroHeaderView;
 -  (void)updateImmersiveTableInsets;
--  (void)refreshHeroSummaryChips;
--  (void)presentThemePicker:(NSIndexPath *)ip;
--  (void)presentPreferredQualityPicker:(NSIndexPath *)ip;
+-  (void)openAdaptationMonitor;
+-  (void)presentThemePicker:(nullable NSIndexPath *)ip;
+-  (void)presentPreferredQualityPicker:(nullable NSIndexPath *)ip;
 -  (void)presentDecodeModePicker:(NSIndexPath *)ip;
 -  (void)showPrivacyStatement;
 -  (void)confirmClearAllCaches;
@@ -665,6 +662,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title=@"设置";
+    self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
     self.selectedCategoryKey=@"all";
     self.searchKeyword=@"";
     self.collapsedCategories=[NSMutableSet set];
@@ -714,47 +712,17 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
 - (void)handleExternalPreferenceNotification:(NSNotification *)note {
     (void)note;
     if(!self.isViewLoaded||!self.view.window)return;
-    [self refreshHeroSummaryChips];
     [self.table reloadData];
-}
-
-- (void)refreshHeroSummaryChips {
-    if(self.heroSummaryChipsStack){
-        NSArray<UIView *> *chips=self.heroSummaryChipsStack.arrangedSubviews;
-        NSArray<NSString *> *texts=@[
-            [NSString stringWithFormat:@"  🎨 %@  ", [HostThemePalette currentPalette].displayName],
-            [NSString stringWithFormat:@"  📺 画质·%@  ", SettingsPreferredQualityText()],
-            @"  🛡️ 隐私说明  "
-        ];
-        for(NSUInteger i=0;i<chips.count&&i<texts.count;i++){
-            if([chips[i] isKindOfClass:UIButton.class])[(UIButton *)chips[i] setTitle:texts[i] forState:UIControlStateNormal];
-        }
-    }
-    if(self.heroQuickTilesStack){
-        NSArray<UIView *> *tiles=self.heroQuickTilesStack.arrangedSubviews;
-        NSArray<NSString *> *subtitles=@[
-            [HostThemePalette currentPalette].displayName?:@"晨光白",
-            SettingsPreferredQualityText(),
-            MediaAdaptationMonitor.shared.monitoringEnabled?@"实时监测中":@"已暂停",
-            SettingsCompactCacheSizeText()
-        ];
-        for(NSUInteger i=0;i<tiles.count&&i<subtitles.count;i++){
-            UILabel *subLabel=(UILabel *)[tiles[i] viewWithTag:2002];
-            if([subLabel isKindOfClass:UILabel.class])subLabel.text=subtitles[i];
-        }
-    }
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     if(!self.heroHeaderView)[self setupHeroHeaderView];
-    else [self refreshHeroSummaryChips];
     [self.table reloadData];
     __weak typeof(self) weakSelf=self;
     SettingsRefreshDiskCacheStatsAsync(^{
         SettingsViewController *owner=weakSelf;
         if(!owner||!owner.isViewLoaded||!owner.view.window)return;
-        [owner refreshHeroSummaryChips];
         [owner.table reloadData];
     });
 }
@@ -774,188 +742,25 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     }
 }
 
-- (UIView *)buildQuickControlTileWithTitle:(NSString *)title
-                                  subtitle:(NSString *)subtitle
-                                      icon:(NSString *)iconName
-                                  category:(NSString *)category
-                                      role:(nullable NSString *)role
-                                identifier:(NSString *)identifier
-                                       tag:(NSInteger)tag {
-    BOOL isDark=HostIsDarkThemeSelected();
-    UIColor *tint=SettingsSemanticTintForCategoryAndRole(category,role,isDark);
-    UIButton *tile=[UIButton buttonWithType:UIButtonTypeCustom];
-    tile.translatesAutoresizingMaskIntoConstraints=NO;
-    tile.tag=tag;
-    tile.accessibilityIdentifier=identifier;
-    tile.accessibilityLabel=[NSString stringWithFormat:@"%@，当前%@",title,subtitle];
-    HostStyleSolidContentCard(tile, kHostRadiusChip);
-    tile.backgroundColor=[HostText() colorWithAlphaComponent:isDark?0.055:0.04];
-    tile.clipsToBounds=YES;
-    HostInstallPressFeedback(tile);
-    [tile addTarget:self action:@selector(handleHeroQuickTileTap:) forControlEvents:UIControlEventTouchUpInside];
-
-    UIImageView *iconView=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:iconName withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:11.5 weight:UIImageSymbolWeightSemibold]]];
-    iconView.translatesAutoresizingMaskIntoConstraints=NO;
-    iconView.tintColor=tint;
-    iconView.userInteractionEnabled=NO;
-    [tile addSubview:iconView];
-
-    UILabel *titleLbl=[UILabel new];
-    titleLbl.translatesAutoresizingMaskIntoConstraints=NO;
-    titleLbl.text=title;
-    titleLbl.font=HostRoundedFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2);
-    titleLbl.textColor=HostSecondaryText();
-    titleLbl.adjustsFontSizeToFitWidth=YES;
-    titleLbl.minimumScaleFactor=0.72;
-    titleLbl.lineBreakMode=NSLineBreakByClipping;
-    titleLbl.userInteractionEnabled=NO;
-    [tile addSubview:titleLbl];
-
-    UILabel *subLbl=[UILabel new];
-    subLbl.translatesAutoresizingMaskIntoConstraints=NO;
-    subLbl.tag=2002;
-    subLbl.text=subtitle;
-    subLbl.font=HostRoundedFont(11.5,UIFontWeightBold,UIFontTextStyleCaption1);
-    subLbl.textColor=HostText();
-    subLbl.adjustsFontSizeToFitWidth=YES;
-    subLbl.minimumScaleFactor=0.78;
-    subLbl.lineBreakMode=NSLineBreakByTruncatingTail;
-    subLbl.userInteractionEnabled=NO;
-    [tile addSubview:subLbl];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [iconView.leadingAnchor constraintEqualToAnchor:tile.leadingAnchor constant:6],
-        [iconView.topAnchor constraintEqualToAnchor:tile.topAnchor constant:8],
-        [iconView.widthAnchor constraintEqualToConstant:12],
-        [iconView.heightAnchor constraintEqualToConstant:12],
-
-        [titleLbl.leadingAnchor constraintEqualToAnchor:iconView.trailingAnchor constant:3],
-        [titleLbl.centerYAnchor constraintEqualToAnchor:iconView.centerYAnchor],
-        [titleLbl.trailingAnchor constraintLessThanOrEqualToAnchor:tile.trailingAnchor constant:-4],
-
-        [subLbl.leadingAnchor constraintEqualToAnchor:tile.leadingAnchor constant:6],
-        [subLbl.trailingAnchor constraintEqualToAnchor:tile.trailingAnchor constant:-4],
-        [subLbl.bottomAnchor constraintEqualToAnchor:tile.bottomAnchor constant:-7]
-    ]];
-    return tile;
-}
-
 - (void)setupHeroHeaderView {
     if(self.heroHeaderView){
         [self.heroHeaderView removeFromSuperview];
         self.heroHeaderView=nil;
     }
     CGFloat width=CGRectGetWidth(self.view.bounds)?:390;
-    UIView *header=[[UIView alloc] initWithFrame:CGRectMake(0,0,width,274)];
+    UIView *header=[[UIView alloc] initWithFrame:CGRectMake(0,0,width,108)];
     header.autoresizingMask=UIViewAutoresizingFlexibleWidth;
 
-    UIView *card=[UIView new];
-    card.translatesAutoresizingMaskIntoConstraints=NO;
-    HostStyleGlassCard(card,20);
-    [header addSubview:card];
-
-    UIView *iconBox=[UIView new];
-    iconBox.translatesAutoresizingMaskIntoConstraints=NO;
-    iconBox.backgroundColor=[HostAccent() colorWithAlphaComponent:0.18];
-    iconBox.layer.cornerRadius=14;
-    iconBox.layer.cornerCurve=kCACornerCurveContinuous;
-    iconBox.layer.borderWidth=0.6;
-    HostSetLayerBorderColor(iconBox,[HostAccent() colorWithAlphaComponent:0.35]);
-    iconBox.clipsToBounds=YES;
-    [card addSubview:iconBox];
-
-    UIImageView *iconView=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"tv.inset.filled"]];
-    iconView.translatesAutoresizingMaskIntoConstraints=NO;
-    iconView.tintColor=HostAccent();
-    iconView.contentMode=UIViewContentModeScaleAspectFit;
-    [iconBox addSubview:iconView];
-
-    UILabel *titleLabel=[UILabel new];
-    titleLabel.translatesAutoresizingMaskIntoConstraints=NO;
-    titleLabel.text=@"CCTVHost 2026";
-    titleLabel.textColor=HostText();
-    titleLabel.font=HostRoundedFont(20.5,UIFontWeightBold,UIFontTextStyleTitle3);
-    titleLabel.numberOfLines=0;
-    titleLabel.adjustsFontForContentSizeCategory=YES;
-    [card addSubview:titleLabel];
-
-    UILabel *subtitleLabel=[UILabel new];
-    subtitleLabel.translatesAutoresizingMaskIntoConstraints=NO;
-    subtitleLabel.text=@"Spatial Glass 2.0 · 全域视听与系统设置中心";
-    subtitleLabel.textColor=HostSecondaryText();
-    subtitleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-    subtitleLabel.adjustsFontSizeToFitWidth=YES;
-    subtitleLabel.minimumScaleFactor=0.80;
-    subtitleLabel.numberOfLines=0;
-    subtitleLabel.adjustsFontForContentSizeCategory=YES;
-    [card addSubview:subtitleLabel];
-
-    UIButton *moreBtn=[UIButton buttonWithType:UIButtonTypeSystem];
-    moreBtn.translatesAutoresizingMaskIntoConstraints=NO;
-    moreBtn.accessibilityIdentifier=@"settings.hero.more";
-    moreBtn.accessibilityLabel=@"设置页快捷操作菜单";
-    [moreBtn setImage:[UIImage systemImageNamed:@"slider.horizontal.3" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
-    HostStyleGlassBadge(moreBtn, HostAccent(), 17.0);
-    moreBtn.tintColor=HostAccent();
-    HostSetLayerBorderColor(moreBtn,[HostAccent() colorWithAlphaComponent:0.32]);
-    HostInstallPressFeedback(moreBtn);
-    HostInstallPressFeedback(moreBtn);
-    [moreBtn addTarget:self action:@selector(presentHeroQuickActionsSheet:) forControlEvents:UIControlEventTouchUpInside];
-    [card addSubview:moreBtn];
-    self.heroMoreButton=moreBtn;
-
-    UIStackView *chipsStack=[UIStackView new];
-    chipsStack.translatesAutoresizingMaskIntoConstraints=NO;
-    BOOL accessibleLayout=UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
-    chipsStack.axis=accessibleLayout?UILayoutConstraintAxisVertical:UILayoutConstraintAxisHorizontal;
-    chipsStack.spacing=8;
-    chipsStack.distribution=UIStackViewDistributionFillProportionally;
-    [card addSubview:chipsStack];
-    self.heroSummaryChipsStack=chipsStack;
-
-    NSString *qualityLabel=SettingsPreferredQualityText();
-    NSArray<NSDictionary *> *chipData=@[
-        @{@"text":[NSString stringWithFormat:@"  🎨 %@  ", [HostThemePalette currentPalette].displayName], @"id":@"settings.hero.chip.theme"},
-        @{@"text":[NSString stringWithFormat:@"  📺 画质·%@  ", qualityLabel], @"id":@"settings.hero.chip.quality"},
-        @{@"text":@"  🛡️ 隐私说明  ", @"id":@"settings.hero.chip.privacy"}
-    ];
-    for(NSUInteger idx=0; idx<chipData.count; idx++){
-        NSDictionary *item=chipData[idx];
-        UIButton *chip=[UIButton buttonWithType:UIButtonTypeSystem];
-        chip.tag=(NSInteger)idx;
-        chip.accessibilityIdentifier=item[@"id"];
-        [chip setTitle:item[@"text"] forState:UIControlStateNormal];
-        chip.titleLabel.font=HostRoundedFont(11,UIFontWeightSemibold,UIFontTextStyleCaption2);
-        chip.titleLabel.adjustsFontForContentSizeCategory=YES;
-        [chip setTitleColor:HostSecondaryText() forState:UIControlStateNormal];
-        HostStyleGlassBadge(chip, HostSecondaryText(), kHostRadiusChip);
-        HostInstallPressFeedback(chip);
-        chip.clipsToBounds=YES;
-        [chip.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
-        [chip addTarget:self action:@selector(handleHeroSummaryChipTap:) forControlEvents:UIControlEventTouchUpInside];
-        [chipsStack addArrangedSubview:chip];
-    }
-
-    UIStackView *quickTilesStack=[UIStackView new];
-    quickTilesStack.translatesAutoresizingMaskIntoConstraints=NO;
-    quickTilesStack.axis=accessibleLayout?UILayoutConstraintAxisVertical:UILayoutConstraintAxisHorizontal;
-    quickTilesStack.spacing=6;
-    quickTilesStack.distribution=UIStackViewDistributionFillEqually;
-    quickTilesStack.accessibilityIdentifier=@"settings.hero.quickTiles";
-    [card addSubview:quickTilesStack];
-    self.heroQuickTilesStack=quickTilesStack;
-
-    NSArray<NSDictionary *> *quickSpecs=@[
-        @{@"title":@"外观色板", @"sub":[HostThemePalette currentPalette].displayName?:@"晨光白", @"icon":@"paintpalette.fill", @"cat":@"appearance", @"id":@"settings.quick.theme"},
-        @{@"title":@"默认画质", @"sub":qualityLabel, @"icon":@"4k.tv", @"cat":@"live", @"id":@"settings.quick.quality"},
-        @{@"title":@"适配监测", @"sub":MediaAdaptationMonitor.shared.monitoringEnabled?@"实时监测中":@"已暂停", @"icon":@"waveform.path.ecg", @"cat":@"diagnostics", @"id":@"settings.quick.monitor"},
-        @{@"title":@"释放缓存", @"sub":SettingsCompactCacheSizeText(), @"icon":@"sparkles", @"cat":@"storage", @"role":@"cache", @"id":@"settings.quick.cache"}
-    ];
-    for(NSUInteger i=0;i<quickSpecs.count;i++){
-        NSDictionary *spec=quickSpecs[i];
-        UIView *tile=[self buildQuickControlTileWithTitle:spec[@"title"] subtitle:spec[@"sub"] icon:spec[@"icon"] category:spec[@"cat"] role:spec[@"role"] identifier:spec[@"id"] tag:(NSInteger)i];
-        [quickTilesStack addArrangedSubview:tile];
-    }
+    UIButton *moreButton=[UIButton buttonWithType:UIButtonTypeSystem];
+    moreButton.translatesAutoresizingMaskIntoConstraints=NO;
+    moreButton.accessibilityIdentifier=@"settings.hero.more";
+    moreButton.accessibilityLabel=@"设置快捷操作";
+    [moreButton setImage:[UIImage systemImageNamed:@"slider.horizontal.3"] forState:UIControlStateNormal];
+    HostStyleGlassBadge(moreButton, HostAccent(), kHostRadiusChip);
+    moreButton.tintColor=HostAccent();
+    HostInstallPressFeedback(moreButton);
+    [moreButton addTarget:self action:@selector(presentHeroQuickActionsSheet:) forControlEvents:UIControlEventTouchUpInside];
+    [header addSubview:moreButton];
 
     UITextField *searchField=[[UITextField alloc] initWithFrame:CGRectZero];
     searchField.translatesAutoresizingMaskIntoConstraints=NO;
@@ -963,7 +768,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     searchField.accessibilityIdentifier=@"settings.search.field";
     searchField.accessibilityLabel=@"搜索设置项";
     searchField.accessibilityHint=@"输入关键词筛选设置项，如画中画、台标、跳过片头或缓存";
-    searchField.placeholder=@"搜索设置项（如：画中画、台标、跳过片头、缓存）";
+    searchField.placeholder=@"搜索设置项";
     searchField.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     searchField.adjustsFontForContentSizeCategory=YES;
     searchField.textColor=HostText();
@@ -994,7 +799,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
 
     if(self.searchKeyword.length)searchField.text=self.searchKeyword;
     [searchField addTarget:self action:@selector(settingsSearchChanged:) forControlEvents:UIControlEventEditingChanged];
-    [card addSubview:searchField];
+    [header addSubview:searchField];
     self.settingsSearchField=searchField;
     [self updateSearchMatchCountBadge];
 
@@ -1034,60 +839,26 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         if(selected){pill.backgroundColor=HostAccent();HostApplyContinuousCorners(pill,17.0);pill.layer.borderWidth=0.6;HostSetLayerBorderColor(pill,HostAccent());}else{HostStyleGlassCard(pill,17.0);}
         HostInstallPressFeedback(pill);
         pill.contentEdgeInsets=UIEdgeInsetsMake(7,12,7,12);
-        [pill.heightAnchor constraintGreaterThanOrEqualToConstant:34].active=YES;
+        [pill.heightAnchor constraintGreaterThanOrEqualToConstant:kHostMinTouchTarget].active=YES;
         HostInstallPressFeedback(pill);
         [pill addTarget:self action:@selector(selectCategoryPill:) forControlEvents:UIControlEventTouchUpInside];
         [filterStack addArrangedSubview:pill];
     }
 
     [NSLayoutConstraint activateConstraints:@[
-        [card.topAnchor constraintEqualToAnchor:header.topAnchor constant:4],
-        [card.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
-        [card.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
+        [searchField.topAnchor constraintEqualToAnchor:header.topAnchor constant:8],
+        [searchField.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
+        [searchField.trailingAnchor constraintEqualToAnchor:moreButton.leadingAnchor constant:-8],
+        [searchField.heightAnchor constraintGreaterThanOrEqualToConstant:kHostMinTouchTarget],
+        [moreButton.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
+        [moreButton.centerYAnchor constraintEqualToAnchor:searchField.centerYAnchor],
+        [moreButton.widthAnchor constraintEqualToConstant:kHostMinTouchTarget],
+        [moreButton.heightAnchor constraintEqualToConstant:kHostMinTouchTarget],
 
-        [iconBox.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
-        [iconBox.topAnchor constraintEqualToAnchor:card.topAnchor constant:14],
-        [iconBox.widthAnchor constraintEqualToConstant:44],
-        [iconBox.heightAnchor constraintEqualToConstant:44],
-
-        [iconView.centerXAnchor constraintEqualToAnchor:iconBox.centerXAnchor],
-        [iconView.centerYAnchor constraintEqualToAnchor:iconBox.centerYAnchor],
-        [iconView.widthAnchor constraintEqualToConstant:24],
-        [iconView.heightAnchor constraintEqualToConstant:24],
-
-        [moreBtn.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
-        [moreBtn.centerYAnchor constraintEqualToAnchor:iconBox.centerYAnchor],
-        [moreBtn.widthAnchor constraintEqualToConstant:44],
-        [moreBtn.heightAnchor constraintEqualToConstant:44],
-
-        [titleLabel.leadingAnchor constraintEqualToAnchor:iconBox.trailingAnchor constant:14],
-        [titleLabel.topAnchor constraintEqualToAnchor:card.topAnchor constant:14],
-        [titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:moreBtn.leadingAnchor constant:-8],
-
-        [subtitleLabel.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [subtitleLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:2],
-        [subtitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:moreBtn.leadingAnchor constant:-8],
-
-        [chipsStack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
-        [chipsStack.trailingAnchor constraintLessThanOrEqualToAnchor:card.trailingAnchor constant:-16],
-        [chipsStack.topAnchor constraintGreaterThanOrEqualToAnchor:iconBox.bottomAnchor constant:10],
-        [chipsStack.topAnchor constraintGreaterThanOrEqualToAnchor:subtitleLabel.bottomAnchor constant:10],
-
-        [quickTilesStack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
-        [quickTilesStack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
-        [quickTilesStack.topAnchor constraintEqualToAnchor:chipsStack.bottomAnchor constant:10],
-        [quickTilesStack.heightAnchor constraintEqualToConstant:accessibleLayout?210:48],
-
-        [searchField.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
-        [searchField.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
-        [searchField.topAnchor constraintEqualToAnchor:quickTilesStack.bottomAnchor constant:10],
-        [searchField.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-10],
-        [searchField.heightAnchor constraintGreaterThanOrEqualToConstant:44],
-
-        [filterScroll.topAnchor constraintEqualToAnchor:card.bottomAnchor constant:10],
+        [filterScroll.topAnchor constraintEqualToAnchor:searchField.bottomAnchor constant:8],
         [filterScroll.leadingAnchor constraintEqualToAnchor:header.leadingAnchor],
         [filterScroll.trailingAnchor constraintEqualToAnchor:header.trailingAnchor],
-        [filterScroll.heightAnchor constraintEqualToConstant:40],
+        [filterScroll.heightAnchor constraintEqualToAnchor:filterStack.heightAnchor constant:8],
         [filterScroll.bottomAnchor constraintEqualToAnchor:header.bottomAnchor],
 
         [filterStack.leadingAnchor constraintEqualToAnchor:filterScroll.contentLayoutGuide.leadingAnchor constant:16],
@@ -1099,36 +870,13 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     self.table.tableHeaderView=header;
 }
 
-- (void)handleHeroSummaryChipTap:(UIButton *)chip {
-    if(!chip)return;
-    SettingsTriggerHapticSelection();
-    HostAnimateSelection(chip);
-    if(chip.tag==0){
-        NSIndexPath *ip=[self indexPathForRowAction:@"themePalette"]?:[NSIndexPath indexPathForRow:0 inSection:0];
-        [self presentThemePicker:ip];
-    }else if(chip.tag==1){
-        NSIndexPath *ip=[self indexPathForRowAction:@"defaultQuality"]?:[NSIndexPath indexPathForRow:0 inSection:0];
-        [self presentPreferredQualityPicker:ip];
+- (void)openAdaptationMonitor {
+    MediaAdaptationMonitorViewController *monitor=[[MediaAdaptationMonitorViewController alloc] initWithContext:nil];
+    if(self.navigationController){
+        [self.navigationController pushViewController:monitor animated:YES];
     }else{
-        [self showPrivacyStatement];
-    }
-}
-
-- (void)handleHeroQuickTileTap:(UIButton *)sender {
-    SettingsTriggerHapticSelection();
-    HostAnimateSelection(sender);
-    if(sender.tag==0){
-        NSIndexPath *ip=[self indexPathForRowAction:@"themePalette"]?:[NSIndexPath indexPathForRow:0 inSection:0];
-        [self presentThemePicker:ip];
-    }else if(sender.tag==1){
-        NSIndexPath *ip=[self indexPathForRowAction:@"defaultQuality"]?:[NSIndexPath indexPathForRow:0 inSection:0];
-        [self presentPreferredQualityPicker:ip];
-    }else if(sender.tag==2){
-        MediaAdaptationMonitorViewController *monitor=[[MediaAdaptationMonitorViewController alloc] initWithContext:nil];
-        if(self.navigationController)[self.navigationController pushViewController:monitor animated:YES];
-        else{UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:monitor];[self presentViewController:nav animated:YES completion:nil];}
-    }else if(sender.tag==3){
-        [self confirmClearAllCaches];
+        UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:monitor];
+        [self presentViewController:nav animated:YES completion:nil];
     }
 }
 
@@ -1138,6 +886,20 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     BOOL hasCollapsed=self.collapsedCategories.count>0;
     NSString *cacheSize=SettingsCompactCacheSizeText();
     __weak typeof(self) weakSelf=self;
+    HostGlassSheetSection *quickSection=[HostGlassSheetSection sectionWithTitle:@"常用设置" actions:@[
+        [HostGlassSheetAction actionWithTitle:@"主题色板" subtitle:nil value:[HostThemePalette currentPalette].displayName icon:@"paintpalette" tint:HostAccent() destructive:NO selected:NO handler:^{
+            [weakSelf presentThemePicker:[weakSelf indexPathForRowAction:@"themePalette"]];
+        }],
+        [HostGlassSheetAction actionWithTitle:@"默认画质" subtitle:nil value:SettingsPreferredQualityText() icon:@"4k.tv" tint:HostAccent() destructive:NO selected:NO handler:^{
+            [weakSelf presentPreferredQualityPicker:[weakSelf indexPathForRowAction:@"defaultQuality"]];
+        }],
+        [HostGlassSheetAction actionWithTitle:@"适配监测" subtitle:nil value:MediaAdaptationMonitor.shared.monitoringEnabled?@"监测中":@"已暂停" icon:@"waveform.path.ecg" tint:HostAccent() destructive:NO selected:NO handler:^{
+            [weakSelf openAdaptationMonitor];
+        }],
+        [HostGlassSheetAction actionWithTitle:@"隐私说明" subtitle:nil value:nil icon:@"hand.raised" tint:HostAccent() destructive:NO selected:NO handler:^{
+            [weakSelf showPrivacyStatement];
+        }]
+    ]];
     HostGlassSheetSection *viewCacheSection=[HostGlassSheetSection sectionWithTitle:@"视图与缓存" actions:@[
         [HostGlassSheetAction actionWithTitle:(hasCollapsed?@"展开全部分组":@"收起非首屏分组") subtitle:@"快速调整设置页面的分组折叠状态" value:nil icon:(hasCollapsed?@"rectangle.expand.vertical":@"rectangle.compress.vertical") tint:HostAccent() destructive:NO selected:NO handler:^{
             SettingsViewController *owner=weakSelf;if(!owner)return;
@@ -1168,7 +930,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
             [weakSelf confirmResetDefaultPreferences];
         }]
     ]];
-    [HostGlassActionSheetViewController presentOn:self title:@"设置中心全局操作" subtitle:@"一键管理分组折叠、释放本机缓存、导出配置备份或复制诊断快照。" badgeText:[NSString stringWithFormat:@"当前缓存 · %@",cacheSize] badgeColor:HostAccent() sections:@[viewCacheSection,backupDiagSection,dangerSection] sourceView:(sender?:self.view)];
+    [HostGlassActionSheetViewController presentOn:self title:@"设置中心全局操作" subtitle:@"一键管理分组折叠、释放本机缓存、导出配置备份或复制诊断快照。" badgeText:[NSString stringWithFormat:@"当前缓存 · %@",cacheSize] badgeColor:HostAccent() sections:@[quickSection,viewCacheSection,backupDiagSection,dangerSection] sourceView:(sender?:self.view)];
 }
 
 - (void)selectCategoryPill:(UIButton *)sender {
@@ -1735,7 +1497,6 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
             if(self.onPreferenceChanged)self.onPreferenceChanged(HostThemePaletteIdentifierPreferenceKey,YES);
             [[NSNotificationCenter defaultCenter] postNotificationName:@"HostThemeDidChangeNotification" object:nil];
         }
-        [self refreshHeroSummaryChips];
         if(ip)[self.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
         else [self.table reloadData];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,[NSString stringWithFormat:@"%@已恢复默认值",row[@"title"]?:@"设置项"]);
@@ -1767,7 +1528,6 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         else if([key isEqualToString:@"nativeChannelTelemetryEnabled"])[ProfileStore setChannelTelemetryEnabled:defBool forSource:@""];
         if(self.onPreferenceChanged)self.onPreferenceChanged(key,defBool);
     }
-    [self refreshHeroSummaryChips];
     if(ip)[self.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
     else [self.table reloadData];
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,[NSString stringWithFormat:@"%@已恢复默认值",row[@"title"]?:@"设置项"]);
@@ -1780,7 +1540,6 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
     if([key isEqualToString:@"cctv.adaptationMonitor.enabled"]){
         MediaAdaptationMonitor.shared.monitoringEnabled=sender.on;
-        [self refreshHeroSummaryChips];
     }else if([key isEqualToString:@"cctv.mediaEpisodeShowBadge.v1"]){
         CCTVEpisodeSetShowRemarksBadgeEnabled(sender.on);
     }else if([key isEqualToString:@"cctv.mediaEpisodeAutoExpand.v1"]){
@@ -1848,7 +1607,6 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         [HostImageLoader.shared clearDiskCache];
         SettingsInvalidateDiskCacheStats();
         self.clearedImagesState=YES;
-        [self refreshHeroSummaryChips];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"台标缓存已清理");
         [self.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
     }
@@ -1880,11 +1638,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     else if([row[@"action"] isEqualToString:@"openTabResources"]){if(self.onOpenTab)self.onOpenTab(3);}
     else if([row[@"action"] isEqualToString:@"openServices"]){if(self.onOpenServices)self.onOpenServices();}
     else if([row[@"action"] isEqualToString:@"export"]){if(self.onExportData)self.onExportData();}
-    else if([row[@"action"] isEqualToString:@"adaptationMonitor"]){
-        MediaAdaptationMonitorViewController *monitor=[[MediaAdaptationMonitorViewController alloc] initWithContext:nil];
-        if(self.navigationController)[self.navigationController pushViewController:monitor animated:YES];
-        else{UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:monitor];[self presentViewController:nav animated:YES completion:nil];}
-    }
+    else if([row[@"action"] isEqualToString:@"adaptationMonitor"]) [self openAdaptationMonitor];
     else if([row[@"action"] isEqualToString:@"runtimeDiagnostics"]){if(self.onOpenDiagnostics)self.onOpenDiagnostics();}
     else if([row[@"action"] isEqualToString:@"mediaDisplay"]){if(self.onMediaDisplaySettings)self.onMediaDisplaySettings();}
     else if([row[@"action"] isEqualToString:@"import"]){if(self.onImportData)self.onImportData();}
@@ -2019,13 +1773,12 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         if(selected)activeTitle=title;
         [rows addObject:[HostGlassSheetAction actionWithTitle:title subtitle:option[@"sub"] value:option[@"val"] icon:option[@"icon"] tint:HostAccent() destructive:NO selected:selected handler:^{
             [NSUserDefaults.standardUserDefaults setObject:value forKey:@"cctv.mediaPreferredQuality.v1"];
-            [self refreshHeroSummaryChips];
-            [self.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+            [self.table reloadData];
             if(self.onPreferenceChanged)self.onPreferenceChanged(@"cctv.mediaPreferredQuality.v1",YES);
             UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,[NSString stringWithFormat:@"默认清晰度已设为%@",title]);
         }]];
     }
-    UITableViewCell *cell=[self.table cellForRowAtIndexPath:ip];
+    UITableViewCell *cell=ip?[self.table cellForRowAtIndexPath:ip]:nil;
     [HostGlassActionSheetViewController presentOn:self
                                             title:@"默认清晰度"
                                          subtitle:@"对多码率 HLS 流生效（影视页与直播 AVPlayer 回退）；央视 SDK 码率档位请在上方「央视直播默认档位」独立调节；单文件 MP4 无多码率可选。"
@@ -2244,7 +1997,6 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"清理缓存" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
         [MediaMetadataCache.shared clear];
-        [self refreshHeroSummaryChips];
         [self.table reloadData];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"影视元数据缓存已清理");
     }]];
@@ -2261,7 +2013,6 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         [HostImageLoader.shared clearDiskCache];
         self.clearedImagesState=YES;
         [MediaMetadataCache.shared clear];
-        [self refreshHeroSummaryChips];
         [self.table reloadData];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"全部缓存已清理");
     }]];
@@ -2384,7 +2135,6 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         BOOL ok=SettingsRemoveEPGCacheFile();
         if(ok&&self.onClearEPG) self.onClearEPG();
         if(ok){
-            [self refreshHeroSummaryChips];
             NSIndexPath *epgRow=[self indexPathForRowAction:@"clearEPG"];
             if(epgRow)[self.table reloadRowsAtIndexPaths:@[epgRow] withRowAnimation:UITableViewRowAnimationNone];
         }

@@ -14,6 +14,17 @@
 
 NSString * const MediaPlaybackMPVAdapterErrorDomain = @"CCTVHost.MediaPlaybackMPVAdapter";
 
+@interface MediaPlaybackMPVRelayStatusDelegate : NSObject <NSURLSessionTaskDelegate>
+@end
+
+@implementation MediaPlaybackMPVRelayStatusDelegate
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+ willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
+ completionHandler:(void (^)(NSURLRequest *))completionHandler {
+    completionHandler(nil);
+}
+@end
+
 /// S2/S3：MPV 首帧与 seek 的真实证据口径。
 /// - 视频首帧只在观测到视频轨道（video-params 宽/高 > 0）且播放重启或
 ///   time-pos 前进时报告；time-pos 前进而无视频轨道不算视频首帧。
@@ -27,6 +38,7 @@ static NSTimeInterval const MediaPlaybackMPVFirstFrameTimeout = 20.0;
 static NSTimeInterval const MediaPlaybackMPVSeekTimeout = 3.0;
 static NSTimeInterval const MediaPlaybackMPVAudioOnlyPositionThreshold = 1.0;
 static NSTimeInterval const MediaPlaybackMPVSeekPositionTolerance = 1.0;
+static const int MediaPlaybackMPVLoadingFailed = -13;
 // T20/S4：高频事件（time-pos / cache-speed / demuxer-cache-time）向主队
 // 列合并的窗口：约 4Hz（方案 §8.1）。终态、首帧、seek 完成、缓冲状态
 // 变化不受此窗口影响，始终即时派发。
@@ -452,6 +464,8 @@ enum {
 - (void)handleFirstFrameOnMain;
 - (void)handleCompletionOnMain;
 - (void)handleFailureWithCode:(NSInteger)code message:(NSString *)message;
+- (void)handleFailureWithCode:(NSInteger)code message:(NSString *)message httpStatus:(NSInteger)httpStatus;
+- (void)reportOpenFailureWithCode:(NSInteger)code message:(NSString *)message;
 - (void)handleVideoGeometryUpdate;
 - (void)finishPendingSeek:(BOOL)finished;
 - (void)handleApplicationDidEnterBackground:(NSNotification *)note;
@@ -1800,7 +1814,11 @@ enum {
                                 [self handleCompletionOnMain];
                             }
                         } else if (reason == MPV_END_FILE_REASON_ERROR) {
-                            [self handleFailureWithCode:errCode message:errMsg];
+                            if (self.loadFileLoadedAt <= 0 && errCode == MediaPlaybackMPVLoadingFailed) {
+                                [self reportOpenFailureWithCode:errCode message:errMsg];
+                            } else {
+                                [self handleFailureWithCode:errCode message:errMsg];
+                            }
                         }
                     }];
                     break;
@@ -2028,6 +2046,43 @@ enum {
 }
 
 - (void)handleFailureWithCode:(NSInteger)code message:(NSString *)message {
+    [self handleFailureWithCode:code message:message httpStatus:0];
+}
+
+- (void)reportOpenFailureWithCode:(NSInteger)code message:(NSString *)message {
+    NSURL *url = self.url;
+    BOOL loopback = [@[@"127.0.0.1", @"localhost", @"::1"] containsObject:url.host.lowercaseString ?: @""];
+    if (!loopback || ![url.scheme.lowercaseString isEqualToString:@"http"] || ![url.path hasPrefix:@"/media/"]) {
+        [self handleFailureWithCode:code message:message];
+        return;
+    }
+
+    [self cancelFirstFrameWatchdog];
+    // Read the relay's observed status for this exact URL. This request is
+    // answered locally before the relay opens or refreshes any upstream URL.
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
+                                                          cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                      timeoutInterval:1.0];
+    request.HTTPMethod = @"HEAD";
+    [request setValue:@"1" forHTTPHeaderField:@"X-CCTVHost-Relay-Status-Only"];
+    NSString *token = self.headers[@"X-CCTVHost-Token"];
+    if (token.length) [request setValue:token forHTTPHeaderField:@"X-CCTVHost-Token"];
+    NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    configuration.timeoutIntervalForResource = 1.0;
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration
+                                                         delegate:[MediaPlaybackMPVRelayStatusDelegate new]
+                                                    delegateQueue:nil];
+    __weak typeof(self) weakSelf = self;
+    [[session dataTaskWithRequest:request completionHandler:^(__unused NSData *data, NSURLResponse *response, NSError *error) {
+        NSHTTPURLResponse *http = [response isKindOfClass:NSHTTPURLResponse.class] ? (id)response : nil;
+        NSInteger status = !error && http.statusCode == 204
+            ? [[http valueForHTTPHeaderField:@"X-CCTVHost-Relay-Upstream-Status"] integerValue] : 0;
+        [weakSelf handleFailureWithCode:code message:message httpStatus:(status == 401 || status == 403) ? status : 0];
+    }] resume];
+    [session finishTasksAndInvalidate];
+}
+
+- (void)handleFailureWithCode:(NSInteger)code message:(NSString *)message httpStatus:(NSInteger)httpStatus {
     [self runOnMain:^{
         if (self.destroyed) return;
         self.loading = NO;
@@ -2035,9 +2090,9 @@ enum {
         [self cancelFirstFrameWatchdog];
         [self finishPendingSeek:NO];
         self.state = MediaPlaybackCicadaAdapterStateFailed;
-        NSError *err = [NSError errorWithDomain:MediaPlaybackMPVAdapterErrorDomain
-                                           code:code
-                                       userInfo:@{NSLocalizedDescriptionKey: message ?: @"MPV 播放失败"}];
+        NSMutableDictionary *details = [@{NSLocalizedDescriptionKey: message ?: @"MPV 播放失败"} mutableCopy];
+        if (httpStatus) details[@"upstream_status"] = @(httpStatus);
+        NSError *err = [NSError errorWithDomain:MediaPlaybackMPVAdapterErrorDomain code:code userInfo:details];
         id<MediaPlaybackCicadaAdapterDelegate> d = self.delegate;
         if ([d respondsToSelector:@selector(cicadaAdapter:didFailWithError:)]) {
             [d cicadaAdapter:self didFailWithError:err];

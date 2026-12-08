@@ -718,6 +718,7 @@ class MediaRelay:
         # Share only an in-progress declared-HLS fetch, never a retained live
         # playlist. The exact token/URL/headers/server isolate playback scopes.
         self.manifest_flights = {}
+        self.recent_access_denials = collections.OrderedDict()
         self.refreshFailures = {}
         self.ad_segments_dropped = 0
         self.diagnosed_manifests = set()
@@ -1481,7 +1482,18 @@ class MediaRelay:
             raise RelayFailure('media_service_stopping')
 
     def serve(self, handler, token, head=False):
+        if head and handler.headers.get('X-CCTVHost-Relay-Status-Only') == '1':
+            with self.lock:
+                denial = self.recent_access_denials.get(token)
+            status = denial[0] if denial and time.monotonic() < denial[1] else 0
+            handler.send_response(204)
+            handler.send_header('X-CCTVHost-Relay-Upstream-Status', str(status))
+            handler.send_header('Cache-Control', 'no-store')
+            handler.end_headers()
+            return
         with self.lock:
+            if not head:
+                self.recent_access_denials.pop(token, None)
             dash = self.dash_playlists.get(token) if not self.stopping.is_set() else None
             if dash:
                 self.dash_playlists.move_to_end(token)
@@ -1583,6 +1595,12 @@ class MediaRelay:
         manifest_flight = None
         manifest_owner = True
         def fail(stage, status=502, error=None, upstream_status=0):
+            if not head and upstream_status in (401, 403):
+                with self.lock:
+                    self.recent_access_denials[token] = (upstream_status, time.monotonic() + 5)
+                    self.recent_access_denials.move_to_end(token)
+                    while len(self.recent_access_denials) > self.limit:
+                        self.recent_access_denials.popitem(last=False)
             if manifest_owner:
                 self._finish_manifest_fetch(manifest_identity, manifest_flight,
                                             error=(stage, status))
@@ -1995,6 +2013,7 @@ class MediaRelay:
             manifest_flights = list(self.manifest_flights.values())
             self.refreshing.clear()
             self.manifest_flights.clear()
+            self.recent_access_denials.clear()
             self.targets.clear()
             self.segments.clear()
             self.segment_index.clear()

@@ -1758,6 +1758,13 @@ class Spider:
             self.assertEqual(received, ['/denied.m3u8?signature=do-not-log'])
             self.assertIn('playback-trace-7', record)
             self.assertNotIn('do-not-log', record)
+            for relay_token, expected_status in ((token, '403'), ('unknown', '0')):
+                client.request('HEAD', '/media/' + relay_token, headers={'X-CCTVHost-Relay-Status-Only': '1'})
+                status_response = client.getresponse()
+                self.assertEqual(status_response.status, 204)
+                self.assertEqual(status_response.getheader('X-CCTVHost-Relay-Upstream-Status'), expected_status)
+                self.assertEqual(status_response.read(), b'')
+            self.assertEqual(received, ['/denied.m3u8?signature=do-not-log'])
         finally:
             client.close()
             for item in (upstream, server): item.shutdown();item.server_close()

@@ -10,7 +10,9 @@ SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -isysroot "$SDK" -fobjc-arc \
   -I Sources -I Sources/Include \
   Tests/MPVSmoke/main.m Sources/MediaPlaybackMPVAdapter.m Sources/HostMPVLifecycle.c Sources/MediaPlaybackFullscreenHost.m \
-  -framework Foundation -framework UIKit -framework QuartzCore -framework CoreMedia -framework AVFoundation -framework AVKit \
+  Sources/HostTheme.m Sources/HostThemePalette.m Sources/HostLiquidGlass.m Sources/HostDesignSystem.m Sources/PlaybackOverlayController.m \
+  -framework Foundation -framework UIKit -framework QuartzCore -framework CoreMedia -framework CoreGraphics \
+  -framework CoreVideo -framework MediaPlayer -framework AVFoundation -framework AVKit \
   -o "$APP/CCTVMPVSmoke" 2>&1 | tee "$OUT/compile.log"
 python3 - "$APP" <<'PY'
 import pathlib, plistlib, sys
@@ -18,7 +20,8 @@ app = pathlib.Path(sys.argv[1])
 info = dict(CFBundleIdentifier='com.example.cctvhost.mpvsmoke', CFBundleExecutable='CCTVMPVSmoke',
             CFBundleName='CCTV MPV Smoke', CFBundlePackageType='APPL', CFBundleVersion='1',
             CFBundleShortVersionString='1.0', MinimumOSVersion='17.0', UIDeviceFamily=[1,2],
-            UILaunchScreen={}, UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait',
+            UILaunchScreen={}, NSAppTransportSecurity={'NSAllowsLocalNetworking': True},
+            UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait',
                 'UIInterfaceOrientationLandscapeLeft','UIInterfaceOrientationLandscapeRight'])
 (app / 'Info.plist').write_bytes(plistlib.dumps(info))
 PY
@@ -30,7 +33,41 @@ xcrun simctl boot "$SIM" || true
 xcrun simctl bootstatus "$SIM" -b
 xcrun simctl uninstall "$SIM" com.example.cctvhost.mpvsmoke || true
 xcrun simctl install "$SIM" "$APP"
-xcrun simctl launch "$SIM" com.example.cctvhost.mpvsmoke
+DENIED_URL_FILE=$(mktemp)
+PYTHONPATH=Plugins python3 - "$DENIED_URL_FILE" <<'PY' &
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import sys
+from host_media_relay import MediaRelay
+
+relay = MediaRelay()
+
+class DeniedHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == '/forbidden.m3u8':
+            self.send_error(403)
+        elif self.path.startswith('/media/'):
+            relay.serve(self, self.path.rsplit('/', 1)[-1])
+        else:
+            self.send_error(404)
+
+    def do_HEAD(self):
+        if self.path.startswith('/media/'):
+            relay.serve(self, self.path.rsplit('/', 1)[-1], head=True)
+        else:
+            self.send_error(405)
+
+with ThreadingHTTPServer(("127.0.0.1", 0), DeniedHandler) as server:
+    base = f'http://127.0.0.1:{server.server_port}'
+    token = relay.register(f'{base}/forbidden.m3u8', {})
+    Path(sys.argv[1]).write_text(f'{base}/media/{token}')
+    server.serve_forever()
+PY
+DENIED_SERVER_PID=$!
+trap 'kill "$DENIED_SERVER_PID" 2>/dev/null || true; rm -f "$DENIED_URL_FILE"' EXIT
+for attempt in $(seq 1 50); do [ -s "$DENIED_URL_FILE" ] && break; sleep 0.1; done
+[ -s "$DENIED_URL_FILE" ]
+xcrun simctl launch "$SIM" com.example.cctvhost.mpvsmoke -deniedURL "$(cat "$DENIED_URL_FILE")"
 CONTAINER=$(xcrun simctl get_app_container "$SIM" com.example.cctvhost.mpvsmoke data)
 RESULT="$CONTAINER/Documents/mpv-results.json"
 for attempt in $(seq 1 600); do

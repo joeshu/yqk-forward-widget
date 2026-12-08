@@ -325,7 +325,13 @@ static NSUInteger HostImageBitmapCost(UIImage *image) {
         HostImageRequest *record=self.pending.firstObject;[self.pending removeObjectAtIndex:0];
         if(record.generation!=self.generation || (!record.views.allObjects.count && !record.prefetch)){[self.requests removeObjectForKey:record.cacheKey];continue;}
         NSMutableData *domain=[self domainStateForURL:record.url];
-        if(!HostImageDomainAllows(domain.mutableBytes,CACurrentMediaTime())){[self.requests removeObjectForKey:record.cacheKey];continue;}
+        CFTimeInterval now=CACurrentMediaTime();
+        HostImageDomainState *state=domain.mutableBytes;
+        if(!HostImageDomainAllows(state,now)){
+            [self.requests removeObjectForKey:record.cacheKey];
+            [self finishRequest:record image:nil retryAfter:MAX(1.0,state->until-now)];
+            continue;
+        }
         NSURL *targetURL=[NSURL URLWithString:record.url];
         NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:targetURL];
         [request setValue:@"image/*" forHTTPHeaderField:@"Accept"];
@@ -375,7 +381,7 @@ static NSUInteger HostImageBitmapCost(UIImage *image) {
                 // 重试回调按退避到期再试），而不是静默丢弃。
                 for(HostImageRequest *queued in dropped)[self finishRequest:queued image:nil retryAfter:backoffRemaining];
                 for(HostImageRequest *inflight in self.tasks.allValues.copy){
-                    if([self domainStateForURL:inflight.url]==domain && inflight.httpStatus!=200){
+                    if([self domainStateForURL:inflight.url]==domain && inflight.httpStatus!=200 && !inflight.failureStage.length){
                         inflight.failureStage=@"domain_backoff_fast_fail";
                         [inflight.task cancel];
                     }
@@ -426,7 +432,7 @@ static NSUInteger HostImageBitmapCost(UIImage *image) {
                 @"response_length_matches_expected":@(record.expectedContentLength>=0&&(long long)record.data.length==record.expectedContentLength),
                 @"image_pixel_width":@(isfinite(record.pixelWidth)?record.pixelWidth:0),@"image_pixel_height":@(isfinite(record.pixelHeight)?record.pixelHeight:0),
                 @"elapsed_ms":@((NSInteger)(MAX(0,CACurrentMediaTime()-record.startedAt)*1000)),
-                @"transport_cancelled_for_validation":@(error.code==NSURLErrorCancelled&&record.failureStage.length>0),
+                @"transport_cancelled_for_validation":@(error.code==NSURLErrorCancelled&&record.failureStage.length>0&&![stage isEqualToString:@"domain_backoff_fast_fail"]),
                 @"negative_cache_seconds":@(HostImageFailureBackoff(record.httpStatus)),
                 @"error_domain":error.domain?:@"",@"error_code":@(error.code)
             }];
