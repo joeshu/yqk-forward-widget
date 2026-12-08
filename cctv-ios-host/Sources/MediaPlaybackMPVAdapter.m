@@ -1760,14 +1760,23 @@ enum {
 
         NSInteger openHTTPStatus = 0;
         BOOL openingFile = NO;
+        NSInteger pendingOpenErrorCode = 0;
+        NSString *pendingOpenErrorMessage = nil;
+        CFTimeInterval openErrorDeadline = 0;
         while (!self.destroyed) {
             // T20：每轮一个 autoreleasepool——旧外层 pool 覆盖整个长时
             // 循环，事件 payload 的临时对象攒到线程退出才释放。
             @autoreleasepool {
-                cctv_mpv_event *ev = syms->wait_event(ctx, 0.25);
+                cctv_mpv_event *ev = syms->wait_event(ctx, pendingOpenErrorMessage ? 0 : 0.25);
                 // T20：每次 wake 都刷一次攒下的高频值（含超时空转），
                 // 保证最新位置/速度/缓冲在 250ms 内到达主线程。
                 [self flushPendingCoalescedEventsIfDue];
+                if (pendingOpenErrorMessage && (!ev || ev->event_id == MPV_EVENT_NONE ||
+                    ev->event_id == MPV_EVENT_START_FILE || CACurrentMediaTime() >= openErrorDeadline)) {
+                    [self handleFailureWithCode:pendingOpenErrorCode message:pendingOpenErrorMessage httpStatus:openHTTPStatus];
+                    pendingOpenErrorMessage = nil;
+                    openingFile = NO;
+                }
                 if (!ev) continue;
                 if (ev->event_id == MPV_EVENT_NONE) continue;
                 if (ev->event_id == MPV_EVENT_SHUTDOWN) break;
@@ -1823,11 +1832,18 @@ enum {
                     cctv_mpv_event_end_file *endInfo = (cctv_mpv_event_end_file *)ev->data;
                     int reason = endInfo ? endInfo->reason : MPV_END_FILE_REASON_EOF;
                     int errCode = endInfo ? endInfo->error : 0;
-                    NSInteger httpStatus = openingFile ? openHTTPStatus : 0;
-                    openingFile = NO;
                     NSString *errMsg = (errCode < 0 && syms->error_string(errCode))
                         ? [NSString stringWithUTF8String:syms->error_string(errCode)]
                         : @"播放流异常中断";
+                    if (reason == MPV_END_FILE_REASON_ERROR && openingFile && syms->request_log_messages) {
+                        // libmpv drains queued playback events before queued log
+                        // messages. The HTTP status may arrive after END_FILE.
+                        pendingOpenErrorCode = errCode;
+                        pendingOpenErrorMessage = errMsg;
+                        openErrorDeadline = CACurrentMediaTime() + 0.1;
+                        break;
+                    }
+                    openingFile = NO;
                     [self runOnMain:^{
                         if (reason == MPV_END_FILE_REASON_EOF) {
                             if (!self.preparedNotified && !self.firstFrameNotified) {
@@ -1836,7 +1852,7 @@ enum {
                                 [self handleCompletionOnMain];
                             }
                         } else if (reason == MPV_END_FILE_REASON_ERROR) {
-                            [self handleFailureWithCode:errCode message:errMsg httpStatus:httpStatus];
+                            [self handleFailureWithCode:errCode message:errMsg];
                         }
                     }];
                     break;
