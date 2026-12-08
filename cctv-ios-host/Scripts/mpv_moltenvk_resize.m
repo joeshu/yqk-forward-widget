@@ -18,7 +18,8 @@
 #include <math.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <QuartzCore/CAMetalLayer.h>
-#include <MoltenVK/mvk_vulkan.h>
+#define VK_USE_PLATFORM_METAL_EXT
+#include <vulkan/vulkan.h>
 
 #include "video/out/vulkan/common.h"
 #include "video/out/vulkan/context.h"
