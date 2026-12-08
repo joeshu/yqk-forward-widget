@@ -357,12 +357,6 @@ jobs:
   release:
     if: false
     needs: [build, media-compat]
-    if: >-
-      always() &&
-      needs.build.result == 'success' &&
-      (needs['media-compat'].result == 'success' || needs['media-compat'].result == 'skipped') &&
-      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release == true))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
