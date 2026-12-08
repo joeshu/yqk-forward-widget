@@ -39,7 +39,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         args = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}')
         operation = self.path.rsplit('/', 1)[-1]
         request_detail = f" id={args.get('id', '')!r} line_id={args.get('lineId', '')!r}" if operation == 'play' else ''
-        print(f"{time.monotonic():.3f} POST {operation}{request_detail} request_id={self.headers.get('X-CCTVHost-Request-ID', '')}", flush=True)
+        request_summary = {key: args.get(key) for key in ('keyword', 'page', 'categoryId') if key in args}
+        print(f"{time.monotonic():.3f} POST {operation}{request_detail} args={json.dumps(request_summary, ensure_ascii=False)} request_id={self.headers.get('X-CCTVHost-Request-ID', '')}", flush=True)
         base = f'http://127.0.0.1:{self.server.server_port}'
         card = lambda value: {'id': value, 'name': '测试电影 ' + value, 'poster': base + '/poster.png', 'remarks': 'HD'}
         if operation == 'capabilities':
