@@ -11,9 +11,19 @@
 #import <math.h>
 #import <stdatomic.h>
 #import <stdint.h>
-#import <string.h>
 
 NSString * const MediaPlaybackMPVAdapterErrorDomain = @"CCTVHost.MediaPlaybackMPVAdapter";
+
+@interface MediaPlaybackMPVRelayStatusDelegate : NSObject <NSURLSessionTaskDelegate>
+@end
+
+@implementation MediaPlaybackMPVRelayStatusDelegate
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+ willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
+ completionHandler:(void (^)(NSURLRequest *))completionHandler {
+    completionHandler(nil);
+}
+@end
 
 /// S2/S3：MPV 首帧与 seek 的真实证据口径。
 /// - 视频首帧只在观测到视频轨道（video-params 宽/高 > 0）且播放重启或
@@ -28,6 +38,7 @@ static NSTimeInterval const MediaPlaybackMPVFirstFrameTimeout = 20.0;
 static NSTimeInterval const MediaPlaybackMPVSeekTimeout = 3.0;
 static NSTimeInterval const MediaPlaybackMPVAudioOnlyPositionThreshold = 1.0;
 static NSTimeInterval const MediaPlaybackMPVSeekPositionTolerance = 1.0;
+static const int MediaPlaybackMPVLoadingFailed = -13;
 // T20/S4：高频事件（time-pos / cache-speed / demuxer-cache-time）向主队
 // 列合并的窗口：约 4Hz（方案 §8.1）。终态、首帧、seek 完成、缓冲状态
 // 变化不受此窗口影响，始终即时派发。
@@ -54,7 +65,6 @@ typedef enum {
 typedef enum {
     MPV_EVENT_NONE             = 0,
     MPV_EVENT_SHUTDOWN         = 1,
-    MPV_EVENT_LOG_MESSAGE      = 2,
     MPV_EVENT_START_FILE       = 6,
     MPV_EVENT_END_FILE         = 7,
     MPV_EVENT_FILE_LOADED      = 8,
@@ -76,13 +86,6 @@ typedef struct {
     cctv_mpv_format format;
     void *data;
 } cctv_mpv_event_property;
-
-typedef struct {
-    const char *prefix;
-    const char *level;
-    const char *text;
-    int log_level;
-} cctv_mpv_event_log_message;
 
 typedef struct {
     int reason;
@@ -115,7 +118,6 @@ typedef int (*mpv_get_property_fn)(mpv_handle *ctx, const char *name, cctv_mpv_f
 typedef char * (*mpv_get_property_string_fn)(mpv_handle *ctx, const char *name);
 typedef int (*mpv_observe_property_fn)(mpv_handle *ctx, uint64_t reply_userdata, const char *name, cctv_mpv_format format);
 typedef cctv_mpv_event * (*mpv_wait_event_fn)(mpv_handle *ctx, double timeout);
-typedef int (*mpv_request_log_messages_fn)(mpv_handle *ctx, const char *min_level);
 typedef void (*mpv_wakeup_fn)(mpv_handle *ctx);
 
 // ---- libmpv v2 render.h ABI (optional symbols for T24 CPU-only PiP frame feeding) ----
@@ -155,7 +157,6 @@ typedef struct {
     mpv_get_property_string_fn get_property_string;
     mpv_observe_property_fn observe_property;
     mpv_wait_event_fn wait_event;
-    mpv_request_log_messages_fn request_log_messages;
     mpv_wakeup_fn wakeup;
     // Optional T24 software render symbols (NULL if absent in binary)
     mpv_render_context_create_fn render_context_create;
@@ -214,7 +215,6 @@ static const CCTVMPVSymbolTable *CCTVMPVLoadSymbols(void) {
         LOAD_MPV_SYM(wait_event, "mpv_wait_event");
         LOAD_MPV_SYM(wakeup, "mpv_wakeup");
 #undef LOAD_MPV_SYM
-        table.request_log_messages = dlsym(dl, "mpv_request_log_messages");
         // Optional T24 software render symbols: non-fatal if absent.
         table.render_context_create = dlsym(dl, "mpv_render_context_create");
         table.render_context_render = dlsym(dl, "mpv_render_context_render");
@@ -465,6 +465,7 @@ enum {
 - (void)handleCompletionOnMain;
 - (void)handleFailureWithCode:(NSInteger)code message:(NSString *)message;
 - (void)handleFailureWithCode:(NSInteger)code message:(NSString *)message httpStatus:(NSInteger)httpStatus;
+- (void)reportOpenFailureWithCode:(NSInteger)code message:(NSString *)message;
 - (void)handleVideoGeometryUpdate;
 - (void)finishPendingSeek:(BOOL)finished;
 - (void)handleApplicationDidEnterBackground:(NSNotification *)note;
@@ -885,8 +886,6 @@ enum {
         [self handleFailureWithCode:initStatus message:msg];
         return;
     }
-
-    if (syms->request_log_messages) syms->request_log_messages(ctx, "warn");
 
     // Gate 2（见方法注释）。
     if (host_mpv_lifecycle_state(_lifecycle) != HOST_MPV_LC_PREPARED) {
@@ -1758,53 +1757,24 @@ enum {
             return;
         }
 
-        NSInteger openHTTPStatus = 0;
-        BOOL openingFile = NO;
-        NSInteger pendingOpenErrorCode = 0;
-        NSString *pendingOpenErrorMessage = nil;
-        CFTimeInterval openErrorDeadline = 0;
         while (!self.destroyed) {
             // T20：每轮一个 autoreleasepool——旧外层 pool 覆盖整个长时
             // 循环，事件 payload 的临时对象攒到线程退出才释放。
             @autoreleasepool {
-                cctv_mpv_event *ev = syms->wait_event(ctx, pendingOpenErrorMessage ? 0 : 0.25);
+                cctv_mpv_event *ev = syms->wait_event(ctx, 0.25);
                 // T20：每次 wake 都刷一次攒下的高频值（含超时空转），
                 // 保证最新位置/速度/缓冲在 250ms 内到达主线程。
                 [self flushPendingCoalescedEventsIfDue];
-                if (pendingOpenErrorMessage && (!ev || ev->event_id == MPV_EVENT_NONE ||
-                    ev->event_id == MPV_EVENT_START_FILE || CACurrentMediaTime() >= openErrorDeadline)) {
-                    [self handleFailureWithCode:pendingOpenErrorCode message:pendingOpenErrorMessage httpStatus:openHTTPStatus];
-                    pendingOpenErrorMessage = nil;
-                    openingFile = NO;
-                }
                 if (!ev) continue;
                 if (ev->event_id == MPV_EVENT_NONE) continue;
                 if (ev->event_id == MPV_EVENT_SHUTDOWN) break;
 
             switch (ev->event_id) {
                 case MPV_EVENT_START_FILE: {
-                    openingFile = YES;
-                    openHTTPStatus = 0;
                     if (self.loadStartFileAt <= 0) self.loadStartFileAt = CACurrentMediaTime();
                     break;
                 }
-                case MPV_EVENT_LOG_MESSAGE: {
-                    // FFmpeg reports HTTP rejections before libmpv emits the generic
-                    // loading failure. Keep only the numeric status for this open.
-                    const cctv_mpv_event_log_message *message = ev->data;
-                    if (!message || !message->text) break;
-#if CCTV_MPV_SMOKE
-                    NSLog(@"MPV smoke log: %s %s", message->prefix ?: "", message->text);
-#endif
-                    if (!openingFile) break;
-                    // FFmpeg builds can decorate the line with a protocol or
-                    // demuxer name. Extract the status without retaining the text.
-                    if (strstr(message->text, "HTTP error 403 ")) openHTTPStatus = 403;
-                    else if (strstr(message->text, "HTTP error 401 ")) openHTTPStatus = 401;
-                    break;
-                }
                 case MPV_EVENT_FILE_LOADED: {
-                    openingFile = NO;
                     if (self.loadFileLoadedAt <= 0) self.loadFileLoadedAt = CACurrentMediaTime();
                     // T20：文件加载完成即重建轨道缓存（命令队列上枚举）。
                     [self rebuildCachedTracksOnCommandQueue];
@@ -1836,15 +1806,6 @@ enum {
                     NSString *errMsg = (errCode < 0 && syms->error_string(errCode))
                         ? [NSString stringWithUTF8String:syms->error_string(errCode)]
                         : @"播放流异常中断";
-                    if (reason == MPV_END_FILE_REASON_ERROR && openingFile && syms->request_log_messages) {
-                        // libmpv drains queued playback events before queued log
-                        // messages. The HTTP status may arrive after END_FILE.
-                        pendingOpenErrorCode = errCode;
-                        pendingOpenErrorMessage = errMsg;
-                        openErrorDeadline = CACurrentMediaTime() + 0.1;
-                        break;
-                    }
-                    openingFile = NO;
                     [self runOnMain:^{
                         if (reason == MPV_END_FILE_REASON_EOF) {
                             if (!self.preparedNotified && !self.firstFrameNotified) {
@@ -1853,7 +1814,11 @@ enum {
                                 [self handleCompletionOnMain];
                             }
                         } else if (reason == MPV_END_FILE_REASON_ERROR) {
-                            [self handleFailureWithCode:errCode message:errMsg];
+                            if (self.loadFileLoadedAt <= 0 && errCode == MediaPlaybackMPVLoadingFailed) {
+                                [self reportOpenFailureWithCode:errCode message:errMsg];
+                            } else {
+                                [self handleFailureWithCode:errCode message:errMsg];
+                            }
                         }
                     }];
                     break;
@@ -2082,6 +2047,39 @@ enum {
 
 - (void)handleFailureWithCode:(NSInteger)code message:(NSString *)message {
     [self handleFailureWithCode:code message:message httpStatus:0];
+}
+
+- (void)reportOpenFailureWithCode:(NSInteger)code message:(NSString *)message {
+    NSURL *url = self.url;
+    BOOL loopback = [@[@"127.0.0.1", @"localhost", @"::1"] containsObject:url.host.lowercaseString ?: @""];
+    if (!loopback || ![url.scheme.lowercaseString isEqualToString:@"http"] || ![url.path hasPrefix:@"/media/"]) {
+        [self handleFailureWithCode:code message:message];
+        return;
+    }
+
+    [self cancelFirstFrameWatchdog];
+    // Read the relay's observed status for this exact URL. This request is
+    // answered locally before the relay opens or refreshes any upstream URL.
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
+                                                          cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                      timeoutInterval:1.0];
+    request.HTTPMethod = @"HEAD";
+    [request setValue:@"1" forHTTPHeaderField:@"X-CCTVHost-Relay-Status-Only"];
+    NSString *token = self.headers[@"X-CCTVHost-Token"];
+    if (token.length) [request setValue:token forHTTPHeaderField:@"X-CCTVHost-Token"];
+    NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    configuration.timeoutIntervalForResource = 1.0;
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration
+                                                         delegate:[MediaPlaybackMPVRelayStatusDelegate new]
+                                                    delegateQueue:nil];
+    __weak typeof(self) weakSelf = self;
+    [[session dataTaskWithRequest:request completionHandler:^(__unused NSData *data, NSURLResponse *response, NSError *error) {
+        NSHTTPURLResponse *http = [response isKindOfClass:NSHTTPURLResponse.class] ? (id)response : nil;
+        NSInteger status = !error && http.statusCode == 204
+            ? [[http valueForHTTPHeaderField:@"X-CCTVHost-Relay-Upstream-Status"] integerValue] : 0;
+        [weakSelf handleFailureWithCode:code message:message httpStatus:(status == 401 || status == 403) ? status : 0];
+    }] resume];
+    [session finishTasksAndInvalidate];
 }
 
 - (void)handleFailureWithCode:(NSInteger)code message:(NSString *)message httpStatus:(NSInteger)httpStatus {
