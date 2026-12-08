@@ -1356,11 +1356,11 @@ static void next(NSArray *steps, NSUInteger index) {
           @{@"until":^BOOL{return SmokePresentedController(@[mediaPage,nav,root])==nil&&![[mediaPage valueForKey:@"loading"] boolValue]&&[[mediaPage valueForKey:@"items"] count]>0;},@"run":^{
             UISearchController *search=[mediaPage valueForKey:@"search"];search.searchBar.text=@"中文";[mediaPage updateSearchResultsForSearchController:search];
           }},
-          @{@"until":^BOOL{return [[[mediaPage valueForKey:@"items"] firstObject][@"id"] isEqual:@"中文1"];},@"run":^{
-            check([[[mediaPage valueForKey:@"items"] firstObject][@"id"] isEqual:@"中文1"],@"media search keeps source IDs and unicode");[mediaPage loadMore];
+          @{ @"until":^BOOL{return [[[mediaPage valueForKey:@"items"] firstObject][@"id"] isEqual:@"中文1"];},@"timeout":@30,@"run":^{
+            NSDictionary *first=[[mediaPage valueForKey:@"items"] firstObject];BOOL searchOK=[first[@"id"] isEqual:@"中文1"];check(searchOK,[NSString stringWithFormat:@"media search keeps source IDs and unicode (first_id=%@ page=%@ has_more=%@)",first[@"id"]?:@"nil",[mediaPage valueForKey:@"page"]?:@"nil",[mediaPage valueForKey:@"hasMore"]?:@"nil"]);[mediaPage loadMore];
           }},
-          @{@"until":^BOOL{return [[mediaPage valueForKey:@"items"] count]==2;},@"run":^{
-            check([[mediaPage valueForKey:@"items"] count]==2,@"media pagination appends without losing previous page");capture(self.window,@"17-media-search");
+          @{ @"until":^BOOL{return ![[mediaPage valueForKey:@"loading"] boolValue]&&[[mediaPage valueForKey:@"items"] count]==2;},@"timeout":@30,@"run":^{
+            check([[mediaPage valueForKey:@"items"] count]==2,[NSString stringWithFormat:@"media pagination appends without losing previous page (count=%lu page=%@ has_more=%@)",(unsigned long)[[mediaPage valueForKey:@"items"] count],[mediaPage valueForKey:@"page"]?:@"nil",[mediaPage valueForKey:@"hasMore"]?:@"nil"]);capture(self.window,@"17-media-search");
             UICollectionView *grid=[mediaPage valueForKey:@"grid"];[grid.delegate collectionView:grid didSelectItemAtIndexPath:[NSIndexPath indexPathForItem:0 inSection:0]];
           }},
           @{ @"timeout":@30,@"until":^BOOL{UIViewController *top=nav.topViewController;if([NSStringFromClass(top.class) isEqual:@"MediaDetailViewController"])mediaDetail=top;return mediaDetail&&[[mediaDetail valueForKey:@"episodeButtons"] count]==3;},@"run":^{check(nav.topViewController==mediaDetail,@"opening a movie waits for its selected source before showing the loaded detail page");
