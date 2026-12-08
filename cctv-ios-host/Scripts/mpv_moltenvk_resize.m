@@ -24,6 +24,7 @@
 #include "video/out/vulkan/common.h"
 #include "video/out/vulkan/context.h"
 #include "video/out/vulkan/utils.h"
+#include "osdep/timer.h"
 
 struct priv {
     struct mpvk_ctx vk;
@@ -104,6 +105,17 @@ static int moltenvk_control(struct ra_ctx *ctx, int *events, int request, void *
     return VO_NOTIMPL;
 }
 
+// A paused VO can otherwise sleep for up to 1000 seconds without checking
+// whether UIKit resized the CAMetalLayer. Poll at a modest rate while idle;
+// normal frame deadlines and explicit VO wakeups still take precedence.
+static void moltenvk_wait_events(struct vo *vo, int64_t until_time_ns)
+{
+    int64_t poll_until = mp_time_ns() + MP_TIME_MS_TO_NS(100);
+    if (until_time_ns < poll_until)
+        poll_until = until_time_ns;
+    vo_wait_default(vo, poll_until);
+}
+
 const struct ra_ctx_fns ra_ctx_vulkan_moltenvk = {
     .type           = "vulkan",
     .name           = "moltenvk",
@@ -111,4 +123,5 @@ const struct ra_ctx_fns ra_ctx_vulkan_moltenvk = {
     .control        = moltenvk_control,
     .init           = moltenvk_init,
     .uninit         = moltenvk_uninit,
+    .wait_events    = moltenvk_wait_events,
 };
