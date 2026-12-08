@@ -456,7 +456,7 @@ jobs:
       - name: Run simulator UI smoke checks
         working-directory: cctv-ios-host
         run: bash Scripts/ui-smoke.sh
-      - name: Run native ShortDrama smoke XCTest
+      - name: Run native playback interaction smoke XCTest
         if: matrix.appearance == 'light'
         working-directory: cctv-ios-host
         run: |
@@ -467,6 +467,8 @@ jobs:
             -scheme CCTVHost \
             -destination "platform=iOS Simulator,name=${CCTV_UI_DEVICE_NAME}" \
             -only-testing:CCTVHostTests/ShortDramaVerticalFeedSmokeTests \
+            -only-testing:CCTVHostTests/MediaPlaybackInteractionSmokeTests \
+            -only-testing:CCTVHostTests/MediaBrowseLoadingSmokeTests \
             CODE_SIGNING_ALLOWED=NO
       - name: Preserve UI screenshots
         if: always()

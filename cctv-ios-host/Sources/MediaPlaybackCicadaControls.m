@@ -102,6 +102,9 @@
         // F4: Buffer progress track layered behind UISlider track + compact stall spinner.
         UIView *sliderWrap=[UIView new];
         sliderWrap.translatesAutoresizingMaskIntoConstraints=NO;
+        // A centered arranged UIView has no intrinsic height. Give the whole
+        // slider a stable hit-test region instead of relying on track sizing.
+        [sliderWrap.heightAnchor constraintEqualToConstant:kHostMinTouchTarget].active=YES;
         _bufferProgressView=[[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
         _bufferProgressView.translatesAutoresizingMaskIntoConstraints=NO;
         _bufferProgressView.progressTintColor=[UIColor colorWithWhite:1.0 alpha:0.38];
@@ -144,7 +147,7 @@
         UIStackView *timeline=[[UIStackView alloc] initWithArrangedSubviews:@[_elapsedLabel,sliderWrap,_bufferingSpinner,_durationLabel]];
         timeline.spacing=8;
         timeline.alignment=UIStackViewAlignmentCenter;
-        [timeline.heightAnchor constraintEqualToConstant:28].active=YES;
+        [timeline.heightAnchor constraintEqualToConstant:kHostMinTouchTarget].active=YES;
 
         UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[buttons,timeline]];
         stack.translatesAutoresizingMaskIntoConstraints=NO;

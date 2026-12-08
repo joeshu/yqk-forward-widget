@@ -13,6 +13,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic,copy,nullable) void (^onNearEnd)(void);
 @property(nonatomic,copy,nullable) void (^onVisibleCategories)(NSArray<NSString *> *categoryIDs);
 - (void)reloadAppearance;
+/// Apply an already built snapshot without evaluating sectionsProvider again.
+- (void)applySectionsSnapshot:(NSArray<NSDictionary *> *)sections;
 @property(nonatomic,copy,readonly) NSArray<NSDictionary *> *sections;
 @end
 

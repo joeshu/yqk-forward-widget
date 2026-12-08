@@ -111,6 +111,7 @@ static id MediaMetadataPersistentSafeValue(id value, NSString *key, NSUInteger d
 @property(nonatomic, copy) NSString *sourceID;
 @property(nonatomic) NSTimeInterval storedAt;
 @property(nonatomic) NSUInteger cost;
+@property(nonatomic) BOOL requiresRevalidation;
 @end
 @implementation MediaMetadataCacheEntry
 @end
@@ -169,6 +170,9 @@ static id MediaMetadataPersistentSafeValue(id value, NSString *key, NSUInteger d
     // 首次读/删等加载完成：加载只是小文件读解析，正常几毫秒；5 秒上限兜底，
     // 超时退回旧的 miss 语义，绝不在此永久挂住。
     if(self.initialLoadGroup)dispatch_group_wait(self.initialLoadGroup, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+}
+- (BOOL)isReadyForReads {
+    return !self.initialLoadGroup||dispatch_group_wait(self.initialLoadGroup,DISPATCH_TIME_NOW)==0;
 }
 - (void)loadPersistentRecords {
     if(!self.persistentPath.length)return;
@@ -261,7 +265,7 @@ NSUInteger MediaSourceConnectionRevision(NSDictionary *source) {
     return MediaSourceSHA256Hex(data);
 }
 - (id)resultForSource:(NSDictionary *)source operation:(NSString *)operation arguments:(NSDictionary *)arguments maximumAge:(NSTimeInterval)maximumAge isStale:(BOOL *)isStale {
-    [self waitForInitialLoad];
+    if([@[@"home",@"category"] containsObject:operation])[self waitForInitialLoad];
     if(isStale)*isStale=NO;
     if(![@[@"home",@"category",@"search",@"detail"] containsObject:operation])return nil;
     NSString *key=[self keyForSource:source operation:operation arguments:arguments];if(!key.length)return nil;
@@ -270,7 +274,7 @@ NSUInteger MediaSourceConnectionRevision(NSDictionary *source) {
     CFTimeInterval readStartedAt=CFAbsoluteTimeGetCurrent();
     dispatch_sync(self.queue, ^{
         entry=[self.entries objectForKey:key];
-        if(!entry&&[@[@"home",@"category"] containsObject:operation]){NSDictionary *record=self.persistentRecords[key];if(record){entry=[MediaMetadataCacheEntry new];entry.result=record[@"result"];entry.sourceID=record[@"source_id"];entry.storedAt=[record[@"stored_at"] doubleValue];NSUInteger cachedCost=[record[@"cost"] unsignedIntegerValue];if(cachedCost){entry.cost=cachedCost;[self.entries setObject:entry forKey:key cost:entry.cost];}}}
+        if(!entry&&[@[@"home",@"category"] containsObject:operation]){NSDictionary *record=self.persistentRecords[key];if(record){entry=[MediaMetadataCacheEntry new];entry.requiresRevalidation=YES;entry.result=record[@"result"];entry.sourceID=record[@"source_id"];entry.storedAt=[record[@"stored_at"] doubleValue];NSUInteger cachedCost=[record[@"cost"] unsignedIntegerValue];if(cachedCost){entry.cost=cachedCost;[self.entries setObject:entry forKey:key cost:entry.cost];}}}
         // T19/PERF-09：cost 未知的持久记录不再在同步块里序列化求 cost（调用线程
         // 等待），只返回结果、不提升进内存缓存；cost 总是由 store/load 路径写入，
         // 未知只出现在损坏记录上。order 只记已提升的条目。
@@ -280,8 +284,16 @@ NSUInteger MediaSourceConnectionRevision(NSDictionary *source) {
     if(!entry)return nil;
     NSTimeInterval age=NSDate.date.timeIntervalSince1970-entry.storedAt;
     if(age<0||age>MAX(0,maximumAge))return nil;
-    if(isStale)*isStale=age>([operation isEqual:@"detail"]?MediaDetailFreshLifetime:MediaMetadataFreshLifetime);
+    if(isStale)*isStale=entry.requiresRevalidation||age>([operation isEqual:@"detail"]?MediaDetailFreshLifetime:MediaMetadataFreshLifetime);
     return entry.result;
+}
+- (void)loadResultForSource:(NSDictionary *)source operation:(NSString *)operation arguments:(NSDictionary *)arguments maximumAge:(NSTimeInterval)maximumAge completion:(void (^)(id, BOOL))completion {
+    NSDictionary *sourceSnapshot=[source copy],*argumentsSnapshot=[arguments copy];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        BOOL stale=NO;
+        id result=[self resultForSource:sourceSnapshot operation:operation arguments:argumentsSnapshot maximumAge:maximumAge isStale:&stale];
+        dispatch_async(dispatch_get_main_queue(),^{completion(result,stale);});
+    });
 }
 - (void)storeResult:(id)result forSource:(NSDictionary *)source operation:(NSString *)operation arguments:(NSDictionary *)arguments {
     if(!result||![@[@"home",@"category",@"search",@"detail"] containsObject:operation])return;
@@ -314,7 +326,7 @@ NSUInteger MediaSourceConnectionRevision(NSDictionary *source) {
     MediaMetadataRecordDiagnosticsEvent(@"media_metadata_cache_store", @{@"operation":operation?:@"",@"bytes":@(data.length),@"elapsed_ms":@((NSInteger)(MAX(0,CFAbsoluteTimeGetCurrent()-storeStartedAt)*1000))});
 }
 - (NSTimeInterval)ageOfResultForSource:(NSDictionary *)source operation:(NSString *)operation arguments:(NSDictionary *)arguments {
-    [self waitForInitialLoad];
+    if([@[@"home",@"category"] containsObject:operation])[self waitForInitialLoad];
     if(![@[@"home",@"category",@"search",@"detail"] containsObject:operation])return -1;
     NSString *key=[self keyForSource:source operation:operation arguments:arguments];if(!key.length)return -1;
     __block NSTimeInterval storedAt=-1;

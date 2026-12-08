@@ -7,6 +7,7 @@ accepted: every target must have been registered by a playback/manifest result.
 import base64
 import collections
 import http.client
+import hashlib
 import json
 import re
 import socket
@@ -153,7 +154,7 @@ def _tune_raw_socket(sock):
 
 
 class UpstreamConnectionPool:
-    """Thread-safe HTTP/1.1 Keep-Alive connection pool keyed by (scheme, host, timeout)."""
+    """Bounded idle connections isolated by endpoint, TLS context and tunnel."""
 
     def __init__(self, max_per_host=6, idle_timeout=45.0, max_hosts=32):
         self._lock = threading.Lock()
@@ -176,9 +177,11 @@ class UpstreamConnectionPool:
             return False
         return getattr(conn, '_HTTPConnection__response', None) is None
 
-    def acquire(self, scheme, host, http_class, timeout, http_conn_args):
+    def acquire(self, scheme, host, http_class, timeout, http_conn_args, connection_identity=None):
         ctx_id = id(http_conn_args.get('context')) if http_conn_args and 'context' in http_conn_args else 0
         key = (scheme.lower(), host.lower(), ctx_id)
+        if connection_identity is not None:
+            key += (connection_identity,)
         eff_timeout = None if timeout is socket._GLOBAL_DEFAULT_TIMEOUT else timeout
         now = time.monotonic()
         with self._lock:
@@ -258,50 +261,79 @@ def _attach_pooled_lifecycle(response, conn, pool_key, pool, method):
     orig_close_conn = response._close_conn
     orig_close = response.close
     state = {'released': False, 'aborted': False}
+    state_lock = threading.RLock()
 
     def pooled_close_conn():
-        can_reuse = (
-            not state['aborted']
-            and not getattr(response, 'will_close', True)
-            and (
-                method == 'HEAD'
-                or getattr(response, 'length', None) == 0
-                or (getattr(response, 'chunked', False) and getattr(response, 'chunk_left', None) == 0)
+        with state_lock:
+            can_reuse = (
+                not state['aborted']
+                and not getattr(response, 'will_close', True)
+                and (
+                    method == 'HEAD'
+                    or getattr(response, 'length', None) == 0
+                    or (getattr(response, 'chunked', False) and getattr(response, 'chunk_left', None) == 0)
+                )
             )
-        )
-        orig_close_conn()
-        if not state['released']:
-            state['released'] = True
-            if can_reuse:
-                # Clear http.client internal response pointer so the connection can send again.
-                try:
+            orig_close_conn()
+            if not state['released']:
+                state['released'] = True
+                if can_reuse:
                     conn._HTTPConnection__response = None
                     conn._HTTPConnection__state = http.client._CS_IDLE
-                except Exception:
-                    pass
-                pool.release(pool_key, conn)
-            else:
-                try:
+                    pool.release(pool_key, conn)
+                else:
                     conn.close()
-                except Exception:
-                    pass
 
     def pooled_close():
-        if getattr(response, 'fp', None) is not None and getattr(response, 'length', None) not in (0, None):
-            state['aborted'] = True
+        with state_lock:
+            if getattr(response, 'fp', None) is not None and getattr(response, 'length', None) not in (0, None):
+                state['aborted'] = True
         try:
             orig_close()
         finally:
-            if not state['released']:
-                state['released'] = True
-                try:
+            with state_lock:
+                if not state['released']:
+                    state['released'] = True
                     conn.close()
-                except Exception:
+
+    def abort():
+        # Serialize cancellation against returning this connection to the pool.
+        # Once released, it may already belong to a different playback request.
+        with state_lock:
+            if state['released']:
+                return
+            state['aborted'] = True
+            sock = getattr(conn, 'sock', None)
+            if sock is None:
+                # For Connection: close, http.client detaches conn.sock as
+                # soon as headers arrive; its response file still owns I/O.
+                sock = getattr(getattr(getattr(response, 'fp', None), 'raw', None), '_sock', None)
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
                     pass
 
     response._close_conn = pooled_close_conn
     response.close = pooled_close
+    response._host_media_abort = abort
     return response
+
+
+def _abort_response(response):
+    # close() alone can wait for another thread's buffered read lock. Interrupt
+    # socket I/O first; the reader then exits without waiting for its timeout.
+    abort = getattr(response, '_host_media_abort', None)
+    if callable(abort):
+        abort()
+    else:
+        sock = getattr(getattr(getattr(response, 'fp', None), 'raw', None), '_sock', None)
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+    response.close()
 
 
 class _KeepAliveHandlerMixin:
@@ -316,17 +348,30 @@ class _KeepAliveHandlerMixin:
         headers['Connection'] = 'keep-alive'
         headers = {name.title(): val for name, val in headers.items()}
         method = req.get_method().upper()
+        tunnel_headers = {}
+        tunnel_host = req._tunnel_host
+        connection_identity = None
+        if tunnel_host:
+            proxy_auth = headers.pop('Proxy-Authorization', None)
+            if proxy_auth is not None:
+                tunnel_headers['Proxy-Authorization'] = proxy_auth
+            # req.host identifies the proxy, not the TLS destination. Never
+            # reuse a tunnel for a different origin or proxy credential.
+            auth_identity = hashlib.sha256((proxy_auth or '').encode()).hexdigest()
+            connection_identity = (tunnel_host.lower(), auth_identity)
+        opened_at = time.perf_counter()
+        connect_ms = 0.0
         for attempt in range(2):
             conn, reused, pool_key = _UPSTREAM_POOL.acquire(
-                self._scheme, host, http_class, req.timeout, http_conn_args)
-            conn.set_debuglevel(self._debuglevel)
-            if req._tunnel_host:
-                tunnel_headers = {}
-                proxy_auth_hdr = 'Proxy-Authorization'
-                if proxy_auth_hdr in headers:
-                    tunnel_headers[proxy_auth_hdr] = headers.pop(proxy_auth_hdr)
-                conn.set_tunnel(req._tunnel_host, headers=tunnel_headers)
+                self._scheme, host, http_class, req.timeout, http_conn_args, connection_identity)
             try:
+                conn.set_debuglevel(self._debuglevel)
+                if tunnel_host and not reused:
+                    conn.set_tunnel(tunnel_host, headers=tunnel_headers)
+                if not reused:
+                    connecting_at = time.perf_counter()
+                    conn.connect()
+                    connect_ms += (time.perf_counter() - connecting_at) * 1000
                 conn.request(req.get_method(), req.selector, req.data, headers,
                              encode_chunked=req.has_header('Transfer-encoding'))
                 r = conn.getresponse()
@@ -338,7 +383,7 @@ class _KeepAliveHandlerMixin:
                     conn.close()
                 except Exception:
                     pass
-                if reused and attempt == 0:
+                if reused and attempt == 0 and method in ('GET', 'HEAD'):
                     continue
                 if isinstance(err, OSError):
                     raise urllib.error.URLError(err) from err
@@ -350,6 +395,12 @@ class _KeepAliveHandlerMixin:
                     pass
                 raise
         _attach_pooled_lifecycle(r, conn, pool_key, _UPSTREAM_POOL, method)
+        r._host_media_transport_metrics = {
+            'connection_reused': reused,
+            # DNS + TCP + TLS/CONNECT together; not a claim of separate phases.
+            'upstream_connect_ms': round(connect_ms, 2),
+            'upstream_headers_ms': round((time.perf_counter() - opened_at) * 1000, 2),
+        }
         r.url = req.get_full_url()
         r.msg = r.reason
         return r
@@ -680,6 +731,7 @@ class MediaRelay:
         self.responses = set()
         self.stopping = threading.Event()
         self._warmup_executor = None
+        self._warmup_flights = {}
 
     def _get_warmup_executor(self):
         with self.lock:
@@ -1072,7 +1124,7 @@ class MediaRelay:
             executor = self._get_warmup_executor()
             if executor is not None:
                 try:
-                    executor.submit(self.warmup_manifest_assets, warmup_key_token, warmup_map_token, warmup_segment_token)
+                    self._schedule_manifest_warmup(executor, warmup_key_token, warmup_map_token, warmup_segment_token)
                 except RuntimeError:
                     pass
         return '\n'.join(lines) + '\n'
@@ -1281,6 +1333,39 @@ class MediaRelay:
                 except Exception:
                     pass
 
+    def _schedule_manifest_warmup(self, executor, key_token, map_token, segment_token):
+        for token, kind in ((key_token, 'key'), (map_token, 'map'), (segment_token, 'media')):
+            if not token:
+                continue
+            with self.lock:
+                record = self.segments.get(token) or self.targets.get(token)
+                if not record or self.stopping.is_set():
+                    continue
+                identity = (kind, record[0][0], record[0][1])
+                # Bound both executing and queued work; playlist reloads must
+                # not accumulate identical speculative downloads.
+                if identity in self._warmup_flights or len(self._warmup_flights) >= 4:
+                    continue
+                flight = {'event': threading.Event()}
+                self._warmup_flights[identity] = flight
+            try:
+                executor.submit(self._warmup_one_resource, token, kind, identity, flight)
+            except RuntimeError:
+                with self.lock:
+                    self._warmup_flights.pop(identity, None)
+                flight['event'].set()
+
+    def _warmup_one_resource(self, token, kind, identity, flight):
+        try:
+            self.warmup_manifest_assets(token if kind == 'key' else None,
+                                        token if kind == 'map' else None,
+                                        token if kind == 'media' else None)
+        finally:
+            with self.lock:
+                if self._warmup_flights.get(identity) is flight:
+                    self._warmup_flights.pop(identity, None)
+            flight['event'].set()
+
     def warmup_manifest_assets(self, key_token=None, map_token=None, segment_token=None):
         if self.stopping.is_set():
             return
@@ -1315,6 +1400,11 @@ class MediaRelay:
             resp = None
             try:
                 resp = _open_with_timeout_retry(req, diagnostic_id)
+                with self.lock:
+                    if self.stopping.is_set():
+                        resp.close()
+                        continue
+                    self.responses.add(resp)
                 if getattr(resp, 'status', 0) != 200:
                     resp.close()
                     continue
@@ -1330,7 +1420,7 @@ class MediaRelay:
                                 while len(self.remote_key_cache) > 256:
                                     self.remote_key_cache.popitem(last=False)
                 elif kind == 'map':
-                    raw_map = resp.read(262145)
+                    raw_map = self._normalize_init_map(resp.read(262145))
                     resp.close()
                     if 0 < len(raw_map) <= 262144:
                         mime = resp.headers.get('Content-Type', 'video/mp4')
@@ -1359,13 +1449,36 @@ class MediaRelay:
                                 except Exception:
                                     pass
                             self.prefetched_segment_streams[cache_key] = (resp, prefix_chunk, time.monotonic())
+                            self.responses.discard(resp)
                             resp = None
             except Exception:
+                pass
+            finally:
                 if resp is not None:
-                    try:
-                        resp.close()
-                    except Exception:
-                        pass
+                    with self.lock:
+                        self.responses.discard(resp)
+                    resp.close()
+
+    @staticmethod
+    def _normalize_init_map(data):
+        if b'hev1' in data and b'hvcC' in data:
+            try:
+                from host_dash import rewrite_hev1_to_hvc1_init
+                return rewrite_hev1_to_hvc1_init(data)
+            except Exception:
+                pass
+        return data
+
+    def _wait_for_warmup(self, kind, url, pairs):
+        with self.lock:
+            flight = self._warmup_flights.get((kind, url, pairs))
+        if flight is not None:
+            # Speculation must not hold foreground playback indefinitely. A
+            # completed warmup hands off its cache/stream; failure/timeout uses
+            # the normal foreground request path.
+            flight['event'].wait(1.0)
+        if self.stopping.is_set():
+            raise RelayFailure('media_service_stopping')
 
     def serve(self, handler, token, head=False):
         with self.lock:
@@ -1453,14 +1566,18 @@ class MediaRelay:
                 monitor = True
         def resource_event(suffix, count=0):
             if monitor:
-                print('[CCTVHostMediaRelay] ' + json.dumps({
+                fields = {
                     'event': 'media_relay_first_resource_' + suffix,
                     'request_id': diagnostic_id, 'play_request_id': resource_scope, 'resource_kind': resource_kind,
                     'upstream_host': urllib.parse.urlsplit(url).hostname or '',
                     'elapsed_ms': max(0, int((time.perf_counter()-resource_started)*1000)),
                     'response_bytes': count,
                     'upstream_status': getattr(response, 'status', 0) if response is not None else 0,
-                }, separators=(',', ':')))
+                }
+                metrics = getattr(response, '_host_media_transport_metrics', None)
+                if isinstance(metrics, dict):
+                    fields.update(metrics)
+                print('[CCTVHostMediaRelay] ' + json.dumps(fields, separators=(',', ':')))
         resource_event('requested')
         manifest_identity = None
         manifest_flight = None
@@ -1501,6 +1618,9 @@ class MediaRelay:
                 headers = {k: v for k, v in headers.items() if k.lower() != 'range'}
             elif handler.headers.get('Range'):
                 headers['Range'] = handler.headers['Range']
+            range_requested = any(name.lower() == 'range' for name in headers)
+            if not head and not range_requested and not record[3] and not manifest_request:
+                self._wait_for_warmup(resource_kind, url, pairs)
             if expected_hls and not head:
                 manifest_identity = (token, url, tuple(sorted(headers.items())),
                                      handler.server.server_port)
@@ -1524,7 +1644,7 @@ class MediaRelay:
                     sent = True
                     self._send_manifest(handler, manifest_flight['body'])
                     return
-            if resource_kind == 'key' and not head and not record[3]:
+            if resource_kind == 'key' and not head and not record[3] and not range_requested:
                 with self.lock:
                     cached_norm_key = self.remote_key_cache.get((url, pairs))
                     if cached_norm_key is not None:
@@ -1542,7 +1662,7 @@ class MediaRelay:
                     self._write_client(handler, cached_norm_key)
                     resource_event('completed', len(cached_norm_key))
                     return
-            if resource_kind == 'map' and not head and not record[3] and not handler.headers.get('Range'):
+            if resource_kind == 'map' and not head and not record[3] and not range_requested:
                 with self.lock:
                     cached_map = self.remote_map_cache.get((url, pairs))
                     if cached_map is not None:
@@ -1562,7 +1682,7 @@ class MediaRelay:
                     resource_event('completed', len(map_bytes))
                     return
             prefetched_prefix = b''
-            if resource_kind == 'media' and not head and not record[3] and not handler.headers.get('Range') and not expected_hls:
+            if resource_kind == 'media' and not head and not record[3] and not range_requested and not expected_hls:
                 with self.lock:
                     self._evict_expired_prefetched_streams_locked()
                     warm_entry = self.prefetched_segment_streams.pop((url, pairs), None)
@@ -1654,7 +1774,7 @@ class MediaRelay:
                 sent = True
                 self._send_manifest(handler, body)
                 return
-            if resource_kind == 'key' and not head and response.status == 200:
+            if resource_kind == 'key' and not head and response.status == 200 and not range_requested:
                 raw_key = prefix + response.read(4096)
                 norm_key = self._normalize_hls_key_bytes(raw_key)
                 if len(norm_key) == 16 and not record[3]:
@@ -1677,14 +1797,10 @@ class MediaRelay:
             if resource_kind == 'map' and not head and response.status in (200, 206) and (expected_bytes is None or expected_bytes <= 262144):
                 raw_map = prefix + response.read(262145 - len(prefix))
                 if len(raw_map) <= 262144 and (expected_bytes is None or len(raw_map) == expected_bytes):
-                    if b'hev1' in raw_map and b'hvcC' in raw_map:
-                        try:
-                            from host_dash import rewrite_hev1_to_hvc1_init
-                            raw_map = rewrite_hev1_to_hvc1_init(raw_map)
-                        except Exception:
-                            pass
+                    if response.status == 200 and not range_requested:
+                        raw_map = self._normalize_init_map(raw_map)
                     map_ct = 'video/mp4' if (len(raw_map) >= 8 and raw_map[4:8] in (b'ftyp', b'styp', b'moof', b'moov')) else mime
-                    if not record[3] and response.status == 200 and not handler.headers.get('Range'):
+                    if not record[3] and response.status == 200 and not range_requested:
                         with self.lock:
                             self.remote_map_cache[(url, pairs)] = (raw_map, map_ct)
                             self.remote_map_cache.move_to_end((url, pairs))
@@ -1872,6 +1988,8 @@ class MediaRelay:
         with self.lock:
             warmup_executor = self._warmup_executor
             self._warmup_executor = None
+            warmup_flights = list(self._warmup_flights.values())
+            self._warmup_flights.clear()
             responses = list(self.responses)
             flights = list(self.refreshing.values())
             manifest_flights = list(self.manifest_flights.values())
@@ -1895,9 +2013,11 @@ class MediaRelay:
         for flight in manifest_flights:
             flight['error'] = ('media_service_stopping', 503)
             flight['event'].set()
+        for flight in warmup_flights:
+            flight['event'].set()
         for response in list(responses) + warm_streams:
             try:
-                response.close()
+                _abort_response(response)
             except OSError:
                 pass
         if warmup_executor is not None:

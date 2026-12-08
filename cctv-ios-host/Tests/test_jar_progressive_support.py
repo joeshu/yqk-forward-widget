@@ -766,7 +766,7 @@ class AndroidJARProgressiveSupportTests(unittest.TestCase):
         self.assertIn('if(!cacheStale&&!forceRefresh)return;', mb_m)
         self.assertIn('(15*NSEC_PER_MSEC)', mb_m)
         self.assertIn('[HostImageLoader.shared prefetchPosterURLs:prefetchPosters];', mb_m)
-        self.assertIn('else{self.items=@[];[self.grid reloadData];[self showMessage:@"正在加载推荐与分类…" loading:YES];}', mb_m)
+        self.assertIn('else{page.items=@[];[page.grid reloadData];[page showMessage:@"正在加载推荐与分类…" loading:YES];}', mb_m)
 
         img_h = (SOURCES / 'HostImageLoader.h').read_text(encoding='utf-8')
         img_m = (SOURCES / 'HostImageLoader.m').read_text(encoding='utf-8')

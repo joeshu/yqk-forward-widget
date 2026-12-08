@@ -1,0 +1,81 @@
+{
+  "scope": "synthetic HTTP loopback bootstrap; not iPhone first-frame or production CDN speed",
+  "per_resource_delay_ms": 120,
+  "results": {
+    "serial": {
+      "median_ms": 366.17,
+      "runs": [
+        {
+          "elapsed_ms": 366.17,
+          "upstream_gets": 3
+        },
+        {
+          "elapsed_ms": 363.7,
+          "upstream_gets": 3
+        },
+        {
+          "elapsed_ms": 367.16,
+          "upstream_gets": 3
+        }
+      ]
+    },
+    "parallel": {
+      "median_ms": 124.54,
+      "runs": [
+        {
+          "elapsed_ms": 124.54,
+          "upstream_gets": 3
+        },
+        {
+          "elapsed_ms": 126.66,
+          "upstream_gets": 3
+        },
+        {
+          "elapsed_ms": 123.28,
+          "upstream_gets": 3
+        }
+      ]
+    }
+  },
+  "base_commit": "eb5239b71100a084c9ccbc4aa5dbf6687ad9c2a4",
+  "measured_components": [
+    "HLS AES key",
+    "initialization fragment",
+    "first media prefix"
+  ],
+  "not_measured": [
+    "iPhone video first frame",
+    "production CDN",
+    "decoder throughput"
+  ],
+  "public_hls_sample": {
+    "host": "test-streams.mux.dev",
+    "scope": "public HLS sample from this Cloud network; not user device or source speed",
+    "runs": [
+      {
+        "connection_reused": false,
+        "upstream_connect_ms": 64.37,
+        "upstream_headers_ms": 216.21,
+        "http_status": 200,
+        "sample_bytes": 752,
+        "sample_ready_ms": 216.77
+      },
+      {
+        "connection_reused": true,
+        "upstream_connect_ms": 0.0,
+        "upstream_headers_ms": 67.02,
+        "http_status": 200,
+        "sample_bytes": 752,
+        "sample_ready_ms": 67.25
+      },
+      {
+        "connection_reused": true,
+        "upstream_connect_ms": 0.0,
+        "upstream_headers_ms": 20.54,
+        "http_status": 200,
+        "sample_bytes": 752,
+        "sample_ready_ms": 20.72
+      }
+    ]
+  }
+}

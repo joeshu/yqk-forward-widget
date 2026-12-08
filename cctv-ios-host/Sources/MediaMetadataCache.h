@@ -18,11 +18,19 @@ FOUNDATION_EXPORT NSUInteger MediaSourceConnectionRevision(NSDictionary * _Nulla
 /// Playback URLs, request headers, and credentials are excluded from disk storage.
 @interface MediaMetadataCache : NSObject
 + (instancetype)shared;
+/// Nonblocking readiness for render-only cache peeks during cold startup.
+- (BOOL)isReadyForReads;
 - (nullable id)resultForSource:(NSDictionary *)source
                      operation:(NSString *)operation
                      arguments:(NSDictionary *)arguments
                      maximumAge:(NSTimeInterval)maximumAge
                        isStale:(BOOL * _Nullable)isStale;
+/// Read/restore metadata away from UIKit; completion is delivered on main.
+- (void)loadResultForSource:(NSDictionary *)source
+                 operation:(NSString *)operation
+                 arguments:(NSDictionary *)arguments
+                maximumAge:(NSTimeInterval)maximumAge
+                completion:(void (^)(id _Nullable result, BOOL isStale))completion;
 - (void)storeResult:(id)result
          forSource:(NSDictionary *)source
          operation:(NSString *)operation

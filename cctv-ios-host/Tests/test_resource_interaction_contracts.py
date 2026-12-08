@@ -932,7 +932,7 @@ class ResourceInteractionContracts(unittest.TestCase):
                               self.detail.index('- (void)applyHomeResult:', self.detail.index('- (void)loadHome {'))]
         self.assertIn('self.nextHomeLoadTrigger', request)
         self.assertIn('@"trigger":trigger', request)
-        self.assertIn('@"automatic_load_deferred":@(self.deferAutomaticLoading||self.homeLoadDeferred)', request)
+        self.assertIn('@"automatic_load_deferred":@(page.deferAutomaticLoading||page.homeLoadDeferred)', request)
         self.assertIn('media_pull_refresh', self.detail)
         self.assertIn('site_selector_prepare', self.detail)
 
