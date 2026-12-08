@@ -26,6 +26,7 @@ info = dict(CFBundleIdentifier='com.example.cctvhost.mpvsmoke', CFBundleExecutab
 (app / 'Info.plist').write_bytes(plistlib.dumps(info))
 PY
 cp Tests/MPVSmoke/video_fixture.mp4 "$APP/fixture.mp4"
+cp Tests/MPVSmoke/portrait_fixture.mp4 "$APP/portrait_fixture.mp4"
 codesign --force --sign - "$APP/Frameworks/CCTVMPVCore.framework"
 codesign --force --sign - "$APP"
 SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); devices=[v for k,vs in d["devices"].items() if "iOS" in k for v in vs if v["name"].startswith("iPhone")]; selected=next((v for v in devices if v["name"]=="iPhone 17"),None) or (devices[0] if devices else None); selected is None and sys.exit("No iPhone simulator available"); (selected["name"]!="iPhone 17") and print("WARNING: iPhone 17 simulator not available, using \""+selected["name"]+"\" instead", file=sys.stderr); print(selected["udid"])')
@@ -70,6 +71,18 @@ for attempt in $(seq 1 50); do [ -s "$DENIED_URL_FILE" ] && break; sleep 0.1; do
 xcrun simctl launch "$SIM" com.example.cctvhost.mpvsmoke -deniedURL "$(cat "$DENIED_URL_FILE")"
 CONTAINER=$(xcrun simctl get_app_container "$SIM" com.example.cctvhost.mpvsmoke data)
 RESULT="$CONTAINER/Documents/mpv-results.json"
+for stage in portrait-expanded portrait-paused-resize; do
+  for attempt in $(seq 1 450); do
+    [ -f "$CONTAINER/Documents/$stage-ready" ] && break
+    [ -f "$RESULT" ] && break
+    sleep 0.2
+  done
+  if [ -f "$CONTAINER/Documents/$stage-ready" ]; then
+    xcrun simctl io "$SIM" screenshot "$OUT/$stage.png"
+    cp "$CONTAINER/Documents/$stage.json" "$OUT/$stage.json"
+    touch "$CONTAINER/Documents/$stage-captured"
+  fi
+done
 for attempt in $(seq 1 600); do
   if [ -f "$CONTAINER/Documents/mpv-frame-ready" ]; then
     xcrun simctl io "$SIM" screenshot "$OUT/fullscreen.png"
@@ -89,4 +102,7 @@ result=json.load(open(sys.argv[1])); print(json.dumps(result,ensure_ascii=False,
 assert result['passed'] and result['rounds']==3,result
 PY
 swift Tests/MPVSmoke/validate-screenshot.swift "$OUT/fullscreen.png" | tee "$OUT/screenshot-check.log"
+for stage in portrait-expanded portrait-paused-resize; do
+  swift Tests/MPVSmoke/validate-portrait.swift "$OUT/$stage.png" "$OUT/$stage.json" | tee "$OUT/$stage-check.log"
+done
 xcrun simctl terminate "$SIM" com.example.cctvhost.mpvsmoke || true

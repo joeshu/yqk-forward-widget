@@ -33,6 +33,11 @@ NSNotificationName const HostEnginePictureInPictureDidStopNotification = @"CCTVH
 @property(nonatomic,copy) NSString *documents;
 @property(nonatomic,copy) NSURL *deniedURL;
 @property(nonatomic) BOOL checkingAccessDenial;
+@property(nonatomic) BOOL checkingPortrait;
+@property(nonatomic,strong) UIView *inlineDock;
+- (void)startLandscapePlayback;
+- (void)capturePortraitStage:(NSString *)stage completion:(dispatch_block_t)completion;
+- (void)waitForPortraitCapture:(NSString *)stage deadline:(NSDate *)deadline completion:(dispatch_block_t)completion;
 - (void)enterFullscreen;
 - (void)exitFullscreen;
 - (void)waitForProgressAfter:(NSTimeInterval)before deadline:(NSDate *)deadline;
@@ -66,19 +71,74 @@ NSNotificationName const HostEnginePictureInPictureDidStopNotification = @"CCTVH
     NSString *deniedAddress=[NSUserDefaults.standardUserDefaults stringForKey:@"deniedURL"];
     if(deniedAddress.length)self.deniedURL=[NSURL URLWithString:deniedAddress];
     if(![MediaPlaybackMPVAdapter isAvailable]){[self finish:@"CCTVMPVCore unavailable"];return YES;}
-    NSURL *url=[NSBundle.mainBundle URLForResource:@"fixture" withExtension:@"mp4"];
+    self.checkingPortrait=YES;
+    self.root.view.backgroundColor=UIColor.systemGroupedBackgroundColor;
+    CGFloat width=CGRectGetWidth(self.root.view.bounds);
+    self.inlineDock=[[UIView alloc] initWithFrame:CGRectMake(0,self.root.view.safeAreaInsets.top+8,width,width*9.0/16.0)];
+    self.inlineDock.backgroundColor=UIColor.blackColor;
+    [self.root.view addSubview:self.inlineDock];
+    NSURL *url=[NSBundle.mainBundle URLForResource:@"portrait_fixture" withExtension:@"mp4"];
     self.adapter=[[MediaPlaybackMPVAdapter alloc] initWithURL:url headers:@{} networkTimeout:10];
     self.adapter.delegate=self;
-    [self mount:self.adapter.playerView in:self.root.view];
+    [self mount:self.adapter.playerView in:self.inlineDock];
     [self.adapter prepareWithHardwareDecoder:NO];
     [self.adapter start];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,180*NSEC_PER_SEC),dispatch_get_main_queue(),^{[self finish:@"timed out waiting for MPV playback or fullscreen transitions"];});
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_SEC),dispatch_get_main_queue(),^{[self finish:@"timed out waiting for MPV playback or fullscreen transitions"];});
     return YES;
 }
 - (void)cicadaAdapterDidShowFirstFrame:(id)adapter {
     if(adapter!=self.adapter||self.finished)return;
     if(self.checkingAccessDenial){[self finish:@"HTTP 403 fixture unexpectedly displayed a frame"];return;}
+    if(self.checkingPortrait){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            CGRect frame=self.inlineDock.frame;
+            frame.size.height=MIN(420,CGRectGetHeight(self.root.view.bounds)*.42);
+            self.inlineDock.frame=frame;
+            [self.inlineDock layoutIfNeeded];
+            [self.adapter syncRenderSurfaceGeometry];
+            [self capturePortraitStage:@"portrait-expanded" completion:^{
+                [self.adapter pause];
+                CGRect smaller=self.inlineDock.frame;
+                smaller.size.height=CGRectGetWidth(smaller)*.8;
+                self.inlineDock.frame=smaller;
+                [self.inlineDock layoutIfNeeded];
+                [self.adapter syncRenderSurfaceGeometry];
+                [self capturePortraitStage:@"portrait-paused-resize" completion:^{[self startLandscapePlayback];}];
+            }];
+        });
+        return;
+    }
     [self enterFullscreen];
+}
+- (void)capturePortraitStage:(NSString *)stage completion:(dispatch_block_t)completion {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        if(self.finished)return;
+        CGRect frame=self.inlineDock.frame;
+        NSMutableDictionary *geometry=[[self.adapter diagnosticVideoGeometrySnapshot] mutableCopy];
+        geometry[@"dock_x"]=@(frame.origin.x);geometry[@"dock_y"]=@(frame.origin.y);
+        geometry[@"dock_w"]=@(frame.size.width);geometry[@"dock_h"]=@(frame.size.height);
+        geometry[@"screen_scale"]=@(self.window.screen.scale);
+        [[NSJSONSerialization dataWithJSONObject:geometry options:NSJSONWritingPrettyPrinted error:NULL]
+            writeToFile:[self.documents stringByAppendingPathComponent:[stage stringByAppendingString:@".json"]] atomically:YES];
+        [@"ready" writeToFile:[self.documents stringByAppendingPathComponent:[stage stringByAppendingString:@"-ready"]] atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        [self waitForPortraitCapture:stage deadline:[NSDate dateWithTimeIntervalSinceNow:90] completion:completion];
+    });
+}
+- (void)waitForPortraitCapture:(NSString *)stage deadline:(NSDate *)deadline completion:(dispatch_block_t)completion {
+    if(self.finished)return;
+    if([NSFileManager.defaultManager fileExistsAtPath:[self.documents stringByAppendingPathComponent:[stage stringByAppendingString:@"-captured"]]]){completion();return;}
+    if(deadline.timeIntervalSinceNow<=0){[self finish:@"portrait screenshot was not captured"];return;}
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[self waitForPortraitCapture:stage deadline:deadline completion:completion];});
+}
+- (void)startLandscapePlayback {
+    [self.adapter destroy];[self.adapter.playerView removeFromSuperview];
+    [self.inlineDock removeFromSuperview];self.inlineDock=nil;self.checkingPortrait=NO;
+    self.root.view.backgroundColor=UIColor.blackColor;
+    NSURL *url=[NSBundle.mainBundle URLForResource:@"fixture" withExtension:@"mp4"];
+    self.adapter=[[MediaPlaybackMPVAdapter alloc] initWithURL:url headers:@{} networkTimeout:10];
+    self.adapter.delegate=self;
+    [self mount:self.adapter.playerView in:self.root.view];
+    [self.adapter prepareWithHardwareDecoder:NO];[self.adapter start];
 }
 - (void)cicadaAdapter:(id)adapter didFailWithError:(NSError *)error {
     if(adapter!=self.adapter||self.finished)return;
