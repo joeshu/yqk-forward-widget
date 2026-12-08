@@ -8,7 +8,7 @@ mkdir -p "$APP"
 python3 Scripts/prepare_mpv_runtime.py "$APP" --simulator
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -isysroot "$SDK" -fobjc-arc \
-  -I Sources -I Sources/Include \
+  -I Sources -I Sources/Include -DCCTV_MPV_SMOKE=1 \
   Tests/MPVSmoke/main.m Sources/MediaPlaybackMPVAdapter.m Sources/HostMPVLifecycle.c Sources/MediaPlaybackFullscreenHost.m \
   Sources/HostTheme.m Sources/HostThemePalette.m Sources/HostLiquidGlass.m Sources/HostDesignSystem.m Sources/PlaybackOverlayController.m \
   -framework Foundation -framework UIKit -framework QuartzCore -framework CoreMedia -framework CoreGraphics \

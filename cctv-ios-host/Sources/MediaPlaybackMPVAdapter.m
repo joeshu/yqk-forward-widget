@@ -1792,14 +1792,15 @@ enum {
                     // FFmpeg reports HTTP rejections before libmpv emits the generic
                     // loading failure. Keep only the numeric status for this open.
                     const cctv_mpv_event_log_message *message = ev->data;
-                    if (!openingFile || !message || !message->prefix || !message->text ||
-                        strncmp(message->prefix, "ffmpeg", 6) != 0) break;
-                    // libmpv can prepend FFmpeg's AVClass name to the line.
-                    const char *text = message->text;
-                    if (strncmp(text, "http: ", 6) == 0) text += 6;
-                    else if (strncmp(text, "https: ", 7) == 0) text += 7;
-                    if (strncmp(text, "HTTP error 403 ", 15) == 0) openHTTPStatus = 403;
-                    else if (strncmp(text, "HTTP error 401 ", 15) == 0) openHTTPStatus = 401;
+                    if (!message || !message->text) break;
+#if CCTV_MPV_SMOKE
+                    NSLog(@"MPV smoke log: %s %s", message->prefix ?: "", message->text);
+#endif
+                    if (!openingFile) break;
+                    // FFmpeg builds can decorate the line with a protocol or
+                    // demuxer name. Extract the status without retaining the text.
+                    if (strstr(message->text, "HTTP error 403 ")) openHTTPStatus = 403;
+                    else if (strstr(message->text, "HTTP error 401 ")) openHTTPStatus = 401;
                     break;
                 }
                 case MPV_EVENT_FILE_LOADED: {
