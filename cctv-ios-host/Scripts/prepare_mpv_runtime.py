@@ -309,6 +309,48 @@ def _write_framework_plist(framework_dir: pathlib.Path) -> None:
         plistlib.dump(info, f)
 
 
+def _replace_moltenvk_context(root: pathlib.Path, static_libs: list[pathlib.Path],
+                             cache_dir: pathlib.Path, sdk_name: str,
+                             sdk_path: str, simulator: bool) -> None:
+    """Replace MPVKit's context, which never reports a Metal surface resize.
+
+    Compile against the matching mpv headers rather than duplicating private
+    struct layouts. The rest of the pinned MPVKit archive is kept intact.
+    """
+    archive = _download_archive(cache_dir, 'mpv-v0.41.0-source.zip',
+        'https://codeload.github.com/mpv-player/mpv/zip/refs/tags/v0.41.0',
+        sha256='7a37ded4ae1655528525c008736e3abd2f0f360e94140107d62185d056a20c46')
+    _safe_extract(archive, root / 'mpv-source')
+    source_root = root / 'mpv-source' / 'mpv-0.41.0'
+    # This translation unit uses only POSIX threading/platform declarations;
+    # no generated mpv features or optional decoder implementation is built.
+    (source_root / 'config.h').write_text(
+        '#define HAVE_POSIX 1\n#define HAVE_DARWIN 1\n'
+        '#define HAVE_COCOA 0\n#define HAVE_WIN32_THREADS 0\n', encoding='utf-8')
+    include_dirs = [source_root, root / 'lib' / ('isimulator' if simulator else 'ios') / 'thin' / 'arm64' / 'include']
+    for headers in sorted(root.rglob('Headers')):
+        slices = [part for part in headers.parts if part.startswith('ios-')]
+        if slices and all(('simulator' in part) == simulator for part in slices):
+            include_dirs.append(headers)
+    replacement = root / 'cctv_context_moltenvk.o'
+    cmd = ['xcrun', '--sdk', sdk_name, 'clang', '-arch', 'arm64', '-isysroot', sdk_path,
+           '-miphonesimulator-version-min=17.0' if simulator else '-miphoneos-version-min=17.0',
+           '-fvisibility=hidden', '-c', str(pathlib.Path(__file__).with_name('mpv_moltenvk_resize.m')),
+           '-o', str(replacement)]
+    for directory in include_dirs:
+        cmd.extend(['-I', str(directory)])
+    subprocess.run(cmd, check=True)
+    mpv_lib = next(lib for lib in static_libs if lib.name.lower() == 'libmpv.a')
+    members = subprocess.check_output(['xcrun', 'ar', '-t', str(mpv_lib)], text=True).splitlines()
+    original = [member for member in members if 'context_moltenvk' in member]
+    if len(original) != 1:
+        raise RuntimeError(f'Expected one pinned MoltenVK context object, found {original}')
+    subprocess.run(['xcrun', 'ar', '-d', str(mpv_lib), original[0]], check=True)
+    subprocess.run(['xcrun', 'ar', '-r', str(mpv_lib), str(replacement)], check=True)
+    subprocess.run(['xcrun', 'ranlib', str(mpv_lib)], check=True)
+    print('[MPVKit] Replaced MoltenVK context with viewport resize handling')
+
+
 def prepare(app: str, simulator: bool = False) -> pathlib.Path:
     repo_root = pathlib.Path(__file__).resolve().parents[1]
     symbols_file = repo_root / 'Scripts' / 'mpv_exported_symbols.txt'
@@ -334,6 +376,7 @@ def prepare(app: str, simulator: bool = False) -> pathlib.Path:
         static_libs = _collect_static_libs(tmp, simulator=simulator)
         if not any('libmpv' in str(p).lower() for p in static_libs):
             raise RuntimeError(f'Libmpv static slice not found in MPVKit {VERSION} archive')
+        _replace_moltenvk_context(tmp, static_libs, cache_dir, sdk_name, sdk_path, simulator)
 
         framework_dir = pathlib.Path(app) / 'Frameworks' / 'CCTVMPVCore.framework'
         framework_dir.mkdir(parents=True, exist_ok=True)
