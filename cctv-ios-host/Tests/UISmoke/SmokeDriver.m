@@ -54,6 +54,7 @@ extern BOOL PlaybackGestureRunSmokeChecks(void);
 extern void ImportSnapshotRunSmokeChecksAsync(void (^completion)(BOOL passed));
 extern BOOL CicadaBudgetRunSmokeChecks(void);
 extern BOOL MediaPageReviewRunSmokeChecks(void);
+extern BOOL GlassMaterialRunSmokeChecks(void);
 extern BOOL MPVSeekRunSmokeChecks(void);
 @interface MediaPlaybackViewController (MPVFullscreenSmoke)
 - (void)mountCicadaRenderView:(UIView *)renderView inHost:(UIView *)host;
@@ -472,6 +473,7 @@ static void next(NSArray *steps, NSUInteger index) {
       check(PlaybackGestureRunSmokeChecks(),@"live volume displacement is independent of gesture event frequency");
       check(CicadaBudgetRunSmokeChecks(),@"Cicada first-frame budget excludes paused time");
       check(MPVSeekRunSmokeChecks(),@"MPV seek rejects non-finite input and preserves reentrant requests");
+      check(GlassMaterialRunSmokeChecks(),@"native navigation, adaptive glass, segmented controls and sheet appearance");
       check(MediaPageReviewRunSmokeChecks(),@"media page continuation, seasonal episodes and selection state");
       check([CNPlayerCrashGuard install], @"CNPlayer thumbnail exception guard installs");
       check([CNPlayer smokeCicadaLicenseOverrideCount]==0,@"SDK setup preserves the Cicada core's built-in license endpoint without a host override");
@@ -710,6 +712,8 @@ static void next(NSArray *steps, NSUInteger index) {
                   @"resource source action snapshots its scroll position before navigation changes the layout");
             capture(self.window, @"04-services");
             ServicesViewController *v = (id)nav.topViewController;
+            NSArray<UIBarButtonItem *> *serviceTools=v.navigationItem.rightBarButtonItems;
+            check(serviceTools.count==2&&serviceTools[0].customView==nil&&serviceTools[1].customView==nil&&serviceTools[0].primaryAction!=nil&&serviceTools[1].primaryAction!=nil,@"service directory uses native navigation actions without a nested glass capsule");
             UITableView *table = [v valueForKey:@"table"];
             [v.view layoutIfNeeded];
             check(table.contentInsetAdjustmentBehavior==UIScrollViewContentInsetAdjustmentNever&&UIEdgeInsetsEqualToEdgeInsets(table.adjustedContentInset,table.contentInset),@"service directory applies scroll insets only once");
@@ -894,6 +898,8 @@ static void next(NSArray *steps, NSUInteger index) {
             check([logs isKindOfClass:LogCenterViewController.class], @"selecting a run opens its own searchable log page");
             if([logs isKindOfClass:LogCenterViewController.class]){
                 [logs loadViewIfNeeded];
+                NSArray<UIBarButtonItem *> *logTools=logs.navigationItem.rightBarButtonItems;
+                check(logTools.count==2&&logTools[0].customView==nil&&logTools[1].customView==nil&&logTools[0].menu!=nil&&logTools[1].primaryAction!=nil,@"log export and more use one native glass group");
                 check([logs.logSnapshotProvider() containsString:@"第二次独立运行日志"] && ![logs.logSnapshotProvider() containsString:@"第一次运行日志"], @"a run log contains only the selected invocation");
                 check(![logs.logSnapshotProvider() containsString:@"plugin-secret"], @"plugin log view redacts sensitive values before display");
                 check(logs.onExportLog!=nil && logs.onClearLog!=nil, @"plugin log page exposes independent export and clear actions");

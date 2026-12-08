@@ -114,7 +114,8 @@ class PlaybackOwnershipAndMediaUIContracts(unittest.TestCase):
         self.assertIn('recordEvent:hasLivePlayback?@"live_playback_suspended":@"playback_owner_released"', method_body(ROOT_SOURCE, "- (void)suspendLivePlaybackForReason:"))
 
     def test_back_and_detail_actions_keep_visible_text_fallbacks(self):
-        self.assertIn('setTitle:@"‹"', BROWSER_SOURCE)
+        self.assertIn('initWithImage:[UIImage systemImageNamed:@"chevron.backward"]', BROWSER_SOURCE)
+        self.assertIn('back.accessibilityLabel=@"返回"', BROWSER_SOURCE)
         self.assertIn('setTitle:@"‹"', EPISODE_SOURCE)
         action = method_body(BROWSER_SOURCE, "- (UIButton *)detailActionButton:")
         for title in ("复制", "分享", "收藏", "选集"):

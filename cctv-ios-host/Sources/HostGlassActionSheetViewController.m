@@ -41,8 +41,6 @@
 @end
 
 @interface HostGlassActionSheetViewController ()
-@property(nonatomic, strong) UIVisualEffectView *blurBackdrop;
-@property(nonatomic, strong) UIView *tintOverlay;
 @property(nonatomic, strong) UIScrollView *scrollView;
 @property(nonatomic, strong) NSMutableArray<dispatch_block_t> *actionHandlers;
 /// U02：动作已分发守卫——快速双击/重复点按只执行一次 handler。
@@ -101,20 +99,9 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.overrideUserInterfaceStyle = HostSelectedInterfaceStyle();
-    self.view.backgroundColor = UIColor.clearColor;
+    self.view.backgroundColor = UIAccessibilityIsReduceTransparencyEnabled() ? HostCard() : UIColor.clearColor;
     self.view.accessibilityIdentifier = @"host.glass.action-sheet";
     self.actionHandlers = [NSMutableArray array];
-
-    self.blurBackdrop = [[UIVisualEffectView alloc] initWithEffect:HostGlassBlur()];
-    self.blurBackdrop.translatesAutoresizingMaskIntoConstraints = NO;
-    HostRegisterGlassEffectView(self.blurBackdrop);
-    [self.view addSubview:self.blurBackdrop];
-
-    self.tintOverlay = [UIView new];
-    self.tintOverlay.translatesAutoresizingMaskIntoConstraints = NO;
-    self.tintOverlay.backgroundColor = [HostBackground() colorWithAlphaComponent:UIAccessibilityIsReduceTransparencyEnabled() ? 0.96 : 0.48];
-    self.tintOverlay.userInteractionEnabled = NO;
-    [self.view addSubview:self.tintOverlay];
 
     UIScrollView *scroll = [UIScrollView new];
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
@@ -131,14 +118,6 @@
     [scroll addSubview:rootStack];
 
     [NSLayoutConstraint activateConstraints:@[
-        [self.blurBackdrop.topAnchor constraintEqualToAnchor:self.view.topAnchor],
-        [self.blurBackdrop.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [self.blurBackdrop.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.blurBackdrop.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [self.tintOverlay.topAnchor constraintEqualToAnchor:self.view.topAnchor],
-        [self.tintOverlay.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [self.tintOverlay.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.tintOverlay.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
         [scroll.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
         [scroll.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor],
         [scroll.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor],
@@ -265,7 +244,7 @@
     self.overrideUserInterfaceStyle = HostSelectedInterfaceStyle();
     self.view.overrideUserInterfaceStyle = HostSelectedInterfaceStyle();
     HostRefreshAppearanceLayers(self.view);
-    self.tintOverlay.backgroundColor = [HostBackground() colorWithAlphaComponent:0.84];
+    self.view.backgroundColor = UIAccessibilityIsReduceTransparencyEnabled() ? HostCard() : UIColor.clearColor;
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {

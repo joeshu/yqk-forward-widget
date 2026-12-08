@@ -88,7 +88,7 @@ static NSString *PluginResourceFormattedTimestamp(NSTimeInterval ts) {
     UIRefreshControl *rc=[UIRefreshControl new];
     [rc addTarget:self action:@selector(handlePullRefresh) forControlEvents:UIControlEventValueChanged];
     self.refreshControl=rc;
-    __weak typeof(self) w=self;self.navigationItem.rightBarButtonItems=@[HostToolbar(@[@{@"icon":@"square.and.pencil",@"title":@"编辑配置",@"action":[UIAction actionWithHandler:^(UIAction *a){if(w.onEdit)w.onEdit(w.service);}]}])];
+    __weak typeof(self) w=self;self.navigationItem.rightBarButtonItems=HostNavigationItems(@[@{@"icon":@"square.and.pencil",@"title":@"编辑配置",@"action":[UIAction actionWithHandler:^(UIAction *a){if(w.onEdit)w.onEdit(w.service);}]}]);
 }
 - (void)buildHeroHeaderView {
     CGFloat width=MAX(320.0,self.view.bounds.size.width>0?self.view.bounds.size.width:375.0);

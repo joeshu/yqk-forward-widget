@@ -94,13 +94,14 @@ static inline UIColor *HostAccentFill(void) {
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits){return [HostThemePalette effectivePaletteForDark:traits.userInterfaceStyle==UIUserInterfaceStyleDark].accentFill;}];
 }
 
-// iOS 26+ Native Liquid Glass Effect (UIGlassEffectStyleRegular, zero iOS 17/18 UIBlurEffect fallback).
+// Let native glass adapt to the backdrop. A theme tint at 78–80% white would
+// mask its translucency; opaque card colors are reserved for Reduce Transparency.
 static inline UIVisualEffect *HostGlassBlur(void) {
-    return HostCreateLiquidGlassEffect(NO, NO, HostGlassTint());
+    return HostCreateLiquidGlassEffect(NO, NO, nil);
 }
 
 static inline UIVisualEffect *HostInteractiveGlass(void) {
-    return HostCreateLiquidGlassEffect(NO, YES, HostGlassTint());
+    return HostCreateLiquidGlassEffect(NO, YES, nil);
 }
 
 static inline void HostSetLayerBorderColor(UIView *view, UIColor *color);
@@ -108,7 +109,7 @@ static inline void HostSetLayerBorderColor(UIView *view, UIColor *color);
 static inline void HostRegisterGlassEffectView(UIVisualEffectView *effectView) {
     if(!effectView)return;
     objc_setAssociatedObject(effectView,&HostGlassEffectAssociationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    HostApplyLiquidGlassToEffectView(effectView, NO, NO, HostGlassTint());
+    HostApplyLiquidGlassToEffectView(effectView, NO, NO, nil);
 }
 
 static inline void HostInstallGlassBackdrop(UIView *target) {
@@ -127,7 +128,7 @@ static inline void HostInstallGlassBackdrop(UIView *target) {
 static inline void HostStyleGlassCard(UIView *view, CGFloat radius) {
     if(!view)return;
     BOOL interactive=[view isKindOfClass:UIControl.class];
-    UIVisualEffect *glassEffect=HostCreateLiquidGlassEffect(NO,interactive,HostGlassTint());
+    UIVisualEffect *glassEffect=HostCreateLiquidGlassEffect(NO,interactive,nil);
     id association=objc_getAssociatedObject(view,&HostGlassEffectAssociationKey);
     UIVisualEffectView *glass=[association isKindOfClass:UIVisualEffectView.class]?(UIVisualEffectView *)association:nil;
     if(!glass){
@@ -211,7 +212,7 @@ static inline void HostRefreshAppearanceLayers(UIView *view) {
     UIVisualEffectView *effect=[association isKindOfClass:UIVisualEffectView.class]?(UIVisualEffectView *)association:([view isKindOfClass:UIVisualEffectView.class]&&[association isEqual:@YES]?(UIVisualEffectView *)view:nil);
     if(effect){
         BOOL interactive=[view isKindOfClass:UIControl.class];
-        HostApplyLiquidGlassToEffectView(effect, NO, interactive, HostGlassTint());
+        HostApplyLiquidGlassToEffectView(effect, NO, interactive, nil);
     }
     HostGlassBackdropView *backdrop=objc_getAssociatedObject(view,&HostAppearanceRefreshAssociationKey);if(backdrop)[backdrop refreshAppearance];
     CAGradientLayer *specularRim=objc_getAssociatedObject(view,&HostSpecularRimAssociationKey);
@@ -277,7 +278,7 @@ static inline void HostStyleNavigation(UINavigationController *nav) {
     [a configureWithDefaultBackground];
     // iOS 26 navigation bars render native Liquid Glass automatically when backgroundEffect is nil.
     a.backgroundEffect = nil;
-    a.backgroundColor = UIAccessibilityIsReduceTransparencyEnabled() ? HostCard() : [HostGlassTint() colorWithAlphaComponent:0.42];
+    a.backgroundColor = UIAccessibilityIsReduceTransparencyEnabled() ? HostCard() : UIColor.clearColor;
     a.titleTextAttributes = @{NSForegroundColorAttributeName : HostText(),
                               NSFontAttributeName : HostRoundedFont(16.5, UIFontWeightSemibold, nil),
                               NSKernAttributeName : @(-0.15)};

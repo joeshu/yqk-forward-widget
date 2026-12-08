@@ -123,7 +123,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();
-    UIColor *sheetSurface=[UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits){return traits.userInterfaceStyle==UIUserInterfaceStyleDark?[UIColor colorWithRed:0.055 green:0.059 blue:0.075 alpha:1]:[UIColor colorWithRed:0.94 green:0.949 blue:0.969 alpha:1];}];
+    UIColor *sheetSurface=UIAccessibilityIsReduceTransparencyEnabled()?HostCard():UIColor.clearColor;
     self.view.backgroundColor=sheetSurface;
 
     UIView *header=[UIView new];
@@ -141,7 +141,7 @@
     [close setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
     close.tintColor=HostSecondaryText();
     close.backgroundColor=HostRaisedSurface();
-    HostStyleGlassCard(close,22.0);HostInstallPressFeedback(close);
+    HostApplyContinuousCorners(close,22.0);HostInstallPressFeedback(close);
     close.layer.cornerCurve=kCACornerCurveContinuous;
     close.layer.borderWidth=0.6;
     HostSetLayerBorderColor(close,HostBorder());
@@ -195,7 +195,7 @@
     if(!self.isViewLoaded)return;
     self.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();
     self.view.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();
-    UIColor *sheetSurface=[UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits){return traits.userInterfaceStyle==UIUserInterfaceStyleDark?[UIColor colorWithRed:0.055 green:0.059 blue:0.075 alpha:1]:[UIColor colorWithRed:0.94 green:0.949 blue:0.969 alpha:1];}];
+    UIColor *sheetSurface=UIAccessibilityIsReduceTransparencyEnabled()?HostCard():UIColor.clearColor;
     self.view.backgroundColor=sheetSurface;
     self.tableView.backgroundColor=sheetSurface;
     self.titleLabel.textColor=HostText();
