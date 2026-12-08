@@ -313,6 +313,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
 - (void)restoreResumeEntrySelection;
 - (void)refreshDetailHeader;
 -  (void)buildDetailLayout;
+- (void)configureDetailNavigationButtons;
 -  (void)teardownInlinePlayback;
 -  (NSString *)metadataSummary;
 -  (void)updateFavoriteButton;
@@ -338,7 +339,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     UINavigationBar *bar=self.navigationController.navigationBar;
     if(!bar)return;
     NSDictionary *titleAttributes=@{NSForegroundColorAttributeName:HostText(),NSFontAttributeName:[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold]};
-    UINavigationBarAppearance *scrolled=[UINavigationBarAppearance new];[scrolled configureWithDefaultBackground];scrolled.backgroundEffect=nil;scrolled.backgroundColor=HostGlassTint();scrolled.titleTextAttributes=titleAttributes;scrolled.largeTitleTextAttributes=titleAttributes;scrolled.shadowColor=UIColor.clearColor;
+    UINavigationBarAppearance *scrolled=[UINavigationBarAppearance new];[scrolled configureWithDefaultBackground];scrolled.backgroundEffect=nil;scrolled.backgroundColor=UIAccessibilityIsReduceTransparencyEnabled()?HostCard():UIColor.clearColor;scrolled.titleTextAttributes=titleAttributes;scrolled.largeTitleTextAttributes=titleAttributes;scrolled.shadowColor=UIColor.clearColor;
     UINavigationBarAppearance *edge=[UINavigationBarAppearance new];[edge configureWithTransparentBackground];edge.titleTextAttributes=titleAttributes;edge.largeTitleTextAttributes=titleAttributes;edge.backgroundColor=UIColor.clearColor;edge.shadowColor=UIColor.clearColor;
     self.navigationItem.standardAppearance=scrolled;self.navigationItem.scrollEdgeAppearance=edge;self.navigationItem.compactAppearance=scrolled;self.navigationItem.compactScrollEdgeAppearance=edge;self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;bar.translucent=YES;bar.tintColor=HostAccent();
 }
@@ -416,12 +417,45 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
 - (void)viewDidLoad {
     [super viewDidLoad];self.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();self.title=@"";self.view.backgroundColor=HostBackground();self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
     self.selectedLineIndex=0;self.selectedEpisodeIndex=0;self.episodePage=0;self.episodeButtons=[NSMutableArray array];self.diagnosticTraceID=NSUUID.UUID.UUIDString.lowercaseString;
-    UIButton *back=[UIButton buttonWithType:UIButtonTypeSystem];back.frame=CGRectMake(0,0,44,44);[back setTitle:@"‹" forState:UIControlStateNormal];back.titleLabel.font=[UIFont systemFontOfSize:32 weight:UIFontWeightMedium];back.titleLabel.adjustsFontForContentSizeCategory=NO;back.titleEdgeInsets=UIEdgeInsetsMake(-3,0,0,0);back.tintColor=HostAccent();HostStyleGlassCard(back,14);HostInstallPressFeedback(back);back.accessibilityLabel=@"返回";back.accessibilityHint=@"返回上一级页面";back.accessibilityIdentifier=@"media-detail-back";[back addTarget:self action:@selector(goBack) forControlEvents:UIControlEventTouchUpInside];self.navigationItem.hidesBackButton=YES;self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithCustomView:back];
-    __weak typeof(self) weakSelf=self;self.navigationItem.rightBarButtonItems=@[HostToolbar(@[@{@"icon":@"arrow.clockwise",@"title":@"重新加载详情",@"identifier":@"media-detail-reload",@"action":[UIAction actionWithHandler:^(__unused UIAction *action){[weakSelf reloadDetail];}]},@{@"icon":@"ellipsis",@"title":@"更多影片操作",@"menu":[UIMenu menuWithChildren:@[[UIMenu menuWithTitle:@"" image:nil identifier:@"media.detail.menu.nav" options:UIMenuOptionsDisplayInline children:@[[UIAction actionWithTitle:@"短剧竖屏沉浸模式" image:[UIImage systemImageNamed:@"rectangle.portrait.on.rectangle.portrait"] identifier:nil handler:^(UIAction *action){[weakSelf openShortDramaVerticalFeed];}],[UIAction actionWithTitle:@"重新加载详情" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(UIAction *action){[weakSelf reloadDetail];}],[UIAction actionWithTitle:@"站点与播放适配监测" image:[UIImage systemImageNamed:@"waveform.path.ecg"] identifier:nil handler:^(UIAction *action){[weakSelf openAdaptationMonitor];}],[UIAction actionWithTitle:@"返回影视首页" image:[UIImage systemImageNamed:@"house"] identifier:nil handler:^(UIAction *action){if(weakSelf.onReturnHome)weakSelf.onReturnHome();}]]],[UIMenu menuWithTitle:@"" image:nil identifier:@"media.detail.menu.share" options:UIMenuOptionsDisplayInline children:@[[UIAction actionWithTitle:@"复制片名" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(UIAction *action){[weakSelf copyTitle];}],[UIAction actionWithTitle:@"分享影片信息" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *action){[weakSelf shareTitle];}]]]]]}])];
+    [self configureDetailNavigationButtons];
     if(!MediaSourceUsesNativeCatalogAPI(self.source)&&[self.source[@"id"] isKindOfClass:NSString.class]){for(NSDictionary *stored in [ServiceStore services])if([stored[@"id"] isEqual:self.source[@"id"]]){self.source=stored;break;}}
     NSString *catalogID=[self.source[@"catalogID"] isKindOfClass:NSString.class]?self.source[@"catalogID"]:([self.source[@"tvboxCatalogID"] isKindOfClass:NSString.class]?self.source[@"tvboxCatalogID"]:@"");self.client=MediaSourceUsesNativeCatalogAPI(self.source)?[[MediaAPIClient alloc] initWithTVBoxSource:self.source]:[[MediaAPIClient alloc] initWithPort:[self.source[@"port"] integerValue] catalogID:catalogID];
     NSDictionary *manifest=[self.source[@"manifest"] isKindOfClass:NSDictionary.class]?self.source[@"manifest"]:@{};NSDictionary *options=[manifest[@"options"] isKindOfClass:NSDictionary.class]?manifest[@"options"]:([self.source[@"options"] isKindOfClass:NSDictionary.class]?self.source[@"options"]:@{});NSInteger playTimeout=[options[@"playTimeoutMs"] respondsToSelector:@selector(integerValue)]?[options[@"playTimeoutMs"] integerValue]:0;if(playTimeout>0)self.client.playTimeoutMilliseconds=MIN(120000,MAX(1000,playTimeout));
     [self buildDetailLayout];[self refreshDetailHeader];[self loadDetail];
+}
+- (void)configureDetailNavigationButtons {
+    // UINavigationBar supplies the iOS 26 glass. Custom glass views here would
+    // stack a second tinted material inside the system's shared background.
+    UIBarButtonItem *back=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"chevron.backward"] style:UIBarButtonItemStylePlain target:self action:@selector(goBack)];
+    back.tintColor=HostAccent();
+    back.accessibilityLabel=@"返回";
+    back.accessibilityHint=@"返回上一级页面";
+    back.accessibilityIdentifier=@"media-detail-back";
+    self.navigationItem.hidesBackButton=YES;
+    self.navigationItem.leftBarButtonItem=back;
+
+    UIBarButtonItem *reload=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"arrow.clockwise"] style:UIBarButtonItemStylePlain target:self action:@selector(reloadDetail)];
+    reload.tintColor=HostText();
+    reload.accessibilityLabel=@"重新加载详情";
+    reload.accessibilityIdentifier=@"media-detail-reload";
+
+    __weak typeof(self) weakSelf=self;
+    UIMenu *navigationMenu=[UIMenu menuWithTitle:@"" image:nil identifier:@"media.detail.menu.nav" options:UIMenuOptionsDisplayInline children:@[
+        [UIAction actionWithTitle:@"短剧竖屏沉浸模式" image:[UIImage systemImageNamed:@"rectangle.portrait.on.rectangle.portrait"] identifier:nil handler:^(__unused UIAction *action){[weakSelf openShortDramaVerticalFeed];}],
+        [UIAction actionWithTitle:@"重新加载详情" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(__unused UIAction *action){[weakSelf reloadDetail];}],
+        [UIAction actionWithTitle:@"站点与播放适配监测" image:[UIImage systemImageNamed:@"waveform.path.ecg"] identifier:nil handler:^(__unused UIAction *action){[weakSelf openAdaptationMonitor];}],
+        [UIAction actionWithTitle:@"返回影视首页" image:[UIImage systemImageNamed:@"house"] identifier:nil handler:^(__unused UIAction *action){if(weakSelf.onReturnHome)weakSelf.onReturnHome();}]
+    ]];
+    UIMenu *shareMenu=[UIMenu menuWithTitle:@"" image:nil identifier:@"media.detail.menu.share" options:UIMenuOptionsDisplayInline children:@[
+        [UIAction actionWithTitle:@"复制片名" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(__unused UIAction *action){[weakSelf copyTitle];}],
+        [UIAction actionWithTitle:@"分享影片信息" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(__unused UIAction *action){[weakSelf shareTitle];}]
+    ]];
+    UIBarButtonItem *more=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis"] menu:[UIMenu menuWithChildren:@[navigationMenu,shareMenu]]];
+    more.tintColor=HostText();
+    more.accessibilityLabel=@"更多影片操作";
+    more.accessibilityIdentifier=@"media-detail-more";
+    // Items are ordered from the trailing edge; UIKit groups these in one capsule.
+    self.navigationItem.rightBarButtonItems=@[more,reload];
 }
 - (UILabel *)sectionLabel:(NSString *)text {
     UILabel *label=[UILabel new];label.font=HostRoundedFont(16.5,UIFontWeightBold,UIFontTextStyleHeadline);label.adjustsFontForContentSizeCategory=YES;label.textColor=HostText();label.text=text;return label;
