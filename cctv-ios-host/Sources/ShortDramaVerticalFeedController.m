@@ -13,6 +13,9 @@
 static NSString * const ShortDramaRatePreferenceKey = @"cctv.mediaPlaybackRate";
 static NSString * const ShortDramaFavoritesPreferenceKey = @"cctv.shortDramaFavorites.v1";
 static NSString * const ShortDramaLoopPreferenceKey = @"cctv.shortDramaLoopEnabled.v1";
+static const CGFloat ShortDramaControlInset = 16.0;
+static const CGFloat ShortDramaProgressBottomInset = 2.0;
+static const CGFloat ShortDramaFooterSpacing = 6.0;
 
 /// 短剧槽位解析状态（M01）
 typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
@@ -80,13 +83,6 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         _videoHost.backgroundColor = UIColor.blackColor;
         _videoHost.clipsToBounds = YES;
         [self.contentView addSubview:_videoHost];
-        [NSLayoutConstraint activateConstraints:@[
-            [_videoHost.topAnchor constraintEqualToAnchor:self.contentView.topAnchor],
-            [_videoHost.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor],
-            [_videoHost.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor],
-            [_videoHost.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor],
-        ]];
-
         _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
         _spinner.translatesAutoresizingMaskIntoConstraints = NO;
         _spinner.color = UIColor.whiteColor;
@@ -154,19 +150,36 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         _timeLabel.accessibilityIdentifier = @"media-drama-time-label";
         [self.contentView addSubview:_timeLabel];
 
+        // Keep the video above the metadata, progress and collapsed action rail.
+        UILayoutGuide *metadataRow = [UILayoutGuide new];
+        [self.contentView addLayoutGuide:metadataRow];
+        NSLayoutConstraint *compactMetadata = [_episodeBadge.topAnchor constraintEqualToAnchor:metadataRow.topAnchor];
+        compactMetadata.priority = UILayoutPriorityDefaultHigh;
         [NSLayoutConstraint activateConstraints:@[
-            [_spinner.centerXAnchor constraintEqualToAnchor:self.contentView.centerXAnchor],
-            [_spinner.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
-            [_episodeBadge.leadingAnchor constraintEqualToAnchor:self.contentView.safeAreaLayoutGuide.leadingAnchor constant:16],
-            [_episodeBadge.bottomAnchor constraintEqualToAnchor:_titleLabel.topAnchor constant:-8],
-            [_titleLabel.leadingAnchor constraintEqualToAnchor:self.contentView.safeAreaLayoutGuide.leadingAnchor constant:16],
-            [_titleLabel.trailingAnchor constraintEqualToAnchor:self.contentView.safeAreaLayoutGuide.trailingAnchor constant:-78],
-            [_titleLabel.bottomAnchor constraintEqualToAnchor:_seekHitArea.topAnchor constant:-6],
+            [_videoHost.topAnchor constraintEqualToAnchor:self.contentView.topAnchor],
+            [_videoHost.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor],
+            [_videoHost.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor],
+            [_videoHost.bottomAnchor constraintEqualToAnchor:metadataRow.topAnchor constant:-8],
+            [_spinner.centerXAnchor constraintEqualToAnchor:_videoHost.centerXAnchor],
+            [_spinner.centerYAnchor constraintEqualToAnchor:_videoHost.centerYAnchor],
 
-            [_seekHitArea.leadingAnchor constraintEqualToAnchor:self.contentView.safeAreaLayoutGuide.leadingAnchor constant:14],
-            [_seekHitArea.trailingAnchor constraintEqualToAnchor:self.contentView.safeAreaLayoutGuide.trailingAnchor constant:-14],
-            [_seekHitArea.bottomAnchor constraintEqualToAnchor:self.contentView.safeAreaLayoutGuide.bottomAnchor constant:-2],
-            [_seekHitArea.heightAnchor constraintEqualToConstant:26],
+            [metadataRow.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:ShortDramaControlInset],
+            [metadataRow.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-(ShortDramaControlInset + kHostMinTouchTarget + 12)],
+            [metadataRow.bottomAnchor constraintEqualToAnchor:_seekHitArea.topAnchor constant:-ShortDramaFooterSpacing],
+            [metadataRow.heightAnchor constraintGreaterThanOrEqualToConstant:kHostMinTouchTarget],
+            [_episodeBadge.topAnchor constraintGreaterThanOrEqualToAnchor:metadataRow.topAnchor],
+            compactMetadata,
+            [_episodeBadge.leadingAnchor constraintEqualToAnchor:metadataRow.leadingAnchor],
+            [_episodeBadge.trailingAnchor constraintLessThanOrEqualToAnchor:_timePillGlass.leadingAnchor constant:-8],
+            [_episodeBadge.bottomAnchor constraintEqualToAnchor:_titleLabel.topAnchor constant:-8],
+            [_titleLabel.leadingAnchor constraintEqualToAnchor:metadataRow.leadingAnchor],
+            [_titleLabel.trailingAnchor constraintEqualToAnchor:metadataRow.trailingAnchor],
+            [_titleLabel.bottomAnchor constraintEqualToAnchor:metadataRow.bottomAnchor],
+
+            [_seekHitArea.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:ShortDramaControlInset],
+            [_seekHitArea.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-ShortDramaControlInset],
+            [_seekHitArea.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-ShortDramaProgressBottomInset],
+            [_seekHitArea.heightAnchor constraintEqualToConstant:kHostMinTouchTarget],
             [_bufferProgressView.leadingAnchor constraintEqualToAnchor:_seekHitArea.leadingAnchor],
             [_bufferProgressView.trailingAnchor constraintEqualToAnchor:_seekHitArea.trailingAnchor],
             [_bufferProgressView.centerYAnchor constraintEqualToAnchor:_seekHitArea.centerYAnchor],
@@ -176,8 +189,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
             [_playedProgressView.centerYAnchor constraintEqualToAnchor:_seekHitArea.centerYAnchor],
             [_playedProgressView.heightAnchor constraintEqualToConstant:3],
 
-            [_timeLabel.centerXAnchor constraintEqualToAnchor:self.contentView.centerXAnchor],
-            [_timeLabel.bottomAnchor constraintEqualToAnchor:_seekHitArea.topAnchor constant:-8],
+            [_timeLabel.centerYAnchor constraintEqualToAnchor:_episodeBadge.centerYAnchor],
+            [_timePillGlass.trailingAnchor constraintEqualToAnchor:metadataRow.trailingAnchor],
             [_timePillGlass.leadingAnchor constraintEqualToAnchor:_timeLabel.leadingAnchor constant:-10],
             [_timePillGlass.trailingAnchor constraintEqualToAnchor:_timeLabel.trailingAnchor constant:10],
             [_timePillGlass.topAnchor constraintEqualToAnchor:_timeLabel.topAnchor constant:-4],
@@ -477,7 +490,6 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         _entryIndex = _activeIndex;
         _episodeResolver = [resolver copy];
         _playerPool = [NSMutableDictionary dictionary];
-        _fillScreenGravity = YES;
         _feedActive = YES;
         double savedRate = [NSUserDefaults.standardUserDefaults objectForKey:ShortDramaRatePreferenceKey]
             ? [NSUserDefaults.standardUserDefaults doubleForKey:ShortDramaRatePreferenceKey] : 1.0;
@@ -528,8 +540,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     layout.minimumLineSpacing = 0;
     layout.minimumInteritemSpacing = 0;
 
-    self.collectionView = [[UICollectionView alloc] initWithFrame:self.view.bounds collectionViewLayout:layout];
-    self.collectionView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.collectionView = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:layout];
+    self.collectionView.translatesAutoresizingMaskIntoConstraints = NO;
     self.collectionView.backgroundColor = UIColor.blackColor;
     self.collectionView.pagingEnabled = YES;
     self.collectionView.showsVerticalScrollIndicator = NO;
@@ -578,11 +590,11 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     gravityBtn.translatesAutoresizingMaskIntoConstraints = NO;
     HostStyleVideoOverlayGlassButton(gravityBtn, 22.0);
     HostInstallPressFeedback(gravityBtn);
-    [gravityBtn setImage:[UIImage systemImageNamed:@"aspectratio"] forState:UIControlStateNormal];
-    gravityBtn.accessibilityLabel = @"切换画面适应或铺满";
+    gravityBtn.accessibilityLabel = @"画面缩放";
     gravityBtn.accessibilityIdentifier = @"media-drama-gravity";
     [gravityBtn addTarget:self action:@selector(toggleVideoGravity) forControlEvents:UIControlEventTouchUpInside];
     self.gravityButton = gravityBtn;
+    [self updateGravityButtonAppearance];
     [self.view addSubview:gravityBtn];
 
     // D7: Lock button on right rail
@@ -730,12 +742,17 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     [self applyRightRailExpanded:NO animated:NO];
 
     [NSLayoutConstraint activateConstraints:@[
-        [closeBtn.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:16],
+        [closeBtn.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:ShortDramaControlInset],
         [closeBtn.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:10],
-        [gravityBtn.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],
+        [gravityBtn.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-ShortDramaControlInset],
         [gravityBtn.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:10],
-        [rightRail.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],
-        [rightRail.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-58],
+        [self.collectionView.topAnchor constraintEqualToAnchor:closeBtn.bottomAnchor constant:8],
+        [self.collectionView.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor],
+        [self.collectionView.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor],
+        [self.collectionView.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
+        [rightRail.trailingAnchor constraintEqualToAnchor:self.collectionView.frameLayoutGuide.trailingAnchor constant:-ShortDramaControlInset],
+        [rightRail.bottomAnchor constraintEqualToAnchor:self.collectionView.frameLayoutGuide.bottomAnchor
+                                                 constant:-(ShortDramaProgressBottomInset + kHostMinTouchTarget + ShortDramaFooterSpacing)],
 
         [self.pauseBadgeGlass.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [self.pauseBadgeGlass.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
@@ -761,11 +778,10 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    CGSize size = self.view.bounds.size;
+    CGSize size = self.collectionView.bounds.size;
     if (size.width <= 0 || size.height <= 0) return;
     if (!CGSizeEqualToSize(self.lastLayoutSize, size)) {
         self.lastLayoutSize = size;
-        self.collectionView.frame = self.view.bounds;
         [self.collectionView.collectionViewLayout invalidateLayout];
         [self.collectionView layoutIfNeeded];
         if (self.episodes.count > 0 && self.activeIndex >= 0 && self.activeIndex < (NSInteger)self.episodes.count) {
@@ -1114,14 +1130,27 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
                                        sourceView:self.subtitleButton];
 }
 
+- (AVLayerVideoGravity)currentVideoGravity {
+    return self.fillScreenGravity ? AVLayerVideoGravityResizeAspectFill : AVLayerVideoGravityResizeAspect;
+}
+
+- (void)updateGravityButtonAppearance {
+    BOOL fill = self.fillScreenGravity;
+    [self.gravityButton setImage:[UIImage systemImageNamed:fill ? @"aspectratio.fill" : @"aspectratio"]
+                        forState:UIControlStateNormal];
+    self.gravityButton.accessibilityValue = fill ? @"铺满画面" : @"完整画面";
+    self.gravityButton.accessibilityHint = fill ? @"切换为完整画面" : @"切换为铺满画面，可能裁切边缘";
+}
+
 - (void)toggleVideoGravity {
     if (self.screenLocked) return;
     self.fillScreenGravity = !self.fillScreenGravity;
-    AVLayerVideoGravity gravity = self.fillScreenGravity ? AVLayerVideoGravityResizeAspectFill : AVLayerVideoGravityResizeAspect;
+    AVLayerVideoGravity gravity = [self currentVideoGravity];
     for (ShortDramaPlayerSlot *slot in self.playerPool.allValues) {
         slot.playerLayer.videoGravity = gravity;
     }
-    [self.gravityButton setImage:[UIImage systemImageNamed:(self.fillScreenGravity ? @"aspectratio" : @"aspectratio.fill")] forState:UIControlStateNormal];
+    [self updateGravityButtonAppearance];
+    [self showFeedback:self.gravityButton.accessibilityValue];
 }
 
 #pragma mark - Lifecycle & PlaybackSession
@@ -1620,7 +1649,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     slot.player = [AVPlayer new];
     slot.player.defaultRate = self.currentPlaybackRate;
     slot.playerLayer = [AVPlayerLayer playerLayerWithPlayer:slot.player];
-    slot.playerLayer.videoGravity = self.fillScreenGravity ? AVLayerVideoGravityResizeAspectFill : AVLayerVideoGravityResizeAspect;
+    slot.playerLayer.videoGravity = [self currentVideoGravity];
     slot.state = ShortDramaSlotStateResolving;
     self.playerPool[@(index)] = slot;
     if (cell) {

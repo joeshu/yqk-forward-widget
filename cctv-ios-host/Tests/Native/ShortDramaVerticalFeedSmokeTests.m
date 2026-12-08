@@ -9,6 +9,9 @@
 @interface ShortDramaFeedCell : UICollectionViewCell
 @property(nonatomic, strong) UIView *videoHost;
 @property(nonatomic, strong) AVPlayerLayer *attachedLayer;
+@property(nonatomic, strong) UILabel *episodeBadge;
+@property(nonatomic, strong) UILabel *titleLabel;
+@property(nonatomic, strong) UIControl *seekHitArea;
 - (void)attachPlayerLayer:(AVPlayerLayer *)layer;
 @end
 @interface ShortDramaVerticalFeedController (InteractionSmoke)
@@ -26,12 +29,13 @@
 
 @implementation ShortDramaVerticalFeedSmokeTests
 
-- (void)testFirstPageHasFullSizeLayerWithoutSwiping {
+- (void)testFirstPageFitsVideoBetweenControlsWithoutSwiping {
     for (NSNumber *index in @[@0, @2]) {
         for (NSValue *size in @[[NSValue valueWithCGSize:CGSizeMake(390, 844)],
                                 [NSValue valueWithCGSize:CGSizeMake(768, 1024)]]) {
             ShortDramaVerticalFeedController *feed = [[ShortDramaVerticalFeedController alloc]
-                initWithTitle:@"首屏布局" episodes:@[@{@"name":@"1"}, @{@"name":@"2"}, @{@"name":@"3"}]
+                initWithTitle:@"短剧首屏布局：完整画面和底部进度条适配较长的剧名"
+                episodes:@[@{@"name":@"第一集"}, @{@"name":@"第二集"}, @{@"name":@"第三集"}]
                 initialIndex:index.integerValue episodeResolver:^ShortDramaResolveCancel(NSInteger i, void (^completion)(NSURL *, NSDictionary *, NSString *)) {
                     // Keep resolution pending: the first visible page must be
                     // laid out and attached even before the URL arrives.
@@ -52,6 +56,26 @@
             XCTAssertGreaterThan(cell.attachedLayer.bounds.size.width, 1.0);
             XCTAssertGreaterThan(cell.attachedLayer.bounds.size.height, 1.0);
             XCTAssertTrue(CGRectEqualToRect(cell.attachedLayer.frame, cell.videoHost.bounds));
+            XCTAssertEqualObjects(cell.attachedLayer.videoGravity, AVLayerVideoGravityResizeAspect);
+
+            UIButton *close = [feed valueForKey:@"closeButton"];
+            UIButton *gravity = [feed valueForKey:@"gravityButton"];
+            UIButton *more = [feed valueForKey:@"rightRailToggleButton"];
+            CGRect video = [cell.videoHost convertRect:cell.videoHost.bounds toView:feed.view];
+            CGRect moreFrame = [more convertRect:more.bounds toView:feed.view];
+            XCTAssertLessThanOrEqual(CGRectGetMaxY(close.frame), CGRectGetMinY(video));
+            XCTAssertLessThanOrEqual(CGRectGetMaxY(gravity.frame), CGRectGetMinY(video));
+            XCTAssertGreaterThan(CGRectGetMinY(moreFrame), CGRectGetMaxY(video));
+            XCTAssertGreaterThan(CGRectGetMinY(cell.episodeBadge.frame), CGRectGetMaxY(cell.videoHost.frame));
+            XCTAssertGreaterThan(CGRectGetMinY(cell.seekHitArea.frame), CGRectGetMaxY(cell.titleLabel.frame));
+            XCTAssertGreaterThanOrEqual(CGRectGetHeight(cell.seekHitArea.frame), 44.0);
+            CGRect progress = [cell.seekHitArea convertRect:cell.seekHitArea.bounds toView:feed.view];
+            XCTAssertLessThanOrEqual(CGRectGetMaxY(progress), CGRectGetMaxY(feed.view.safeAreaLayoutGuide.layoutFrame));
+
+            [gravity sendActionsForControlEvents:UIControlEventTouchUpInside];
+            XCTAssertEqualObjects(cell.attachedLayer.videoGravity, AVLayerVideoGravityResizeAspectFill);
+            [gravity sendActionsForControlEvents:UIControlEventTouchUpInside];
+            XCTAssertEqualObjects(cell.attachedLayer.videoGravity, AVLayerVideoGravityResizeAspect);
             [feed teardownFeed];
             window.hidden = YES;
         }
