@@ -321,17 +321,23 @@ def _replace_moltenvk_context(root: pathlib.Path, static_libs: list[pathlib.Path
         'https://codeload.github.com/mpv-player/mpv/zip/refs/tags/v0.41.0',
         sha256='7a37ded4ae1655528525c008736e3abd2f0f360e94140107d62185d056a20c46')
     _safe_extract(archive, root / 'mpv-source')
+    vulkan = _download_archive(cache_dir, 'vulkan-headers-v1.4.321.zip',
+        'https://codeload.github.com/KhronosGroup/Vulkan-Headers/zip/refs/tags/v1.4.321',
+        sha256='cace1d5832fc00287c9b10b27577c41033b2c86434e884eef5c8dcea098d5118')
+    _safe_extract(vulkan, root / 'vulkan-headers')
     source_root = root / 'mpv-source' / 'mpv-0.41.0'
     # This translation unit uses only POSIX threading/platform declarations;
     # no generated mpv features or optional decoder implementation is built.
     (source_root / 'config.h').write_text(
         '#define HAVE_POSIX 1\n#define HAVE_DARWIN 1\n'
         '#define HAVE_COCOA 0\n#define HAVE_WIN32_THREADS 0\n', encoding='utf-8')
-    include_dirs = [source_root, root / 'lib' / ('isimulator' if simulator else 'ios') / 'thin' / 'arm64' / 'include']
-    for headers in sorted(root.rglob('Headers')):
-        slices = [part for part in headers.parts if part.startswith('ios-')]
-        if slices and all(('simulator' in part) == simulator for part in slices):
-            include_dirs.append(headers)
+    include_root = root / 'context-include'
+    include_root.mkdir()
+    slice_name = 'ios-arm64_x86_64-simulator' if simulator else 'ios-arm64'
+    placebo_headers = root / 'Libplacebo.xcframework' / slice_name / 'Libplacebo.framework' / 'Headers'
+    (include_root / 'libplacebo').symlink_to(placebo_headers, target_is_directory=True)
+    include_dirs = [source_root, include_root,
+        root / 'vulkan-headers' / 'Vulkan-Headers-1.4.321' / 'include']
     replacement = root / 'cctv_context_moltenvk.o'
     cmd = ['xcrun', '--sdk', sdk_name, 'clang', '-arch', 'arm64', '-isysroot', sdk_path,
            '-miphonesimulator-version-min=17.0' if simulator else '-miphoneos-version-min=17.0',
