@@ -470,6 +470,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 - (void)installProgressObserverForSlot:(ShortDramaPlayerSlot *)slot;
 - (void)removeProgressObserver;
 - (void)refreshSubtitleButtonVisibilityForSlot:(nullable ShortDramaPlayerSlot *)slot;
+- (void)updateGravityButtonAppearance;
 - (void)refreshProgressUIForSlot:(nullable ShortDramaPlayerSlot *)slot showTimeBriefly:(BOOL)showTimeBriefly;
 - (void)updateSlidingPoolAroundIndex:(NSInteger)centerIndex;
 - (void)prepareSlotForIndex:(NSInteger)index autoPlay:(BOOL)autoPlay;
