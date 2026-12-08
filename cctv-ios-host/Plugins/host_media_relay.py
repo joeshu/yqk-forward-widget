@@ -7,6 +7,7 @@ accepted: every target must have been registered by a playback/manifest result.
 import base64
 import collections
 import http.client
+import hashlib
 import json
 import re
 import socket
@@ -153,7 +154,7 @@ def _tune_raw_socket(sock):
 
 
 class UpstreamConnectionPool:
-    """Thread-safe HTTP/1.1 Keep-Alive connection pool keyed by (scheme, host, timeout)."""
+    """Bounded idle connections isolated by endpoint, TLS context and tunnel."""
 
     def __init__(self, max_per_host=6, idle_timeout=45.0, max_hosts=32):
         self._lock = threading.Lock()
@@ -176,9 +177,11 @@ class UpstreamConnectionPool:
             return False
         return getattr(conn, '_HTTPConnection__response', None) is None
 
-    def acquire(self, scheme, host, http_class, timeout, http_conn_args):
+    def acquire(self, scheme, host, http_class, timeout, http_conn_args, connection_identity=None):
         ctx_id = id(http_conn_args.get('context')) if http_conn_args and 'context' in http_conn_args else 0
         key = (scheme.lower(), host.lower(), ctx_id)
+        if connection_identity is not None:
+            key += (connection_identity,)
         eff_timeout = None if timeout is socket._GLOBAL_DEFAULT_TIMEOUT else timeout
         now = time.monotonic()
         with self._lock:
@@ -316,17 +319,30 @@ class _KeepAliveHandlerMixin:
         headers['Connection'] = 'keep-alive'
         headers = {name.title(): val for name, val in headers.items()}
         method = req.get_method().upper()
+        tunnel_headers = {}
+        tunnel_host = req._tunnel_host
+        connection_identity = None
+        if tunnel_host:
+            proxy_auth = headers.pop('Proxy-Authorization', None)
+            if proxy_auth is not None:
+                tunnel_headers['Proxy-Authorization'] = proxy_auth
+            # req.host identifies the proxy, not the TLS destination. Never
+            # reuse a tunnel for a different origin or proxy credential.
+            auth_identity = hashlib.sha256((proxy_auth or '').encode()).hexdigest()
+            connection_identity = (tunnel_host.lower(), auth_identity)
+        opened_at = time.perf_counter()
+        connect_ms = 0.0
         for attempt in range(2):
             conn, reused, pool_key = _UPSTREAM_POOL.acquire(
-                self._scheme, host, http_class, req.timeout, http_conn_args)
-            conn.set_debuglevel(self._debuglevel)
-            if req._tunnel_host:
-                tunnel_headers = {}
-                proxy_auth_hdr = 'Proxy-Authorization'
-                if proxy_auth_hdr in headers:
-                    tunnel_headers[proxy_auth_hdr] = headers.pop(proxy_auth_hdr)
-                conn.set_tunnel(req._tunnel_host, headers=tunnel_headers)
+                self._scheme, host, http_class, req.timeout, http_conn_args, connection_identity)
             try:
+                conn.set_debuglevel(self._debuglevel)
+                if tunnel_host and not reused:
+                    conn.set_tunnel(tunnel_host, headers=tunnel_headers)
+                if not reused:
+                    connecting_at = time.perf_counter()
+                    conn.connect()
+                    connect_ms += (time.perf_counter() - connecting_at) * 1000
                 conn.request(req.get_method(), req.selector, req.data, headers,
                              encode_chunked=req.has_header('Transfer-encoding'))
                 r = conn.getresponse()
@@ -338,7 +354,7 @@ class _KeepAliveHandlerMixin:
                     conn.close()
                 except Exception:
                     pass
-                if reused and attempt == 0:
+                if reused and attempt == 0 and method in ('GET', 'HEAD'):
                     continue
                 if isinstance(err, OSError):
                     raise urllib.error.URLError(err) from err
@@ -350,6 +366,12 @@ class _KeepAliveHandlerMixin:
                     pass
                 raise
         _attach_pooled_lifecycle(r, conn, pool_key, _UPSTREAM_POOL, method)
+        r._host_media_transport_metrics = {
+            'connection_reused': reused,
+            # DNS + TCP + TLS/CONNECT together; not a claim of separate phases.
+            'upstream_connect_ms': round(connect_ms, 2),
+            'upstream_headers_ms': round((time.perf_counter() - opened_at) * 1000, 2),
+        }
         r.url = req.get_full_url()
         r.msg = r.reason
         return r
@@ -680,6 +702,7 @@ class MediaRelay:
         self.responses = set()
         self.stopping = threading.Event()
         self._warmup_executor = None
+        self._warmup_flights = set()
 
     def _get_warmup_executor(self):
         with self.lock:
@@ -1072,7 +1095,7 @@ class MediaRelay:
             executor = self._get_warmup_executor()
             if executor is not None:
                 try:
-                    executor.submit(self.warmup_manifest_assets, warmup_key_token, warmup_map_token, warmup_segment_token)
+                    self._schedule_manifest_warmup(executor, warmup_key_token, warmup_map_token, warmup_segment_token)
                 except RuntimeError:
                     pass
         return '\n'.join(lines) + '\n'
@@ -1281,6 +1304,35 @@ class MediaRelay:
                 except Exception:
                     pass
 
+    def _schedule_manifest_warmup(self, executor, key_token, map_token, segment_token):
+        for token, kind in ((key_token, 'key'), (map_token, 'map'), (segment_token, 'media')):
+            if not token:
+                continue
+            with self.lock:
+                record = self.segments.get(token) or self.targets.get(token)
+                if not record or self.stopping.is_set():
+                    continue
+                identity = (kind, record[0][0], record[0][1])
+                # Bound both executing and queued work; playlist reloads must
+                # not accumulate identical speculative downloads.
+                if identity in self._warmup_flights or len(self._warmup_flights) >= 4:
+                    continue
+                self._warmup_flights.add(identity)
+            try:
+                executor.submit(self._warmup_one_resource, token, kind, identity)
+            except RuntimeError:
+                with self.lock:
+                    self._warmup_flights.discard(identity)
+
+    def _warmup_one_resource(self, token, kind, identity):
+        try:
+            self.warmup_manifest_assets(token if kind == 'key' else None,
+                                        token if kind == 'map' else None,
+                                        token if kind == 'media' else None)
+        finally:
+            with self.lock:
+                self._warmup_flights.discard(identity)
+
     def warmup_manifest_assets(self, key_token=None, map_token=None, segment_token=None):
         if self.stopping.is_set():
             return
@@ -1453,14 +1505,18 @@ class MediaRelay:
                 monitor = True
         def resource_event(suffix, count=0):
             if monitor:
-                print('[CCTVHostMediaRelay] ' + json.dumps({
+                fields = {
                     'event': 'media_relay_first_resource_' + suffix,
                     'request_id': diagnostic_id, 'play_request_id': resource_scope, 'resource_kind': resource_kind,
                     'upstream_host': urllib.parse.urlsplit(url).hostname or '',
                     'elapsed_ms': max(0, int((time.perf_counter()-resource_started)*1000)),
                     'response_bytes': count,
                     'upstream_status': getattr(response, 'status', 0) if response is not None else 0,
-                }, separators=(',', ':')))
+                }
+                metrics = getattr(response, '_host_media_transport_metrics', None)
+                if isinstance(metrics, dict):
+                    fields.update(metrics)
+                print('[CCTVHostMediaRelay] ' + json.dumps(fields, separators=(',', ':')))
         resource_event('requested')
         manifest_identity = None
         manifest_flight = None
@@ -1872,6 +1928,7 @@ class MediaRelay:
         with self.lock:
             warmup_executor = self._warmup_executor
             self._warmup_executor = None
+            self._warmup_flights.clear()
             responses = list(self.responses)
             flights = list(self.refreshing.values())
             manifest_flights = list(self.manifest_flights.values())

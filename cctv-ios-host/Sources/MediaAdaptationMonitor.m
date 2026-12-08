@@ -823,7 +823,6 @@ static const NSUInteger MediaAdaptationProbeByteLimit = 4096;
     for (NSDictionary *site in batch) {
         NSString *siteName = CCTVMonitorSafeString(site[@"name"] ?: site[@"key"] ?: @"站点");
         NSString *api = CCTVMonitorSafeString(site[@"api"]);
-        NSString *protocol = CCTVMonitorSafeString(site[@"protocol"] ?: @"http-api");
         id extObj = site[@"ext"];
         NSString *extStr = @"";
         if ([extObj isKindOfClass:NSString.class]) {
@@ -842,16 +841,9 @@ static const NSUInteger MediaAdaptationProbeByteLimit = 4096;
         }
 
         if (!probeTarget.length) {
-            // Local / built-in spider site (e.g., csp_Douban or spider.jar constant-pool backed site)
-            [self recordAPICallWithOperation:@"site_check"
-                                      source:@{@"id": site[@"key"] ?: siteName, @"name": siteName, @"protocol": protocol, @"api": api}
-                                    provider:api.length ? api : protocol
-                                   arguments:@{@"title": resolvedCatalogName}
-                                      result:@{@"items": @[@1], @"format": protocol}
-                                       error:nil
-                                   elapsedMs:2];
+            // A local Spider identifier supplies no HTTP endpoint to time.
             @synchronized (results) {
-                [results addObject:@{@"siteName": siteName, @"success": @YES, @"elapsedMs": @2}];
+                [results addObject:@{@"siteName": siteName, @"success": @NO, @"networkMeasured": @NO}];
             }
             continue;
         }
@@ -862,6 +854,7 @@ static const NSUInteger MediaAdaptationProbeByteLimit = 4096;
                 [results addObject:@{
                     @"siteName": siteName,
                     @"success": @([report[@"success"] boolValue]),
+                    @"networkMeasured": @([report[@"networkMeasured"] boolValue]),
                     @"elapsedMs": report[@"elapsedMs"] ?: @0,
                 }];
             }
@@ -870,10 +863,12 @@ static const NSUInteger MediaAdaptationProbeByteLimit = 4096;
     }
 
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{
-        NSUInteger totalProbed = results.count;
+        NSUInteger totalProbed = 0;
         NSUInteger okCount = 0;
         NSInteger totalMs = 0;
         for (NSDictionary *r in results) {
+            if (![r[@"networkMeasured"] boolValue]) continue;
+            totalProbed++;
             if ([r[@"success"] boolValue]) okCount++;
             totalMs += [r[@"elapsedMs"] integerValue];
         }
@@ -882,13 +877,10 @@ static const NSUInteger MediaAdaptationProbeByteLimit = 4096;
             @"success": @(okCount > 0),
             @"catalogName": resolvedCatalogName,
             @"totalProbed": @(totalProbed),
+            @"unmeasuredCount": @(results.count - totalProbed),
             @"reachableCount": @(okCount),
             @"avgLatencyMs": @(avgMs),
-            @"summary": [NSString stringWithFormat:@"已完成「%@」%lu 个代表站点连通性与解密巡检：可达/就绪 %lu 个 · 平均响应 %ld ms",
-                         resolvedCatalogName,
-                         (unsigned long)totalProbed,
-                         (unsigned long)okCount,
-                         (long)avgMs],
+            @"summary": totalProbed ? [NSString stringWithFormat:@"已完成「%@」%lu 个站点网络探测：可达 %lu 个 · 平均响应 %ld ms · %lu 个未测量", resolvedCatalogName, (unsigned long)totalProbed, (unsigned long)okCount, (long)avgMs, (unsigned long)(results.count-totalProbed)] : [NSString stringWithFormat:@"「%@」未取得可探测的 HTTP 地址，%lu 个站点连通速度未测量", resolvedCatalogName, (unsigned long)results.count],
         };
         if (completion) completion(summary);
     });
@@ -924,29 +916,12 @@ static const NSUInteger MediaAdaptationProbeByteLimit = 4096;
             NSDictionary *rep = @{
                 @"success": @YES,
                 @"url": trimmed,
-                @"status": @200,
-                @"elapsedMs": @1,
+                @"networkMeasured": @NO,
                 @"detectedType": inspected[@"cipherType"] ?: @"TVBox 配置/Spider 标识",
                 @"recommendedEngine": inspected[@"recommendedEngine"] ?: @"jar-bridge",
-                @"adaptationAdvice": summaryText,
+                @"adaptationAdvice": [@"仅识别配置格式，尚未连接上游或验证播放。\n" stringByAppendingString:summaryText],
                 @"decodedInfo": inspected,
             };
-            [self recordPlaybackAdaptationWithSource:@{@"name": contextTag ?: @"配置解码诊断"}
-                                            provider:@"config-decoder"
-                                           mediaName:inspected[@"cipherType"] ?: @"配置诊断"
-                                         episodeName:@""
-                                            lineName:@""
-                                           streamURL:trimmed
-                                         originalURL:trimmed
-                                        playerEngine:inspected[@"recommendedEngine"] ?: @"jar-bridge"
-                                           routeKind:@"jar-bridge"
-                                     containerFormat:@"tvbox-ext"
-                                          videoCodec:@""
-                                             headers:headers
-                                           startupMs:1
-                                             success:YES
-                                        failureStage:@""
-                                        errorMessage:@""];
             if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(rep); });
             return;
         }
@@ -956,13 +931,11 @@ static const NSUInteger MediaAdaptationProbeByteLimit = 4096;
         NSDictionary *rep = @{
             @"success": @YES,
             @"url": trimmed,
-            @"status": @200,
-            @"elapsedMs": @1,
+            @"networkMeasured": @NO,
             @"detectedType": @"CENC 受保护媒体流 (cenc://)",
             @"recommendedEngine": @"AVPlayer (经由本机 localProxy AES-CTR 解密直通)",
-            @"adaptationAdvice": @"此地址为红果/短剧 CENC 加密协议地址。播放时由本机 Python/Node 插件自动请求签名模型、解密 spade 地址、执行 AES-128-CTR 样本解密并改写 moov (encv->hvc1) 后通过 HTTP 206 Byte-Range 交付原生播放器。",
+            @"adaptationAdvice": @"仅识别 CENC 协议，尚未连接上游、测量速度或验证解码。此地址为红果/短剧 CENC 加密协议地址。播放时由本机 Python/Node 插件自动请求签名模型、解密 spade 地址、执行 AES-128-CTR 样本解密并改写 moov (encv->hvc1) 后通过 HTTP 206 Byte-Range 交付原生播放器。",
         };
-        [self recordPlaybackAdaptationWithSource:@{@"name": contextTag ?: @"网址探测"} provider:@"probe" mediaName:@"CENC 协议流探测" episodeName:@"" lineName:@"" streamURL:trimmed originalURL:trimmed playerEngine:@"AVPlayer+LocalProxy" routeKind:@"cenc-decrypt" containerFormat:@"cenc-mp4" videoCodec:@"hvc1" headers:headers startupMs:1 success:YES failureStage:@"" errorMessage:@""];
         if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(rep); });
         return;
     }
@@ -1059,6 +1032,7 @@ static const NSUInteger MediaAdaptationProbeByteLimit = 4096;
         BOOL ok = (error == nil && status >= 200 && status < 400);
         NSDictionary *report = @{
             @"success": @(ok),
+            @"networkMeasured": @YES,
             @"url": CCTVMonitorRedactURL(trimmed),
             @"finalURL": CCTVMonitorRedactURL(response.URL.absoluteString ?: trimmed),
             @"status": @(status),
@@ -1503,6 +1477,10 @@ static const NSUInteger MediaAdaptationProbeByteLimit = 4096;
         owner.probeRunButton.enabled = YES;
         if (![report[@"success"] boolValue] && report[@"summary"]) {
             owner.probeResultLabel.text = report[@"summary"];
+            return;
+        }
+        if (report[@"networkMeasured"] && ![report[@"networkMeasured"] boolValue]) {
+            owner.probeResultLabel.text = [NSString stringWithFormat:@"已识别格式，连通速度未测量\n识别类型：%@\n推荐播放器/适配内核：%@\n%@", report[@"detectedType"] ?: @"-", report[@"recommendedEngine"] ?: @"-", report[@"adaptationAdvice"] ?: @""];
             return;
         }
         owner.probeResultLabel.text = [NSString stringWithFormat:

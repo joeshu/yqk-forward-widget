@@ -2,6 +2,7 @@
 #import "MediaPlaybackCicadaControls.h"
 #import "MediaPlaybackFullscreenHost.h"
 #import "PlaybackOverlayController.h"
+#import "MediaAdaptationMonitor.h"
 
 @interface TrackingSeekSlider : UISlider
 @property(nonatomic) BOOL simulatedTracking;
@@ -61,5 +62,16 @@
     XCTAssertFalse(overlay.canAutoHide(), @"A drag lasting over the hide timeout must keep its controls");
     slider.simulatedTracking = NO;
     if (!UIAccessibilityIsVoiceOverRunning()) XCTAssertTrue(overlay.canAutoHide());
+}
+
+- (void)testProtocolRecognitionDoesNotInventNetworkLatency {
+    XCTestExpectation *done = [self expectationWithDescription:@"CENC protocol inspection"];
+    [MediaAdaptationMonitor.shared probeURLString:@"cenc://fixture-episode" headers:nil contextTag:@"smoke" completion:^(NSDictionary *report) {
+        XCTAssertEqualObjects(report[@"networkMeasured"], @NO);
+        XCTAssertNil(report[@"elapsedMs"], @"Recognizing a protocol does not measure a connection");
+        XCTAssertNil(report[@"status"], @"No HTTP request means no observed HTTP 200");
+        [done fulfill];
+    }];
+    [self waitForExpectations:@[done] timeout:1.0];
 }
 @end
