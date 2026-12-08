@@ -1785,8 +1785,12 @@ enum {
                     const cctv_mpv_event_log_message *message = ev->data;
                     if (!openingFile || !message || !message->prefix || !message->text ||
                         strncmp(message->prefix, "ffmpeg", 6) != 0) break;
-                    if (strncmp(message->text, "HTTP error 403 ", 15) == 0) openHTTPStatus = 403;
-                    if (strncmp(message->text, "HTTP error 401 ", 15) == 0) openHTTPStatus = 401;
+                    // libmpv can prepend FFmpeg's AVClass name to the line.
+                    const char *text = message->text;
+                    if (strncmp(text, "http: ", 6) == 0) text += 6;
+                    else if (strncmp(text, "https: ", 7) == 0) text += 7;
+                    if (strncmp(text, "HTTP error 403 ", 15) == 0) openHTTPStatus = 403;
+                    else if (strncmp(text, "HTTP error 401 ", 15) == 0) openHTTPStatus = 401;
                     break;
                 }
                 case MPV_EVENT_FILE_LOADED: {
