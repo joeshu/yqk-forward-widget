@@ -1790,14 +1790,22 @@ class MediaRuntime:
                 if force_refresh:
                     removed = self.cache.pop(key, None)
                     if removed:
-                        self.cache_bytes = max(0, self.cache_bytes - removed[2])
+                        self.cache_bytes = max(0, self.cache_bytes - len(removed[1]))
                 entry = None if force_refresh else self.cache.get(key)
                 if entry and entry[0] > time.monotonic():
                     self.cache.move_to_end(key)
                     return json.loads(entry[1])
                 flight = self.inflight.get(key)
+                if force_refresh and flight is not None and not getattr(flight, 'force_refresh', False):
+                    # A user's refresh must not join a request issued before it.
+                    # Wake its waiters; the old owner cannot refill this key.
+                    flight.error = ('REFRESHED', '此请求已由手动刷新替换', True)
+                    flight.ready.set()
+                    self.inflight.pop(key, None)
+                    flight = None
                 if flight is None:
                     flight = _MediaFlight()
+                    flight.force_refresh = force_refresh
                     self.inflight[key] = flight
                     owner = True
             if not owner:
@@ -1953,6 +1961,9 @@ class MediaRuntime:
             raise
         if ttl:
             with self.cache_lock:
+                if self.inflight.get(key) is not flight:
+                    code, message, retryable = flight.error or ('REFRESHED', '此请求已被新的请求替换', True)
+                    raise MediaError(code, message, retryable)
                 if self.cache_generation != cache_generation:
                     raise MediaError('REFRESHED', '资源配置已变更，请重新加载', True)
                 if not self.stopping.is_set():

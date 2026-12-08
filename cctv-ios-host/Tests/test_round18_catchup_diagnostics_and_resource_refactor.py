@@ -59,7 +59,7 @@ class Round18CatchupDiagnosticsAndResourceRefactorTests(unittest.TestCase):
         # 4. MediaPlayback 502/504 loopback relay fast failover & MediaBrowser rebuild deduplication
         self.assertIn("BOOL relayGatewayDead=", mp_m)
         self.assertIn("if(relayGatewayDead)self.attemptedRoutes|=MediaPlaybackDecodeRouteAttemptedCicadaPlayer;", mp_m)
-        self.assertIn("if(currentSections.count>0&&!self.pendingHomeOffsetRestore&&[[self mediaFeedSections] isEqualToArray:currentSections])", mb_m)
+        self.assertIn("if(currentSections.count>0&&!self.pendingHomeOffsetRestore&&[nextSections isEqualToArray:currentSections])", mb_m)
         self.assertIn('if([relayRecord[@"event"] isEqualToString:@"media_relay_client_disconnected"])return;', rvc_m)
 
     def test_03_resource_page_architect_dashboard_and_card_hierarchy(self):

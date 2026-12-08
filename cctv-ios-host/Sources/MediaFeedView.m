@@ -280,12 +280,13 @@ static void MediaFeedLoadPosterWithRetry(NSString *url, UIImageView *imageView, 
     return section;
 }
 - (void)reloadData {
+    [self applySectionsSnapshot:self.sectionsProvider?self.sectionsProvider():self.sections];
+}
+- (void)applySectionsSnapshot:(NSArray<NSDictionary *> *)sections {
     NSArray<NSDictionary *> *previous=self.sections;
-    if(self.sectionsProvider){
-        NSMutableArray *valid=[NSMutableArray array];
-        for(id section in self.sectionsProvider())if([section isKindOfClass:NSDictionary.class])[valid addObject:section];
-        self.sections=valid.copy;
-    }
+    NSMutableArray *valid=[NSMutableArray array];
+    for(id section in sections)if([section isKindOfClass:NSDictionary.class])[valid addObject:section];
+    self.sections=valid.copy;
     self.renderSerial++;
     self.categoryNotificationScheduled=NO;
     self.visibleCategoryIDs=nil;
@@ -300,6 +301,9 @@ static void MediaFeedLoadPosterWithRetry(NSString *url, UIImageView *imageView, 
             if(![MediaFeedString(before[key]) isEqual:MediaFeedString(after[key])]){sameStructure=NO;break;}
         }
         if(![before isEqual:after])[changed addIndex:index];
+    }
+    if(sameStructure&&!changed.count&&self.window&&!self.hasUncommittedUpdates){
+        [self notifyVisibleCategories];return;
     }
     [self.collectionViewLayout invalidateLayout];
     if(sameStructure&&self.window&&!self.hasUncommittedUpdates){

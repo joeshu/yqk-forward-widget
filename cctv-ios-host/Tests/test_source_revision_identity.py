@@ -340,7 +340,7 @@ class SourceRevisionContracts(unittest.TestCase):
     def test_shelf_completion_validates_before_mutating(self):
         completion = extract_block(
             self.browser_m,
-            '[shelfClient call:@"category" arguments:arguments correlationID:self.diagnosticTraceID completion:^')
+            '[shelfClient call:@"category" arguments:shelfRequestArguments correlationID:self.diagnosticTraceID completion:^')
         discard_at = completion.index('media_home_shelf_response_discarded')
         remove_at = completion.index('[owner.homeCategoryLoadsInFlight removeObject:identifier];')
         self.assertLess(discard_at, remove_at)

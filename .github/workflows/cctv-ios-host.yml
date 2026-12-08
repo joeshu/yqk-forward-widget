@@ -468,6 +468,7 @@ jobs:
             -destination "platform=iOS Simulator,name=${CCTV_UI_DEVICE_NAME}" \
             -only-testing:CCTVHostTests/ShortDramaVerticalFeedSmokeTests \
             -only-testing:CCTVHostTests/MediaPlaybackInteractionSmokeTests \
+            -only-testing:CCTVHostTests/MediaBrowseLoadingSmokeTests \
             CODE_SIGNING_ALLOWED=NO
       - name: Preserve UI screenshots
         if: always()

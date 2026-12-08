@@ -248,7 +248,7 @@ class LogfixF2StaleShelfTests(unittest.TestCase):
         end = browser.index("- (CGFloat)stableTopSafeAreaInset", start)
         body = browser[start:end]
         self.assertIn(
-            'ageOfResultForSource:self.source operation:@"category"', body)
+            'MediaBrowserMetadataAge(self.source,@"category",args)', body)
         self.assertIn("MediaBrowserCacheAgeState(shelfAge)>=1", body)
         self.assertIn("MediaBrowserCacheAgeText(shelfAge)", body)
         self.assertIn('@" · 正在刷新"', body)
