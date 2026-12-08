@@ -2201,7 +2201,10 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
         // in the same turn as entry is still ignored above.
         dispatch_async(dispatch_get_main_queue(),^{if(owner&&owner.cicadaFullscreenHost==host)owner.cicadaFullscreenEntrySettling=NO;});
     }];
-    dispatch_async(dispatch_get_main_queue(),^{
+    // Give UIKit a full presentation transaction to attach the host before
+    // treating a missing presenter as a rejected presentation. Accessibility
+    // text sizes can make the first layout pass slower than one runloop turn.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(),^{
         MediaPlaybackViewController *owner=weakSelf;
         if(owner&&owner.cicadaFullscreenHost==host&&owner.cicadaFullscreenEntrySettling&&!host.presentingViewController&&!host.isBeingPresented)[owner restoreVideoFromCicadaFullscreen];
     });

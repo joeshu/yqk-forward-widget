@@ -1386,8 +1386,34 @@ static void next(NSArray *steps, NSUInteger index) {
           @{ @"timeout":@12,@"until":^BOOL{return SmokeFindViewWithIdentifier(mediaDetail.view,@"media-detail-vertical-feed")!=nil;},@"run":^{
             UIButton *verticalFeedButton=(id)SmokeFindViewWithIdentifier(mediaDetail.view,@"media-detail-vertical-feed");check(verticalFeedButton!=nil,@"film detail exposes the short-drama vertical feed entry");[verticalFeedButton sendActionsForControlEvents:UIControlEventTouchUpInside];
           }},
-          @{ @"timeout":@12,@"until":^BOOL{UIViewController *presented=mediaDetail.presentedViewController;if(![NSStringFromClass(presented.class) isEqual:@"ShortDramaVerticalFeedController"])return NO;NSDictionary *pool=[presented valueForKey:@"playerPool"];NSNumber *activeIndex=[presented valueForKey:@"activeIndex"];id slot=pool[activeIndex];AVPlayer *slotPlayer=[slot valueForKey:@"player"];return slotPlayer.currentItem!=nil;},@"run":^{
-            UIViewController *feed=mediaDetail.presentedViewController;check([NSStringFromClass(feed.class) isEqual:@"ShortDramaVerticalFeedController"],@"detail vertical feed entry opens the short-drama feed");id coordinator=[NSClassFromString(@"PlaybackCoordinator") performSelector:@selector(shared)];check([[coordinator valueForKey:@"currentSession"] isEqual:feed],@"short-drama feed acquires the playback session on entry");NSArray *feedEpisodes=[feed valueForKey:@"episodes"];check(feedEpisodes.count==3,@"short-drama feed loads the detail's three episodes");NSDictionary *pool=[feed valueForKey:@"playerPool"];NSNumber *activeIndex=[feed valueForKey:@"activeIndex"];id slot=pool[activeIndex];AVPlayer *slotPlayer=[slot valueForKey:@"player"];check(slotPlayer.currentItem!=nil,@"short-drama feed resolves the first episode to a playable item");capture(self.window,@"19b-media-vertical-feed");UIButton *closeButton=(id)SmokeFindViewWithIdentifier(feed.view,@"media-drama-close");check(closeButton!=nil,@"short-drama feed exposes a close control");[closeButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+          @{ @"timeout":@25,@"until":^BOOL{
+            UIViewController *feed=mediaDetail.presentedViewController;
+            if(![NSStringFromClass(feed.class) isEqual:@"ShortDramaVerticalFeedController"])return NO;
+            NSDictionary *pool=[feed valueForKey:@"playerPool"];
+            AVPlayerLayer *layer=[pool[[feed valueForKey:@"activeIndex"]] valueForKey:@"playerLayer"];
+            return layer.readyForDisplay&&!CGRectIsEmpty(layer.videoRect);
+          },@"run":^{
+            UIViewController *feed=mediaDetail.presentedViewController;
+            BOOL openedFeed=[NSStringFromClass(feed.class) isEqual:@"ShortDramaVerticalFeedController"];
+            check(openedFeed,@"detail vertical feed entry opens the short-drama feed");
+            if(openedFeed){
+                id coordinator=[NSClassFromString(@"PlaybackCoordinator") performSelector:@selector(shared)];
+                check([[coordinator valueForKey:@"currentSession"] isEqual:feed],@"short-drama feed acquires the playback session on entry");
+                NSArray *feedEpisodes=[feed valueForKey:@"episodes"];
+                check(feedEpisodes.count==3,@"short-drama feed loads the detail's three episodes");
+                NSDictionary *pool=[feed valueForKey:@"playerPool"];
+                AVPlayerLayer *layer=[pool[[feed valueForKey:@"activeIndex"]] valueForKey:@"playerLayer"];
+                CGRect video=layer.videoRect;
+                CGSize sourceSize=layer.player.currentItem.presentationSize;
+                check(layer.readyForDisplay&&!CGRectIsEmpty(video)&&sourceSize.height>0
+                      &&CGRectContainsRect(CGRectInset(layer.bounds,-1,-1),video)
+                      &&fabs(CGRectGetWidth(video)/CGRectGetHeight(video)-sourceSize.width/sourceSize.height)<0.02,
+                      @"short-drama feed shows the first frame at the source aspect ratio with no clipped edges");
+                capture(self.window,@"19b-media-vertical-feed");
+                UIButton *closeButton=(id)SmokeFindViewWithIdentifier(feed.view,@"media-drama-close");
+                check(closeButton!=nil,@"short-drama feed exposes a close control");
+                [closeButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+            }
             NSArray *episodeButtons=[mediaDetail valueForKey:@"episodeButtons"];[(UIButton *)episodeButtons[0] sendActionsForControlEvents:UIControlEventTouchUpInside];
           }},
           @{@"until":^BOOL{mediaPlayback=(id)[mediaDetail valueForKey:@"inlinePlaybackController"];AVPlayer *player=[mediaPlayback valueForKey:@"player"];return mediaPlayback&&player.currentItem.status==AVPlayerItemStatusReadyToPlay;},@"run":^{
