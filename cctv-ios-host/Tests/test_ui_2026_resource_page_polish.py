@@ -46,7 +46,7 @@ class ResourcePage2026PolishTests(unittest.TestCase):
         self.assertIn("@property(nonatomic,strong) UIView *compactSeparator;", cc)
         self.assertIn("self.compactBlur=[[UIVisualEffectView alloc] initWithEffect:HostGlassBlur()];", cc)
         self.assertIn("self.compactSeparator.backgroundColor=HostSeparator();", cc)
-        self.assertIn("HostStyleGlassCard(button,18.0)", cc)
+        self.assertIn("HostApplyContinuousCorners(button,18.0);button.backgroundColor=UIColor.clearColor", cc)
 
     def test_05_universal_swipe_actions_for_plugins_catalogs_and_subscriptions(self):
         cc = read_source("ConfigCenterViewController.m")

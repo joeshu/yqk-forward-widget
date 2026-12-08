@@ -895,7 +895,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     moreBtn.accessibilityIdentifier=@"settings.hero.more";
     moreBtn.accessibilityLabel=@"设置页快捷操作菜单";
     [moreBtn setImage:[UIImage systemImageNamed:@"slider.horizontal.3" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
-    HostStyleGlassCard(moreBtn, 17.0);
+    HostStyleGlassBadge(moreBtn, HostAccent(), 17.0);
     moreBtn.tintColor=HostAccent();
     HostSetLayerBorderColor(moreBtn,[HostAccent() colorWithAlphaComponent:0.32]);
     HostInstallPressFeedback(moreBtn);
@@ -928,7 +928,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         chip.titleLabel.font=HostRoundedFont(11,UIFontWeightSemibold,UIFontTextStyleCaption2);
         chip.titleLabel.adjustsFontForContentSizeCategory=YES;
         [chip setTitleColor:HostSecondaryText() forState:UIControlStateNormal];
-        HostStyleGlassCard(chip, kHostRadiusChip);
+        HostStyleGlassBadge(chip, HostSecondaryText(), kHostRadiusChip);
         HostInstallPressFeedback(chip);
         chip.clipsToBounds=YES;
         [chip.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;

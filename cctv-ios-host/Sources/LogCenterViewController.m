@@ -101,11 +101,11 @@ typedef NS_ENUM(NSInteger, DiagnosticLogCategory) {
     UIMenu *copySection=[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[copy,copyErrors]];
     UIMenu *dangerSection=[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[clear]];
     UIMenu *moreMenu=[UIMenu menuWithTitle:@"日志操作" children:@[scrollBottom,copySection,dangerSection]];
-    UIBarButtonItem *navCapsule=HostToolbar(@[
+    NSArray<UIBarButtonItem *> *navItems=HostNavigationItems(@[
         @{@"icon":@"square.and.arrow.up",@"title":@"导出日志",@"identifier":@"log.nav.export",@"action":[UIAction actionWithHandler:^(__unused UIAction *a){[weakSelf exportLog];}]},
         @{@"icon":@"ellipsis.circle",@"title":@"更多日志操作",@"identifier":@"log.nav.more",@"menu":moreMenu}
     ]);
-    self.navigationItem.rightBarButtonItem=navCapsule;
+    self.navigationItem.rightBarButtonItems=navItems;
 
     self.categories=[[UISegmentedControl alloc] initWithItems:@[@"全部",@"播放",@"插件",@"错误"]];self.categories.translatesAutoresizingMaskIntoConstraints=NO;self.categories.selectedSegmentIndex=0;self.categories.selectedSegmentTintColor=HostAccent();[self.categories setTitleTextAttributes:@{NSForegroundColorAttributeName:HostText(),NSFontAttributeName:[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]} forState:UIControlStateNormal];[self.categories setTitleTextAttributes:@{NSForegroundColorAttributeName:HostOnAccent(),NSFontAttributeName:[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]} forState:UIControlStateSelected];HostStyleGlassSegmentedControl(self.categories,kHostRadiusChip);[self.categories addTarget:self action:@selector(filterChanged) forControlEvents:UIControlEventValueChanged];
     self.searchBar=[UISearchBar new];self.searchBar.translatesAutoresizingMaskIntoConstraints=NO;self.searchBar.delegate=self;self.searchBar.placeholder=@"搜索日志内容";self.searchBar.searchBarStyle=UISearchBarStyleMinimal;self.searchBar.autocapitalizationType=UITextAutocapitalizationTypeNone;self.searchBar.accessibilityIdentifier=@"diagnostic.logs.search";

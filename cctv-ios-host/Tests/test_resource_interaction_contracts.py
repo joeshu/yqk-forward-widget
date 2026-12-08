@@ -237,9 +237,9 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertIn('return self.sections.count;', services)
         self.assertIn('return section<self.sectionTitles.count?self.sectionTitles[section]:nil;', services)
 
-    def test_import_sheet_uses_an_opaque_theme_surface(self):
+    def test_import_sheet_uses_native_material_with_accessibility_fallback(self):
         sheet = (ROOT / 'Sources/ResourceImportSheetViewController.m').read_text()
-        self.assertIn('alpha:1]:[UIColor colorWithRed:0.94 green:0.949 blue:0.969 alpha:1]', sheet)
+        self.assertIn('UIAccessibilityIsReduceTransparencyEnabled()?HostCard():UIColor.clearColor', sheet)
         self.assertIn('self.view.backgroundColor=sheetSurface', sheet)
         self.assertIn('self.tableView.backgroundColor=sheetSurface', sheet)
 

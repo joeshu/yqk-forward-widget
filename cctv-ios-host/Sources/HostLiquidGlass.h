@@ -48,7 +48,7 @@ FOUNDATION_EXTERN void HostStyleGlassBadge(UIView * _Nullable view, UIColor *tin
 /// Styles an L0 solid content card (enforcing restrained Liquid Glass: never stack glass on top of glass).
 FOUNDATION_EXTERN void HostStyleSolidContentCard(UIView * _Nullable view, CGFloat cornerRadius);
 
-/// Applies a restrained Liquid Glass backdrop behind a UISegmentedControl (using HostMakeLiquidGlassView).
+/// Styles native segmented controls without adding a second material backdrop.
 FOUNDATION_EXTERN void HostStyleGlassSegmentedControl(UISegmentedControl * _Nullable control, CGFloat cornerRadius);
 
 NS_ASSUME_NONNULL_END

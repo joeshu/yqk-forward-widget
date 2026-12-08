@@ -4,7 +4,6 @@
 #import <objc/runtime.h>
 
 static const void *kHostVideoGlassBackdropKey = &kHostVideoGlassBackdropKey;
-static const void *kHostSegmentGlassBackdropKey = &kHostSegmentGlassBackdropKey;
 
 static UIColor *HostLiquidFallbackCardColor(void) {
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
@@ -15,12 +14,6 @@ static UIColor *HostLiquidFallbackCardColor(void) {
 static UIColor *HostLiquidBorderColor(void) {
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
         return [HostThemePalette effectivePaletteForDark:traits.userInterfaceStyle == UIUserInterfaceStyleDark].border;
-    }];
-}
-
-static UIColor *HostLiquidGlassTintColor(void) {
-    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
-        return [HostThemePalette effectivePaletteForDark:traits.userInterfaceStyle == UIUserInterfaceStyleDark].glassTint;
     }];
 }
 
@@ -186,22 +179,10 @@ void HostStyleSolidContentCard(UIView * _Nullable view, CGFloat cornerRadius) {
 
 void HostStyleGlassSegmentedControl(UISegmentedControl * _Nullable control, CGFloat cornerRadius) {
     if (!control) return;
-    UIVisualEffectView *glass = objc_getAssociatedObject(control, kHostSegmentGlassBackdropKey);
-    if (![glass isKindOfClass:UIVisualEffectView.class]) {
-        glass = HostMakeLiquidGlassView(NO, YES, HostLiquidGlassTintColor(), cornerRadius);
-        glass.frame = control.bounds;
-        glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        glass.userInteractionEnabled = NO;
-        [control insertSubview:glass atIndex:0];
-        objc_setAssociatedObject(control, kHostSegmentGlassBackdropKey, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    } else {
-        HostApplyLiquidGlassToEffectView(glass, NO, YES, HostLiquidGlassTintColor());
-    }
-    HostApplyContinuousCorners(glass, cornerRadius);
+    // UISegmentedControl draws its native material and selection state itself.
+    // An extra UIGlassEffect underneath would create a second pale surface.
     HostApplyContinuousCorners(control, cornerRadius);
     control.backgroundColor = UIColor.clearColor;
-    control.layer.borderWidth = UIAccessibilityDarkerSystemColorsEnabled() ? 1.2 : 0.65;
-    control.layer.borderColor = [HostLiquidBorderColor() resolvedColorWithTraitCollection:control.traitCollection].CGColor;
+    control.layer.borderWidth = 0;
     control.clipsToBounds = YES;
-    [control sendSubviewToBack:glass];
 }
