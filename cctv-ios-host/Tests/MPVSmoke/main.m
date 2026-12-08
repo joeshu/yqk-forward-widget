@@ -63,8 +63,8 @@ NSNotificationName const HostEnginePictureInPictureDidStopNotification = @"CCTVH
     self.window.rootViewController=self.root;
     [self.window makeKeyAndVisible];
     self.documents=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
-    NSInteger deniedPort=[NSUserDefaults.standardUserDefaults integerForKey:@"denyPort"];
-    if(deniedPort>0)self.deniedURL=[NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%ld/forbidden.m3u8",(long)deniedPort]];
+    NSString *deniedAddress=[NSUserDefaults.standardUserDefaults stringForKey:@"deniedURL"];
+    if(deniedAddress.length)self.deniedURL=[NSURL URLWithString:deniedAddress];
     if(![MediaPlaybackMPVAdapter isAvailable]){[self finish:@"CCTVMPVCore unavailable"];return YES;}
     NSURL *url=[NSBundle.mainBundle URLForResource:@"fixture" withExtension:@"mp4"];
     self.adapter=[[MediaPlaybackMPVAdapter alloc] initWithURL:url headers:@{} networkTimeout:10];
