@@ -464,6 +464,7 @@ enum {
 - (void)handleFirstFrameOnMain;
 - (void)handleCompletionOnMain;
 - (void)handleFailureWithCode:(NSInteger)code message:(NSString *)message;
+- (void)handleFailureWithCode:(NSInteger)code message:(NSString *)message httpStatus:(NSInteger)httpStatus;
 - (void)handleVideoGeometryUpdate;
 - (void)finishPendingSeek:(BOOL)finished;
 - (void)handleApplicationDidEnterBackground:(NSNotification *)note;

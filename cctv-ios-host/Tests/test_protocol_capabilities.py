@@ -147,7 +147,8 @@ class HostPlaybackSessionContractTests(unittest.TestCase):
     def test_view_controller_selects_routes_through_session(self):
         self.assertIn('#import "HostPlaybackSession.h"', self.playback)
         self.assertIn('MediaPlaybackDecodeRoute initialRoute=[self.playbackSession nextRouteForResult:result];', self.playback)
-        self.assertEqual(self.playback.count('nextRoute=[self.playbackSession nextRouteForResult:self.result];'), 3)
+        self.assertEqual(self.playback.count('nextRoute=[self.playbackSession nextRouteForResult:self.result];'), 2)
+        self.assertIn('nextRoute=accessDenied?MediaPlaybackDecodeRouteNone:[self.playbackSession nextRouteForResult:self.result];', self.playback)
         self.assertIn('[owner.playbackSession peekNextRouteForResult:owner.result]', self.playback)
         # 回退链中不再直接调用路由函数（仅保留预取判定 attempted=0 的一处）。
         self.assertEqual(re.findall(r'MediaPlaybackDecodeRouteNextForResult\(([^)]*)\)', self.playback), ['result,0'])

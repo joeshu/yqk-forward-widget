@@ -71,9 +71,9 @@ class Round40PagePolishAndThemeNavFixesTests(unittest.TestCase):
         self.assertIn("self.capabilityBadge.hidden=(CGRectGetWidth(self.capabilityBadge.frame)<needed-2.0);", config_m)
         self.assertIn("UIFont *titleFont=HostRoundedFont(16, UIFontWeightBold, UIFontTextStyleHeadline)", config_m)
 
-        self.assertIn("titleLbl.adjustsFontSizeToFitWidth=YES;", settings_m)
-        self.assertIn("subLbl.adjustsFontSizeToFitWidth=YES;", settings_m)
-        self.assertIn("subtitleLabel.adjustsFontSizeToFitWidth=YES;", settings_m)
+        self.assertIn("searchField.adjustsFontForContentSizeCategory=YES;", settings_m)
+        self.assertIn("constraintEqualToAnchor:filterStack.heightAnchor constant:8", settings_m)
+        self.assertIn("UINavigationItemLargeTitleDisplayModeNever", settings_m)
 
         self.assertIn("self.addressPlaceholder.numberOfLines=0;", import_m)
         self.assertIn("self.address.frameLayoutGuide.trailingAnchor constant:-10", import_m)

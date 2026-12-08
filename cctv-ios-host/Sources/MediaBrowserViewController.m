@@ -801,12 +801,13 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
                 });
                 return;
             }
+            BOOL timedOut=[error.domain isEqualToString:NSURLErrorDomain]&&error.code==NSURLErrorTimedOut;
             [RuntimeDiagnostics.shared recordEvent:@"media_detail_failed" category:@"media_api" fields:@{
                 @"correlation_id":owner.diagnosticTraceID?:@"", @"service_id":owner.source[@"id"]?:@"",
                 @"provider_id":owner.provider?:@"", @"request_generation":@(generation), @"elapsed_ms":@(elapsedMS),
                 @"has_cached_detail":@(hadCachedDetail), @"error_domain":error.domain?:@"",
                 @"error_code":@(error.code), @"error_message":error.localizedDescription?:@"invalid_response_shape",
-                @"plugin_error_code":error.userInfo[@"plugin_error_code"]?:@"", @"failure_stage":error.userInfo[@"failure_stage"]?:@""
+                @"plugin_error_code":error.userInfo[@"plugin_error_code"]?:@"", @"failure_stage":error.userInfo[@"failure_stage"]?:(timedOut?@"network_timeout":@"")
             }];
             [MediaAdaptationMonitor.shared recordAPICallWithOperation:@"detail" source:owner.source provider:owner.provider arguments:args result:result error:error elapsedMs:elapsedMS];
             if(owner.detail){
@@ -815,7 +816,6 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
                 if(owner.inlinePlaybackController){[owner.inlinePlaybackController.spinner stopAnimating];owner.inlinePlaybackController.status.text=owner.status.text;}
             }
             else{
-                BOOL timedOut=[error.domain isEqualToString:NSURLErrorDomain]&&error.code==NSURLErrorTimedOut;
                 [owner.detailRetryButton setTitle:timedOut?@"详情请求超时 · 重试":@"详情加载失败 · 重试" forState:UIControlStateNormal];
                 owner.detailRetryButton.accessibilityHint=error.localizedDescription?:@"来源没有提供影片详情";
                 owner.status.hidden=YES;

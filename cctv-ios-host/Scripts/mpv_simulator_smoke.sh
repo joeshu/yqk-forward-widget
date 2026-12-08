@@ -10,7 +10,9 @@ SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -isysroot "$SDK" -fobjc-arc \
   -I Sources -I Sources/Include \
   Tests/MPVSmoke/main.m Sources/MediaPlaybackMPVAdapter.m Sources/HostMPVLifecycle.c Sources/MediaPlaybackFullscreenHost.m \
-  -framework Foundation -framework UIKit -framework QuartzCore -framework CoreMedia -framework AVFoundation -framework AVKit \
+  Sources/HostTheme.m Sources/HostThemePalette.m Sources/HostLiquidGlass.m Sources/HostDesignSystem.m Sources/PlaybackOverlayController.m \
+  -framework Foundation -framework UIKit -framework QuartzCore -framework CoreMedia -framework CoreGraphics \
+  -framework CoreVideo -framework MediaPlayer -framework AVFoundation -framework AVKit \
   -o "$APP/CCTVMPVSmoke" 2>&1 | tee "$OUT/compile.log"
 python3 - "$APP" <<'PY'
 import pathlib, plistlib, sys

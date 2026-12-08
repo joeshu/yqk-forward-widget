@@ -145,7 +145,9 @@ class DecodeRouterContracts(unittest.TestCase):
         self.assertIn('didUpdateVideoSize:', self.adapter_h)
         # Step 1(4)(5)：Cicada 失败无下一路时自动换线路；位置回调做进度采样。
         player = read_source('MediaPlaybackViewController.m')
-        self.assertIn('tryNextLineForAutomaticFallback:@"cicada_playback_failed"', player)
+        failure = player.split('- (void)advanceFromCicadaFailureWithError:(NSError *)error {', 1)[1].split('\n- (void)', 1)[0]
+        self.assertIn('tryNextLineForAutomaticFallback:failureKind', failure)
+        self.assertIn('if(accessDenied)', failure)
         self.assertIn('cicada_software_decode_fallback', player)
         self.assertIn('HostPlaybackProgressSample(&self->_progressEvidence,CACurrentMediaTime(),position,self.cicadaAdapter.rate',
                       player)

@@ -3,6 +3,7 @@
 #import "MediaPlaybackMPVAdapter.h"
 #import "MediaPlaybackFullscreenHost.h"
 #import "RuntimeDiagnostics.h"
+#import "HostPictureInPictureCoordinator.h"
 
 // The adapter and fullscreen view are production code. Diagnostics are stubbed
 // because this minimal app has no persistent CCTVHost services.
@@ -11,6 +12,16 @@
 - (BOOL)isEnabled { return NO; }
 - (void)recordEvent:(NSString *)event category:(NSString *)category fields:(NSDictionary *)fields { NSLog(@"diagnostic %@ %@ %@",category,event,fields); }
 @end
+
+// This fixture exercises the render view and HTTP errors without entering PiP.
+NSNotificationName const HostEnginePictureInPictureDidStopNotification = @"CCTVHostEnginePictureInPictureDidStopNotification";
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wincomplete-implementation"
+@implementation HostPictureInPictureCoordinator
++ (BOOL)allowBackgroundAudioEnabled { return NO; }
++ (BOOL)autoPictureInPictureEnabled { return NO; }
+@end
+#pragma clang diagnostic pop
 
 @interface MPVSmokeApp : UIResponder <UIApplicationDelegate, MediaPlaybackCicadaAdapterDelegate>
 @property(nonatomic,strong) UIWindow *window;
