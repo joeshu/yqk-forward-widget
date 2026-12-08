@@ -237,7 +237,6 @@ static const CCTVMPVSymbolTable *CCTVMPVLoadSymbols(void) {
 
 // ---- CAMetalLayer-backed rendering view for libmpv gpu-next / MoltenVK ----
 @interface CCTVMPVMetalLayerView : UIView
-@property(nonatomic,copy) void (^drawableSizeDidChange)(CGSize size);
 @end
 
 @implementation CCTVMPVMetalLayerView
@@ -283,7 +282,6 @@ static const CCTVMPVSymbolTable *CCTVMPVLoadSymbols(void) {
     if(metalLayer.contentsScale!=scale)metalLayer.contentsScale=scale;
     if(!CGSizeEqualToSize(metalLayer.drawableSize,drawableSize))metalLayer.drawableSize=drawableSize;
     [CATransaction commit];
-    if(self.drawableSizeDidChange)self.drawableSizeDidChange(drawableSize);
 }
 - (void)didMoveToWindow {
     [super didMoveToWindow];
@@ -352,8 +350,6 @@ enum {
 @property (nonatomic) BOOL preparedNotified;
 @property (nonatomic) BOOL firstFrameNotified;
 @property (nonatomic) double lastVideoAspect;
-// Accessed only on commandQueue; suppress repeated UIKit layout notifications.
-@property (nonatomic) CGSize lastNotifiedDrawableSize;
 @property (nonatomic) CFTimeInterval loadPrepareStartedAt;
 @property (nonatomic) CFTimeInterval loadFileIssuedAt;
 @property (nonatomic) CFTimeInterval loadStartFileAt;
@@ -471,7 +467,6 @@ enum {
 - (void)handleFailureWithCode:(NSInteger)code message:(NSString *)message httpStatus:(NSInteger)httpStatus;
 - (void)reportOpenFailureWithCode:(NSInteger)code message:(NSString *)message;
 - (void)handleVideoGeometryUpdate;
-- (void)notifyRenderSurfaceSize:(CGSize)size;
 - (void)finishPendingSeek:(BOOL)finished;
 - (void)handleApplicationDidEnterBackground:(NSNotification *)note;
 - (void)handleApplicationDidBecomeActive:(NSNotification *)note;
@@ -522,8 +517,6 @@ enum {
         _commandQueue = dispatch_queue_create("com.cctvhost.mpv.command", DISPATCH_QUEUE_SERIAL);
         dispatch_queue_set_specific(_commandQueue, kMediaPlaybackMPVCommandQueueKey,
                                     (void *)kMediaPlaybackMPVCommandQueueKey, NULL);
-        __weak typeof(self) weakSelf=self;
-        _metalView.drawableSizeDidChange=^(CGSize size){[weakSelf notifyRenderSurfaceSize:size];};
         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
         [nc addObserver:self selector:@selector(handleApplicationDidEnterBackground:) name:UIApplicationWillResignActiveNotification object:nil];
         [nc addObserver:self selector:@selector(handleApplicationDidEnterBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
@@ -724,27 +717,6 @@ enum {
     [self runOnMain:^{
         if (self.destroyed) return;
         [self.metalView syncMetalDrawableMetrics];
-        [self notifyRenderSurfaceSize:((CAMetalLayer *)self.metalView.layer).drawableSize];
-    }];
-}
-- (void)notifyRenderSurfaceSize:(CGSize)size {
-    if(!isfinite(size.width)||!isfinite(size.height)||size.width<=1||size.height<=1)return;
-    __weak typeof(self) weakSelf=self;
-    [self runOnCommandQueue:^{
-        MediaPlaybackMPVAdapter *owner=weakSelf;
-        if(!owner||!host_mpv_lifecycle_command_allowed(owner->_lifecycle))return;
-        [owner.mpvLock lock];
-        mpv_handle *ctx=owner.mpvHandle;
-        if(ctx&&!owner.pipUsingSoftwareRenderContext&&!CGSizeEqualToSize(owner.lastNotifiedDrawableSize,size)){
-            // MPVKit 1.0.0's MoltenVK context reads drawableSize on reconfig
-            // but does not handle window resize events. In mpv 0.41 this public
-            // property dispatches VOCTRL_EXTERNAL_RESIZE on every platform,
-            // reconfiguring gpu-next against the updated CAMetalLayer.
-            NSString *dimensions=[NSString stringWithFormat:@"%.0fx%.0f",size.width,size.height];
-            if([owner mpvSetPropertyString:ctx name:"android-surface-size" value:dimensions.UTF8String operation:@"resizeRenderSurface"]>=0)
-                owner.lastNotifiedDrawableSize=size;
-        }
-        [owner.mpvLock unlock];
     }];
 }
 - (NSDictionary *)diagnosticVideoGeometrySnapshot {
