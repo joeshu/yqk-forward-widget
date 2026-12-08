@@ -2297,13 +2297,24 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     MediaPlaybackCicadaAdapter *adapter=self.cicadaAdapter;
     if(!adapter)return; // 已回退过或已拆解：幂等，不重复推进
     MediaPlaybackDecodeRoute failedRoute=[adapter isKindOfClass:[MediaPlaybackMPVAdapter class]]?MediaPlaybackDecodeRouteMPV:MediaPlaybackDecodeRouteCicadaPlayer; // 失败引擎由实际 adapter 类型决定，软解重试保持同引擎
+    NSInteger httpStatus=[error.userInfo[@"upstream_status"] integerValue];
+    BOOL accessDenied=httpStatus==401||httpStatus==403;
+    NSString *failureKind=accessDenied?@"access_denied":(failedRoute==MediaPlaybackDecodeRouteMPV?@"mpv_playback_failed":@"cicada_playback_failed");
     NSTimeInterval failedPosition=adapter.currentPosition;
     if(!self.pendingQualitySeekTime&&!self.pendingPlaybackSeekTime&&isfinite(failedPosition)&&failedPosition>0){self.pendingQualitySeekTime=@(failedPosition);self.pendingQualityWasPlaying=self.playbackWantsPlayback;self.pendingQualityRestorePlaybackState=YES;}
     [self teardownCicadaAdapter];
-    NSMutableDictionary *fields=[@{@"player":(failedRoute==MediaPlaybackDecodeRouteMPV?@"mpv":@"cicada"), @"playback_attempt_id":self.playbackAttemptID?:@"", @"failure_kind":@"cicada_playback_failed", @"error_domain":error.domain?:@"", @"error_code":@(error.code), @"error_message":error.localizedDescription?:@"", @"line_index":@(self.lineIndex), @"episode_index":@(self.episodeIndex), @"correlation_id":self.diagnosticTraceID?:@""} mutableCopy];
+    NSMutableDictionary *fields=[@{@"player":(failedRoute==MediaPlaybackDecodeRouteMPV?@"mpv":@"cicada"), @"playback_attempt_id":self.playbackAttemptID?:@"", @"failure_kind":failureKind, @"error_domain":error.domain?:@"", @"error_code":@(error.code), @"error_message":error.localizedDescription?:@"", @"line_index":@(self.lineIndex), @"episode_index":@(self.episodeIndex), @"correlation_id":self.diagnosticTraceID?:@""} mutableCopy];
+    if(httpStatus)fields[@"upstream_status"]=@(httpStatus);
     [fields addEntriesFromDictionary:MediaPlaybackDiagnosticSourceFields(MediaPlaybackOriginalSourceURL(self.result))];
     [RuntimeDiagnostics.shared recordEvent:@"playback_failed" category:@"playback" fields:fields];
-    [self recordPlaybackAttemptOutcome:@"failed" failureKind:@"cicada_playback_failed" httpStatus:0 terminal:NO];
+    [self recordPlaybackAttemptOutcome:@"failed" failureKind:failureKind httpStatus:httpStatus terminal:NO];
+    if(accessDenied){
+        if([self tryNextLineForAutomaticFallback:failureKind])return;
+        NSString *message=[NSString stringWithFormat:@"来源拒绝访问媒体（HTTP %ld）· 请重新获取播放地址或切换线路",(long)httpStatus];
+        [self recordPlaybackAttemptOutcome:@"failed" failureKind:failureKind httpStatus:httpStatus terminal:YES];
+        [self showTerminalPlaybackFailureWithStatus:message outcome:@"failed" failureKind:failureKind];
+        return;
+    }
     // 软件解码重试（移植自直连路径 handleCicadaFailure: 的解码关键词表）：
     // 报错指向解码且尚未试过软件解码时，用软件解码重建一次适配器，
     // 从上次位置续播（pendingPlaybackSeekTime 由 prepare 回调消费）。
@@ -2335,10 +2346,10 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     if(nextRoute==MediaPlaybackDecodeRouteMPV||nextRoute==MediaPlaybackDecodeRouteCicadaPlayer){self.videoFrameReady=NO;self.confirmedAudioOnly=NO;self.cicadaAdapterSoftwareDecodeFallbackAttempted=NO;self.playerGeneration++;if(self.pendingQualitySeekTime&&!self.pendingPlaybackSeekTime)self.pendingPlaybackSeekTime=self.pendingQualitySeekTime;self.pendingQualitySeekTime=nil;NSURL *fallbackPlayURL=[NSURL URLWithString:[self.result[@"url"] isKindOfClass:NSString.class]?self.result[@"url"]:@""];[self startCicadaPlaybackWithResult:self.result route:nextRoute url:fallbackPlayURL sourceURL:MediaPlaybackOriginalSourceURL(self.result) playerGeneration:self.playerGeneration];return;}
     if(nextRoute==MediaPlaybackDecodeRouteWebView){[self openWebPlaybackFallback];return;}
     // 无下一路时也自动试下一条线路（与 AVPlayer/直连路径同款回退）。
-    if([self tryNextLineForAutomaticFallback:@"cicada_playback_failed"])return;
+    if([self tryNextLineForAutomaticFallback:failureKind])return;
     // 无下一路：显示失败（与 AVPlayer 最终失败同一文案风格）。
     NSString *terminalText=[self.playbackProtocolCapability isEqualToString:@"experimental"]?[NSString stringWithFormat:@"%@ 也无法播放此资源 · 协议为实验支持，可能无法播放 · 可重试或切换线路",(failedRoute==MediaPlaybackDecodeRouteMPV?@"MPV":@"CicadaPlayer")]:[NSString stringWithFormat:@"%@ 也无法播放此资源 · 可重试或切换线路",(failedRoute==MediaPlaybackDecodeRouteMPV?@"MPV":@"CicadaPlayer")];
-    [self showTerminalPlaybackFailureWithStatus:terminalText outcome:@"failed" failureKind:@"cicada_playback_failed"];
+    [self showTerminalPlaybackFailureWithStatus:terminalText outcome:@"failed" failureKind:failureKind];
 }
 - (void)handleCicadaFirstFrameTimeoutForAdapter:(id)adapter {
     if(adapter!=self.cicadaAdapter)return;
@@ -2377,7 +2388,8 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     NSString *currentPlayHost=[NSURL URLWithString:[self.result[@"url"] isKindOfClass:NSString.class]?self.result[@"url"]:@""].host.lowercaseString?:@"";
     BOOL relayGatewayDead=([@[@"127.0.0.1",@"localhost",@"::1"] containsObject:currentPlayHost]&&(networkError.errorStatusCode==502||networkError.errorStatusCode==504));
     if(relayGatewayDead)self.attemptedRoutes|=MediaPlaybackDecodeRouteAttemptedCicadaPlayer;
-    MediaPlaybackDecodeRoute nextRoute=[self.playbackSession nextRouteForResult:self.result];
+    BOOL accessDenied=[kind isEqualToString:@"access_denied"]||networkError.errorStatusCode==401||networkError.errorStatusCode==403;
+    MediaPlaybackDecodeRoute nextRoute=accessDenied?MediaPlaybackDecodeRouteNone:[self.playbackSession nextRouteForResult:self.result];
     if(nextRoute==MediaPlaybackDecodeRouteMPV||nextRoute==MediaPlaybackDecodeRouteCicadaPlayer){
         // 新尝试：清掉本次失败标记，让 Cicada/MPV 路径有自己的失败上报。
         // startCicadaPlaybackWithResult: 按已决定的 nextRoute 建引擎，走路由表声明的链。

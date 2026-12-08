@@ -1193,7 +1193,11 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     [self.view setNeedsLayout];
 }
 - (void)showTabPage:(UIViewController *)page title:(NSString *)title {
-    BOOL media=[page isKindOfClass:MediaBrowserViewController.class];BOOL resource=[page isKindOfClass:ConfigCenterViewController.class];BOOL hideNavigation=media||resource;self.navigationItem.largeTitleDisplayMode=hideNavigation?UINavigationItemLargeTitleDisplayModeNever:UINavigationItemLargeTitleDisplayModeAlways;
+    BOOL media=[page isKindOfClass:MediaBrowserViewController.class];
+    BOOL resource=[page isKindOfClass:ConfigCenterViewController.class];
+    BOOL settings=[page isKindOfClass:SettingsViewController.class];
+    BOOL hideNavigation=media||resource;
+    self.navigationItem.largeTitleDisplayMode=(hideNavigation||settings)?UINavigationItemLargeTitleDisplayModeNever:UINavigationItemLargeTitleDisplayModeAlways;
     if(self.navigationController.topViewController==self){
         self.navigationController.navigationBar.prefersLargeTitles=!hideNavigation;
         if(self.navigationController.navigationBarHidden!=hideNavigation)[self.navigationController setNavigationBarHidden:hideNavigation animated:NO];

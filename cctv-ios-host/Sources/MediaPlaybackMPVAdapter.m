@@ -11,6 +11,7 @@
 #import <math.h>
 #import <stdatomic.h>
 #import <stdint.h>
+#import <string.h>
 
 NSString * const MediaPlaybackMPVAdapterErrorDomain = @"CCTVHost.MediaPlaybackMPVAdapter";
 
@@ -53,6 +54,7 @@ typedef enum {
 typedef enum {
     MPV_EVENT_NONE             = 0,
     MPV_EVENT_SHUTDOWN         = 1,
+    MPV_EVENT_LOG_MESSAGE      = 2,
     MPV_EVENT_START_FILE       = 6,
     MPV_EVENT_END_FILE         = 7,
     MPV_EVENT_FILE_LOADED      = 8,
@@ -74,6 +76,13 @@ typedef struct {
     cctv_mpv_format format;
     void *data;
 } cctv_mpv_event_property;
+
+typedef struct {
+    const char *prefix;
+    const char *level;
+    const char *text;
+    int log_level;
+} cctv_mpv_event_log_message;
 
 typedef struct {
     int reason;
@@ -106,6 +115,7 @@ typedef int (*mpv_get_property_fn)(mpv_handle *ctx, const char *name, cctv_mpv_f
 typedef char * (*mpv_get_property_string_fn)(mpv_handle *ctx, const char *name);
 typedef int (*mpv_observe_property_fn)(mpv_handle *ctx, uint64_t reply_userdata, const char *name, cctv_mpv_format format);
 typedef cctv_mpv_event * (*mpv_wait_event_fn)(mpv_handle *ctx, double timeout);
+typedef int (*mpv_request_log_messages_fn)(mpv_handle *ctx, const char *min_level);
 typedef void (*mpv_wakeup_fn)(mpv_handle *ctx);
 
 // ---- libmpv v2 render.h ABI (optional symbols for T24 CPU-only PiP frame feeding) ----
@@ -145,6 +155,7 @@ typedef struct {
     mpv_get_property_string_fn get_property_string;
     mpv_observe_property_fn observe_property;
     mpv_wait_event_fn wait_event;
+    mpv_request_log_messages_fn request_log_messages;
     mpv_wakeup_fn wakeup;
     // Optional T24 software render symbols (NULL if absent in binary)
     mpv_render_context_create_fn render_context_create;
@@ -203,6 +214,7 @@ static const CCTVMPVSymbolTable *CCTVMPVLoadSymbols(void) {
         LOAD_MPV_SYM(wait_event, "mpv_wait_event");
         LOAD_MPV_SYM(wakeup, "mpv_wakeup");
 #undef LOAD_MPV_SYM
+        table.request_log_messages = dlsym(dl, "mpv_request_log_messages");
         // Optional T24 software render symbols: non-fatal if absent.
         table.render_context_create = dlsym(dl, "mpv_render_context_create");
         table.render_context_render = dlsym(dl, "mpv_render_context_render");
@@ -872,6 +884,8 @@ enum {
         [self handleFailureWithCode:initStatus message:msg];
         return;
     }
+
+    if (syms->request_log_messages) syms->request_log_messages(ctx, "warn");
 
     // Gate 2（见方法注释）。
     if (host_mpv_lifecycle_state(_lifecycle) != HOST_MPV_LC_PREPARED) {
@@ -1743,6 +1757,8 @@ enum {
             return;
         }
 
+        NSInteger openHTTPStatus = 0;
+        BOOL openingFile = NO;
         while (!self.destroyed) {
             // T20：每轮一个 autoreleasepool——旧外层 pool 覆盖整个长时
             // 循环，事件 payload 的临时对象攒到线程退出才释放。
@@ -1757,10 +1773,23 @@ enum {
 
             switch (ev->event_id) {
                 case MPV_EVENT_START_FILE: {
+                    openingFile = YES;
+                    openHTTPStatus = 0;
                     if (self.loadStartFileAt <= 0) self.loadStartFileAt = CACurrentMediaTime();
                     break;
                 }
+                case MPV_EVENT_LOG_MESSAGE: {
+                    // FFmpeg reports HTTP rejections before libmpv emits the generic
+                    // loading failure. Keep only the numeric status for this open.
+                    const cctv_mpv_event_log_message *message = ev->data;
+                    if (!openingFile || !message || !message->prefix || !message->text ||
+                        strncmp(message->prefix, "ffmpeg", 6) != 0) break;
+                    if (strncmp(message->text, "HTTP error 403 ", 15) == 0) openHTTPStatus = 403;
+                    if (strncmp(message->text, "HTTP error 401 ", 15) == 0) openHTTPStatus = 401;
+                    break;
+                }
                 case MPV_EVENT_FILE_LOADED: {
+                    openingFile = NO;
                     if (self.loadFileLoadedAt <= 0) self.loadFileLoadedAt = CACurrentMediaTime();
                     // T20：文件加载完成即重建轨道缓存（命令队列上枚举）。
                     [self rebuildCachedTracksOnCommandQueue];
@@ -1789,6 +1818,8 @@ enum {
                     cctv_mpv_event_end_file *endInfo = (cctv_mpv_event_end_file *)ev->data;
                     int reason = endInfo ? endInfo->reason : MPV_END_FILE_REASON_EOF;
                     int errCode = endInfo ? endInfo->error : 0;
+                    NSInteger httpStatus = openingFile ? openHTTPStatus : 0;
+                    openingFile = NO;
                     NSString *errMsg = (errCode < 0 && syms->error_string(errCode))
                         ? [NSString stringWithUTF8String:syms->error_string(errCode)]
                         : @"播放流异常中断";
@@ -1800,7 +1831,7 @@ enum {
                                 [self handleCompletionOnMain];
                             }
                         } else if (reason == MPV_END_FILE_REASON_ERROR) {
-                            [self handleFailureWithCode:errCode message:errMsg];
+                            [self handleFailureWithCode:errCode message:errMsg httpStatus:httpStatus];
                         }
                     }];
                     break;
@@ -2028,6 +2059,10 @@ enum {
 }
 
 - (void)handleFailureWithCode:(NSInteger)code message:(NSString *)message {
+    [self handleFailureWithCode:code message:message httpStatus:0];
+}
+
+- (void)handleFailureWithCode:(NSInteger)code message:(NSString *)message httpStatus:(NSInteger)httpStatus {
     [self runOnMain:^{
         if (self.destroyed) return;
         self.loading = NO;
@@ -2035,9 +2070,9 @@ enum {
         [self cancelFirstFrameWatchdog];
         [self finishPendingSeek:NO];
         self.state = MediaPlaybackCicadaAdapterStateFailed;
-        NSError *err = [NSError errorWithDomain:MediaPlaybackMPVAdapterErrorDomain
-                                           code:code
-                                       userInfo:@{NSLocalizedDescriptionKey: message ?: @"MPV 播放失败"}];
+        NSMutableDictionary *details = [@{NSLocalizedDescriptionKey: message ?: @"MPV 播放失败"} mutableCopy];
+        if (httpStatus) details[@"upstream_status"] = @(httpStatus);
+        NSError *err = [NSError errorWithDomain:MediaPlaybackMPVAdapterErrorDomain code:code userInfo:details];
         id<MediaPlaybackCicadaAdapterDelegate> d = self.delegate;
         if ([d respondsToSelector:@selector(cicadaAdapter:didFailWithError:)]) {
             [d cicadaAdapter:self didFailWithError:err];

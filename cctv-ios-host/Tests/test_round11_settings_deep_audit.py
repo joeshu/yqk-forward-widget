@@ -24,9 +24,9 @@ class Round11SettingsDeepAuditTests(unittest.TestCase):
         cls.catalog_m = read_source("RootViewController+Catalog.m")
 
     def test_iss85_settings_view_will_appear_sync_and_episode_layout_broadcast_and_factory_reset(self):
-        # viewWillAppear: must refresh hero summary chips and reload table so cross-tab/subpage edits sync immediately
-        self.assertIn("else [self refreshHeroSummaryChips];", self.settings_m)
-        self.assertIn("[self.table reloadData];", self.settings_m)
+        # Returning to Settings reloads current values after edits in other views.
+        appears = self.settings_m.split("- (void)viewWillAppear:", 1)[1].split("- (void)reloadThemeAppearance", 1)[0]
+        self.assertIn("[self.table reloadData];", appears)
         self.assertIn("handleExternalPreferenceNotification:", self.settings_m)
         # Episode layout segmented control and badge/auto-expand toggles must broadcast CCTVMediaEpisodeLayoutStyleDidChangeNotification
         self.assertIn("CCTVEpisodeSetLayoutStyle((CCTVEpisodeLayoutStyle)value);", self.settings_m)
@@ -74,11 +74,11 @@ class Round11SettingsDeepAuditTests(unittest.TestCase):
         # checkForUpdateFromIndexPath: must verify window attachment, presentedViewController, and https scheme
         self.assertIn("if (!owner.view.window || owner.presentedViewController) return;", self.settings_m)
         self.assertIn('[u.scheme.lowercaseString isEqualToString:@"https"]', self.settings_m)
-        # presentPreferredQualityPicker: must refresh hero summary chips in place without rebuilding the entire tableHeaderView
-        start = self.settings_m.index("- (void)presentPreferredQualityPicker:")
+        # Changes selected through either entry point reload values without rebuilding the header.
+        start = self.settings_m.index("- (void)presentPreferredQualityPicker:(NSIndexPath *)ip {")
         end = self.settings_m.index("- (void)presentSettingsAlert:", start)
         picker_body = self.settings_m[start:end]
-        self.assertIn("[self refreshHeroSummaryChips];", picker_body)
+        self.assertIn("[self.table reloadData];", picker_body)
         self.assertNotIn("[self setupHeroHeaderView];", picker_body)
 
     def test_iss90_live_storage_and_cleanup_row_summaries(self):
@@ -104,16 +104,14 @@ class Round11SettingsDeepAuditTests(unittest.TestCase):
         self.assertIn("- (NSAttributedString *)highlightedAttributedString:", self.settings_m)
         self.assertIn("- (void)updateSearchMatchCountBadge", self.settings_m)
 
-    def test_iss93_interactive_hero_control_center_quick_tiles_and_category_counts(self):
-        # 4-tile quick control center + interactive summary chips + global hero action sheet + category item counts
-        self.assertIn('@"settings.hero.quickTiles"', self.settings_m)
-        self.assertIn('@"settings.quick.theme"', self.settings_m)
-        self.assertIn('@"settings.quick.quality"', self.settings_m)
-        self.assertIn('@"settings.quick.monitor"', self.settings_m)
-        self.assertIn('@"settings.quick.cache"', self.settings_m)
-        self.assertIn("- (void)handleHeroQuickTileTap:(UIButton *)sender", self.settings_m)
-        self.assertIn("- (void)handleHeroSummaryChipTap:(UIButton *)chip", self.settings_m)
-        self.assertIn("[chip addTarget:self action:@selector(handleHeroSummaryChipTap:) forControlEvents:UIControlEventTouchUpInside]", self.settings_m)
+    def test_iss93_compact_settings_header_preserves_quick_actions_and_category_counts(self):
+        self.assertIn('[searchField.topAnchor constraintEqualToAnchor:header.topAnchor constant:8]', self.settings_m)
+        self.assertIn('[searchField.trailingAnchor constraintEqualToAnchor:moreButton.leadingAnchor', self.settings_m)
+        self.assertIn('@"settings.hero.more"', self.settings_m)
+        self.assertNotIn('@"settings.hero.quickTiles"', self.settings_m)
+        for action in ('themePalette', 'defaultQuality', 'openAdaptationMonitor', 'showPrivacyStatement'):
+            self.assertIn(action, self.settings_m.split("- (void)presentHeroQuickActionsSheet:", 1)[1]
+                          .split("- (void)selectCategoryPill:", 1)[0])
         self.assertIn("- (void)presentHeroQuickActionsSheet:(UIButton *)sender", self.settings_m)
         self.assertIn("- (NSUInteger)totalRowCountForCategory:(NSString *)categoryID", self.settings_m)
 

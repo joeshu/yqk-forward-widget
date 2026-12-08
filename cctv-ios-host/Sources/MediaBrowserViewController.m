@@ -215,6 +215,7 @@ static NSInteger MediaBrowserUniqueIdentityIndex(NSArray *items, NSString *ident
 @property(nonatomic,strong) UILabel *descriptionLabel;
 @property(nonatomic,strong) UIButton *descriptionToggle;
 @property(nonatomic,strong) UIButton *playButton;
+@property(nonatomic,strong) UIButton *detailRetryButton;
 @property(nonatomic,strong) UIButton *favoriteButton;
 @property(nonatomic,strong) UIButton *parserButton;
 @property(nonatomic,strong) UIStackView *parserRow;
@@ -498,6 +499,19 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     self.heroTitle=[UILabel new];self.heroTitle.translatesAutoresizingMaskIntoConstraints=NO;self.heroTitle.font=HostRoundedFont(21,UIFontWeightBold,UIFontTextStyleTitle2);self.heroTitle.adjustsFontForContentSizeCategory=YES;self.heroTitle.textColor=UIColor.whiteColor;self.heroTitle.numberOfLines=2;self.heroTitle.layer.shadowColor=UIColor.blackColor.CGColor;self.heroTitle.layer.shadowOpacity=0.58;self.heroTitle.layer.shadowRadius=5.0;self.heroTitle.layer.shadowOffset=CGSizeMake(0,1.5);
     self.heroMetadata=[UILabel new];self.heroMetadata.translatesAutoresizingMaskIntoConstraints=NO;self.heroMetadata.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];self.heroMetadata.adjustsFontForContentSizeCategory=YES;self.heroMetadata.textColor=[UIColor.whiteColor colorWithAlphaComponent:0.88];self.heroMetadata.numberOfLines=1;self.heroMetadata.lineBreakMode=NSLineBreakByTruncatingTail;self.heroMetadata.layer.shadowColor=UIColor.blackColor.CGColor;self.heroMetadata.layer.shadowOpacity=0.45;self.heroMetadata.layer.shadowRadius=3.0;self.heroMetadata.layer.shadowOffset=CGSizeMake(0,1);
     [hero addSubview:self.status];[hero addSubview:self.heroTitle];[hero addSubview:self.heroMetadata];[self.scrollView insertSubview:hero belowSubview:self.contentStack];self.heroSpacer=[UIView new];self.heroSpacer.translatesAutoresizingMaskIntoConstraints=NO;self.heroSpacer.isAccessibilityElement=NO;[self.contentStack addArrangedSubview:self.heroSpacer];
+    self.detailRetryButton=[UIButton buttonWithType:UIButtonTypeSystem];
+    self.detailRetryButton.accessibilityIdentifier=@"media-detail-retry";
+    self.detailRetryButton.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    self.detailRetryButton.titleLabel.adjustsFontForContentSizeCategory=YES;
+    self.detailRetryButton.contentEdgeInsets=UIEdgeInsetsMake(10,12,10,12);
+    HostStylePillButton(self.detailRetryButton,YES);
+    HostInstallPressFeedback(self.detailRetryButton);
+    NSLayoutConstraint *retryHeight=[self.detailRetryButton.heightAnchor constraintGreaterThanOrEqualToConstant:kHostMinTouchTarget];
+    retryHeight.priority=UILayoutPriorityRequired-1;
+    retryHeight.active=YES;
+    self.detailRetryButton.hidden=YES;
+    [self.detailRetryButton addTarget:self action:@selector(reloadDetail) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentStack addArrangedSubview:self.detailRetryButton];
     NSLayoutConstraint *heroPreferredHeight=[hero.heightAnchor constraintEqualToAnchor:self.view.heightAnchor multiplier:0.36];
     heroPreferredHeight.priority=UILayoutPriorityDefaultHigh;
     NSLayoutConstraint *spacerPreferredHeight=[self.heroSpacer.heightAnchor constraintEqualToAnchor:self.view.heightAnchor multiplier:0.36];
@@ -686,6 +700,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
 - (void)loadDetail { [self loadDetailRefreshing:NO]; }
 - (void)reloadDetail { [self loadDetailRefreshing:YES]; }
 - (void)loadDetailRefreshing:(BOOL)forceRefresh {
+    self.detailRetryButton.hidden=YES;
     NSUInteger generation=++self.generation;
     [self.client cancel];
     // M03：详情重载开始即作废旧预解析，加载中点播不得用旧结果。
@@ -799,7 +814,14 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
                 owner.pageLabel.text=owner.status.text;
                 if(owner.inlinePlaybackController){[owner.inlinePlaybackController.spinner stopAnimating];owner.inlinePlaybackController.status.text=owner.status.text;}
             }
-            else{owner.status.text=[NSString stringWithFormat:@"影片详情加载失败\n%@",error.localizedDescription?:@"来源没有提供影片详情"];owner.status.hidden=NO;}
+            else{
+                BOOL timedOut=[error.domain isEqualToString:NSURLErrorDomain]&&error.code==NSURLErrorTimedOut;
+                [owner.detailRetryButton setTitle:timedOut?@"详情请求超时 · 重试":@"详情加载失败 · 重试" forState:UIControlStateNormal];
+                owner.detailRetryButton.accessibilityHint=error.localizedDescription?:@"来源没有提供影片详情";
+                owner.status.hidden=YES;
+                owner.detailRetryButton.hidden=NO;
+                owner.playButton.hidden=YES;
+            }
             return;
         }
         owner.didAttemptServiceRecovery=NO;
@@ -1263,7 +1285,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     NSInteger requestedLineIndex=self.selectedLineIndex,requestedEpisodeIndex=self.selectedEpisodeIndex;NSString *requestedEpisodeID=[episode[@"id"] description]?:@"";NSUInteger generation=++self.generation;[self.client cancel];self.status.hidden=NO;self.status.text=[NSString stringWithFormat:@"正在解析 %@…",episode[@"name"]?:@"当前分集"];if(self.inlinePlaybackController){self.inlinePlaybackController.status.text=self.status.text;self.inlinePlaybackController.status.accessibilityLabel=self.status.text;[self.inlinePlaybackController.spinner startAnimating];}[self.spinner startAnimating];[RuntimeDiagnostics.shared recordEvent:@"episode_resolve_requested" category:@"media_api" fields:@{@"correlation_id":self.diagnosticTraceID?:@"", @"service_id":self.source[@"id"]?:@"", @"provider_id":self.provider?:@"", @"source_revision":@(MediaSourceConnectionRevision(self.source)), @"request_generation":@(generation), @"line_index":@(self.selectedLineIndex), @"episode_index":@(self.selectedEpisodeIndex), @"line_count":@(self.lines.count), @"episode_count":@(episodes.count), @"episode_has_id":@([episode[@"id"] description].length>0), @"line_has_id":@([line[@"id"] description].length>0)}];
     NSString *vodTitle=MediaDetailPreferredTitle([self safeDetailString:self.detail[@"name"]],[self safeDetailString:self.item[@"name"]],[self safeDetailString:self.item[@"id"]],[self safeDetailString:self.detail[@"description"]]);NSMutableDictionary *args=[@{@"id":episode[@"id"]?:@"",@"lineId":line[@"id"]?:@"",@"parserID":parserID,@"vodName":vodTitle,@"episodeName":[episode[@"name"] description]?:@"",@"episodeIndex":@(self.selectedEpisodeIndex),@"allowPublicMediaResolvers":@([NSUserDefaults.standardUserDefaults boolForKey:@"cctv.allowPublicMediaResolvers"])} mutableCopy];if(self.provider.length)args[@"provider"]=self.provider;__weak typeof(self) weakSelf=self;
     [self.client call:@"play" arguments:args correlationID:self.diagnosticTraceID completion:^(id result,NSError *error){MediaDetailViewController *owner=weakSelf;if(!owner)return;NSArray *curEps=(owner.selectedLineIndex>=0&&owner.selectedLineIndex<(NSInteger)owner.lines.count&&[owner.lines[(NSUInteger)owner.selectedLineIndex][@"episodes"] isKindOfClass:NSArray.class])?owner.lines[(NSUInteger)owner.selectedLineIndex][@"episodes"]:@[];NSString *curEpID=(owner.selectedEpisodeIndex>=0&&owner.selectedEpisodeIndex<(NSInteger)curEps.count)?([curEps[(NSUInteger)owner.selectedEpisodeIndex][@"id"] description]?:@""):@"";BOOL selMismatch=(owner.selectedLineIndex!=requestedLineIndex||owner.selectedEpisodeIndex!=requestedEpisodeIndex||(requestedEpisodeID.length&&![curEpID isEqualToString:requestedEpisodeID]));if(owner.generation!=generation||selMismatch){[RuntimeDiagnostics.shared recordEvent:@"episode_resolve_response_discarded" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"", @"request_generation":@(generation), @"current_generation":@(owner.generation), @"reason":@"superseded_selection"}];return;}owner.inFlightPlaySignature=nil;[owner.spinner stopAnimating];owner.status.hidden=NO;
-        if(error||![result isKindOfClass:NSDictionary.class]){[RuntimeDiagnostics.shared recordEvent:@"episode_resolve_failed" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"", @"service_id":owner.source[@"id"]?:@"", @"provider_id":owner.provider?:@"", @"request_generation":@(generation), @"line_index":@(owner.selectedLineIndex), @"episode_index":@(owner.selectedEpisodeIndex), @"error_domain":error.domain?:@"", @"error_code":@(error.code), @"error_message":error.localizedDescription?:@"", @"result_received":@([result isKindOfClass:NSDictionary.class])}];owner.status.text=[NSString stringWithFormat:@"解析失败：%@",error.localizedDescription?:@"来源没有返回可播放结果"];if(owner.inlinePlaybackController){[owner.inlinePlaybackController.spinner stopAnimating];owner.inlinePlaybackController.status.text=owner.status.text;owner.inlinePlaybackController.status.accessibilityLabel=owner.status.text;}[owner.scrollView setContentOffset:CGPointMake(0,-owner.scrollView.adjustedContentInset.top) animated:YES];[owner updateRouteAndEpisodeViews];return;}
+        if(error||![result isKindOfClass:NSDictionary.class]){[RuntimeDiagnostics.shared recordEvent:@"episode_resolve_failed" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"", @"service_id":owner.source[@"id"]?:@"", @"provider_id":owner.provider?:@"", @"request_generation":@(generation), @"line_index":@(owner.selectedLineIndex), @"episode_index":@(owner.selectedEpisodeIndex), @"error_domain":error.domain?:@"", @"error_code":@(error.code), @"error_message":error.localizedDescription?:@"", @"result_received":@([result isKindOfClass:NSDictionary.class])}];BOOL noMedia=[error.userInfo[@"plugin_error_code"] isEqual:@"NO_MEDIA"];owner.status.text=noMedia?@"此线路没有返回可播放地址 · 请切换线路或重试":[NSString stringWithFormat:@"解析失败：%@",error.localizedDescription?:@"来源没有返回可播放结果"];if(owner.inlinePlaybackController){[owner.inlinePlaybackController.spinner stopAnimating];owner.inlinePlaybackController.status.text=owner.status.text;owner.inlinePlaybackController.status.accessibilityLabel=owner.status.text;}[owner.scrollView setContentOffset:CGPointMake(0,-owner.scrollView.adjustedContentInset.top) animated:YES];[owner updateRouteAndEpisodeViews];return;}
         [RuntimeDiagnostics.shared recordEvent:@"episode_resolve_succeeded" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"", @"service_id":owner.source[@"id"]?:@"", @"provider_id":owner.provider?:@"", @"source_revision":@(MediaSourceConnectionRevision(owner.source)), @"request_generation":@(generation), @"line_index":@(owner.selectedLineIndex), @"episode_index":@(owner.selectedEpisodeIndex), @"result_has_media_url":@([result[@"url"] isKindOfClass:NSString.class]&&[result[@"url"] length]>0), @"result_parse_mode":@([result[@"parse"] respondsToSelector:@selector(integerValue)]?[result[@"parse"] integerValue]:0), @"result_alternate_count":@([result[@"alternates"] isKindOfClass:NSArray.class]?[result[@"alternates"] count]:0)}];owner.status.hidden=YES;NSDictionary *context=@{@"source":owner.source?:@{},@"provider":owner.provider?:@"",@"item":owner.item?:@{},@"detail":owner.detail?:@{},@"seasonIndex":@(owner.usesResumeSeason?owner.resumeSeasonIndex:-1),@"episodeID":[episode[@"id"] description]?:@"",@"episodeName":[episode[@"name"] description]?:@"",@"lineIndex":@(owner.selectedLineIndex),@"episodeIndex":@(owner.selectedEpisodeIndex),@"parserID":parserID,@"sourceRevision":@(MediaSourceConnectionRevision(owner.source)),@"correlationID":owner.diagnosticTraceID?:@""};if(owner.onPlay)owner.onPlay(result,context);
     }];
 }

@@ -20,6 +20,8 @@
 @property(nonatomic) NSInteger round;
 @property(nonatomic) BOOL finished;
 @property(nonatomic,copy) NSString *documents;
+@property(nonatomic,copy) NSURL *deniedURL;
+@property(nonatomic) BOOL checkingAccessDenial;
 - (void)enterFullscreen;
 - (void)exitFullscreen;
 - (void)waitForProgressAfter:(NSTimeInterval)before deadline:(NSDate *)deadline;
@@ -50,6 +52,8 @@
     self.window.rootViewController=self.root;
     [self.window makeKeyAndVisible];
     self.documents=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    NSInteger deniedPort=[NSUserDefaults.standardUserDefaults integerForKey:@"denyPort"];
+    if(deniedPort>0)self.deniedURL=[NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%ld/forbidden.m3u8",(long)deniedPort]];
     if(![MediaPlaybackMPVAdapter isAvailable]){[self finish:@"CCTVMPVCore unavailable"];return YES;}
     NSURL *url=[NSBundle.mainBundle URLForResource:@"fixture" withExtension:@"mp4"];
     self.adapter=[[MediaPlaybackMPVAdapter alloc] initWithURL:url headers:@{} networkTimeout:10];
@@ -62,10 +66,16 @@
 }
 - (void)cicadaAdapterDidShowFirstFrame:(id)adapter {
     if(adapter!=self.adapter||self.finished)return;
+    if(self.checkingAccessDenial){[self finish:@"HTTP 403 fixture unexpectedly displayed a frame"];return;}
     [self enterFullscreen];
 }
 - (void)cicadaAdapter:(id)adapter didFailWithError:(NSError *)error {
-    if(adapter==self.adapter)[self finish:error.localizedDescription?:@"MPV failed"];
+    if(adapter!=self.adapter||self.finished)return;
+    if(self.checkingAccessDenial){
+        [self finish:[error.userInfo[@"upstream_status"] integerValue]==403?nil:@"MPV lost the HTTP 403 status while opening the stream"];
+    }else{
+        [self finish:error.localizedDescription?:@"MPV failed"];
+    }
 }
 - (void)cicadaAdapterDidComplete:(id)adapter {
     if(adapter!=self.adapter||self.finished)return;
@@ -111,7 +121,18 @@
         [self.host dismissViewControllerAnimated:NO completion:^{
             self.host=nil;
             self.round++;
-            if(self.round>=3){[self finish:nil];return;}
+            if(self.round>=3){
+                if(!self.deniedURL){[self finish:@"Missing HTTP denial fixture"];return;}
+                self.checkingAccessDenial=YES;
+                [self.adapter destroy];
+                [self.adapter.playerView removeFromSuperview];
+                self.adapter=[[MediaPlaybackMPVAdapter alloc] initWithURL:self.deniedURL headers:@{} networkTimeout:5];
+                self.adapter.delegate=self;
+                [self mount:self.adapter.playerView in:self.root.view];
+                [self.adapter prepareWithHardwareDecoder:NO];
+                [self.adapter start];
+                return;
+            }
             [self.adapter seekToTime:0 completion:^(BOOL ok){
                 if(!ok){[self finish:@"seek failed between fullscreen cycles"];return;}
                 [self enterFullscreen];

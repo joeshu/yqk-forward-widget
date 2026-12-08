@@ -30,7 +30,25 @@ xcrun simctl boot "$SIM" || true
 xcrun simctl bootstatus "$SIM" -b
 xcrun simctl uninstall "$SIM" com.example.cctvhost.mpvsmoke || true
 xcrun simctl install "$SIM" "$APP"
-xcrun simctl launch "$SIM" com.example.cctvhost.mpvsmoke
+DENIED_PORT_FILE=$(mktemp)
+python3 - "$DENIED_PORT_FILE" <<'PY' &
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import sys
+
+class DeniedHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_error(403)
+
+with ThreadingHTTPServer(("127.0.0.1", 0), DeniedHandler) as server:
+    Path(sys.argv[1]).write_text(str(server.server_port))
+    server.serve_forever()
+PY
+DENIED_SERVER_PID=$!
+trap 'kill "$DENIED_SERVER_PID" 2>/dev/null || true; rm -f "$DENIED_PORT_FILE"' EXIT
+for attempt in $(seq 1 50); do [ -s "$DENIED_PORT_FILE" ] && break; sleep 0.1; done
+[ -s "$DENIED_PORT_FILE" ]
+xcrun simctl launch "$SIM" com.example.cctvhost.mpvsmoke -denyPort "$(cat "$DENIED_PORT_FILE")"
 CONTAINER=$(xcrun simctl get_app_container "$SIM" com.example.cctvhost.mpvsmoke data)
 RESULT="$CONTAINER/Documents/mpv-results.json"
 for attempt in $(seq 1 600); do

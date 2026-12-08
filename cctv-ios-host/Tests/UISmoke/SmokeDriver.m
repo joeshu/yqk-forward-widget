@@ -819,9 +819,16 @@ static void next(NSArray *steps, NSUInteger index) {
             [root selectBottomTab:(id)tabs.arrangedSubviews[4]];
           },
           ^{
-            capture(self.window, @"07-settings");
             SettingsViewController *settingsPage=(id)[root valueForKey:@"tabPage"];[settingsPage.view layoutIfNeeded];UITableView *settingsTable=[settingsPage valueForKey:@"table"];CGFloat expectedSettingsTop=settingsPage.view.safeAreaInsets.top;
             check(!nav.navigationBarHidden&&fabs(settingsTable.contentInset.top-expectedSettingsTop)<1.5&&fabs(settingsTable.contentOffset.y+expectedSettingsTop)<1.5,@"settings table content begins at its native navigation safe area without a reserved blank band");
+            UIView *settingsHeader=settingsTable.tableHeaderView;
+            UIView *settingsSearch=SmokeFindViewWithIdentifier(settingsHeader,@"settings.search.field");
+            UIView *settingsMore=SmokeFindViewWithIdentifier(settingsHeader,@"settings.hero.more");
+            check(root.navigationItem.largeTitleDisplayMode==UINavigationItemLargeTitleDisplayModeNever
+                  &&settingsSearch&&settingsMore&&CGRectGetHeight(settingsHeader.bounds)<180
+                  &&CGRectGetMaxX(settingsSearch.frame)<=CGRectGetMinX(settingsMore.frame),
+                  @"settings uses an inline title with search and quick actions at the top");
+            capture(self.window, @"07-settings");
             [root selectBottomTab:(id)tabs.arrangedSubviews[0]];
             [root setValue:@NO forKey:@"gridMode"];
             [root.view setNeedsLayout];
