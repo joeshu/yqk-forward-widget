@@ -12,6 +12,7 @@ except ImportError:
     _HAS_DEFUSEDXML = False
 
 _MEDIA = ('.mp4', '.m4v', '.mov', '.mkv', '.webm', '.flv', '.m3u8', '.mp3', '.m4a', '.aac', '.ts', '.avi', '.wmv', '.rmvb')
+_SMB_FILES = tuple(ext for ext in _MEDIA if ext != '.m3u8')
 _SUBTITLES = ('.srt', '.ass', '.ssa', '.vtt')
 WEBDAV_ROOT_ID = '__webdav_root__'
 ALIST_ROOT_ID = '/'
@@ -41,6 +42,11 @@ class ServerSpider:
         path_parts = [p for p in urllib.parse.unquote(parts.path).split('/') if p]
         self.smb_share = path_parts[0] if path_parts else ''
         self.smb_root_subdir = '/'.join(path_parts[1:]) if len(path_parts) > 1 else ''
+        if self.kind == 'smb':
+            if not self.smb_share or any(k in ('.','..') or any(c in k for c in '\\:\x00') for k in path_parts):
+                raise ValueError('SMB 需要有效的共享名与目录')
+            if self.config.get('username') or self.config.get('password'):
+                raise ValueError('目前仅支持 SMB 访客共享')
         self.closed = False
 
     def getName(self):
@@ -200,22 +206,43 @@ class ServerSpider:
                            'name': prop.findtext('{DAV:}displayname') or decoded.rstrip('/').rsplit('/', 1)[-1]})
         return result[:5000]
 
-    def _smb_list(self, rel_path=''):
+    def _smb_open(self):
         from host_smb2 import SMB2Client
-        if not self.smb_share:
-            raise ValueError('SMB URL must include share name (smb://host/share)')
-        target = posixpath.normpath('/'.join(p for p in (self.smb_root_subdir, rel_path.strip('/')) if p)).lstrip('/')
-        if target == '.':
-            target = ''
         client = SMB2Client(self.smb_host, self.smb_port, timeout=6.0)
         try:
             client.connect()
             client.negotiate()
-            client.session_setup(self.config.get('username', ''), self.config.get('password', ''))
+            client.session_setup()
             client.tree_connect(self.smb_share)
+            return client
+        except Exception:
+            client.close()
+            raise
+
+    def _smb_path(self, rel):
+        if any(piece in ('.','..') for piece in rel.split('/')) or any(c in rel for c in '\\:\x00'):
+            raise ValueError('Invalid SMB path')
+        return '/'.join(p for p in (self.smb_root_subdir, rel.strip('/')) if p)
+
+    def _smb_list(self, rel_path=''):
+        target = self._smb_path(rel_path)
+        client = self._smb_open()
+        try:
             return client.list_directory(target)
         finally:
             client.close()
+
+    def _smb_ticket(self, address, extensions):
+        parts = urllib.parse.urlsplit(self._url(address))
+        path = urllib.parse.unquote(parts.path)
+        root = urllib.parse.unquote(urllib.parse.urlsplit(self.base).path)
+        if not path.startswith(root) or not path.lower().endswith(extensions) or parts.query or parts.fragment:
+            raise ValueError('Invalid SMB media path')
+        relative = self._smb_path(path[len(root):])
+        register = getattr(self, '_register_smb_file', None)
+        if not register:
+            return address
+        return register(self._smb_open, relative)
 
     def homeContent(self, filter=True):
         if self.kind in ('emby', 'jellyfin'):
@@ -274,7 +301,7 @@ class ServerSpider:
                 child_rel = posixpath.join(rel, ename) if rel else ename
                 if entry.get('directory'):
                     items.append({'id': child_rel, 'name': ename, 'directory': True, 'remarks': '文件夹'})
-                elif ename.lower().endswith(_MEDIA):
+                elif ename.lower().endswith(_SMB_FILES):
                     stem = ename.rsplit('.', 1)[0].lower()
                     smb_url = self._url(urllib.parse.quote(child_rel, safe='/'))
                     items.append({'vod_id': self._id({'url': smb_url, 'name': ename, 'subtitles': sub_by_stem.get(stem, [])}),
@@ -408,7 +435,7 @@ class ServerSpider:
             matched = []
             for row in self._smb_list(''):
                 ename = str(row.get('name') or '')
-                if not row.get('directory') and ename.lower().endswith(_MEDIA) and needle in ename.lower():
+                if not row.get('directory') and ename.lower().endswith(_SMB_FILES) and needle in ename.lower():
                     matched.append({'vod_id': self._id({'url': self._url(urllib.parse.quote(ename, safe='/')), 'name': ename}), 'vod_name': ename})
             return {'list': matched[:self.PAGE_SIZE], 'page': 1, 'pagecount': 1}
         if self.kind == 'webdav':
@@ -521,9 +548,10 @@ class ServerSpider:
             quote=lambda x:urllib.parse.quote(str(x),safe='')
             url=self._url('/'.join((mode,quote(self.config.get('username','')),quote(self.config.get('password','')),quote(item['id'])+'.'+quote(item.get('ext','mp4')))))
         elif self.kind == 'smb':
-            url = self._url(item['url'])
+            url = self._smb_ticket(item['url'], _SMB_FILES)
             for sub_url in (item.get('subtitles') or [])[:4]:
-                subtitles.append({'name': posixpath.basename(urllib.parse.unquote(sub_url)), 'url': sub_url})
+                subtitles.append({'name': posixpath.basename(urllib.parse.unquote(sub_url)),
+                                  'url': self._smb_ticket(sub_url, _SUBTITLES)})
         else:url=self._url(item['url'])
         out = {'url':url,'header':self._headers(),'parse':0,'jx':0}
         if subtitles:

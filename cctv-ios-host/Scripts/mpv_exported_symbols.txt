@@ -25,3 +25,4 @@ _mpv_wait_event
 _mpv_wakeup
 _mpv_request_log_messages
 _mpv_free_node_contents
+_mpv_cctv_register_srt

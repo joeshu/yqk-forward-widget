@@ -14,6 +14,7 @@ CMD_NEGOTIATE = 0x0000
 CMD_SESSION_SETUP = 0x0001
 CMD_TREE_CONNECT = 0x0003
 CMD_CREATE = 0x0005
+CMD_READ = 0x0008
 CMD_CLOSE = 0x0006
 CMD_QUERY_DIRECTORY = 0x000E
 
@@ -137,7 +138,10 @@ class SMB2Client:
         resp_len = struct.unpack('>I', hdr)[0] & 0xFFFFFF
         if resp_len < SMB2_HEADER_LEN or resp_len > 16 * 1024 * 1024:
             raise SMB2Error(f'Invalid SMB2 response length: {resp_len}')
-        return parse_smb2_header(self._recv_exact(resp_len))
+        reply = parse_smb2_header(self._recv_exact(resp_len))
+        if reply['command'] != command or reply['message_id'] != mid:
+            raise SMB2Error('Unexpected SMB2 response')
+        return reply
 
     def negotiate(self) -> int:
         dialects = (0x0202, 0x0210, 0x0300, 0x0302)
@@ -152,7 +156,7 @@ class SMB2Client:
 
     def session_setup(self, username: str = '', password: str = '') -> int:
         # Anonymous/Guest NTLMSSP negotiate blob (minimal SPNEGO/NTLMSSP Type 1)
-        ntlm_neg = b'NTLMSSP\x00' + struct.pack('<IIHHIIHHI', 1, 0x00008205, 0, 0, 0, 0, 0, 0, 0)
+        ntlm_neg = b'NTLMSSP\x00' + struct.pack('<IIHHIHHI', 1, 0x00008205, 0, 0, 0, 0, 0, 0)
         sec_offset = SMB2_HEADER_LEN + 24
         body = struct.pack('<HBBIIHHQ', 25, 0, 1, 0, 0, sec_offset, len(ntlm_neg), 0) + ntlm_neg
         resp = self._transact(CMD_SESSION_SETUP, body)
@@ -165,13 +169,13 @@ class SMB2Client:
             ntlm_auth = b'NTLMSSP\x00' + struct.pack('<I', 3)
             # LM, NT, Domain, User, Workstation, SessionKey descriptors (6 * 8 = 48 bytes) + Flags (4)
             base_off = 12 + 48 + 4
-            ntlm_auth += struct.pack('<HHI', 0, 0, base_off)       # LM
+            ntlm_auth += struct.pack('<HHI', 1, 1, base_off + len(user_u16))  # Anonymous LM response
             ntlm_auth += struct.pack('<HHI', 0, 0, base_off)       # NT
             ntlm_auth += struct.pack('<HHI', 0, 0, base_off)       # Domain
             ntlm_auth += struct.pack('<HHI', len(user_u16), len(user_u16), base_off)  # User
             ntlm_auth += struct.pack('<HHI', 0, 0, base_off + len(user_u16))          # Workstation
             ntlm_auth += struct.pack('<HHI', 0, 0, base_off + len(user_u16))          # SessionKey
-            ntlm_auth += struct.pack('<I', 0x00008205) + user_u16
+            ntlm_auth += struct.pack('<I', 0x00008A05) + user_u16 + b'\x00'
             body2 = struct.pack('<HBBIIHHQ', 25, 0, 1, 0, 0, sec_offset, len(ntlm_auth), 0) + ntlm_auth
             resp2 = self._transact(CMD_SESSION_SETUP, body2)
             if resp2['status'] != STATUS_SUCCESS:
@@ -189,14 +193,38 @@ class SMB2Client:
         self.tree_id = resp['tree_id']
         return self.tree_id
 
+    def open_file(self, path):
+        name = path.replace('/', '\\').encode('utf-16le')
+        body = struct.pack('<HBBIQQIIIIIHHII', 57, 0, 0, 2, 0, 0, 0x00100081,
+                           0, 7, 1, 0x40, SMB2_HEADER_LEN + 56, len(name), 0, 0)
+        reply = self._transact(CMD_CREATE, body + name)
+        if reply['status'] or len(reply['body']) < 88:
+            raise SMB2Error('SMB file open failed')
+        return reply['body'][64:80], struct.unpack_from('<Q', reply['body'], 48)[0]
+
+    def read_at(self, file_id, offset, length):
+        if not 0 < length <= 65536:
+            raise ValueError('Invalid SMB read size')
+        body = struct.pack('<HBBIQ16sIIIHHB', 49, 0, 0, length, offset, file_id,
+                           1, 0, 0, 0, 0, 0)
+        reply = self._transact(CMD_READ, body)
+        data = reply['body']
+        if reply['status'] or len(data) < 16:
+            raise SMB2Error('SMB read failed')
+        start = data[2] - SMB2_HEADER_LEN
+        size = struct.unpack_from('<I', data, 4)[0]
+        if start < 16 or not 0 < size <= length or start + size > len(data):
+            raise SMB2Error('Invalid SMB read response')
+        return data[start:start + size]
+
     def list_directory(self, rel_path: str = '') -> list[dict]:
         clean = rel_path.strip('/').replace('/', '\\')
         name_u16 = clean.encode('utf-16le')
         name_offset = SMB2_HEADER_LEN + 56
         # SMB2 CREATE request (57 bytes fixed + name)
         create_body = struct.pack(
-            '<HBBIIQQIIIIIIHHII',
-            57, 0, 0, 0, 2, 0, 0,
+            '<HBBIQQIIIIIHHII',
+            57, 0, 0, 2, 0, 0,
             0x00100081,  # FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE
             FILE_ATTRIBUTE_DIRECTORY,
             0x00000007,  # FILE_SHARE_READ | WRITE | DELETE
@@ -204,8 +232,7 @@ class SMB2Client:
             0x00000001,  # FILE_DIRECTORY_FILE
             name_offset, len(name_u16),
             0, 0,
-            0,
-        )[:56] + (name_u16 if name_u16 else b'\x00\x00')
+        ) + (name_u16 if name_u16 else b'\x00\x00')
         c_resp = self._transact(CMD_CREATE, create_body)
         if c_resp['status'] != STATUS_SUCCESS or len(c_resp['body']) < 80:
             raise SMB2Error(f'SMB2 open directory failed: 0x{c_resp["status"]:08x}')
@@ -215,14 +242,27 @@ class SMB2Client:
         pat_offset = SMB2_HEADER_LEN + 32
         entries: list[dict] = []
         try:
-            q_body = struct.pack('<HBBII16sHHI', 33, 0x25, 0x01, 0, 0, file_id, pat_offset, len(pattern), 65536)[:32] + pattern
-            q_resp = self._transact(CMD_QUERY_DIRECTORY, q_body)
-            if q_resp['status'] == STATUS_SUCCESS and len(q_resp['body']) >= 8:
-                out_off, out_len = struct.unpack_from('<HH', q_resp['body'], 2)
-                rel_off = max(0, out_off - SMB2_HEADER_LEN)
-                entries = parse_file_id_both_dir_info(q_resp['body'][rel_off:rel_off + out_len])
-            elif q_resp['status'] != STATUS_NO_MORE_FILES:
-                raise SMB2Error(f'SMB2 query directory failed: 0x{q_resp["status"]:08x}')
+            previous = None
+            for page in range(64):
+                flags = 0x01 if page == 0 else 0
+                q_body = struct.pack('<HBBI16sHHI', 33, 0x25, flags, 0, file_id,
+                                     pat_offset, len(pattern), 65536) + pattern
+                q_resp = self._transact(CMD_QUERY_DIRECTORY, q_body)
+                if q_resp['status'] == STATUS_NO_MORE_FILES:
+                    break
+                if q_resp['status'] != STATUS_SUCCESS or len(q_resp['body']) < 8:
+                    raise SMB2Error(f'SMB2 query directory failed: 0x{q_resp["status"]:08x}')
+                out_off, out_len = struct.unpack_from('<HI', q_resp['body'], 2)
+                if not out_len:
+                    break
+                rel_off = out_off - SMB2_HEADER_LEN
+                if rel_off < 8 or rel_off + out_len > len(q_resp['body']):
+                    raise SMB2Error('Invalid SMB2 directory response')
+                payload = q_resp['body'][rel_off:rel_off + out_len]
+                if payload == previous:
+                    break
+                previous = payload
+                entries.extend(parse_file_id_both_dir_info(payload))
         finally:
             close_body = struct.pack('<HHI16s', 24, 0, 0, file_id)
             try:

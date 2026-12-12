@@ -327,7 +327,7 @@
         NSURLComponents *components = [NSURLComponents componentsWithString:urlString];
         if (!components) return nil;
         NSString *scheme = components.scheme.lowercaseString;
-        if (![MediaCapabilityNetworkTransports() containsObject:scheme]) return nil;
+        if (![MediaCapabilityNetworkTransports() containsObject:scheme] && !MediaCapabilityIsStreamURL(components.URL)) return nil;
         if (!components.host.length || !components.URL) return nil;
         components.scheme = scheme;
         components.host = components.host.lowercaseString;

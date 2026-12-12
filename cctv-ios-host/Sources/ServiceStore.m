@@ -105,7 +105,7 @@ static NSCache<NSString *,NSDictionary *> *ServiceEntryAnalysisCache(void){
     // succeed; a failed migration leaves the old configuration recoverable.
     NSDictionary *currentManifest=[resolved[@"manifest"] isKindOfClass:NSDictionary.class]?resolved[@"manifest"]:nil;
     NSDictionary *options=[currentManifest[@"options"] isKindOfClass:NSDictionary.class]?currentManifest[@"options"]:nil;
-    BOOL serverAdapter=[currentManifest[@"entry"] isEqual:@"server.py"] && [@[@"emby",@"jellyfin",@"xtream",@"webdav"] containsObject:options[@"type"]?:@""];
+    BOOL serverAdapter=[currentManifest[@"entry"] isEqual:@"server.py"] && [@[@"emby",@"jellyfin",@"xtream",@"webdav",@"smb"] containsObject:options[@"type"]?:@""];
     if(serverAdapter && (options[@"username"] || options[@"password"] || options[@"apiKey"] || options[@"userId"])){
         OSStatus priorStatus=errSecItemNotFound;
         NSData *priorData=[options[@"credentialRef"] boolValue]?HostSecureStoreRead(@"media-server",identifier,&priorStatus):nil;

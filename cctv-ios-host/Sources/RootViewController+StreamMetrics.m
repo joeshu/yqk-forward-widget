@@ -98,7 +98,7 @@
     }
 }
 - (NSDictionary *)collectLiveStreamMetrics {
-    NSString *engine = self.remoteAdapter ? @"CicadaPlayer" : (self.avPlayer ? @"AVPlayer" : (self.cicadaPlayer ? @"CicadaPlayer" : (self.currentPlayer ? @"CNPlayer (原生)" : @"等待播放")));
+    NSString *engine = self.remoteAdapter ? ([self.remoteAdapter isKindOfClass:MediaPlaybackMPVAdapter.class]?@"MPV":@"CicadaPlayer") : (self.avPlayer ? @"AVPlayer" : (self.cicadaPlayer ? @"CicadaPlayer" : (self.currentPlayer ? @"CNPlayer (原生)" : @"等待播放")));
     CGSize videoSize = self.liveVideoSize;
     double bitrateBps = self.liveBitrateBps;
     double peakBps = self.livePeakBitrateBps;
@@ -560,7 +560,7 @@ static BOOL CCTVPreviewImageHasValidVideoContent(UIImage *image) {
     if([self.channelPreviewInflight containsObject:cid]||self.channelPreviewInflight.count>=2)return;
     NSString *probeURLStr=[self primaryProbeURLForChannel:channel];
     NSURL *probeURL=probeURLStr.length?[NSURL URLWithString:probeURLStr]:nil;
-    if(!probeURL||!probeURL.host.length)return;
+    if(!probeURL||!probeURL.host.length||MediaCapabilityIsStreamURL(probeURL))return;
     [self.channelPreviewInflight addObject:cid];
     [self.channelPreviewRefreshPending removeObject:cid];
     self.channelPreviewCapturedAt[cid]=@(NSDate.date.timeIntervalSince1970);
@@ -638,7 +638,7 @@ static BOOL CCTVPreviewImageHasValidVideoContent(UIImage *image) {
 - (NSString *)primaryProbeURLForChannel:(NSDictionary *)channel {
     if(![channel isKindOfClass:NSDictionary.class])return @"";
     NSString *remote=[channel[@"remoteURL"] isKindOfClass:NSString.class]?channel[@"remoteURL"]:@"";
-    if([ProfileStore isHTTP:remote])return remote;
+    if([ProfileStore isHTTP:remote]||MediaCapabilityIsStreamURL([NSURL URLWithString:remote]))return remote;
     NSArray *routes=[channel[@"routes"] isKindOfClass:NSArray.class]?channel[@"routes"]:@[];
     for(NSDictionary *r in routes){
         if(![r isKindOfClass:NSDictionary.class])continue;
@@ -660,7 +660,8 @@ static BOOL CCTVPreviewImageHasValidVideoContent(UIImage *image) {
         if(colorOut)*colorOut=[UIColor colorWithRed:1.0 green:0.32 blue:0.28 alpha:1.0];
         return @"失败";
     }
-    double ms=[entry[@"requestMs"] doubleValue];
+    if(entry[@"firstFrameMs"])return [NSString stringWithFormat:@"首帧 %.0fms",[entry[@"firstFrameMs"] doubleValue]];
+    double ms=[(entry[@"mediaFirstByteMs"] ?: entry[@"requestMs"]) doubleValue];
     double kbps=[entry[@"sampleKBps"] doubleValue];
     if(colorOut){
         *colorOut=(ms>350.0)?[UIColor colorWithRed:1.0 green:0.68 blue:0.18 alpha:1.0]:[UIColor colorWithRed:0.19 green:0.82 blue:0.35 alpha:1.0];
@@ -689,9 +690,14 @@ static BOOL CCTVPreviewImageHasValidVideoContent(UIImage *image) {
     else if(NSDate.date.timeIntervalSince1970-[entry[@"ts"] doubleValue]>=60.0)[details addObject:@"连接检测已过期"];
     else if(![entry[@"ok"] boolValue])[details addObject:[NSString stringWithFormat:@"连接检测失败，HTTP 状态 %ld",(long)[entry[@"status"] integerValue]]];
     else {
+        if(entry[@"firstFrameMs"]){
+            [details addObject:[NSString stringWithFormat:@"播放首帧 %.0f 毫秒",[entry[@"firstFrameMs"] doubleValue]]];
+            return [details componentsJoinedByString:@"，"];
+        }
         NSUInteger bytes=[entry[@"sampleBytes"] unsignedIntegerValue];
         double kbps=[entry[@"sampleKBps"] doubleValue];
         NSString *sample=bytes?[NSString stringWithFormat:@"样本 %.1f KB，样本吞吐 %.0f KB/s",bytes/1024.0,kbps]:@"服务器接受了连接，但未返回样本数据";
+        if(entry[@"mediaFirstByteMs"])[details addObject:[NSString stringWithFormat:@"媒体首字节 %.0f 毫秒",[entry[@"mediaFirstByteMs"] doubleValue]]];
         [details addObject:[NSString stringWithFormat:@"连接可达，HTTP %ld，响应头 %.0f 毫秒，%@",(long)[entry[@"status"] integerValue],[entry[@"requestMs"] doubleValue],sample]];
     }
     return details.count?[details componentsJoinedByString:@"；"]:@"频道";
@@ -705,7 +711,7 @@ static BOOL CCTVPreviewImageHasValidVideoContent(UIImage *image) {
     if(!self.channelTelemetryTasks)self.channelTelemetryTasks=[NSMutableDictionary dictionary];
     NSString *probeURLStr=[self primaryProbeURLForChannel:channel];
     NSURL *probeURL=probeURLStr.length?[NSURL URLWithString:probeURLStr]:nil;
-    if(!probeURL||!probeURL.host.length)return;
+    if(!probeURL||!probeURL.host.length||MediaCapabilityIsStreamURL(probeURL))return;
     NSDictionary *existing=self.channelTelemetryStore[cid];
     NSTimeInterval now=NSDate.date.timeIntervalSince1970;
     if(existing&&[existing[@"probeURL"] isEqual:probeURLStr]&&(now-[existing[@"ts"] doubleValue])<60.0)return;

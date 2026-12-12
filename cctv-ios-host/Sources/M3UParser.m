@@ -148,7 +148,7 @@ static NSURL *M3UNormalizedLoopbackURL(NSURL *url, NSURL *baseURL) {
         NSString *line=[raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if([line hasPrefix:@"#"])return;
         NSRange comma=[line rangeOfString:@","];if(comma.location!=NSNotFound){NSString *tail=[line substringFromIndex:NSMaxRange(comma)];if([tail containsString:@"://"])line=tail;}
         NSURLComponents *parts=[NSURLComponents componentsWithString:line];NSString *scheme=parts.scheme.lowercaseString;
-        if(scheme.length&&![MediaCapabilityNetworkTransports() containsObject:scheme]&&[line containsString:@"://"])unsupported[scheme]=@([unsupported[scheme] unsignedIntegerValue]+1);
+        if(scheme.length&&![MediaCapabilityMpvTransports() containsObject:scheme]&&![MediaCapabilityNetworkTransports() containsObject:scheme]&&[line containsString:@"://"])unsupported[scheme]=@([unsupported[scheme] unsignedIntegerValue]+1);
     }];
     return @{@"channels":channels,@"recognizedCount":@(channels.count),@"unsupportedProtocols":unsupported.copy,@"error":error.localizedDescription?:@"",@"kind":[self isHLSManifest:text]?@"hls":@"iptv"};
 }
@@ -283,7 +283,10 @@ static NSURL *M3UNormalizedLoopbackURL(NSURL *url, NSURL *baseURL) {
             if (url.scheme.length == 0 && baseURL) url = [NSURL URLWithString:candidateLine relativeToURL:baseURL];
             NSURLComponents *parts = url ? [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:YES] : nil;
             NSString *scheme = parts.scheme.lowercaseString;
-            if ((![MediaCapabilityNetworkTransports() containsObject:scheme]) || !parts.host.length) url = nil;
+            if (MediaCapabilityIsStreamURL(parts.URL)) {
+                if ([parts.percentEncodedUser isEqual:@""]) parts.user=nil;
+                url=parts.URL;
+            } else if ((![MediaCapabilityNetworkTransports() containsObject:scheme]) || !parts.host.length) url = nil;
             else {
                 if ([[parts.host lowercaseString] isEqualToString:@"0.0.0.0"] || [[parts.host lowercaseString] isEqualToString:@"localhost"]) {
                     parts.host = @"127.0.0.1";

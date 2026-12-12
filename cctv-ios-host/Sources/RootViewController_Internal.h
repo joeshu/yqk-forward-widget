@@ -5,6 +5,9 @@
 #import "HostChannelCatalogController.h"
 #import "PlaybackOverlayController.h"
 #import "MediaPlaybackCicadaAdapter.h"
+#import "MediaCapabilityRegistry.h"
+#import "MediaPlaybackMPVAdapter.h"
+#import "HostPlaybackAndResourceCoordinators.h"
 #import "MediaPlaybackDecodeRouter.h"
 #import "MediaCapabilityRegistry.h"
 #import "PlaybackCoordinator.h"
@@ -398,7 +401,7 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 @property(nonatomic) BOOL livePanActive;
 @property(nonatomic) BOOL livePanRightSide;
 @property(nonatomic) BOOL livePanIgnored;
-@property(nonatomic,strong) MediaPlaybackCicadaAdapter *remoteAdapter;
+@property(nonatomic,strong) id<CCTVPlaybackEngine> remoteAdapter;
 @property(nonatomic) BOOL remoteTriedCicada;
 @property(nonatomic,strong) ResourceImportWorkflowViewController *resourceImportWorkflow;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSURLSessionTask *> *subscriptionEditTasks;

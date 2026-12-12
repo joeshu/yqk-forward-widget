@@ -1347,8 +1347,8 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
                 if(sortMode==1){NSString *an=[(a[@"name"]?:@"") description],*bn=[(b[@"name"]?:@"") description];return [an localizedCaseInsensitiveCompare:bn];}
                 if(sortMode==2){
                     NSDictionary *ta=telemetrySnapshot[a[@"id"]?:@""],*tb=telemetrySnapshot[b[@"id"]?:@""];
-                    double ma=([ta[@"ok"] boolValue]&&[ta[@"requestMs"] doubleValue]>0)?[ta[@"requestMs"] doubleValue]:1e9;
-                    double mb=([tb[@"ok"] boolValue]&&[tb[@"requestMs"] doubleValue]>0)?[tb[@"requestMs"] doubleValue]:1e9;
+                    double ma=([ta[@"ok"] boolValue]&&[(ta[@"mediaFirstByteMs"] ?: ta[@"requestMs"]) doubleValue]>0)?[(ta[@"mediaFirstByteMs"] ?: ta[@"requestMs"]) doubleValue]:1e9;
+                    double mb=([tb[@"ok"] boolValue]&&[(tb[@"mediaFirstByteMs"] ?: tb[@"requestMs"]) doubleValue]>0)?[(tb[@"mediaFirstByteMs"] ?: tb[@"requestMs"]) doubleValue]:1e9;
                     if(ma!=mb)return ma<mb?NSOrderedAscending:NSOrderedDescending;
                 }
                 return NSOrderedSame;

@@ -62,15 +62,15 @@ GROUPS = [
     {
         "id": "unconnected-transports",
         "formats": ["rtsp", "rtsps", "srt", "smb", "udp", "rtp"],
-        "policy": "实验（不改底层能力）",
+        "policy": "实验（需实流验证）",
         "verification_gate": "真实 transport 记录结果；缺失时在 snapshot 标记实验/不支持",
         "engines": {
             "av": {"recognizable": True, "creatable": False, "presentable": False,
                    "note": "入口门禁拒绝：transport 不在 networkTransports 内"},
             "mpv": {"recognizable": True, "creatable": False, "presentable": False,
-                    "note": "Router 曾有 scheme 识别分支，但门禁先拒绝；不宣称原生支持"},
+                    "note": "MPV 直连 RTSP、UDP/RTP，SRT 使用 Caller，SMB 访客文件经本机 HTTP Range 转发。尚待真机验证"},
             "cicada": {"recognizable": True, "creatable": False, "presentable": False,
-                       "note": "Cicada 侧 rtsp/srt/smb 只在 MPV 已启用时宣称可播，门禁仍拒绝"},
+                       "note": "专用流协议不走 Cicada"},
             "cnplayer": {"recognizable": False, "creatable": False, "presentable": False,
                          "note": "不在 CN 授权直播路径内"},
         },

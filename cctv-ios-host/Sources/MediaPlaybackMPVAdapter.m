@@ -876,6 +876,11 @@ enum {
     [self applyGravity:gravitySnapshot onHandle:ctx];
 
     int initStatus = syms->initialize(ctx);
+    BOOL srt=[self.url.scheme.lowercaseString isEqual:@"srt"];
+    if (initStatus>=0 && srt) {
+        int (*registerStream)(mpv_handle *)=dlsym(syms->handle,"mpv_cctv_register_srt");
+        initStatus=registerStream ? registerStream(ctx) : -1;
+    }
     if (initStatus < 0) {
         const char *errStr = syms->error_string(initStatus);
         NSString *msg = errStr ? [NSString stringWithUTF8String:errStr] : @"libmpv 初始化失败";
@@ -952,6 +957,7 @@ enum {
     [thread start];
 
     NSString *loadTarget = self.url.isFileURL ? self.url.path : self.url.absoluteString;
+    if (srt) loadTarget=[@"cctvsrt" stringByAppendingString:[loadTarget substringFromIndex:3]];
     self.loadFileIssuedAt = CACurrentMediaTime();
     const char *loadCmd[] = {"loadfile", loadTarget.UTF8String, "replace", NULL};
     loadErr = syms->command_async(ctx, 0, loadCmd);
@@ -984,8 +990,15 @@ enum {
     NSString *timeoutStr = [NSString stringWithFormat:@"%.0f", MAX(5.0, self.networkTimeout)];
     [self mpvSetOptionString:ctx name:"network-timeout" value:timeoutStr.UTF8String];
     [self mpvSetOptionString:ctx name:"cache" value:"yes"];
-    if (self.prepareLiveHintSnapshot) {
+    NSString *scheme=self.url.scheme.lowercaseString;
+    if ([@[@"rtsp",@"rtsps"] containsObject:scheme])
+        [self mpvSetOptionString:ctx name:"rtsp-transport" value:"tcp"];
+    if ([scheme isEqual:@"udp"])
+        [self mpvSetOptionString:ctx name:"stream-lavf-o" value:"overrun_nonfatal=1,timeout=8000000"];
+    if (self.prepareLiveHintSnapshot || [@[@"rtsp",@"rtsps",@"srt",@"udp",@"rtp"] containsObject:scheme]) {
         [self mpvSetOptionString:ctx name:"profile" value:"low-latency"];
+        [self mpvSetOptionString:ctx name:"cache-pause-initial" value:"no"];
+        [self mpvSetOptionString:ctx name:"cache-pause-wait" value:"0.5"];
         [self mpvSetOptionString:ctx name:"demuxer-max-bytes" value:"16MiB"];
         [self mpvSetOptionString:ctx name:"demuxer-readahead-secs" value:"12"];
     } else {

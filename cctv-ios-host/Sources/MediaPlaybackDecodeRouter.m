@@ -183,26 +183,24 @@ NSString *MediaPlaybackDecodeRouteRejectionReasonForResult(NSDictionary *result)
 
 NSString *MediaPlaybackDecodeRouteRejectionReasonForResultForLive(NSDictionary *result, BOOL forLive) {
     if (![result isKindOfClass:NSDictionary.class]) return @"unsupported_transport";
-    // 与 MediaDescriptor 同一顺序：webOnly 容器 → 不支持编码 → 不支持传输。
-    // 直播不走 MPV，容器旁路只在点播开。
+    NSString *raw=[result[@"url"] isKindOfClass:NSString.class] ? result[@"url"] : @"";
+    NSURL *url=[NSURL URLWithString:raw];
+    NSString *transport=url.scheme.lowercaseString ?: @"";
+    if (MediaCapabilityIsStreamURL(url)) return MediaPlaybackMPVRouteEnabled() ? nil : @"unsupported_transport";
     if (MediaPlaybackResultRequiresWebViewOnlyWithMPVBypass(result, !forLive)) return @"unsupported_container";
-    // T11：vp8/vp9/av1/h263/wmv/rv 只是 AV/Cicada 不支持，MPV（ffmpeg）可解；
-    // 点播且 MPV 已启用时不拒绝。直播不走 MPV，仍拒绝（无可用引擎）。
-    // 旧代码无条件拒绝，与 MPV 候选链矛盾（MPV 开启时本应可播）。
     if ([result[@"videoCodec"] isKindOfClass:NSString.class] && [MediaCapabilityMPVOnlyVideoCodecs() containsObject:[result[@"videoCodec"] lowercaseString]] && (forLive || !MediaPlaybackMPVRouteEnabled())) return @"unsupported_video_codec";
-    // 传输只看 result[@"url"]：红果 cenc 本地代理的 originalURL 是 cenc://，
-    // 可播地址在 url 字段里，查 originalURL 会误杀它。
-    NSURL *url = [NSURL URLWithString:[result[@"url"] isKindOfClass:NSString.class] ? result[@"url"] : @""];
-    NSString *transport = url.scheme.lowercaseString ?: @"";
     if (![MediaCapabilityNetworkTransports() containsObject:transport] && !url.isFileURL) return @"unsupported_transport";
     return nil;
 }
 
 NSArray<NSDictionary *> *MediaPlaybackDecodeRouteCandidatesForResult(NSDictionary *result, NSUInteger attemptedRoutes, BOOL forLive) {
     if (![result isKindOfClass:NSDictionary.class]) return @[];
-    // 入口门禁命中则无候选（与 MediaDescriptor 同一判定；直播用 forLive 门禁，
-    // 直播不走 MPV，MPV 可解的容器/编码在直播下仍拒绝）。
+    // 专用流协议走 MPV，普通直播沿用原候选链。
     if (MediaPlaybackDecodeRouteRejectionReasonForResultForLive(result, forLive)) return @[];
+    if (MediaCapabilityIsStreamURL([NSURL URLWithString:result[@"url"]])) {
+        if (attemptedRoutes & MediaPlaybackDecodeRouteAttemptedMPV) return @[];
+        return @[@{@"route":@(MediaPlaybackDecodeRouteMPV),@"decodeMode":@"mpv",@"reason":@"stream_transport"}];
+    }
     BOOL directMedia = MediaPlaybackResultIsDirectMedia(result);
     BOOL avSupported = MediaPlaybackResultSupportsAVPlayer(result);
     BOOL requiresWebPlayback = ([result[@"requiresWebPlayback"] boolValue] || [result[@"parse"] integerValue] > 0 || [result[@"jx"] integerValue] > 0) && !directMedia;

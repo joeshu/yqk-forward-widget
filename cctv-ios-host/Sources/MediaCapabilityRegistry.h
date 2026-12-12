@@ -2,9 +2,17 @@
 #import <Foundation/Foundation.h>
 
 static inline NSArray<NSString *> *MediaCapabilityNetworkTransports(void) {return @[@"http",@"https",@"rtmp",@"rtmps"];}
+static inline NSArray<NSString *> *MediaCapabilityMpvTransports(void) {return @[@"rtsp",@"rtsps",@"srt",@"udp",@"rtp"];}
 static inline NSArray<NSString *> *MediaCapabilityCicadaFormats(void) {return @[@"flv",@"live_flv",@"mpd",@"dash",@"mpeg-dash",@"mkv",@"matroska",@"webm",@"3gp",@"3gpp",@"rtmp"];}
 static inline NSArray<NSString *> *MediaCapabilityAvFormats(void) {return @[@"hls",@"m3u8",@"m3u",@"mpegurl",@"mp4",@"m4v",@"mov",@"mp3",@"m4a",@"aac",@"mpeg-ts",@"mpegts",@"ts",@"fmp4",@"cmaf",@"m4s",@"f4v",@"wav",@"flac",@"alac",@"ac3",@"eac3",@"application/vnd.apple.mpegurl",@"application/x-mpegurl",@"audio/mpegurl"];}
 static inline NSArray<NSString *> *MediaCapabilityUnsupportedContainers(void) {return @[@"avi",@"wmv",@"asf",@"rm",@"rmvb"];}
 static inline NSArray<NSString *> *MediaCapabilityUnsupportedVideoCodecs(void) {return @[@"vp8",@"vp9",@"av1",@"h263",@"wmv",@"rv"];}
+static inline BOOL MediaCapabilityIsStreamURL(NSURL *url) {
+    NSString *scheme=url.scheme.lowercaseString;
+    if (!scheme.length || ![MediaCapabilityMpvTransports() containsObject:scheme] || !url.host.length ||
+        url.user.length || url.password.length || url.fragment.length) return NO;
+    if (!url.port) return [scheme isEqual:@"rtsp"] || [scheme isEqual:@"rtsps"];
+    return url.port.integerValue > 0 && url.port.integerValue <= 65535;
+}
 static inline NSArray<NSString *> *MediaCapabilityMPVOnlyVideoCodecs(void) {return @[@"vp8",@"vp9",@"av1",@"h263",@"wmv",@"rv"];}
 static inline NSArray<NSString *> *MediaCapabilityMPVOnlyContainers(void) {return @[@"avi",@"wmv",@"asf",@"rm",@"rmvb"];}
