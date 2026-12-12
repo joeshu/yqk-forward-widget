@@ -21,8 +21,12 @@ try:
 except ImportError:
     BaseSpider = object
 
-DEFAULT_BUILD = '1793438963909'
-DEFAULT_PACKAGE = 'com.dsxys.app'
+# Current public DSX iOS client request identity, refreshed from the Dec 12 2026 API client.
+DEFAULT_BUILD = '1791855838435'
+DEFAULT_PACKAGE = 'com.zyx.cheyong'
+DEFAULT_VERSION = '2.0.0'
+DEFAULT_VERSION_NUMBER = '220'
+DEFAULT_PLATFORM_VERSION = 'Version 27.2 (Build 24B5110a)'
 DEFAULT_BASE = 'http://app2.dsx.ac'
 _PREFIX_MASK = (11,3,11,4,11,2,11,3,11,4,11,3,11,3,11,4,11,3,11,3,11,4,11,3,
                 11,2,11,4,11,3,11,3,11,4,11,2,11,3,11,4,11,3,11,3,11,4,11,3,11)
@@ -192,9 +196,9 @@ def decode_response(text, key):
 
 def request_headers():
     return {'User-Agent':'Dart/3.13 (dart:io)','Content-Type':'text/plain',
-            'version':'1.0.7','version-number':'17','pk-id':DEFAULT_PACKAGE,
+            'version':DEFAULT_VERSION,'version-number':DEFAULT_VERSION_NUMBER,'pk-id':DEFAULT_PACKAGE,
             'build-time':DEFAULT_BUILD,'platform':'ios',
-            'platform-version':'Version 27.0.1 (Build 24A446)','Accept-Encoding':'identity'}
+            'platform-version':DEFAULT_PLATFORM_VERSION,'Accept-Encoding':'identity'}
 
 
 class NativeAPIError(RuntimeError): pass
@@ -205,7 +209,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class NativeClient:
-    def __init__(self, base_url=DEFAULT_BASE, timeout=20):
+    def __init__(self, base_url=DEFAULT_BASE, timeout=12):
         self.base_url, self.timeout = base_url.rstrip('/'), timeout
     def call(self, method, data=None):
         req = urllib.request.Request(self.base_url+'/ndsx.php/v7/logs',
@@ -215,6 +219,16 @@ class NativeClient:
                 raw = r.read(32*1024*1024+1)
             if len(raw)>32*1024*1024: raise ValueError('Response too large')
             obj = decode_response(raw.decode('utf-8-sig'),derive_key())
+        except urllib.error.HTTPError as e:
+            detail = ''
+            try:
+                body = e.read(512).decode('utf-8','replace')
+                detail = html.unescape(re.sub(r'<[^>]*>', ' ', body))
+                detail = re.sub(r'\s+', ' ', detail).strip()[:120]
+            except Exception:
+                pass
+            suffix = ': '+detail if detail else ''
+            raise NativeAPIError('HTTP %s %s%s'%(e.code,e.reason,suffix)) from e
         except (OSError,ValueError,UnicodeError) as e: raise NativeAPIError(str(e)) from e
         if str(obj.get('code')) != '1': raise NativeAPIError('API %s: %s'%(obj.get('code'),obj.get('msg','')))
         return obj

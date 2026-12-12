@@ -188,7 +188,7 @@ var rule = {
  url:'/ndsx.php/v7/logs',searchUrl:'/ndsx.php/v7/logs',detailUrl:'/detail/fyid',
  class_name:'电影&剧集&综艺&动漫&短剧&AI漫剧&少儿&直播',class_url:'1&2&3&4&63&64&62&58',
  _codec:{
-  build:'1793438963909',pkg:'com.dsxys.app',
+  build:'1791855838435',pkg:'com.zyx.cheyong',version:'2.0.0',versionNumber:'220',platformVersion:'Version 27.2 (Build 24B5110a)',
   offsets:[11,3,11,4,11,2,11,3,11,4,11,3,11,3,11,4,11,3,11,3,11,4,11,3,11,2,11,4,11,3,11,3,11,4,11,2,11,3,11,4,11,3,11,3,11,4,11,3,11],
   utf8:function(s){var b=[],v=encodeURIComponent(s);for(var i=0;i<v.length;i++){if(v[i]==='%'){b.push(parseInt(v.slice(i+1,i+3),16));i+=2;}else b.push(v.charCodeAt(i));}return b;},
   text:function(b){var s='';for(var i=0;i<b.length;i++)s+='%'+('0'+b[i].toString(16)).slice(-2);return decodeURIComponent(s);},
@@ -208,7 +208,13 @@ var rule = {
  encodeRequest:function(method,data,csrf,iv){return this._codec.encodeRequest(method,data,csrf,iv);},
  decodeResponse:function(text){return this._codec.decodeResponse(text);},
  api:function(method,data,timeoutMs){
-  var body=rule.encodeRequest(method,data),text=request(rule.host+'/ndsx.php/v7/logs',{method:'POST',body:body,timeout:(typeof timeoutMs==='number'&&isFinite(timeoutMs)&&timeoutMs>0?timeoutMs:15000),headers:{'User-Agent':'Dart/3.13 (dart:io)','Content-Type':'text/plain',version:'1.0.7','version-number':'17','pk-id':rule._codec.pkg,'build-time':rule._codec.build,platform:'ios','platform-version':'Version 27.0.1 (Build 24A446)'}});
+  var payload=rule.encodeRequest(method,data),reply=request(rule.host+'/ndsx.php/v7/logs',{method:'POST',body:payload,timeout:(typeof timeoutMs==='number'&&isFinite(timeoutMs)&&timeoutMs>0?timeoutMs:10000),withHeaders:true,headers:{'User-Agent':'Dart/3.13 (dart:io)','Content-Type':'text/plain',version:rule._codec.version,'version-number':rule._codec.versionNumber,'pk-id':rule._codec.pkg,'build-time':rule._codec.build,platform:'ios','platform-version':rule._codec.platformVersion}});
+  var text=reply,status=0;
+  if(typeof reply==='string'){
+   try{var envelope=JSON.parse(reply);if(envelope&&typeof envelope==='object'&&(Object.prototype.hasOwnProperty.call(envelope,'body')||Object.prototype.hasOwnProperty.call(envelope,'statusCode'))){text=envelope.body;status=Number(envelope.statusCode||envelope.status)||0;}}catch(e){}
+  }else if(reply&&typeof reply==='object'){text=reply.body;status=Number(reply.statusCode||reply.status)||0;}
+  if(status>=400){var note=String(text||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,120);throw new Error('大师兄接口 HTTP '+status+(note?': '+note:''));}
+  if(typeof text!=='string')throw new Error('大师兄接口响应为空');
   var j=rule.decodeResponse(text);if(Number(j.code)!==1)throw new Error('原生接口 '+j.code+': '+(j.msg||''));return j;
  },
  _cache:{},

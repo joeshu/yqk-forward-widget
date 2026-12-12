@@ -6,6 +6,7 @@ Changes:
 - Provide drpy `$js.toString` and structured `request(..., {withHeaders:true})` responses, including HTTP status and headers.
 - Enable `play_parse` so opaque `dsxplay:` tokens run through the rule resolver.
 - Preserve verified HLS format hints on extensionless media URLs in both adapters.
+- Keep the Python and drpy API signing identity and client-version headers aligned with the current iOS client. The 2026-12-12 reference is [Rex DSX client](https://github.com/ifflagged/Neverflagged/blob/7660268e5b6056152958f88d594429ab976d4eb2/Rex/cheyong-Rex.js).
 - Accept the upstream drpy flat-header response shape in the JS media probe.
 
 Validation on 2026-11-13:
