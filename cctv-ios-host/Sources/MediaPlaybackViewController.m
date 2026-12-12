@@ -1,3 +1,5 @@
+#import "MediaPlaybackWaveView.h"
+#import "HostGlassBackdropView.h"
 #import "PlaybackOverlayController.h"
 #import "MediaDescriptor.h"
 #import "MediaCapabilityRegistry.h"
@@ -266,7 +268,8 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
 @property(nonatomic,strong) UIView *videoView;
 @property(nonatomic,strong) MediaPlaybackCicadaControls *cicadaControlsBuilder;
 @property(nonatomic) BOOL cicadaScrubbing;
-@property(nonatomic) BOOL cicadaScrubWasPlaying;
+@property(nonatomic) NSUInteger scrubRevision;
+@property(nonatomic) BOOL scrubSeekPending;
 @property(nonatomic,strong) MediaPlaybackFullscreenHost *cicadaFullscreenHost;
 @property(nonatomic) BOOL cicadaFullscreenEntrySettling;
 @property(nonatomic,copy) NSArray<NSLayoutConstraint *> *cicadaRenderConstraints;
@@ -307,6 +310,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
 @property(nonatomic,strong) UIScrollView *qualityScroll;
 @property(nonatomic,strong) UIStackView *qualityButtons;
 @property(nonatomic,strong) UILabel *episodeTitle;
+@property(nonatomic,strong) MediaPlaybackWaveView *playbackWave;
 @property(nonatomic,strong) UIButton *episodeButton;
 @property(nonatomic,strong) UIButton *nextEpisodeButton;
 @property(nonatomic,strong) UIButton *playbackSpeedButton;
@@ -597,6 +601,11 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
 - (instancetype)init {if((self=[super init])){_lineIndex=0;_episodeIndex=0;_selectedAlternateIndex=-1;_prefetchedLineIndex=-1;_prefetchedEpisodeIndex=-1;_backgroundAutoAdvanceTask=UIBackgroundTaskInvalid;_settingsCoordinator=[[MediaPlaybackSettingsCoordinator alloc] initWithOwner:self];}return self;}
 - (void)viewDidLoad {
     [super viewDidLoad];self.playbackWantsPlayback=YES;self.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();self.view.backgroundColor=HostBackground();self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
+    if(!self.embeddedMode){
+        HostGlassBackdropView *cinema=[[HostCinemaBackdropView alloc] initWithFrame:self.view.bounds];
+        cinema.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        [self.view insertSubview:cinema atIndex:0];
+    }
     self.autoSkippedIntroEpisodeIndex=-1;self.autoSkippedOutroEpisodeIndex=-1;
     self.diagnosticTraceID=[self.context[@"correlationID"] isKindOfClass:NSString.class]&&[self.context[@"correlationID"] length]?self.context[@"correlationID"]:NSUUID.UUID.UUIDString.lowercaseString;
     self.lineIndex=[self.context[@"lineIndex"] integerValue];self.episodeIndex=[self.context[@"episodeIndex"] integerValue];
@@ -636,6 +645,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
     self.routePanel=[MediaPlaybackRoutePanelView new];self.routePanel.translatesAutoresizingMaskIntoConstraints=NO;[self.controlPanel addSubview:self.routePanel];self.lineButtons=self.routePanel.lineButtons;
     self.qualityPanel=[MediaPlaybackQualityPanelView new];self.qualityPanel.translatesAutoresizingMaskIntoConstraints=NO;[self.controlPanel addSubview:self.qualityPanel];self.qualityGroup=self.qualityPanel.qualityGroup;self.qualityLabel=self.qualityPanel.qualityLabel;self.qualityScroll=self.qualityPanel.qualityScroll;self.qualityButtons=self.qualityPanel.qualityButtons;
     self.episodeTitle=[UILabel new];self.episodeTitle.translatesAutoresizingMaskIntoConstraints=NO;self.episodeTitle.font=[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];self.episodeTitle.adjustsFontForContentSizeCategory=YES;self.episodeTitle.textColor=HostText();self.episodeTitle.numberOfLines=2;self.episodeTitle.accessibilityHint=@"双击画面左侧或右侧可前后跳转 10 秒；按住画面可临时使用 3 倍速";[self.controlPanel addSubview:self.episodeTitle];
+    self.playbackWave=[MediaPlaybackWaveView attachToTitle:self.episodeTitle];
     self.status=[UILabel new];self.status.translatesAutoresizingMaskIntoConstraints=NO;self.status.textColor=HostSecondaryText();self.status.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];self.status.numberOfLines=3;self.status.adjustsFontForContentSizeCategory=YES;[self.controlPanel addSubview:self.status];
     self.spinner=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];self.spinner.translatesAutoresizingMaskIntoConstraints=NO;[self.controlPanel addSubview:self.spinner];
     self.episodeButton=[UIButton buttonWithType:UIButtonTypeSystem];self.episodeButton.translatesAutoresizingMaskIntoConstraints=NO;[self.episodeButton setTitle:@"选择分集" forState:UIControlStateNormal];HostStylePillButton(self.episodeButton,YES);MediaPlaybackApplyScaledPillFont(self.episodeButton);[self.episodeButton addTarget:self action:@selector(openEpisodeSelection) forControlEvents:UIControlEventTouchUpInside];
@@ -671,7 +681,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
         [panelViewport.bottomAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-8],
         [self.episodeTitle.topAnchor constraintEqualToAnchor:self.qualityGroup.bottomAnchor constant:8],
         [self.episodeTitle.leadingAnchor constraintEqualToAnchor:self.controlPanel.leadingAnchor constant:16],
-        [self.episodeTitle.trailingAnchor constraintEqualToAnchor:self.controlPanel.trailingAnchor constant:-16],
+        [self.episodeTitle.trailingAnchor constraintEqualToAnchor:self.controlPanel.trailingAnchor constant:-40],
         [self.status.topAnchor constraintEqualToAnchor:self.episodeTitle.bottomAnchor constant:6],
         [self.status.leadingAnchor constraintEqualToAnchor:self.controlPanel.leadingAnchor constant:16],
         [self.status.trailingAnchor constraintEqualToAnchor:self.spinner.leadingAnchor constant:-8],
@@ -706,7 +716,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
         [self.qualityGroup.trailingAnchor constraintEqualToAnchor:self.controlPanel.trailingAnchor constant:-14],
         [self.episodeTitle.topAnchor constraintEqualToAnchor:self.qualityGroup.bottomAnchor constant:8],
         [self.episodeTitle.leadingAnchor constraintEqualToAnchor:self.controlPanel.leadingAnchor constant:14],
-        [self.episodeTitle.trailingAnchor constraintEqualToAnchor:self.controlPanel.trailingAnchor constant:-14],
+        [self.episodeTitle.trailingAnchor constraintEqualToAnchor:self.controlPanel.trailingAnchor constant:-38],
         [self.status.topAnchor constraintEqualToAnchor:self.episodeTitle.bottomAnchor constant:6],
         [self.status.leadingAnchor constraintEqualToAnchor:self.controlPanel.leadingAnchor constant:14],
         [self.status.trailingAnchor constraintEqualToAnchor:self.spinner.leadingAnchor constant:-8],
@@ -740,7 +750,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
             [self.qualityGroup.trailingAnchor constraintEqualToAnchor:self.controlPanel.trailingAnchor constant:-14],
             [self.episodeTitle.topAnchor constraintEqualToAnchor:self.qualityGroup.bottomAnchor constant:4],
             [self.episodeTitle.leadingAnchor constraintEqualToAnchor:self.controlPanel.leadingAnchor constant:14],
-            [self.episodeTitle.trailingAnchor constraintEqualToAnchor:self.controlPanel.trailingAnchor constant:-14],
+            [self.episodeTitle.trailingAnchor constraintEqualToAnchor:self.controlPanel.trailingAnchor constant:-38],
             [self.status.topAnchor constraintEqualToAnchor:self.episodeTitle.bottomAnchor constant:4],
             [self.status.leadingAnchor constraintEqualToAnchor:self.controlPanel.leadingAnchor constant:14],
             [self.status.trailingAnchor constraintEqualToAnchor:self.spinner.leadingAnchor constant:-6],
@@ -1070,6 +1080,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
         MediaPlaybackViewController *owner=weakSelf;if(!owner||!owner.observedItem||owner.observedItem!=owner.player.currentItem)return;
         [owner updateEstimatedThroughput];
         NSTimeInterval position=CMTimeGetSeconds(time);if(!isfinite(position)||position<0)return;
+        if(owner.videoFrameReady && owner.player.timeControlStatus==AVPlayerTimeControlStatusPlaying)[owner.playbackWave pulse];
         [owner.subtitleOverlay updateForPlaybackTime:position];
         HostPlaybackProgressSample(&owner->_progressEvidence,CACurrentMediaTime(),position,owner.player.rate,owner.videoFrameReady&&owner.player.timeControlStatus==AVPlayerTimeControlStatusPlaying&&!owner.pendingPlaybackSeekTime);
         NSUInteger milestone=owner->_progressEvidence.observed>=30?30:(owner->_progressEvidence.observed>=5?5:0);
@@ -2090,7 +2101,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     [self.cicadaFullscreenHost updatePlayingState:playing enabled:ready&&!self.resumePromptPending];
     double duration=self.cicadaAdapter.duration,position=self.cicadaAdapter.currentPosition;if(!isfinite(position)||position<0)position=0;BOOL seekable=ready&&isfinite(duration)&&duration>0;
     self.cicadaControlsBuilder.seekSlider.enabled=seekable;self.cicadaControlsBuilder.rewindButton.enabled=seekable;self.cicadaControlsBuilder.forwardButton.enabled=seekable;
-    if(!self.cicadaScrubbing){self.cicadaControlsBuilder.seekSlider.value=seekable?(float)MIN(1,MAX(0,position/duration)):0;self.cicadaControlsBuilder.elapsedLabel.text=[self formatMediaTime:isfinite(position)?MAX(0,position):0];}
+    if(!self.cicadaScrubbing && !self.scrubSeekPending){self.cicadaControlsBuilder.seekSlider.value=seekable?(float)MIN(1,MAX(0,position/duration)):0;self.cicadaControlsBuilder.elapsedLabel.text=[self formatMediaTime:isfinite(position)?MAX(0,position):0];}
     self.cicadaControlsBuilder.durationLabel.text=seekable?[self formatMediaTime:duration]:(ready?@"直播":@"--:--");
     NSString *rateStr=[NSString stringWithFormat:@"%.2g×",self.cicadaAdapter.rate];
     if(![[self.cicadaControlsBuilder.rateButton titleForState:UIControlStateNormal] isEqualToString:rateStr]){[self.cicadaControlsBuilder.rateButton setTitle:rateStr forState:UIControlStateNormal];self.cicadaControlsBuilder.rateButton.accessibilityValue=[NSString stringWithFormat:@"%.2g×",self.cicadaAdapter.rate];}
@@ -2110,12 +2121,50 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
 - (void)seekCicadaBy:(NSTimeInterval)delta {if(!self.cicadaAdapter||!self.cicadaControlsBuilder.seekSlider.enabled||self.gestureLockActive)return;double duration=self.cicadaAdapter.duration,target=MIN(duration,MAX(0,self.cicadaAdapter.currentPosition+delta));id adapter=self.cicadaAdapter;[self seekActiveEngineToTime:target completion:^(BOOL finished){if(adapter==self.cicadaAdapter)[self refreshCicadaControls];}];}
 - (void)cicadaRewind {[self seekCicadaBy:-10];}
 - (void)cicadaForward {[self seekCicadaBy:10];}
-- (void)beginCicadaScrubbing {if(!self.cicadaControlsBuilder.seekSlider.enabled)return;self.cicadaScrubbing=YES;self.cicadaScrubWasPlaying=self.cicadaAdapter.state==MediaPlaybackCicadaAdapterStatePlaying;}
-- (void)changeCicadaScrubbing {if(!self.cicadaControlsBuilder.seekSlider.enabled)return;if(!self.cicadaScrubbing)[self beginCicadaScrubbing];self.cicadaControlsBuilder.elapsedLabel.text=[self formatMediaTime:self.cicadaControlsBuilder.seekSlider.value*self.cicadaAdapter.duration];}
-- (void)cancelCicadaScrubbing {self.cicadaScrubbing=NO;[self refreshCicadaControls];[self.controlsOverlay rearmAutoHide];}
+- (void)beginCicadaScrubbing {
+    if(!self.cicadaControlsBuilder.seekSlider.enabled || self.cicadaScrubbing)return;
+    self.scrubRevision++;
+    self.scrubSeekPending=NO;
+    self.cicadaScrubbing=YES;
+}
+- (void)changeCicadaScrubbing {
+    if(!self.cicadaControlsBuilder.seekSlider.enabled)return;
+    if(!self.cicadaScrubbing)[self beginCicadaScrubbing];
+    double duration=self.cicadaAdapter.duration;
+    if(isfinite(duration)&&duration>0)
+        self.cicadaControlsBuilder.elapsedLabel.text=[self formatMediaTime:self.cicadaControlsBuilder.seekSlider.value*duration];
+}
+- (void)cancelCicadaScrubbing {
+    self.scrubRevision++;
+    self.scrubSeekPending=NO;
+    self.cicadaScrubbing=NO;
+    [self refreshCicadaControls];
+    [self.controlsOverlay rearmAutoHide];
+}
 - (void)endCicadaScrubbing {
-    if(!self.cicadaScrubbing||!self.cicadaAdapter)return;self.cicadaScrubbing=NO;id adapter=self.cicadaAdapter;NSUInteger generation=self.playerGeneration;BOOL wasPlaying=self.cicadaScrubWasPlaying;double target=self.cicadaControlsBuilder.seekSlider.value*self.cicadaAdapter.duration;
-    [self seekActiveEngineToTime:target completion:^(BOOL finished){if(generation!=self.playerGeneration||adapter!=self.cicadaAdapter)return;if(finished){if(wasPlaying)[self playActiveEngine];else[self pauseActiveEngine];}[self refreshCicadaControls];[self.controlsOverlay rearmAutoHide];}];
+    if(!self.cicadaScrubbing)return;
+    double duration=self.cicadaAdapter.duration;
+    double target=self.cicadaControlsBuilder.seekSlider.value*duration;
+    if(!self.cicadaAdapter || !isfinite(target) || duration<=0 || !self.cicadaControlsBuilder.seekSlider.enabled){
+        [self cancelCicadaScrubbing];
+        return;
+    }
+    self.cicadaScrubbing=NO;
+    self.scrubSeekPending=YES;
+    id adapter=self.cicadaAdapter;
+    NSUInteger generation=self.playerGeneration,revision=self.scrubRevision,intent=self.playbackIntentGeneration;
+    [self seekActiveEngineToTime:MIN(duration,MAX(0,target)) completion:^(BOOL finished){
+        if(revision!=self.scrubRevision)return;
+        self.scrubSeekPending=NO;
+        if(generation!=self.playerGeneration || adapter!=self.cicadaAdapter)return;
+        // Never undo a pause or visibility change made while the decoder was seeking.
+        if(finished && intent==self.playbackIntentGeneration){
+            if([self sessionWantsPlayback])[self playActiveEngine];
+            else [self pauseActiveEngine];
+        }
+        [self refreshCicadaControls];
+        [self.controlsOverlay rearmAutoHide];
+    }];
 }
 - (void)mountCicadaRenderView:(UIView *)renderView inHost:(UIView *)host {
     if(!renderView||!host){
@@ -2180,7 +2229,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     [self presentViewController:host animated:NO completion:^{
         MediaPlaybackViewController *owner=weakSelf;
         if(owner.cicadaFullscreenHost!=host){
-            owner.cicadaFullscreenEntrySettling=NO;
+            // A late presentation callback must not unlock a newer fullscreen transition.
             if(host.presentingViewController&&!host.isBeingDismissed)[host dismissViewControllerAnimated:NO completion:nil];
             return;
         }
@@ -2267,6 +2316,8 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
 }
 - (void)teardownCicadaAdapterUpdatingUI:(BOOL)updateUI {
     MediaPlaybackCicadaAdapter *adapter=self.cicadaAdapter;self.cicadaAdapter=nil;
+    self.scrubRevision++;
+    self.scrubSeekPending=NO;
     self.cicadaScrubbing=NO;
     if(updateUI)[self restoreVideoFromCicadaFullscreen];
     if(updateUI)[self refreshCicadaControls];
@@ -2496,6 +2547,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     // 进度采样 + 里程碑（移植自直连路径 updateCicadaPosition:）：供诊断确认
     // “确实在播”，并驱动断点续播持久化与跳过按钮。
     BOOL playing=self.cicadaAdapter.state==MediaPlaybackCicadaAdapterStatePlaying&&self.videoFrameReady;
+    if(playing)[self.playbackWave pulse];
     HostPlaybackProgressSample(&self->_progressEvidence,CACurrentMediaTime(),position,self.cicadaAdapter.rate,playing);
     NSUInteger milestone=self->_progressEvidence.observed>=30?30:(self->_progressEvidence.observed>=5?5:0);
     if(milestone>self.progressMilestone){self.progressMilestone=milestone;[RuntimeDiagnostics.shared recordEvent:@"playback_progress_confirmed" category:@"playback" fields:@{@"playback_attempt_id":self.playbackAttemptID?:@"",@"correlation_id":self.diagnosticTraceID?:@"",@"observed_playing_seconds":@(self->_progressEvidence.observed),@"progress_samples":@(self->_progressEvidence.samples),@"milestone_seconds":@(milestone)}];}

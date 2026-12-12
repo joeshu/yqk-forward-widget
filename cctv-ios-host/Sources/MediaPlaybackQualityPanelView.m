@@ -1,3 +1,4 @@
+#import "HostSelectionStrip.h"
 #import "MediaPlaybackQualityPanelView.h"
 
 // HostStylePillButton 会把标题字体写死为 14pt 固定字体；调用点再套一层按
@@ -15,6 +16,8 @@ static void MediaPlaybackApplyScaledPillFont(UIButton *button) {
 @property(nonatomic,strong) UILabel *qualityLabel;
 @property(nonatomic,strong) UIScrollView *qualityScroll;
 @property(nonatomic,strong) UIStackView *qualityButtons;
+@property(nonatomic,weak) UIButton *activeChoice;
+@property(nonatomic) CGFloat revealedWidth;
 @end
 
 @implementation MediaPlaybackQualityPanelView
@@ -46,16 +49,56 @@ static void MediaPlaybackApplyScaledPillFont(UIButton *button) {
     return self;
 }
 
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width=self.qualityScroll.bounds.size.width;
+    if(!self.activeChoice || width<=0 || self.revealedWidth==width)return;
+    [self.qualityScroll layoutIfNeeded];
+    self.revealedWidth=width;
+    HostRevealStripItem(self.qualityScroll,self.activeChoice,NO);
+}
+
 - (void)rebuildWithAlternates:(NSArray *)alternates
                  selectedIndex:(NSInteger)selectedIndex
                         target:(id)target
                         action:(SEL)action {
+    self.activeChoice=nil;
+    self.revealedWidth=0;
+    [self setNeedsLayout];
     for(UIView *view in self.qualityButtons.arrangedSubviews.copy){[self.qualityButtons removeArrangedSubview:view];[view removeFromSuperview];}
     BOOL available=alternates.count>0;self.qualityGroup.spacing=available?3:0;self.qualityLabel.hidden=!available;self.qualityScroll.hidden=!available;self.qualityLabel.text=alternates.count==1?@"清晰度（仅此档可用）":@"清晰度";
     if(!available)return;
     for(NSUInteger index=0;index<alternates.count;index++){
         NSDictionary *alternate=[alternates[index] isKindOfClass:NSDictionary.class]?alternates[index]:nil;if(!alternate)continue;NSString *name=[alternate[@"name"] isKindOfClass:NSString.class]?alternate[@"name"]:[NSString stringWithFormat:@"清晰度 %lu",(unsigned long)index+1];
         UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];button.tag=index;button.accessibilityIdentifier=[NSString stringWithFormat:@"media-quality-%lu",(unsigned long)index];[button setTitle:name forState:UIControlStateNormal];button.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightMedium];button.enabled=alternates.count>1;if(!button.enabled)[button setTitleColor:HostText() forState:UIControlStateDisabled];button.accessibilityLabel=name;button.accessibilityHint=alternates.count==1?@"当前资源仅提供这一档可播放清晰度":@"切换到此视频清晰度";HostStylePillButton(button,(NSInteger)index==selectedIndex);HostApplyContinuousCorners(button,kHostRadiusChip);HostInstallPressFeedback(button);MediaPlaybackApplyScaledPillFont(button);[button addAction:[UIAction actionWithHandler:^(__unused UIAction *a){HostHapticSelection();}] forControlEvents:UIControlEventTouchUpInside];[button addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];[self.qualityButtons addArrangedSubview:button];
+        HostRefineChoice(button,(NSInteger)index==selectedIndex,YES);
+        button.titleLabel.lineBreakMode=NSLineBreakByTruncatingMiddle;
+        NSLayoutConstraint *cap=[button.widthAnchor constraintLessThanOrEqualToAnchor:self.qualityScroll.frameLayoutGuide.widthAnchor multiplier:0.88];
+        cap.priority=UILayoutPriorityDefaultHigh;
+        cap.active=YES;
+        if((NSInteger)index==selectedIndex){
+            self.activeChoice=button;
+            button.accessibilityTraits|=UIAccessibilityTraitSelected;
+        }
+
+    }
+    // Long press any quality to see all options, including truncated names.
+    NSMutableArray<UIAction *> *options=[NSMutableArray array];
+    for(UIButton *choice in self.qualityButtons.arrangedSubviews){
+        __weak UIButton *weakChoice=choice;
+        UIAction *option=[UIAction actionWithTitle:choice.currentTitle?:@"清晰度" image:nil identifier:nil handler:^(__unused UIAction *sender){
+            UIButton *target=weakChoice;
+            if(target.window && target.enabled)[target sendActionsForControlEvents:UIControlEventTouchUpInside];
+        }];
+        option.state=choice.tag==selectedIndex?UIMenuElementStateOn:UIMenuElementStateOff;
+        [options addObject:option];
+    }
+    if(options.count>1){
+        UIMenu *menu=[UIMenu menuWithTitle:@"选择清晰度" children:options];
+        for(UIButton *choice in self.qualityButtons.arrangedSubviews){
+            choice.menu=menu;
+            choice.accessibilityHint=@"轻点切换，长按查看全部清晰度";
+        }
     }
 }
 

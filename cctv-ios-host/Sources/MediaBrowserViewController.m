@@ -1,3 +1,5 @@
+#import "HostGlassBackdropView.h"
+#import "HostSelectionStrip.h"
 #import "LocalMediaViewController.h"
 #import "HostEmptyStateView.h"
 #import "MediaBrowserViewController.h"
@@ -241,6 +243,8 @@ static NSInteger MediaBrowserUniqueIdentityIndex(NSArray *items, NSString *ident
 @property(nonatomic,copy) NSString *inFlightPlaySignature;
 @property(nonatomic) CFTimeInterval inFlightPlayStartedAt;
 @property(nonatomic,strong) MediaAPIClient *preResolveClient;
+@property(nonatomic,copy) NSString *pendingPreResolveSignature;
+@property(nonatomic,copy) void (^promotedPlayCompletion)(id,NSError *);
 @property(nonatomic,copy) NSDictionary *preResolvedResult;
 @property(nonatomic,copy) NSString *preResolvedSignature;
 @property(nonatomic) CFTimeInterval preResolvedAt;
@@ -265,6 +269,11 @@ static NSInteger MediaBrowserUniqueIdentityIndex(NSArray *items, NSString *ident
 - (void)selectEpisode:(UIButton *)sender;
 - (void)shareTitle;
 - (void)copyTitle;
+@property(nonatomic,copy) NSString *pendingFeedAction;
+@property(nonatomic) BOOL feedDetailReady;
+@property(nonatomic) BOOL detailDidAppear;
+- (void)playCurrentEpisode;
+- (void)performPendingFeedAction;
 - (void)scrollToEpisodes;
 - (NSString *)posterURL;
 - (void)restoreSelectionFromDetail:(NSDictionary *)previousDetail;
@@ -349,6 +358,8 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
 }
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    self.detailDidAppear=NO;
+    self.pendingFeedAction=nil;
     UIGestureRecognizer *popGesture=self.navigationController.interactivePopGestureRecognizer;
     if(popGesture.delegate==self)popGesture.delegate=self.previousPopDelegate;
     if(!self.isMovingFromParentViewController)return;
@@ -490,7 +501,12 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     UIView *hero=[UIView new];self.heroView=hero;hero.translatesAutoresizingMaskIntoConstraints=NO;hero.backgroundColor=UIColor.blackColor;hero.layer.cornerRadius=0;hero.clipsToBounds=YES;hero.accessibilityIdentifier=@"media-detail-backdrop";
     self.posterPlaceholder=[UIView new];self.posterPlaceholder.translatesAutoresizingMaskIntoConstraints=NO;self.posterPlaceholder.backgroundColor=HostNeutralSurface();[hero addSubview:self.posterPlaceholder];
     UIImageView *placeholderIcon=[UIImageView new];placeholderIcon.translatesAutoresizingMaskIntoConstraints=NO;placeholderIcon.image=[UIImage systemImageNamed:@"film"];placeholderIcon.contentMode=UIViewContentModeScaleAspectFit;placeholderIcon.tintColor=[UIColor.secondaryLabelColor colorWithAlphaComponent:0.7];[self.posterPlaceholder addSubview:placeholderIcon];
-    self.posterView=[UIImageView new];self.posterView.translatesAutoresizingMaskIntoConstraints=NO;self.posterView.contentMode=UIViewContentModeScaleAspectFill;self.posterView.clipsToBounds=YES;self.posterView.opaque=NO;self.posterView.backgroundColor=UIColor.clearColor;[hero addSubview:self.posterView];
+    HostGlassBackdropView *cinema=[[HostCinemaBackdropView alloc] initWithFrame:self.view.bounds];
+    cinema.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    [self.view insertSubview:cinema atIndex:0];
+    HostCinemaArtworkView *art=[HostCinemaArtworkView new];
+    art.cinemaBackdrop=cinema;
+    self.posterView=art;self.posterView.translatesAutoresizingMaskIntoConstraints=NO;self.posterView.contentMode=UIViewContentModeScaleAspectFill;self.posterView.clipsToBounds=YES;self.posterView.opaque=NO;self.posterView.backgroundColor=UIColor.clearColor;[hero addSubview:self.posterView];
     self.heroBlurView=[[UIVisualEffectView alloc] initWithEffect:UIAccessibilityIsReduceTransparencyEnabled()?nil:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark]];self.heroBlurView.translatesAutoresizingMaskIntoConstraints=NO;self.heroBlurView.userInteractionEnabled=NO;self.posterView.alpha=0.88;self.heroBlurView.alpha=0.22;self.heroBlurView.hidden=NO;[hero addSubview:self.heroBlurView];
     UIView *shade=[UIView new];shade.translatesAutoresizingMaskIntoConstraints=NO;shade.backgroundColor=UIColor.clearColor;shade.userInteractionEnabled=NO;[hero addSubview:shade];
     // Keep the title readable over bright posters with embedded promotional text.
@@ -640,7 +656,21 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
 }
 - (void)teardownInlinePlayback {MediaPlaybackViewController *player=self.inlinePlaybackController;if(!player)return;self.inlinePlaybackController=nil;self.playButton.hidden=NO;self.contentStack.layoutMargins=UIEdgeInsetsMake(0,14,20,14);[player teardownAfterScreenExit];[player teardownCicadaAdapter];[player willMoveToParentViewController:nil];[player.view removeFromSuperview];[self.inlinePlaybackDock removeFromSuperview];self.inlinePlaybackDock=nil;[player removeFromParentViewController];}
 - (void)goBack {[self.navigationController popViewControllerAnimated:YES];}
-- (void)viewDidAppear:(BOOL)animated {[super viewDidAppear:animated];[self.inlinePlaybackController resumeAfterVisibilityChange];}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    self.detailDidAppear=YES;
+    [self.inlinePlaybackController resumeAfterVisibilityChange];
+    [self performPendingFeedAction];
+}
+- (void)performPendingFeedAction {
+    // A cache hit can arrive inside viewDidLoad, before the push has completed.
+    if(!self.pendingFeedAction || !self.feedDetailReady || !self.detailDidAppear ||
+       !self.lines.count || !self.view.window || self.navigationController.topViewController!=self)return;
+    NSString *action=self.pendingFeedAction;
+    self.pendingFeedAction=nil;
+    if([action isEqual:@"play"])[self playCurrentEpisode];
+    else {[self.view layoutIfNeeded];[self scrollToEpisodes];}
+}
 - (void)viewDidDisappear:(BOOL)animated {[super viewDidDisappear:animated];[self.scrollView.refreshControl endRefreshing];[self.inlinePlaybackController pauseForBackground];if(self.isMovingFromParentViewController){self.generation++;[self.client cancel];[self invalidatePreResolvedResult];[self teardownInlinePlayback];}}
 - (void)scrollToEpisodes {CGRect rect=[self.episodeTitle convertRect:self.episodeTitle.bounds toView:self.scrollView];CGFloat y=MAX(-self.scrollView.adjustedContentInset.top,rect.origin.y-12);[self.scrollView setContentOffset:CGPointMake(0,y) animated:YES];}
 - (void)showTemporaryStatus:(NSString *)text {self.status.text=text;self.status.hidden=NO;__weak typeof(self) weakSelf=self;dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{MediaDetailViewController *owner=weakSelf;if(!owner)return;if([owner.status.text isEqualToString:text])owner.status.hidden=YES;});}
@@ -660,10 +690,29 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     if(![result isKindOfClass:NSDictionary.class]||![context isKindOfClass:NSDictionary.class])return;
     if(self.inlinePlaybackController){[self.inlinePlaybackController playInlineResult:result context:context];self.heroView.hidden=YES;self.playButton.hidden=YES;return;}
     MediaPlaybackViewController *player=[MediaPlaybackViewController new];player.embeddedMode=YES;player.onPlaybackWillStart=self.onPlaybackWillStart;player.result=result;player.context=context;self.inlinePlaybackController=player;
-    __weak typeof(self) weakSelf=self;player.onEpisodeSelectionChanged=^(NSDictionary *updatedContext){MediaDetailViewController *owner=weakSelf;if(!owner)return;NSArray *lines=owner.lines;NSInteger lineIndex=[updatedContext[@"lineIndex"] integerValue],episodeIndex=[updatedContext[@"episodeIndex"] integerValue];NSString *episodeID=[updatedContext[@"episodeID"] description]?:@"",*episodeName=[updatedContext[@"episodeName"] description]?:@"";BOOL matched=NO;
+    __weak MediaPlaybackViewController *sourcePlayer=player;
+    __weak typeof(self) weakSelf=self;
+    player.onEpisodeSelectionChanged=^(NSDictionary *updatedContext){
+        MediaDetailViewController *owner=weakSelf;
+        if(!owner || !sourcePlayer || owner.inlinePlaybackController!=sourcePlayer)return;
+        NSArray *lines=owner.lines;NSInteger lineIndex=[updatedContext[@"lineIndex"] integerValue],episodeIndex=[updatedContext[@"episodeIndex"] integerValue];NSString *episodeID=[updatedContext[@"episodeID"] description]?:@"",*episodeName=[updatedContext[@"episodeName"] description]?:@"";BOOL matched=NO;
         if(lineIndex>=0&&lineIndex<lines.count){NSArray *episodes=[lines[(NSUInteger)lineIndex][@"episodes"] isKindOfClass:NSArray.class]?lines[(NSUInteger)lineIndex][@"episodes"]:@[];if(episodeIndex>=0&&episodeIndex<episodes.count){NSDictionary *candidate=episodes[(NSUInteger)episodeIndex];matched=!episodeID.length&&!episodeName.length||(episodeID.length&&[[candidate[@"id"] description] isEqual:episodeID])||(!episodeID.length&&episodeName.length&&[[candidate[@"name"] description] localizedCaseInsensitiveCompare:episodeName]==NSOrderedSame);}}
         if(!matched&&(episodeID.length||episodeName.length)){for(NSUInteger line=0;line<lines.count&&!matched;line++){NSArray *episodes=[lines[line][@"episodes"] isKindOfClass:NSArray.class]?lines[line][@"episodes"]:@[];for(NSUInteger episode=0;episode<episodes.count;episode++){NSDictionary *candidate=episodes[episode];if((episodeID.length&&[[candidate[@"id"] description] isEqual:episodeID])||(!episodeID.length&&episodeName.length&&[[candidate[@"name"] description] localizedCaseInsensitiveCompare:episodeName]==NSOrderedSame)){lineIndex=(NSInteger)line;episodeIndex=(NSInteger)episode;matched=YES;break;}}}}
-        if(!matched||lineIndex<0||lineIndex>=lines.count)return;NSArray *episodes=[lines[(NSUInteger)lineIndex][@"episodes"] isKindOfClass:NSArray.class]?lines[(NSUInteger)lineIndex][@"episodes"]:@[];if(episodeIndex<0||episodeIndex>=episodes.count)return;if(owner.selectedLineIndex!=lineIndex||owner.selectedEpisodeIndex!=episodeIndex){owner.generation++;owner.inFlightPlaySignature=nil;[owner.client cancel];}owner.selectedLineIndex=lineIndex;owner.selectedEpisodeIndex=episodeIndex;NSInteger grp=CCTVEpisodeGroupForSourceIndex((NSUInteger)episodeIndex,episodes.count,owner.episodeOrderReversed);owner.episodePage=grp==NSNotFound?0:grp;owner.resumeEntry=nil;[owner updateRouteAndEpisodeViews];};
+        if(!matched||lineIndex<0||lineIndex>=lines.count)return;NSArray *episodes=[lines[(NSUInteger)lineIndex][@"episodes"] isKindOfClass:NSArray.class]?lines[(NSUInteger)lineIndex][@"episodes"]:@[];if(episodeIndex<0||episodeIndex>=episodes.count)return;BOOL changed=owner.selectedLineIndex!=lineIndex||owner.selectedEpisodeIndex!=episodeIndex;
+        if(changed){
+            owner.generation++;
+            owner.inFlightPlaySignature=nil;
+            [owner.client cancel];
+        }
+        NSInteger grp=CCTVEpisodeGroupForSourceIndex((NSUInteger)episodeIndex,episodes.count,owner.episodeOrderReversed);
+        NSInteger page=grp==NSNotFound?0:grp;
+        if(!changed && owner.episodePage==page && !owner.resumeEntry)return;
+        owner.selectedLineIndex=lineIndex;
+        owner.selectedEpisodeIndex=episodeIndex;
+        owner.episodePage=page;
+        owner.resumeEntry=nil;
+        [owner updateRouteAndEpisodeViews];
+    };
     if(self.heroSpacer){[self.contentStack removeArrangedSubview:self.heroSpacer];[self.heroSpacer removeFromSuperview];self.heroSpacer=nil;}
     [self addChildViewController:player];[player loadViewIfNeeded];
     UIView *dock=[UIView new];dock.translatesAutoresizingMaskIntoConstraints=NO;dock.backgroundColor=UIColor.blackColor;dock.layer.cornerRadius=14;dock.layer.cornerCurve=kCACornerCurveContinuous;dock.clipsToBounds=YES;dock.accessibilityIdentifier=@"media-detail-floating-player";dock.accessibilityLabel=@"悬浮播放画面";[self.view addSubview:dock];self.inlinePlaybackDock=dock;
@@ -700,6 +749,8 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
 - (void)loadDetail { [self loadDetailRefreshing:NO]; }
 - (void)reloadDetail { [self loadDetailRefreshing:YES]; }
 - (void)loadDetailRefreshing:(BOOL)forceRefresh {
+    self.feedDetailReady=NO;
+    if(forceRefresh)self.pendingFeedAction=nil;
     self.detailRetryButton.hidden=YES;
     NSUInteger generation=++self.generation;
     [self.client cancel];
@@ -758,6 +809,8 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
         if(self.lines.count){
             [RuntimeDiagnostics.shared recordEvent:@"media_detail_cache_hit" category:@"media_api" fields:@{@"correlation_id":self.diagnosticTraceID?:@"",@"service_id":self.source[@"id"]?:@"",@"cache_stale":@(cacheStale),@"elapsed_ms":@((NSInteger)(MAX(0,CACurrentMediaTime()-startedAt)*1000)),@"network_skipped":@(!cacheStale&&!forceRefresh)}];
             if(!forceRefresh){[self.spinner stopAnimating];self.status.hidden=YES;}
+            self.feedDetailReady=!cacheStale&&!forceRefresh;
+            [self performPendingFeedAction];
             if(!cacheStale&&!forceRefresh)return;
             if(forceRefresh){
                 self.status.text=@"正在重新加载影片详情与分集…";
@@ -848,7 +901,9 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
                 owner.status.text=@"";owner.status.hidden=YES;
                 if(!owner.resumeEntry){NSString *sourceID=owner.source[@"id"]?:@"",*itemID=owner.item[@"id"]?[owner.item[@"id"] description]:@"";owner.resumeEntry=[MediaPlaybackStateStore latestHistoryForSourceID:sourceID provider:owner.provider?:@"" itemID:itemID];}
                 [owner restoreResumeEntrySelection];[owner refreshDetailHeader];[owner updateRouteAndEpisodeViews];
-                [owner preResolveSelectedEpisodeIfNeeded];
+                owner.feedDetailReady=YES;
+                if(![owner.pendingFeedAction isEqual:@"play"])[owner preResolveSelectedEpisodeIfNeeded];
+                [owner performPendingFeedAction];
                 [MediaAdaptationMonitor.shared recordAPICallWithOperation:@"detail" source:owner.source provider:owner.provider arguments:args result:sanitizedDetail error:nil elapsedMs:elapsedMS];
                 if(!owner.lines.count){
                     owner.status.text=@"此来源未返回可播放分集，请更换站点或检查源配置";owner.status.hidden=NO;
@@ -1053,6 +1108,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
         [button setTitle:name forState:UIControlStateNormal];
         button.accessibilityIdentifier=[NSString stringWithFormat:@"media-detail-route-%lu",(unsigned long)index];
         HostStylePillButton(button,index==self.selectedLineIndex);
+        HostRefineChoice(button,index==self.selectedLineIndex,YES);
         MediaBrowserApplyScaledPillFont(button);
     }
     NSArray *episodes=self.selectedLineIndex<self.lines.count&&[self.lines[self.selectedLineIndex][@"episodes"] isKindOfClass:NSArray.class]?self.lines[self.selectedLineIndex][@"episodes"]:@[];self.selectedEpisodeIndex=episodes.count?MIN(MAX(0,self.selectedEpisodeIndex),(NSInteger)episodes.count-1):0;self.episodeTitle.text=[NSString stringWithFormat:@"选集 · %lu 集",(unsigned long)episodes.count];
@@ -1121,6 +1177,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
                 button.tag=index;
                 button.accessibilityIdentifier=[NSString stringWithFormat:@"media-detail-episode-%lu",(unsigned long)index];
                 HostStylePillButton(button,isSel);
+                HostRefineChoice(button,isSel,NO);
                 if(isRes){
                     button.layer.borderWidth=1.2;
                     HostSetLayerBorderColor(button,HostAccent());
@@ -1141,7 +1198,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
                     button.contentEdgeInsets=UIEdgeInsetsZero;
                     button.titleLabel.numberOfLines=1;
                 }
-                button.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+                button.titleLabel.font=HostRoundedFont(16,isSel?UIFontWeightBold:UIFontWeightMedium,UIFontTextStyleSubheadline);
                 button.titleLabel.adjustsFontForContentSizeCategory=YES;
                 button.titleLabel.adjustsFontSizeToFitWidth=YES;
                 button.titleLabel.minimumScaleFactor=0.78;
@@ -1210,7 +1267,15 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
 - (void)invalidatePreResolvedResult {
     // M03：作废已完成的预解析对象并取消在途预解析。详情重载/换线/换解析器/
     // 退出时调用；只清预解析，不动主 client 与当前播放。
-    [self.preResolveClient cancel];
+    MediaAPIClient *pending=self.preResolveClient;
+    if(self.promotedPlayCompletion && [self.inFlightPlaySignature isEqualToString:self.pendingPreResolveSignature]){
+        self.inFlightPlaySignature=nil;
+        [self.spinner stopAnimating];
+    }
+    self.preResolveClient=nil;
+    self.pendingPreResolveSignature=nil;
+    self.promotedPlayCompletion=nil;
+    [pending cancel];
     self.preResolvedResult=nil;
     self.preResolvedSignature=nil;
 }
@@ -1221,7 +1286,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     NSArray *episodes=lineIndex>=0&&lineIndex<self.lines.count&&[self.lines[lineIndex][@"episodes"] isKindOfClass:NSArray.class]?self.lines[lineIndex][@"episodes"]:@[];
     NSDictionary *line=lineIndex>=0&&lineIndex<self.lines.count?[self.lines[lineIndex] isKindOfClass:NSDictionary.class]?self.lines[lineIndex]:@{}:@{};
     NSDictionary *episode=episodeIndex>=0&&episodeIndex<episodes.count?[episodes[episodeIndex] isKindOfClass:NSDictionary.class]?episodes[episodeIndex]:@{}:@{};
-    return [NSString stringWithFormat:@"%@|%@|%@|%lu|%ld:%ld|%@|%@|%@",
+    return [NSString stringWithFormat:@"%@|%@|%@|%lu|%ld:%ld|%@|%@|%@|%d",
         MediaSourceConnectionFingerprint(self.source)?:@"",
         self.provider?:@"",
         [self.item[@"id"] description]?:@"",
@@ -1229,7 +1294,8 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
         (long)lineIndex,(long)episodeIndex,
         [line[@"id"] description]?:@"",
         [episode[@"id"] description]?:@"",
-        [self selectedPlaybackParserID]?:@""];
+        [self selectedPlaybackParserID]?:@"",
+        [NSUserDefaults.standardUserDefaults boolForKey:@"cctv.allowPublicMediaResolvers"]];
 }
 - (void)preResolveSelectedEpisodeIfNeeded {
     if(self.inlinePlaybackController||self.selectedLineIndex<0||self.selectedLineIndex>=self.lines.count)return;
@@ -1243,15 +1309,26 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     NSString *vodTitle=MediaDetailPreferredTitle([self safeDetailString:self.detail[@"name"]],[self safeDetailString:self.item[@"name"]],[self safeDetailString:self.item[@"id"]],[self safeDetailString:self.detail[@"description"]]);
     NSMutableDictionary *args=[@{@"id":episode[@"id"]?:@"",@"lineId":line[@"id"]?:@"",@"parserID":parserID?:@"",@"vodName":vodTitle?:@"",@"episodeName":[episode[@"name"] description]?:@"",@"episodeIndex":@(self.selectedEpisodeIndex),@"allowPublicMediaResolvers":@([NSUserDefaults.standardUserDefaults boolForKey:@"cctv.allowPublicMediaResolvers"])} mutableCopy];
     if(self.provider.length)args[@"provider"]=self.provider;
-    [self.preResolveClient cancel];
+    if(self.inFlightPlaySignature || [self.pendingPreResolveSignature isEqualToString:sig])return;
+    [self invalidatePreResolvedResult];
     NSString *preCatalogID=[self.source[@"catalogID"] isKindOfClass:NSString.class]?self.source[@"catalogID"]:([self.source[@"tvboxCatalogID"] isKindOfClass:NSString.class]?self.source[@"tvboxCatalogID"]:@"");
     self.preResolveClient=self.source?(MediaSourceUsesNativeCatalogAPI(self.source)?[[MediaAPIClient alloc] initWithTVBoxSource:self.source]:[[MediaAPIClient alloc] initWithPort:[self.source[@"port"] integerValue] catalogID:preCatalogID]):nil;
     if(!self.preResolveClient)return;
     NSUInteger generation=self.generation;
     __weak typeof(self) weakSelf=self;
+    self.pendingPreResolveSignature=sig;
+    __weak MediaAPIClient *request=self.preResolveClient;
     [self.preResolveClient call:@"play" arguments:args correlationID:self.diagnosticTraceID completion:^(id result,NSError *error){
         MediaDetailViewController *owner=weakSelf;
-        if(!owner||owner.generation!=generation||error||![result isKindOfClass:NSDictionary.class])return;
+        if(!owner || !request || owner.preResolveClient!=request)return;
+        void (^promoted)(id,NSError *)=owner.promotedPlayCompletion;
+        owner.promotedPlayCompletion=nil;
+        owner.pendingPreResolveSignature=nil;
+        if(promoted){
+            promoted(result,error);
+            return;
+        }
+        if(owner.generation!=generation||error||![result isKindOfClass:NSDictionary.class])return;
         NSString *url=[result[@"url"] isKindOfClass:NSString.class]?result[@"url"]:@"";
         if(!url.length)return;
         owner.preResolvedResult=result;
@@ -1261,6 +1338,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
 }
 - (void)playCurrentEpisode {NSArray *episodes=self.selectedLineIndex<self.lines.count&&[self.lines[self.selectedLineIndex][@"episodes"] isKindOfClass:NSArray.class]?self.lines[self.selectedLineIndex][@"episodes"]:@[];if(!episodes.count)return;if(self.selectedEpisodeIndex<0||self.selectedEpisodeIndex>=episodes.count)self.selectedEpisodeIndex=0;[self resolveAndPlaySelectedEpisode];}
 - (void)resolveAndPlaySelectedEpisode {
+    self.pendingFeedAction=nil;
     if(self.selectedLineIndex>=self.lines.count)return;NSArray *episodes=[self.lines[self.selectedLineIndex][@"episodes"] isKindOfClass:NSArray.class]?self.lines[self.selectedLineIndex][@"episodes"]:@[];if(self.selectedEpisodeIndex<0||self.selectedEpisodeIndex>=episodes.count)return;
     NSString *parserID=[self selectedPlaybackParserID];
     NSString *playSignature=[self episodeResolveSignatureForLineIndex:self.selectedLineIndex episodeIndex:self.selectedEpisodeIndex];
@@ -1281,13 +1359,22 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     }
     if(self.inFlightPlaySignature&&[self.inFlightPlaySignature isEqualToString:playSignature]&&(now-self.inFlightPlayStartedAt)<1.5)return;
     self.inFlightPlaySignature=playSignature;self.inFlightPlayStartedAt=now;
-    [self.preResolveClient cancel];
+    BOOL promote=[self.pendingPreResolveSignature isEqualToString:playSignature];
+    if(!promote)[self invalidatePreResolvedResult];
     NSInteger requestedLineIndex=self.selectedLineIndex,requestedEpisodeIndex=self.selectedEpisodeIndex;NSString *requestedEpisodeID=[episode[@"id"] description]?:@"";NSUInteger generation=++self.generation;[self.client cancel];self.status.hidden=NO;self.status.text=[NSString stringWithFormat:@"正在解析 %@…",episode[@"name"]?:@"当前分集"];if(self.inlinePlaybackController){self.inlinePlaybackController.status.text=self.status.text;self.inlinePlaybackController.status.accessibilityLabel=self.status.text;[self.inlinePlaybackController.spinner startAnimating];}[self.spinner startAnimating];[RuntimeDiagnostics.shared recordEvent:@"episode_resolve_requested" category:@"media_api" fields:@{@"correlation_id":self.diagnosticTraceID?:@"", @"service_id":self.source[@"id"]?:@"", @"provider_id":self.provider?:@"", @"source_revision":@(MediaSourceConnectionRevision(self.source)), @"request_generation":@(generation), @"line_index":@(self.selectedLineIndex), @"episode_index":@(self.selectedEpisodeIndex), @"line_count":@(self.lines.count), @"episode_count":@(episodes.count), @"episode_has_id":@([episode[@"id"] description].length>0), @"line_has_id":@([line[@"id"] description].length>0)}];
     NSString *vodTitle=MediaDetailPreferredTitle([self safeDetailString:self.detail[@"name"]],[self safeDetailString:self.item[@"name"]],[self safeDetailString:self.item[@"id"]],[self safeDetailString:self.detail[@"description"]]);NSMutableDictionary *args=[@{@"id":episode[@"id"]?:@"",@"lineId":line[@"id"]?:@"",@"parserID":parserID,@"vodName":vodTitle,@"episodeName":[episode[@"name"] description]?:@"",@"episodeIndex":@(self.selectedEpisodeIndex),@"allowPublicMediaResolvers":@([NSUserDefaults.standardUserDefaults boolForKey:@"cctv.allowPublicMediaResolvers"])} mutableCopy];if(self.provider.length)args[@"provider"]=self.provider;__weak typeof(self) weakSelf=self;
-    [self.client call:@"play" arguments:args correlationID:self.diagnosticTraceID completion:^(id result,NSError *error){MediaDetailViewController *owner=weakSelf;if(!owner)return;NSArray *curEps=(owner.selectedLineIndex>=0&&owner.selectedLineIndex<(NSInteger)owner.lines.count&&[owner.lines[(NSUInteger)owner.selectedLineIndex][@"episodes"] isKindOfClass:NSArray.class])?owner.lines[(NSUInteger)owner.selectedLineIndex][@"episodes"]:@[];NSString *curEpID=(owner.selectedEpisodeIndex>=0&&owner.selectedEpisodeIndex<(NSInteger)curEps.count)?([curEps[(NSUInteger)owner.selectedEpisodeIndex][@"id"] description]?:@""):@"";BOOL selMismatch=(owner.selectedLineIndex!=requestedLineIndex||owner.selectedEpisodeIndex!=requestedEpisodeIndex||(requestedEpisodeID.length&&![curEpID isEqualToString:requestedEpisodeID]));if(owner.generation!=generation||selMismatch){[RuntimeDiagnostics.shared recordEvent:@"episode_resolve_response_discarded" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"", @"request_generation":@(generation), @"current_generation":@(owner.generation), @"reason":@"superseded_selection"}];return;}owner.inFlightPlaySignature=nil;[owner.spinner stopAnimating];owner.status.hidden=NO;
+    void (^finishPlay)(id,NSError *)=^(id result,NSError *error){MediaDetailViewController *owner=weakSelf;if(!owner)return;NSArray *curEps=(owner.selectedLineIndex>=0&&owner.selectedLineIndex<(NSInteger)owner.lines.count&&[owner.lines[(NSUInteger)owner.selectedLineIndex][@"episodes"] isKindOfClass:NSArray.class])?owner.lines[(NSUInteger)owner.selectedLineIndex][@"episodes"]:@[];NSString *curEpID=(owner.selectedEpisodeIndex>=0&&owner.selectedEpisodeIndex<(NSInteger)curEps.count)?([curEps[(NSUInteger)owner.selectedEpisodeIndex][@"id"] description]?:@""):@"";BOOL selMismatch=(owner.selectedLineIndex!=requestedLineIndex||owner.selectedEpisodeIndex!=requestedEpisodeIndex||(requestedEpisodeID.length&&![curEpID isEqualToString:requestedEpisodeID]));if(owner.generation!=generation||selMismatch){[RuntimeDiagnostics.shared recordEvent:@"episode_resolve_response_discarded" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"", @"request_generation":@(generation), @"current_generation":@(owner.generation), @"reason":@"superseded_selection"}];return;}owner.inFlightPlaySignature=nil;[owner.spinner stopAnimating];owner.status.hidden=NO;
         if(error||![result isKindOfClass:NSDictionary.class]){[RuntimeDiagnostics.shared recordEvent:@"episode_resolve_failed" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"", @"service_id":owner.source[@"id"]?:@"", @"provider_id":owner.provider?:@"", @"request_generation":@(generation), @"line_index":@(owner.selectedLineIndex), @"episode_index":@(owner.selectedEpisodeIndex), @"error_domain":error.domain?:@"", @"error_code":@(error.code), @"error_message":error.localizedDescription?:@"", @"result_received":@([result isKindOfClass:NSDictionary.class])}];BOOL noMedia=[error.userInfo[@"plugin_error_code"] isEqual:@"NO_MEDIA"];owner.status.text=noMedia?@"此线路没有返回可播放地址 · 请切换线路或重试":[NSString stringWithFormat:@"解析失败：%@",error.localizedDescription?:@"来源没有返回可播放结果"];if(owner.inlinePlaybackController){[owner.inlinePlaybackController.spinner stopAnimating];owner.inlinePlaybackController.status.text=owner.status.text;owner.inlinePlaybackController.status.accessibilityLabel=owner.status.text;}[owner.scrollView setContentOffset:CGPointMake(0,-owner.scrollView.adjustedContentInset.top) animated:YES];[owner updateRouteAndEpisodeViews];return;}
         [RuntimeDiagnostics.shared recordEvent:@"episode_resolve_succeeded" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"", @"service_id":owner.source[@"id"]?:@"", @"provider_id":owner.provider?:@"", @"source_revision":@(MediaSourceConnectionRevision(owner.source)), @"request_generation":@(generation), @"line_index":@(owner.selectedLineIndex), @"episode_index":@(owner.selectedEpisodeIndex), @"result_has_media_url":@([result[@"url"] isKindOfClass:NSString.class]&&[result[@"url"] length]>0), @"result_parse_mode":@([result[@"parse"] respondsToSelector:@selector(integerValue)]?[result[@"parse"] integerValue]:0), @"result_alternate_count":@([result[@"alternates"] isKindOfClass:NSArray.class]?[result[@"alternates"] count]:0)}];owner.status.hidden=YES;NSDictionary *context=@{@"source":owner.source?:@{},@"provider":owner.provider?:@"",@"item":owner.item?:@{},@"detail":owner.detail?:@{},@"seasonIndex":@(owner.usesResumeSeason?owner.resumeSeasonIndex:-1),@"episodeID":[episode[@"id"] description]?:@"",@"episodeName":[episode[@"name"] description]?:@"",@"lineIndex":@(owner.selectedLineIndex),@"episodeIndex":@(owner.selectedEpisodeIndex),@"parserID":parserID,@"sourceRevision":@(MediaSourceConnectionRevision(owner.source)),@"correlationID":owner.diagnosticTraceID?:@""};if(owner.onPlay)owner.onPlay(result,context);
-    }];
+    };
+    if(promote){
+        // Keep the original transport and deadline, but deliver through the foreground selection guards.
+        self.promotedPlayCompletion=finishPlay;
+        [RuntimeDiagnostics.shared recordEvent:@"episode_resolve_reused_pending" category:@"media_api"
+            fields:@{@"correlation_id":self.diagnosticTraceID?:@"", @"request_generation":@(generation)}];
+        return;
+    }
+    [self.client call:@"play" arguments:args correlationID:self.diagnosticTraceID completion:finishPlay];
 }
 - (void)reloadThemeAppearance {self.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();if(!self.isViewLoaded)return;self.view.backgroundColor=HostBackground();self.view.tintColor=HostAccent();self.metadataLabel.textColor=HostText();self.descriptionLabel.textColor=HostSecondaryText();[self.descriptionToggle setTitleColor:HostAccent() forState:UIControlStateNormal];self.status.textColor=HostSecondaryText();self.episodeTitle.textColor=HostText();self.pageLabel.textColor=HostSecondaryText();HostStylePillButton(self.playButton,YES);MediaBrowserApplyScaledPillFont(self.playButton);[self updateFavoriteButton];[self updateParserSelectionButton];[self updateRouteAndEpisodeViews];if(self.inlinePlaybackController)[self.inlinePlaybackController reloadThemeAppearance];}
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {[super traitCollectionDidChange:previousTraitCollection];if([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection])[self reloadThemeAppearance];}
@@ -1783,6 +1870,7 @@ typedef NS_ENUM(NSInteger, MediaContentMode) { MediaContentModeFeatured, MediaCo
 - (void)pushMediaDetail:(MediaDetailViewController *)detail;
 - (void)openHomeFavorite:(NSDictionary *)entry;
 - (void)openHomeRecommendation:(NSDictionary *)item source:(NSDictionary *)source provider:(NSString *)provider;
+- (void)openHomeRecommendation:(NSDictionary *)item source:(NSDictionary *)source provider:(NSString *)provider intent:(NSString *)intent;
 - (void)openPendingHomeDetailForSource:(NSDictionary *)source provider:(NSString *)provider;
 - (void)browseRecommendations;
 - (void)applyHomeResult:(NSDictionary *)result;
@@ -1954,7 +2042,16 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
         self.homeTopImmersiveScrim.frame=targetScrimFrame;
         self.homeTopGlassBlurView.frame=self.homeTopImmersiveScrim.bounds;
     }
-    CGFloat progress=MIN(1,MAX(0,(self.grid.contentOffset.y+next.top)/120));CGFloat alpha=0.0*(hero?progress:0.0);self.homeTopGlassBlurView.alpha=0.0;self.homeTopGlassBlurView.hidden=YES;self.homeTopImmersiveScrim.alpha=0.0;self.homeTopImmersiveScrim.hidden=YES;
+    CGFloat progress=MIN(1,MAX(0,(self.grid.contentOffset.y+next.top)/120));
+    CGFloat alpha=hero?.22:.12;
+    self.homeTopGlassBlurView.alpha=0.0;self.homeTopGlassBlurView.hidden=YES;
+    if(self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark && ![NSUserDefaults.standardUserDefaults boolForKey:@"cctv.cinemaDisabled.v1"]){
+        self.homeTopImmersiveScrim.hidden=NO;
+        self.homeTopImmersiveScrim.alpha=.65+.35*progress;
+        self.homeTopImmersiveGradient.opacity=1;
+    }else{
+        self.homeTopImmersiveScrim.alpha=0.0;self.homeTopImmersiveScrim.hidden=YES;
+    }
     [CATransaction begin];[CATransaction setDisableActions:YES];
     self.homeTopImmersiveGradient.frame=self.homeTopImmersiveScrim.bounds;
     self.homeTopImmersiveGradient.colors=@[(id)[UIColor colorWithWhite:0 alpha:alpha].CGColor,(id)[UIColor colorWithWhite:0 alpha:alpha*.75].CGColor,(id)UIColor.clearColor.CGColor];
@@ -1986,7 +2083,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     if(self.homeMode){self.nextHomeLoadTrigger=@"media_pull_refresh";[self loadHome];}else{self.page=1;[self loadListing:NO];}
 }
 - (void)updateCategorySelection {
-    for(UIButton *button in self.categories.arrangedSubviews){BOOL selected=[button.accessibilityIdentifier isEqual:self.category]||([button.accessibilityIdentifier isEqual:@"__featured__"]&&self.homeMode);HostStylePillButton(button,selected);MediaBrowserApplyScaledPillFont(button);button.layer.cornerRadius=17;[button setTitleColor:selected?HostOnAccent():HostSecondaryText() forState:UIControlStateNormal];if(selected){button.backgroundColor=HostAccent();HostSetLayerBorderColor(button,HostAccent());}button.accessibilityTraits=UIAccessibilityTraitButton|(selected?UIAccessibilityTraitSelected:0);}
+    for(UIButton *button in self.categories.arrangedSubviews){BOOL selected=[button.accessibilityIdentifier isEqual:self.category]||([button.accessibilityIdentifier isEqual:@"__featured__"]&&self.homeMode);HostStylePillButton(button,selected);HostRefineChoice(button,selected,NO);MediaBrowserApplyScaledPillFont(button);button.layer.cornerRadius=17;[button setTitleColor:selected?HostOnAccent():HostSecondaryText() forState:UIControlStateNormal];if(selected){button.backgroundColor=HostAccent();HostSetLayerBorderColor(button,HostAccent());}button.accessibilityTraits=UIAccessibilityTraitButton|(selected?UIAccessibilityTraitSelected:0);}
 }
 - (NSString *)categorySessionKey {return [NSString stringWithFormat:@"%@|%@",[self stateKeyForSource:self.source provider:self.provider],self.category?:@""];}
 - (void)saveCategorySession {
@@ -2032,6 +2129,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     self.watchHistoryLookup=nil;
+    [(MediaFeedView *)self.grid refreshLibraryIndicators];
     if(self.foregroundCheckNeeded){[self resumeAfterForeground];return;}
     if(self.resumeCancelledMediaRequestOnAppear){self.resumeCancelledMediaRequestOnAppear=NO;NSString *operation=self.cancelledMediaOperation?:@"";BOOL wasAppend=self.cancelledMediaRequestWasAppend;self.cancelledMediaOperation=nil;
         [RuntimeDiagnostics.shared recordEvent:@"media_request_resumed_after_page_return" category:@"media_api" fields:@{@"service_id":self.source[@"id"]?:@"", @"operation":operation, @"append":@(wasAppend), @"correlation_id":self.diagnosticTraceID?:@""}];
@@ -2065,13 +2163,18 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(searchHistorySettingChanged:) name:@"MediaGlobalSearchHistoryDidChange" object:nil];
     self.search=[[UISearchController alloc] initWithSearchResultsController:nil];self.search.searchResultsUpdater=self;self.search.searchBar.autocapitalizationType=UITextAutocapitalizationTypeNone;
     self.status=[UILabel new];self.readinessStageLabel=[UILabel new];self.resourceButton=[UIButton buttonWithType:UIButtonTypeSystem];self.moreButton=[UIButton buttonWithType:UIButtonTypeSystem];self.spinner=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-    MediaFeedView *feed=[[MediaFeedView alloc] initWithFrame:CGRectZero];feed.translatesAutoresizingMaskIntoConstraints=NO;feed.backgroundColor=HostBackground();feed.accessibilityIdentifier=@"media-unified-feed";feed.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.grid=feed;self.homeScroll=feed;[self.view addSubview:feed];
+    MediaFeedView *feed=[[MediaFeedView alloc] initWithFrame:CGRectZero];feed.translatesAutoresizingMaskIntoConstraints=NO;feed.backgroundColor=UIColor.clearColor;feed.backgroundView=[HostCinemaBackdropView new];feed.accessibilityIdentifier=@"media-unified-feed";feed.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.grid=feed;self.homeScroll=feed;[self.view addSubview:feed];
     __weak typeof(self) weakSelf=self;
     feed.sectionsProvider=^NSArray *{return [weakSelf mediaFeedSections]?:@[];};
     feed.onSelectItem=^(NSDictionary *item,NSDictionary *section){MediaBrowserViewController *owner=weakSelf;if(!owner)return;NSDictionary *history=item[@"__historyEntry"];if(history){[owner openHistoryEntry:history];return;}if(![section[@"sourceID"] isEqual:([owner.source[@"id"] description]?:@"")]||![section[@"providerID"] isEqual:owner.provider?:@""])return;if([item[@"directory"] boolValue]){owner.categoryDisplayName=[item[@"name"] isKindOfClass:NSString.class]?item[@"name"]:@"文件夹";[owner selectMediaCategory:[item[@"id"] description]];return;}[owner openHomeRecommendation:item source:section[@"source"] provider:section[@"providerID"]];};
+    feed.onQuickAction=^(NSDictionary *item,NSDictionary *section,BOOL play){
+        MediaBrowserViewController *owner=weakSelf;
+        if(!owner || ![section[@"sourceID"] isEqual:owner.source[@"id"]] || ![section[@"providerID"] isEqual:owner.provider?:@""])return;
+        [owner openHomeRecommendation:item source:section[@"source"] provider:section[@"providerID"] intent:play?@"play":@"episodes"];
+    };
     feed.onSelectSection=^(NSDictionary *section){[weakSelf selectFeedSection:section];};
     feed.onScroll=^(UIScrollView *scroll){[weakSelf scrollViewDidScroll:scroll];};
-    feed.onScrollEnd=^(UIScrollView *scroll){MediaBrowserViewController *owner=weakSelf;if(owner&&owner.homeMode)[owner saveHomeScrollOffset];};
+    feed.onScrollEnd=^(UIScrollView *scroll){MediaBrowserViewController *owner=weakSelf;if(owner&&owner.homeMode){[owner saveHomeScrollOffset];[owner updateVisibleHomePosters];}};
     feed.onNearEnd=^{MediaBrowserViewController *owner=weakSelf;if(owner&&!owner.homeMode&&owner.failedListingPage==0)[owner loadMore];};
     feed.onVisibleCategories=^(NSArray *identifiers){MediaBrowserViewController *owner=weakSelf;if(!owner)return;owner.visibleCategoryIDs=[NSSet setWithArray:identifiers];[owner loadVisibleHomeShelves];};
     UIRefreshControl *refresh=[UIRefreshControl new];refresh.tintColor=HostAccent();[refresh addTarget:self action:@selector(refreshMediaContent) forControlEvents:UIControlEventValueChanged];feed.refreshControl=refresh;
@@ -2082,22 +2185,60 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     self.homeMenuButton=[self homeToolbarButtonWithSymbol:@"person.crop.circle" identifier:@"media-my-button" label:@"我的收藏、历史与本地媒体" action:NULL];self.homeMenuButton.menu=[self homeActionsMenu];self.homeMenuButton.showsMenuAsPrimaryAction=YES;[self.selectionRow addArrangedSubview:self.homeMenuButton];
     self.categoryScroll=[UIScrollView new];self.categoryScroll.translatesAutoresizingMaskIntoConstraints=NO;self.categoryScroll.showsHorizontalScrollIndicator=NO;self.categoryScroll.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.categoryScroll.contentInset=UIEdgeInsetsMake(0,0,0,14);[self.view addSubview:self.categoryScroll];
     self.categories=[UIStackView new];self.categories.translatesAutoresizingMaskIntoConstraints=NO;self.categories.axis=UILayoutConstraintAxisHorizontal;self.categories.alignment=UIStackViewAlignmentCenter;self.categories.spacing=8;[self.categoryScroll addSubview:self.categories];self.categoryScrollHeightConstraint=[self.categoryScroll.heightAnchor constraintGreaterThanOrEqualToConstant:0];
-    self.floatingHomeSearchButton=[self floatingButtonWithSymbol:@"magnifyingglass" identifier:@"media-home-floating-search" action:@selector(openGlobalSearch)];self.floatingHomeSearchButton.accessibilityLabel=@"搜索影视";self.floatingHomeSearchButton.backgroundColor=HostAccent();self.floatingHomeSearchButton.tintColor=UIColor.whiteColor;self.floatingHomeSearchButton.clipsToBounds=NO;self.floatingHomeSearchButton.layer.shadowColor=UIColor.blackColor.CGColor;self.floatingHomeSearchButton.layer.shadowOpacity=.3;self.floatingHomeSearchButton.layer.shadowRadius=12;self.floatingHomeSearchButton.layer.shadowOffset=CGSizeMake(0,4);[self.view addSubview:self.floatingHomeSearchButton];
-    self.floatingSearchBottomConstraint=[self.floatingHomeSearchButton.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:-100];
+    self.floatingHomeSearchButton=[self floatingButtonWithSymbol:@"magnifyingglass" identifier:@"media-home-floating-search" action:@selector(openGlobalSearch)];self.floatingHomeSearchButton.accessibilityLabel=@"搜索影视";self.floatingHomeSearchButton.backgroundColor=UIColor.clearColor;
+    self.floatingHomeSearchButton.tintColor=HostAccent();
+    self.floatingHomeSearchButton.layer.borderWidth=0;
+    self.floatingHomeSearchButton.contentEdgeInsets=UIEdgeInsetsZero;
+    UIView *quickBar=[UIView new];
+    quickBar.translatesAutoresizingMaskIntoConstraints=NO;
+    HostStyleGlassCard(quickBar,24);
+    [self.view addSubview:quickBar];
+    [quickBar addSubview:self.floatingHomeSearchButton];
+    UIButton *more=[UIButton buttonWithType:UIButtonTypeSystem];
+    more.translatesAutoresizingMaskIntoConstraints=NO;
+    more.tintColor=HostText();
+    more.accessibilityLabel=@"浏览选项";
+    [more setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];
+    HostInstallPressFeedback(more);
+    more.showsMenuAsPrimaryAction=YES;
+    more.menu=[UIMenu menuWithChildren:@[
+        [UIAction actionWithTitle:@"媒体显示设置" image:[UIImage systemImageNamed:@"slider.horizontal.3"] identifier:nil handler:^(__unused UIAction *a){[weakSelf openHomeConfiguration];}],
+        [UIAction actionWithTitle:@"刷新当前内容" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(__unused UIAction *a){[weakSelf refreshMediaContent];}]
+    ]];
+    [quickBar addSubview:more];
+    self.floatingSearchBottomConstraint=[quickBar.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:-100];
     [NSLayoutConstraint activateConstraints:@[
         [feed.topAnchor constraintEqualToAnchor:self.view.topAnchor],[feed.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],[feed.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],[feed.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         (self.selectionRowTopConstraint=[self.selectionRow.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:4]),[self.selectionRow.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:14],[self.selectionRow.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-14],[self.selectionRow.heightAnchor constraintEqualToConstant:44],
         [self.sourceSelectButton.widthAnchor constraintEqualToAnchor:self.providerSelectButton.widthAnchor multiplier:1.15],[self.sourceSelectButton.heightAnchor constraintEqualToConstant:44],[self.providerSelectButton.heightAnchor constraintEqualToConstant:44],[self.homeMenuButton.widthAnchor constraintEqualToConstant:44],[self.homeMenuButton.heightAnchor constraintEqualToConstant:44],
         [self.categoryScroll.topAnchor constraintEqualToAnchor:self.selectionRow.bottomAnchor constant:6],[self.categoryScroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],[self.categoryScroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],self.categoryScrollHeightConstraint,
         [self.categories.leadingAnchor constraintEqualToAnchor:self.categoryScroll.contentLayoutGuide.leadingAnchor constant:14],[self.categories.trailingAnchor constraintEqualToAnchor:self.categoryScroll.contentLayoutGuide.trailingAnchor constant:-14],[self.categories.topAnchor constraintEqualToAnchor:self.categoryScroll.contentLayoutGuide.topAnchor],[self.categories.bottomAnchor constraintEqualToAnchor:self.categoryScroll.contentLayoutGuide.bottomAnchor],[self.categories.heightAnchor constraintGreaterThanOrEqualToConstant:44],
-        [self.floatingHomeSearchButton.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-18],self.floatingSearchBottomConstraint,[self.floatingHomeSearchButton.widthAnchor constraintEqualToConstant:56],[self.floatingHomeSearchButton.heightAnchor constraintEqualToConstant:56]]];
+        [quickBar.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],
+        self.floatingSearchBottomConstraint,[quickBar.heightAnchor constraintEqualToConstant:48],
+        [self.floatingHomeSearchButton.leadingAnchor constraintEqualToAnchor:quickBar.leadingAnchor],
+        [self.floatingHomeSearchButton.centerYAnchor constraintEqualToAnchor:quickBar.centerYAnchor],
+        [self.floatingHomeSearchButton.widthAnchor constraintEqualToConstant:48],
+        [self.floatingHomeSearchButton.heightAnchor constraintEqualToConstant:48],
+        [more.leadingAnchor constraintEqualToAnchor:self.floatingHomeSearchButton.trailingAnchor],
+        [more.trailingAnchor constraintEqualToAnchor:quickBar.trailingAnchor],
+        [more.centerYAnchor constraintEqualToAnchor:quickBar.centerYAnchor],
+        [more.widthAnchor constraintEqualToConstant:48],[more.heightAnchor constraintEqualToConstant:48]]];
     [self loadSources];[self updateMediaFeedInsets];[self notifyDisplayModeChanged];
 }
 - (void)setBottomOverlayInset:(CGFloat)inset {
     _bottomOverlayInset=isfinite(inset)?MAX(0,inset):0;if(self.isViewLoaded)[self updateMediaFeedInsets];
 }
 - (UIButton *)selectionButtonWithSymbol:(NSString *)symbol identifier:(NSString *)identifier action:(SEL)action {
-    UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];button.translatesAutoresizingMaskIntoConstraints=NO;HostStylePillButton(button,NO);HostStyleGlassCard(button,22);button.contentEdgeInsets=UIEdgeInsetsMake(8,13,8,13);button.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;button.titleLabel.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:[UIFont systemFontOfSize:15] maximumPointSize:19];button.titleLabel.adjustsFontForContentSizeCategory=NO;button.titleLabel.lineBreakMode=NSLineBreakByTruncatingTail;button.titleLabel.adjustsFontSizeToFitWidth=YES;button.titleLabel.minimumScaleFactor=0.82;button.accessibilityIdentifier=identifier;button.isAccessibilityElement=YES;button.accessibilityTraits|=UIAccessibilityTraitButton;UIImageSymbolConfiguration *symCfg=[UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold];[button setImage:[UIImage systemImageNamed:symbol withConfiguration:symCfg]?:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];button.tintColor=HostAccent();button.layer.shadowColor=UIColor.blackColor.CGColor;button.layer.shadowOpacity=0.14;button.layer.shadowRadius=8.0;button.layer.shadowOffset=CGSizeMake(0,3);button.imageEdgeInsets=UIEdgeInsetsMake(0,0,0,7);[button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];return button;
+    UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];button.translatesAutoresizingMaskIntoConstraints=NO;HostStylePillButton(button,NO);HostStyleGlassCard(button,22);button.contentEdgeInsets=UIEdgeInsetsMake(8,9,8,22);button.contentHorizontalAlignment=UIControlContentHorizontalAlignmentCenter;button.titleLabel.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:[UIFont systemFontOfSize:15] maximumPointSize:19];button.titleLabel.adjustsFontForContentSizeCategory=NO;button.titleLabel.lineBreakMode=NSLineBreakByTruncatingTail;button.titleLabel.adjustsFontSizeToFitWidth=YES;button.titleLabel.minimumScaleFactor=0.82;button.accessibilityIdentifier=identifier;button.isAccessibilityElement=YES;button.accessibilityTraits|=UIAccessibilityTraitButton;UIImageSymbolConfiguration *symCfg=[UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold];[button setImage:[UIImage systemImageNamed:symbol withConfiguration:symCfg]?:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];button.tintColor=HostAccent();button.layer.shadowColor=UIColor.blackColor.CGColor;button.layer.shadowOpacity=0.14;button.layer.shadowRadius=8.0;button.layer.shadowOffset=CGSizeMake(0,3);button.imageEdgeInsets=UIEdgeInsetsMake(0,-3,0,3);[button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];[button setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    UIImageView *arrow=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.down" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:10 weight:UIImageSymbolWeightBold]]];
+    arrow.tag=19701;
+    arrow.translatesAutoresizingMaskIntoConstraints=NO;
+    arrow.tintColor=HostSecondaryText();
+    arrow.isAccessibilityElement=NO;
+    [button addSubview:arrow];
+    [NSLayoutConstraint activateConstraints:@[[arrow.trailingAnchor constraintEqualToAnchor:button.trailingAnchor constant:-9],
+        [arrow.centerYAnchor constraintEqualToAnchor:button.centerYAnchor]]];
+    return button;
 }
 - (UIButton *)homeToolbarButtonWithSymbol:(NSString *)symbol identifier:(NSString *)identifier label:(NSString *)label action:(SEL)action {
     UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];button.translatesAutoresizingMaskIntoConstraints=NO;HostStyleGlassCard(button,22);HostInstallPressFeedback(button);button.accessibilityIdentifier=identifier;button.accessibilityLabel=label;button.isAccessibilityElement=YES;button.accessibilityTraits=UIAccessibilityTraitButton;button.tintColor=HostText();button.imageView.contentMode=UIViewContentModeScaleAspectFit;button.showsMenuAsPrimaryAction=NO;UIImageSymbolConfiguration *symCfg=[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];[button setImage:[UIImage systemImageNamed:symbol withConfiguration:symCfg]?:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
@@ -2115,7 +2256,13 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     UIMenu *libraryGroup=[UIMenu menuWithTitle:@"" image:nil identifier:@"media.home.menu.library" options:UIMenuOptionsDisplayInline children:@[fav,hist,localMedia]];
     UIAction *displayCfg=[UIAction actionWithTitle:@"媒体显示设置" image:[UIImage systemImageNamed:@"slider.horizontal.3"] identifier:@"media.display.settings" handler:^(UIAction *a){[weakSelf openHomeConfiguration];}];
     UIAction *refreshAct=[UIAction actionWithTitle:@"刷新当前内容" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:@"media.home.refresh" handler:^(UIAction *a){[weakSelf refreshMediaContent];}];
-    UIMenu *toolsGroup=[UIMenu menuWithTitle:@"" image:nil identifier:@"media.home.menu.tools" options:UIMenuOptionsDisplayInline children:@[displayCfg,refreshAct]];
+    UIAction *cinema=[UIAction actionWithTitle:@"影院渐变与海报取色" image:[UIImage systemImageNamed:@"paintpalette"] identifier:nil handler:^(UIAction *a){
+        [NSUserDefaults.standardUserDefaults setBool:a.state==UIMenuElementStateOn forKey:@"cctv.cinemaDisabled.v1"];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"HostCinemaAppearanceChanged" object:nil];
+        weakSelf.homeMenuButton.menu=[weakSelf homeActionsMenu];
+    }];
+    cinema.state=[NSUserDefaults.standardUserDefaults boolForKey:@"cctv.cinemaDisabled.v1"]?UIMenuElementStateOff:UIMenuElementStateOn;
+    UIMenu *toolsGroup=[UIMenu menuWithTitle:@"" image:nil identifier:@"media.home.menu.tools" options:UIMenuOptionsDisplayInline children:@[displayCfg,cinema,refreshAct]];
     return [UIMenu menuWithChildren:@[libraryGroup,toolsGroup]];
 }
 - (void)pushMediaPage:(UIViewController *)page {
@@ -2131,7 +2278,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     NSString *sourceName=[self.source[@"name"] isKindOfClass:NSString.class]?self.source[@"name"]:@"";
     BOOL sourceBelongsToCatalog=catalogName.length&&[sourceCatalogID isEqual:catalog[@"id"]];
     NSString *sourceTitle=catalogName.length?catalogName:(sourceName.length?sourceName:@"选择影视资源或合集");
-    [self.sourceSelectButton setTitle:[NSString stringWithFormat:@"%@  ▾",sourceTitle] forState:UIControlStateNormal];
+    [self.sourceSelectButton setTitle:sourceTitle forState:UIControlStateNormal];
     self.sourceSelectButton.accessibilityLabel=sourceTitle.length?[NSString stringWithFormat:@"影视资源：%@，点按切换",sourceTitle]:@"选择影视资源或合集";
     self.sourceSelectButton.accessibilityHint=@"打开影视资源合集；只在二级列表中加载所选站点";
     NSString *providerTitle=sourceBelongsToCatalog?sourceName:nil;
@@ -2152,8 +2299,9 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     NSString *siteTitle=directAPI?@"单站点资源":(singleMacCMS?@"切换采集站":(providerTitle.length?providerTitle:emptySiteTitle));
     self.providerSelectButton.hidden=NO;
     BOOL catalogSelector=catalogName.length>0;
-    [self.providerSelectButton setTitle:[NSString stringWithFormat:@"%@%@",siteTitle,(directAPI||(!catalogSelector&&!self.source))?@"":@"  ▾"] forState:UIControlStateNormal];
+    [self.providerSelectButton setTitle:siteTitle forState:UIControlStateNormal];
     self.providerSelectButton.enabled=catalogSelector||(!directAPI&&self.source!=nil&&!(self.pendingProviderPickerAfterLoad&&self.loading));
+    [self.providerSelectButton viewWithTag:19701].hidden=!self.providerSelectButton.enabled;
     self.providerSelectButton.alpha=self.providerSelectButton.enabled?1.0:0.62;
     self.providerSelectButton.accessibilityLabel=directAPI?@"此资源为单站点接口":(providerTitle.length?[NSString stringWithFormat:@"内部站点：%@，点按切换",providerTitle]:@"选择内部站点");
     self.providerSelectButton.accessibilityHint=catalogSelector?@"打开此合集中的站点列表；只加载点选的站点":(self.pendingProviderPickerAfterLoad?@"正在准备并读取站点列表":(self.providers.count?@"打开当前影视资源的站点列表":@"点按后按需准备资源并读取站点列表"));
@@ -2190,8 +2338,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {if(scrollView==self.homeScroll&&!decelerate)[self saveHomeScrollOffset];}
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
     if(scrollView==self.homeScroll){
-        [self updateMediaFeedInsets];
-        [self updateVisibleHomePosters];
+        // Layout and feed updates own the insets. Scrolling only changes visibility.
         CGFloat offset=scrollView.contentOffset.y+scrollView.adjustedContentInset.top;
         CGFloat collapseProgress=MIN(1.0,MAX(0.0,(offset-24.0)/96.0));
         self.selectionRow.alpha=1.0-collapseProgress*0.18;
@@ -2331,9 +2478,12 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     [self pushMediaPage:detail];
 }
 - (void)prepareDetailSource:(NSDictionary *)source completion:(dispatch_block_t)completion {
+    // An immediately available selection supersedes an earlier cold service too.
+    NSUInteger request=++self.detachedGeneration;
+    [self.detachedReadiness cancel];
     if(MediaSourceUsesNativeCatalogAPI(source)||[PyHost isRunningServiceIdentifier:source[@"id"]?:@""]){completion();return;}
     if(!self.onActivateService){[self showMessage:@"请先在资源页启用此来源" loading:NO];return;}
-    NSUInteger request=++self.detachedGeneration;[self.detachedReadiness cancel];UIViewController *requestingPage=self.navigationController.topViewController;__weak typeof(self) weakSelf=self;
+    UIViewController *requestingPage=self.navigationController.topViewController;__weak typeof(self) weakSelf=self;
     [self showMessage:[NSString stringWithFormat:@"正在准备 %@…",source[@"name"]?:@"影片来源"] loading:YES];
     self.onActivateService(source,^(NSError *error){MediaBrowserViewController *owner=weakSelf;if(!owner||owner.detachedGeneration!=request)return;if(owner.navigationController.topViewController!=requestingPage){[owner showMessage:@"" loading:NO];return;}if(error){[owner showMessage:error.localizedDescription loading:NO];return;}
         NSURL *url=[NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%@/health",source[@"port"]]];owner.detachedReadiness=[[LocalServiceReadiness alloc] initWithURL:url timeout:45 requiresHealthJSON:YES];
@@ -2341,8 +2491,11 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     });
 }
 - (void)openHomeRecommendation:(NSDictionary *)item source:(NSDictionary *)source provider:(NSString *)provider {
+    [self openHomeRecommendation:item source:source provider:provider intent:nil];
+}
+- (void)openHomeRecommendation:(NSDictionary *)item source:(NSDictionary *)source provider:(NSString *)provider intent:(NSString *)intent {
     if(![item isKindOfClass:NSDictionary.class]||![source isKindOfClass:NSDictionary.class])return;if([self openMetadataSearchForItem:item])return;
-    __weak typeof(self) weakSelf=self;[self prepareDetailSource:source completion:^{MediaBrowserViewController *owner=weakSelf;if(!owner)return;MediaDetailViewController *detail=[MediaDetailViewController new];detail.item=item;detail.source=source;detail.provider=provider?:@"";detail.onPlaybackWillStart=owner.onPlaybackWillStart;[owner pushMediaDetail:detail];}];
+    __weak typeof(self) weakSelf=self;[self prepareDetailSource:source completion:^{MediaBrowserViewController *owner=weakSelf;if(!owner)return;MediaDetailViewController *detail=[MediaDetailViewController new];detail.pendingFeedAction=intent;detail.item=item;detail.source=source;detail.provider=provider?:@"";detail.onPlaybackWillStart=owner.onPlaybackWillStart;[owner pushMediaDetail:detail];}];
 }
 - (void)browsePinnedSource:(NSDictionary *)source {self.pendingBrowseState=nil;self.provider=nil;self.nextHomeLoadTrigger=@"home_pinned_source";[self activate:source];}
 - (void)reloadMediaDisplayConfigurationIfLoaded {
@@ -2845,16 +2998,28 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     NSMutableArray<NSDictionary *> *validCategories=[NSMutableArray array];for(NSDictionary *category in incomingCategories){if(![category isKindOfClass:NSDictionary.class])continue;NSString *identifier=[category[@"id"] isKindOfClass:NSString.class]?category[@"id"]:@"";NSString *name=[category[@"name"] isKindOfClass:NSString.class]?category[@"name"]:@"";if(identifier.length&&name.length)[validCategories addObject:category];}
     self.homeCategories=validCategories;
     UIButton *featured=[UIButton buttonWithType:UIButtonTypeSystem];featured.accessibilityIdentifier=@"__featured__";featured.accessibilityLabel=@"精选首页";featured.accessibilityHint=@"查看精选推荐影视";featured.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];featured.contentEdgeInsets=UIEdgeInsetsMake(7,14,7,14);[featured setTitle:@"精选" forState:UIControlStateNormal];[featured addTarget:self action:@selector(selectCategory:) forControlEvents:UIControlEventTouchUpInside];[self.categories addArrangedSubview:featured];
-    for(NSDictionary *category in validCategories){UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];[button setTitle:category[@"name"] forState:UIControlStateNormal];button.titleLabel.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:[UIFont systemFontOfSize:15] maximumPointSize:20];button.titleLabel.adjustsFontForContentSizeCategory=NO;button.contentEdgeInsets=UIEdgeInsetsMake(7,14,7,14);button.accessibilityIdentifier=[category[@"id"] description];button.accessibilityLabel=[NSString stringWithFormat:@"影视分类：%@",category[@"name"]];[button addTarget:self action:@selector(selectCategory:) forControlEvents:UIControlEventTouchUpInside];[self.categories addArrangedSubview:button];}
+    for(NSDictionary *category in validCategories){UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];[button setTitle:category[@"name"] forState:UIControlStateNormal];button.titleLabel.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:[UIFont systemFontOfSize:15] maximumPointSize:20];button.titleLabel.adjustsFontForContentSizeCategory=NO;button.contentEdgeInsets=UIEdgeInsetsMake(7,14,7,14);button.accessibilityIdentifier=[category[@"id"] description];button.accessibilityLabel=[NSString stringWithFormat:@"影视分类：%@",category[@"name"]];
+        if([self.filters[button.accessibilityIdentifier] isKindOfClass:NSArray.class] && [self.filters[button.accessibilityIdentifier] count]){
+            [button setTitle:[category[@"name"] stringByAppendingString:@"  ▾"] forState:UIControlStateNormal];
+            button.accessibilityHint=@"选中后再次轻点可筛选";
+        }
+        [button addTarget:self action:@selector(selectCategory:) forControlEvents:UIControlEventTouchUpInside];[self.categories addArrangedSubview:button];}
     BOOL hasCategories=self.categories.arrangedSubviews.count>0&&[MediaHomeEnabledModules() containsObject:@"catalog"];self.categoryScrollHeightConstraint.constant=hasCategories?44:0;self.categoryScroll.hidden=!hasCategories;
-    for(UIButton *button in self.categories.arrangedSubviews){BOOL selected=[button.accessibilityIdentifier isEqual:@"__featured__"]?!self.category.length:[button.accessibilityIdentifier isEqual:self.category];[button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;HostStylePillButton(button,selected);MediaBrowserApplyScaledPillFont(button);button.layer.cornerRadius=17;[button setTitleColor:selected?HostOnAccent():HostSecondaryText() forState:UIControlStateNormal];if(selected){button.backgroundColor=HostAccent();HostSetLayerBorderColor(button,HostAccent());}button.accessibilityTraits=UIAccessibilityTraitButton|(selected?UIAccessibilityTraitSelected:0);}
+    for(UIButton *button in self.categories.arrangedSubviews){BOOL selected=[button.accessibilityIdentifier isEqual:@"__featured__"]?!self.category.length:[button.accessibilityIdentifier isEqual:self.category];[button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;HostStylePillButton(button,selected);HostRefineChoice(button,selected,NO);MediaBrowserApplyScaledPillFont(button);button.layer.cornerRadius=17;[button setTitleColor:selected?HostOnAccent():HostSecondaryText() forState:UIControlStateNormal];if(selected){button.backgroundColor=HostAccent();HostSetLayerBorderColor(button,HostAccent());}button.accessibilityTraits=UIAccessibilityTraitButton|(selected?UIAccessibilityTraitSelected:0);}
     NSMutableArray<NSString *> *prefetchPosters=[NSMutableArray arrayWithCapacity:6];
     for(NSDictionary *row in self.items){if(prefetchPosters.count>=6)break;NSString *p=[row[@"poster"] isKindOfClass:NSString.class]?row[@"poster"]:([row[@"vod_pic"] isKindOfClass:NSString.class]?row[@"vod_pic"]:@"");if(p.length)[prefetchPosters addObject:p];}
     if(prefetchPosters.count)[HostImageLoader.shared prefetchPosterURLs:prefetchPosters];
     [self updateHomeGridLayout];
     [RuntimeDiagnostics.shared recordLifecycleCheckpoint:@"media_home_data_apply_completed" fields:@{@"service_id":self.source[@"id"]?:@"",@"source_generation":@(self.generation),@"render_serial":@(renderSerial),@"item_count":@(self.items.count),@"category_count":@(self.homeCategories.count),@"home_mode":@(self.homeMode)}];
 }
-- (void)selectCategory:(UIButton *)button {[self selectMediaCategory:[button.accessibilityIdentifier isEqual:@"__featured__"]?nil:button.accessibilityIdentifier];}
+- (void)selectCategory:(UIButton *)button {
+    NSString *key=button.accessibilityIdentifier;
+    HostHapticSelection();
+    HostRevealStripItem(self.categoryScroll,button,YES);
+    if([key isEqual:self.category] && [self.filters[key] isKindOfClass:NSArray.class] && [self.filters[key] count]){
+        [self chooseFilters];return;
+    }
+    [self selectMediaCategory:[button.accessibilityIdentifier isEqual:@"__featured__"]?nil:button.accessibilityIdentifier];}
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
     NSString *keyword=[searchController.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     NSString *previousKeyword=self.keyword?:@"";
@@ -2941,7 +3106,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     if(!self.isViewLoaded)return;
     self.view.backgroundColor=HostBackground();
     self.view.tintColor=HostAccent();
-    self.grid.backgroundColor=HostBackground();
+    self.grid.backgroundColor=UIColor.clearColor;[(HostGlassBackdropView *)self.grid.backgroundView refreshAppearance];
     self.status.textColor=HostSecondaryText();
     self.readinessStageLabel.textColor=HostSecondaryText();
     [self updateSelectionControls];
