@@ -270,6 +270,8 @@ static NSInteger MediaBrowserUniqueIdentityIndex(NSArray *items, NSString *ident
 - (void)shareTitle;
 - (void)copyTitle;
 @property(nonatomic,copy) NSString *pendingFeedAction;
+@property(nonatomic) BOOL feedDetailReady;
+@property(nonatomic) BOOL detailDidAppear;
 - (void)playCurrentEpisode;
 - (void)performPendingFeedAction;
 - (void)scrollToEpisodes;
@@ -356,6 +358,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
 }
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    self.detailDidAppear=NO;
     self.pendingFeedAction=nil;
     UIGestureRecognizer *popGesture=self.navigationController.interactivePopGestureRecognizer;
     if(popGesture.delegate==self)popGesture.delegate=self.previousPopDelegate;
@@ -653,9 +656,16 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
 }
 - (void)teardownInlinePlayback {MediaPlaybackViewController *player=self.inlinePlaybackController;if(!player)return;self.inlinePlaybackController=nil;self.playButton.hidden=NO;self.contentStack.layoutMargins=UIEdgeInsetsMake(0,14,20,14);[player teardownAfterScreenExit];[player teardownCicadaAdapter];[player willMoveToParentViewController:nil];[player.view removeFromSuperview];[self.inlinePlaybackDock removeFromSuperview];self.inlinePlaybackDock=nil;[player removeFromParentViewController];}
 - (void)goBack {[self.navigationController popViewControllerAnimated:YES];}
-- (void)viewDidAppear:(BOOL)animated {[super viewDidAppear:animated];[self.inlinePlaybackController resumeAfterVisibilityChange];[self performPendingFeedAction];}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    self.detailDidAppear=YES;
+    [self.inlinePlaybackController resumeAfterVisibilityChange];
+    [self performPendingFeedAction];
+}
 - (void)performPendingFeedAction {
-    if(!self.pendingFeedAction || !self.lines.count || !self.view.window || self.navigationController.topViewController!=self || self.isMovingToParentViewController)return;
+    // A cache hit can arrive inside viewDidLoad, before the push has completed.
+    if(!self.pendingFeedAction || !self.feedDetailReady || !self.detailDidAppear ||
+       !self.lines.count || !self.view.window || self.navigationController.topViewController!=self)return;
     NSString *action=self.pendingFeedAction;
     self.pendingFeedAction=nil;
     if([action isEqual:@"play"])[self playCurrentEpisode];
@@ -739,6 +749,8 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
 - (void)loadDetail { [self loadDetailRefreshing:NO]; }
 - (void)reloadDetail { [self loadDetailRefreshing:YES]; }
 - (void)loadDetailRefreshing:(BOOL)forceRefresh {
+    self.feedDetailReady=NO;
+    if(forceRefresh)self.pendingFeedAction=nil;
     self.detailRetryButton.hidden=YES;
     NSUInteger generation=++self.generation;
     [self.client cancel];
@@ -797,7 +809,9 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
         if(self.lines.count){
             [RuntimeDiagnostics.shared recordEvent:@"media_detail_cache_hit" category:@"media_api" fields:@{@"correlation_id":self.diagnosticTraceID?:@"",@"service_id":self.source[@"id"]?:@"",@"cache_stale":@(cacheStale),@"elapsed_ms":@((NSInteger)(MAX(0,CACurrentMediaTime()-startedAt)*1000)),@"network_skipped":@(!cacheStale&&!forceRefresh)}];
             if(!forceRefresh){[self.spinner stopAnimating];self.status.hidden=YES;}
-            if(!cacheStale&&!forceRefresh){[self performPendingFeedAction];return;}
+            self.feedDetailReady=!cacheStale&&!forceRefresh;
+            [self performPendingFeedAction];
+            if(!cacheStale&&!forceRefresh)return;
             if(forceRefresh){
                 self.status.text=@"正在重新加载影片详情与分集…";
                 self.status.hidden=NO;
@@ -887,6 +901,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
                 owner.status.text=@"";owner.status.hidden=YES;
                 if(!owner.resumeEntry){NSString *sourceID=owner.source[@"id"]?:@"",*itemID=owner.item[@"id"]?[owner.item[@"id"] description]:@"";owner.resumeEntry=[MediaPlaybackStateStore latestHistoryForSourceID:sourceID provider:owner.provider?:@"" itemID:itemID];}
                 [owner restoreResumeEntrySelection];[owner refreshDetailHeader];[owner updateRouteAndEpisodeViews];
+                owner.feedDetailReady=YES;
                 if(![owner.pendingFeedAction isEqual:@"play"])[owner preResolveSelectedEpisodeIfNeeded];
                 [owner performPendingFeedAction];
                 [MediaAdaptationMonitor.shared recordAPICallWithOperation:@"detail" source:owner.source provider:owner.provider arguments:args result:sanitizedDetail error:nil elapsedMs:elapsedMS];
@@ -1323,6 +1338,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
 }
 - (void)playCurrentEpisode {NSArray *episodes=self.selectedLineIndex<self.lines.count&&[self.lines[self.selectedLineIndex][@"episodes"] isKindOfClass:NSArray.class]?self.lines[self.selectedLineIndex][@"episodes"]:@[];if(!episodes.count)return;if(self.selectedEpisodeIndex<0||self.selectedEpisodeIndex>=episodes.count)self.selectedEpisodeIndex=0;[self resolveAndPlaySelectedEpisode];}
 - (void)resolveAndPlaySelectedEpisode {
+    self.pendingFeedAction=nil;
     if(self.selectedLineIndex>=self.lines.count)return;NSArray *episodes=[self.lines[self.selectedLineIndex][@"episodes"] isKindOfClass:NSArray.class]?self.lines[self.selectedLineIndex][@"episodes"]:@[];if(self.selectedEpisodeIndex<0||self.selectedEpisodeIndex>=episodes.count)return;
     NSString *parserID=[self selectedPlaybackParserID];
     NSString *playSignature=[self episodeResolveSignatureForLineIndex:self.selectedLineIndex episodeIndex:self.selectedEpisodeIndex];
@@ -2462,9 +2478,12 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     [self pushMediaPage:detail];
 }
 - (void)prepareDetailSource:(NSDictionary *)source completion:(dispatch_block_t)completion {
+    // An immediately available selection supersedes an earlier cold service too.
+    NSUInteger request=++self.detachedGeneration;
+    [self.detachedReadiness cancel];
     if(MediaSourceUsesNativeCatalogAPI(source)||[PyHost isRunningServiceIdentifier:source[@"id"]?:@""]){completion();return;}
     if(!self.onActivateService){[self showMessage:@"请先在资源页启用此来源" loading:NO];return;}
-    NSUInteger request=++self.detachedGeneration;[self.detachedReadiness cancel];UIViewController *requestingPage=self.navigationController.topViewController;__weak typeof(self) weakSelf=self;
+    UIViewController *requestingPage=self.navigationController.topViewController;__weak typeof(self) weakSelf=self;
     [self showMessage:[NSString stringWithFormat:@"正在准备 %@…",source[@"name"]?:@"影片来源"] loading:YES];
     self.onActivateService(source,^(NSError *error){MediaBrowserViewController *owner=weakSelf;if(!owner||owner.detachedGeneration!=request)return;if(owner.navigationController.topViewController!=requestingPage){[owner showMessage:@"" loading:NO];return;}if(error){[owner showMessage:error.localizedDescription loading:NO];return;}
         NSURL *url=[NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%@/health",source[@"port"]]];owner.detachedReadiness=[[LocalServiceReadiness alloc] initWithURL:url timeout:45 requiresHealthJSON:YES];

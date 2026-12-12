@@ -82,6 +82,24 @@ static void MediaPlaybackApplyScaledPillFont(UIButton *button) {
         }
 
     }
+    // Long press any quality to see all options, including truncated names.
+    NSMutableArray<UIAction *> *options=[NSMutableArray array];
+    for(UIButton *choice in self.qualityButtons.arrangedSubviews){
+        __weak UIButton *weakChoice=choice;
+        UIAction *option=[UIAction actionWithTitle:choice.currentTitle?:@"清晰度" image:nil identifier:nil handler:^(__unused UIAction *sender){
+            UIButton *target=weakChoice;
+            if(target.window && target.enabled)[target sendActionsForControlEvents:UIControlEventTouchUpInside];
+        }];
+        option.state=choice.tag==selectedIndex?UIMenuElementStateOn:UIMenuElementStateOff;
+        [options addObject:option];
+    }
+    if(options.count>1){
+        UIMenu *menu=[UIMenu menuWithTitle:@"选择清晰度" children:options];
+        for(UIButton *choice in self.qualityButtons.arrangedSubviews){
+            choice.menu=menu;
+            choice.accessibilityHint=@"轻点切换，长按查看全部清晰度";
+        }
+    }
 }
 
 @end

@@ -2,8 +2,10 @@
 #import "HostTheme.h"
 
 @interface HostGlassBackdropView ()
+- (void)sampleArtwork:(UIImage *)image;
 @property(nonatomic,strong) UIColor *artTint;
 @property(nonatomic,weak) UIImage *requestedArt;
+@property(nonatomic,weak) HostCinemaArtworkView *artworkOwner;
 @property(nonatomic,strong) CAGradientLayer *baseGradient;
 @property(nonatomic,strong) CAGradientLayer *roseGradient;
 @property(nonatomic,strong) CAGradientLayer *blueGradient;
@@ -41,7 +43,14 @@
 }
 
 - (void)dealloc {[NSNotificationCenter.defaultCenter removeObserver:self];}
-- (void)accessibilityAppearanceChanged:(NSNotification *)note {[self refreshAppearance];HostRefreshAppearanceLayers(self.superview);}
+- (void)accessibilityAppearanceChanged:(NSNotification *)note {
+    [self refreshAppearance];
+    if([note.name isEqual:@"HostCinemaAppearanceChanged"]){
+        if(self.artworkOwner.window)[self sampleArtwork:self.artworkOwner.image];
+        return;
+    }
+    HostRefreshAppearanceLayers(self.superview);
+}
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect bounds=self.bounds;
@@ -66,8 +75,8 @@
                                    (id)[UIColor colorWithRed:.115 green:.105 blue:.19 alpha:1].CGColor,
                                    (id)resolved(HostBackground()).CGColor];
     }
-    UIColor *roseTint=cinema?[(self.artTint ?: accent) colorWithAlphaComponent:dark?.31:.095]:[accent colorWithAlphaComponent:dark?.16:.06];
-    UIColor *blueTint=[(cinema && self.artTint?accent:selected) colorWithAlphaComponent:dark?.17:.065];
+    UIColor *roseTint=cinema?[(self.artTint ?: accent) colorWithAlphaComponent:dark?.31:.095]:[accent colorWithAlphaComponent:dark?0.16:0.06];
+    UIColor *blueTint=cinema?[(self.artTint?accent:selected) colorWithAlphaComponent:dark?0.17:0.065]:[selected colorWithAlphaComponent:dark?0.22:0.08];
     self.roseGradient.colors=@[(id)resolved(roseTint).CGColor,(id)UIColor.clearColor.CGColor];
     self.blueGradient.colors=@[(id)resolved(blueTint).CGColor,(id)UIColor.clearColor.CGColor];
     [self setNeedsLayout];
@@ -79,8 +88,12 @@
 }
 
 - (void)sampleArtwork:(UIImage *)image {
-    if([NSUserDefaults.standardUserDefaults boolForKey:@"cctv.cinemaDisabled.v1"])return;
-    if(!image.CGImage || image.isSymbolImage || image==self.requestedArt)return;
+    if(!image.CGImage || image.isSymbolImage){
+        self.requestedArt=nil;
+        if(self.artTint){self.artTint=nil;[self refreshAppearance];}
+        return;
+    }
+    if(image==self.requestedArt || [NSUserDefaults.standardUserDefaults boolForKey:@"cctv.cinemaDisabled.v1"])return;
     self.requestedArt=image;
     static NSMapTable<UIImage *,UIColor *> *colors;
     static dispatch_once_t once;
@@ -125,10 +138,16 @@
 @implementation HostCinemaArtworkView
 - (void)setImage:(UIImage *)image {
     [super setImage:image];
-    if(self.window)[self.cinemaBackdrop sampleArtwork:image];
+    if(self.window && self.cinemaBackdrop.artworkOwner==self)[self.cinemaBackdrop sampleArtwork:image];
 }
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    if(self.window)[self.cinemaBackdrop sampleArtwork:self.image];
+    if(self.window){
+        self.cinemaBackdrop.artworkOwner=self;
+        [self.cinemaBackdrop sampleArtwork:self.image];
+    }else if(self.cinemaBackdrop.artworkOwner==self){
+        self.cinemaBackdrop.artworkOwner=nil;
+        self.cinemaBackdrop.requestedArt=nil;
+    }
 }
 @end

@@ -325,6 +325,8 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 - (void)add;
 - (void)handleEmptyActionTap;
 - (void)scrollToTopFromCompactHeader;
+- (void)updateSearchFocusAppearance;
+- (void)focusResourceSearch;
 @end
 @implementation ConfigCenterViewController
 - (instancetype)init {

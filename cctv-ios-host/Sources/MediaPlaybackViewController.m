@@ -1,3 +1,4 @@
+#import "MediaPlaybackWaveView.h"
 #import "HostGlassBackdropView.h"
 #import "PlaybackOverlayController.h"
 #import "MediaDescriptor.h"
@@ -309,8 +310,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
 @property(nonatomic,strong) UIScrollView *qualityScroll;
 @property(nonatomic,strong) UIStackView *qualityButtons;
 @property(nonatomic,strong) UILabel *episodeTitle;
-@property(nonatomic,strong) UIImageView *playbackWave;
-@property(nonatomic) CFTimeInterval lastWavePulse;
+@property(nonatomic,strong) MediaPlaybackWaveView *playbackWave;
 @property(nonatomic,strong) UIButton *episodeButton;
 @property(nonatomic,strong) UIButton *nextEpisodeButton;
 @property(nonatomic,strong) UIButton *playbackSpeedButton;
@@ -645,18 +645,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
     self.routePanel=[MediaPlaybackRoutePanelView new];self.routePanel.translatesAutoresizingMaskIntoConstraints=NO;[self.controlPanel addSubview:self.routePanel];self.lineButtons=self.routePanel.lineButtons;
     self.qualityPanel=[MediaPlaybackQualityPanelView new];self.qualityPanel.translatesAutoresizingMaskIntoConstraints=NO;[self.controlPanel addSubview:self.qualityPanel];self.qualityGroup=self.qualityPanel.qualityGroup;self.qualityLabel=self.qualityPanel.qualityLabel;self.qualityScroll=self.qualityPanel.qualityScroll;self.qualityButtons=self.qualityPanel.qualityButtons;
     self.episodeTitle=[UILabel new];self.episodeTitle.translatesAutoresizingMaskIntoConstraints=NO;self.episodeTitle.font=[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];self.episodeTitle.adjustsFontForContentSizeCategory=YES;self.episodeTitle.textColor=HostText();self.episodeTitle.numberOfLines=2;self.episodeTitle.accessibilityHint=@"双击画面左侧或右侧可前后跳转 10 秒；按住画面可临时使用 3 倍速";[self.controlPanel addSubview:self.episodeTitle];
-    self.playbackWave=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"waveform"]];
-    self.playbackWave.tintColor=HostAccent();
-    self.playbackWave.contentMode=UIViewContentModeScaleAspectFit;
-    self.playbackWave.translatesAutoresizingMaskIntoConstraints=NO;
-    self.playbackWave.isAccessibilityElement=NO;
-    self.playbackWave.alpha=0;
-    [self.controlPanel addSubview:self.playbackWave];
-    [NSLayoutConstraint activateConstraints:@[
-        [self.playbackWave.leadingAnchor constraintEqualToAnchor:self.episodeTitle.trailingAnchor constant:6],
-        [self.playbackWave.centerYAnchor constraintEqualToAnchor:self.episodeTitle.centerYAnchor],
-        [self.playbackWave.widthAnchor constraintEqualToConstant:18],
-        [self.playbackWave.heightAnchor constraintEqualToConstant:18]]];
+    self.playbackWave=[MediaPlaybackWaveView attachToTitle:self.episodeTitle];
     self.status=[UILabel new];self.status.translatesAutoresizingMaskIntoConstraints=NO;self.status.textColor=HostSecondaryText();self.status.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];self.status.numberOfLines=3;self.status.adjustsFontForContentSizeCategory=YES;[self.controlPanel addSubview:self.status];
     self.spinner=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];self.spinner.translatesAutoresizingMaskIntoConstraints=NO;[self.controlPanel addSubview:self.spinner];
     self.episodeButton=[UIButton buttonWithType:UIButtonTypeSystem];self.episodeButton.translatesAutoresizingMaskIntoConstraints=NO;[self.episodeButton setTitle:@"选择分集" forState:UIControlStateNormal];HostStylePillButton(self.episodeButton,YES);MediaPlaybackApplyScaledPillFont(self.episodeButton);[self.episodeButton addTarget:self action:@selector(openEpisodeSelection) forControlEvents:UIControlEventTouchUpInside];
@@ -1085,28 +1074,13 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
     self.videoLayer=nil;
     if(item){MediaPlaybackGuardedTeardown(@"itemStatus",item,self,@"status",CCTVPlayerItemStatusContext,nil);[NSNotificationCenter.defaultCenter removeObserver:self name:AVPlayerItemFailedToPlayToEndTimeNotification object:item];[NSNotificationCenter.defaultCenter removeObserver:self name:AVPlayerItemPlaybackStalledNotification object:item];[NSNotificationCenter.defaultCenter removeObserver:self name:AVPlayerItemDidPlayToEndTimeNotification object:item];self.observedItem=nil;}
 }
-// Animate only on actual progress reports. No repeating timer during pauses.
-- (void)pulsePlaybackWave {
-    CFTimeInterval now=CACurrentMediaTime();
-    if(now-self.lastWavePulse<.6 || !self.playbackWave.window || self.episodeTitle.hidden)return;
-    self.lastWavePulse=now;
-    if(UIAccessibilityIsReduceMotionEnabled())return;
-    CAKeyframeAnimation *pulse=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale.y"];
-    pulse.values=@[@.6,@1,@.45,@.95,@.7];
-    pulse.duration=.85;
-    [self.playbackWave.layer addAnimation:pulse forKey:@"wave"];
-    CAKeyframeAnimation *visible=[CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-    visible.values=@[@1,@1,@1,@0];
-    visible.duration=1.4;
-    [self.playbackWave.layer addAnimation:visible forKey:@"playing"];
-}
 - (void)installProgressObserverIfNeeded {
     if(!self.player||self.progressTimeObserver)return;__weak typeof(self) weakSelf=self;
     self.progressTimeObserver=[self.player addPeriodicTimeObserverForInterval:CMTimeMake(1,1) queue:dispatch_get_main_queue() usingBlock:^(CMTime time){
         MediaPlaybackViewController *owner=weakSelf;if(!owner||!owner.observedItem||owner.observedItem!=owner.player.currentItem)return;
         [owner updateEstimatedThroughput];
         NSTimeInterval position=CMTimeGetSeconds(time);if(!isfinite(position)||position<0)return;
-        if(owner.videoFrameReady && owner.player.timeControlStatus==AVPlayerTimeControlStatusPlaying)[owner pulsePlaybackWave];
+        if(owner.videoFrameReady && owner.player.timeControlStatus==AVPlayerTimeControlStatusPlaying)[owner.playbackWave pulse];
         [owner.subtitleOverlay updateForPlaybackTime:position];
         HostPlaybackProgressSample(&owner->_progressEvidence,CACurrentMediaTime(),position,owner.player.rate,owner.videoFrameReady&&owner.player.timeControlStatus==AVPlayerTimeControlStatusPlaying&&!owner.pendingPlaybackSeekTime);
         NSUInteger milestone=owner->_progressEvidence.observed>=30?30:(owner->_progressEvidence.observed>=5?5:0);
@@ -1338,24 +1312,6 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
     NSString *currentURL=[self.result[@"originalURL"] isKindOfClass:NSString.class]?self.result[@"originalURL"]:([self.result[@"url"] isKindOfClass:NSString.class]?self.result[@"url"]:@"");
     if(self.selectedAlternateIndex<0||self.selectedAlternateIndex>=alternates.count){self.selectedAlternateIndex=-1;for(NSUInteger index=0;index<alternates.count;index++){NSDictionary *alternate=alternates[index];NSString *original=[alternate[@"originalURL"] isKindOfClass:NSString.class]?alternate[@"originalURL"]:alternate[@"url"];if([original isEqual:currentURL]){self.selectedAlternateIndex=index;break;}}if(self.selectedAlternateIndex<0&&alternates.count==1)self.selectedAlternateIndex=0;}
     [self.qualityPanel rebuildWithAlternates:alternates selectedIndex:self.selectedAlternateIndex target:self action:@selector(selectAlternate:)];
-    // Long press any quality to see all options, including truncated names.
-    NSMutableArray<UIAction *> *options=[NSMutableArray array];
-    for(UIButton *choice in self.qualityButtons.arrangedSubviews){
-        __weak UIButton *weakChoice=choice;
-        UIAction *action=[UIAction actionWithTitle:choice.currentTitle?:@"清晰度" image:nil identifier:nil handler:^(__unused UIAction *sender){
-            UIButton *target=weakChoice;
-            if(target.window && target.enabled)[target sendActionsForControlEvents:UIControlEventTouchUpInside];
-        }];
-        action.state=choice.tag==self.selectedAlternateIndex?UIMenuElementStateOn:UIMenuElementStateOff;
-        [options addObject:action];
-    }
-    if(options.count>1){
-        UIMenu *menu=[UIMenu menuWithTitle:@"选择清晰度" children:options];
-        for(UIButton *choice in self.qualityButtons.arrangedSubviews){
-            choice.menu=menu;
-            choice.accessibilityHint=@"轻点切换，长按查看全部清晰度";
-        }
-    }
 }
 - (void)selectAlternate:(UIButton *)sender {
     NSArray *alternates=[self.result[@"alternates"] isKindOfClass:NSArray.class]?self.result[@"alternates"]:@[];if(alternates.count<2||sender.tag<0||sender.tag>=(NSInteger)alternates.count)return;
@@ -2591,7 +2547,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     // 进度采样 + 里程碑（移植自直连路径 updateCicadaPosition:）：供诊断确认
     // “确实在播”，并驱动断点续播持久化与跳过按钮。
     BOOL playing=self.cicadaAdapter.state==MediaPlaybackCicadaAdapterStatePlaying&&self.videoFrameReady;
-    if(playing)[self pulsePlaybackWave];
+    if(playing)[self.playbackWave pulse];
     HostPlaybackProgressSample(&self->_progressEvidence,CACurrentMediaTime(),position,self.cicadaAdapter.rate,playing);
     NSUInteger milestone=self->_progressEvidence.observed>=30?30:(self->_progressEvidence.observed>=5?5:0);
     if(milestone>self.progressMilestone){self.progressMilestone=milestone;[RuntimeDiagnostics.shared recordEvent:@"playback_progress_confirmed" category:@"playback" fields:@{@"playback_attempt_id":self.playbackAttemptID?:@"",@"correlation_id":self.diagnosticTraceID?:@"",@"observed_playing_seconds":@(self->_progressEvidence.observed),@"progress_samples":@(self->_progressEvidence.samples),@"milestone_seconds":@(milestone)}];}
