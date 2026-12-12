@@ -13,3 +13,25 @@ static inline void HostRevealStripItem(UIScrollView *strip, UIButton *item, BOOL
     CGFloat x=MIN(limit,MAX(0,CGRectGetMidX(frame)-width/2));
     [strip setContentOffset:CGPointMake(x,strip.contentOffset.y) animated:animated && !UIAccessibilityIsReduceMotionEnabled()];
 }
+
+#import "HostTheme.h"
+
+// Keep repeated controls light without adding a blur view to every cell.
+static inline void HostRefineChoice(UIButton *button, BOOL active, BOOL accessory) {
+    BOOL contrast=UIAccessibilityDarkerSystemColorsEnabled();
+    BOOL solid=contrast || UIAccessibilityIsReduceTransparencyEnabled();
+    button.layer.cornerCurve=kCACornerCurveContinuous;
+    button.layer.borderWidth=contrast?1.25:0.5;
+    if(!active)button.backgroundColor=solid?HostNeutralSurface():[HostNeutralSurface() colorWithAlphaComponent:0.52];
+    HostSetLayerBorderColor(button,active?[HostOnAccent() colorWithAlphaComponent:contrast?0.65:0.24]:HostBorder());
+    [button setTitleColor:active?HostOnAccent():HostText() forState:UIControlStateHighlighted];
+    if(active)button.accessibilityTraits|=UIAccessibilityTraitSelected;
+    else button.accessibilityTraits&=~UIAccessibilityTraitSelected;
+    if(accessory){
+        UIImageSymbolConfiguration *config=[UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightBold];
+        UIImage *mark=active?[UIImage systemImageNamed:@"checkmark" withConfiguration:config]:nil;
+        [button setImage:mark forState:UIControlStateNormal];
+        button.tintColor=active?HostOnAccent():HostText();
+        button.imageEdgeInsets=active?UIEdgeInsetsMake(0,-5,0,5):UIEdgeInsetsZero;
+    }
+}

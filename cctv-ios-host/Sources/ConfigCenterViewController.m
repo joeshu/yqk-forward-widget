@@ -427,7 +427,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.resourceSearchField.textColor=HostText();
     self.resourceSearchField.tintColor=HostAccent();
     self.resourceSearchField.backgroundColor=HostRaisedSurface();
-    HostSetLayerBorderColor(self.resourceSearchField,HostBorder());
+    [self updateSearchFocusAppearance];
     self.importTaskContainer.backgroundColor=HostRaisedSurface();
     HostSetLayerBorderColor(self.importTaskContainer,[HostAccent() colorWithAlphaComponent:0.32]);
     self.importTaskButton.tintColor=HostAccent();
@@ -705,6 +705,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
             [self.view setNeedsLayout];
         }
         HostStylePillButton(button,selected);
+        HostRefineChoice(button,selected,NO);
         UIFont *pillFont=HostRoundedFont(15,UIFontWeightSemibold,UIFontTextStyleSubheadline);
         button.titleLabel.font=pillFont;
         button.titleLabel.adjustsFontForContentSizeCategory=YES;
@@ -713,7 +714,15 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         button.layer.cornerRadius=18;
         button.accessibilityLabel=[NSString stringWithFormat:@"%@，%lu 项",definition[@"name"],(unsigned long)count];
         button.accessibilityTraits=selected?(UIAccessibilityTraitButton|UIAccessibilityTraitSelected):UIAccessibilityTraitButton;
-        [button setTitle:[NSString stringWithFormat:@"%@ %lu",definition[@"name"],(unsigned long)count] forState:UIControlStateNormal];
+        NSString *name=definition[@"name"];
+        NSString *title=[NSString stringWithFormat:@"%@  %lu",name,(unsigned long)count];
+        NSMutableAttributedString *caption=[[NSMutableAttributedString alloc] initWithString:title
+            attributes:@{NSFontAttributeName:pillFont,NSForegroundColorAttributeName:selected?HostOnAccent():HostText()}];
+        [caption addAttributes:@{NSFontAttributeName:HostMonospacedDigitFont(13,UIFontWeightSemibold,UIFontTextStyleCaption1),
+                                 NSForegroundColorAttributeName:selected?HostOnAccent():HostSecondaryText(),
+                                 NSBaselineOffsetAttributeName:@0.5}
+                         range:NSMakeRange(name.length+2,title.length-name.length-2)];
+        [button setAttributedTitle:caption forState:UIControlStateNormal];
     }
     CGFloat pillHeight=MAX(36,ceil(HostRoundedFont(15,UIFontWeightSemibold,UIFontTextStyleSubheadline).lineHeight)+14);
     self.kindScrollHeightConstraint.constant=pillHeight+4;
@@ -1348,6 +1357,19 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     [self.tableView reloadData];
 }
 - (void)kindChanged {[self reloadProfiles];}
+- (void)updateSearchFocusAppearance {
+    UITextField *field=self.resourceSearchField;
+    BOOL editing=field.isFirstResponder;
+    field.layer.borderWidth=editing?1.25:0.65;
+    HostSetLayerBorderColor(field,editing?HostAccent():HostBorder());
+    field.leftView.subviews.firstObject.tintColor=editing?HostAccent():HostMutedText();
+}
+- (void)textFieldDidBeginEditing:(UITextField *)field {
+    if(field==self.resourceSearchField)[self updateSearchFocusAppearance];
+}
+- (void)textFieldDidEndEditing:(UITextField *)field {
+    if(field==self.resourceSearchField)[self updateSearchFocusAppearance];
+}
 - (void)searchTextChanged {
     if(self.resourceSearchField.markedTextRange)return;
     NSString *trimmed=[[self.resourceSearchField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString]?:@"";

@@ -1,3 +1,4 @@
+#import "HostSelectionStrip.h"
 #import "LocalMediaViewController.h"
 #import "HostEmptyStateView.h"
 #import "MediaBrowserViewController.h"
@@ -1074,6 +1075,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
         [button setTitle:name forState:UIControlStateNormal];
         button.accessibilityIdentifier=[NSString stringWithFormat:@"media-detail-route-%lu",(unsigned long)index];
         HostStylePillButton(button,index==self.selectedLineIndex);
+        HostRefineChoice(button,index==self.selectedLineIndex,YES);
         MediaBrowserApplyScaledPillFont(button);
     }
     NSArray *episodes=self.selectedLineIndex<self.lines.count&&[self.lines[self.selectedLineIndex][@"episodes"] isKindOfClass:NSArray.class]?self.lines[self.selectedLineIndex][@"episodes"]:@[];self.selectedEpisodeIndex=episodes.count?MIN(MAX(0,self.selectedEpisodeIndex),(NSInteger)episodes.count-1):0;self.episodeTitle.text=[NSString stringWithFormat:@"选集 · %lu 集",(unsigned long)episodes.count];
@@ -1142,6 +1144,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
                 button.tag=index;
                 button.accessibilityIdentifier=[NSString stringWithFormat:@"media-detail-episode-%lu",(unsigned long)index];
                 HostStylePillButton(button,isSel);
+                HostRefineChoice(button,isSel,NO);
                 if(isRes){
                     button.layer.borderWidth=1.2;
                     HostSetLayerBorderColor(button,HostAccent());
@@ -1162,7 +1165,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
                     button.contentEdgeInsets=UIEdgeInsetsZero;
                     button.titleLabel.numberOfLines=1;
                 }
-                button.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+                button.titleLabel.font=HostRoundedFont(16,isSel?UIFontWeightBold:UIFontWeightMedium,UIFontTextStyleSubheadline);
                 button.titleLabel.adjustsFontForContentSizeCategory=YES;
                 button.titleLabel.adjustsFontSizeToFitWidth=YES;
                 button.titleLabel.minimumScaleFactor=0.78;
