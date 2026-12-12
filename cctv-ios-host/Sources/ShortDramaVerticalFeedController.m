@@ -1,3 +1,4 @@
+#import "HostImageLoader.h"
 #import "ShortDramaVerticalFeedController.h"
 #import "PyHost.h"
 #import "HostGlassActionSheetViewController.h"
@@ -45,6 +46,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
 @interface ShortDramaFeedCell : UICollectionViewCell
 @property (nonatomic, strong) UIView *videoHost;
+@property (nonatomic, strong) UIImageView *backdropPoster;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *episodeBadge;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
@@ -83,6 +85,19 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         _videoHost.backgroundColor = UIColor.blackColor;
         _videoHost.clipsToBounds = YES;
         [self.contentView addSubview:_videoHost];
+        if(!UIAccessibilityIsReduceTransparencyEnabled()){
+            _backdropPoster=[[UIImageView alloc] initWithFrame:_videoHost.bounds];
+            _backdropPoster.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+            _backdropPoster.contentMode=UIViewContentModeScaleAspectFill;
+            _backdropPoster.clipsToBounds=YES;
+            _backdropPoster.alpha=.55;
+            [_videoHost addSubview:_backdropPoster];
+            UIVisualEffectView *veil=[[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterialDark]];
+            veil.frame=_videoHost.bounds;
+            veil.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+            veil.userInteractionEnabled=NO;
+            [_videoHost addSubview:veil];
+        }
         _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
         _spinner.translatesAutoresizingMaskIntoConstraints = NO;
         _spinner.color = UIColor.whiteColor;
@@ -1811,6 +1826,13 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     NSString *epName = [ep[@"name"] isKindOfClass:NSString.class] ? ep[@"name"] : [NSString stringWithFormat:@"第 %ld 集", (long)(indexPath.item + 1)];
     cell.episodeBadge.text = [NSString stringWithFormat:@"  %@  ", epName];
     cell.titleLabel.text = self.dramaTitle;
+    NSString *artwork=[HostPictureInPictureCoordinator posterURLFromContext:self.historyContext];
+    if(cell.backdropPoster && artwork.length){
+        [HostImageLoader.shared loadPosterURL:artwork intoImageView:cell.backdropPoster];
+    }else{
+        cell.backdropPoster.accessibilityIdentifier=nil;
+        cell.backdropPoster.image=nil;
+    }
     cell.failureRetryButton.tag = indexPath.item;
     cell.failureStandardButton.tag = indexPath.item;
     [cell.failureRetryButton removeTarget:nil action:NULL forControlEvents:UIControlEventTouchUpInside];

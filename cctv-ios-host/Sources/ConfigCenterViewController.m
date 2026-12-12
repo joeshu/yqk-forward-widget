@@ -1,3 +1,4 @@
+#import "HostGlassBackdropView.h"
 #import "HostSelectionStrip.h"
 #import "ConfigCenterViewController.h"
 #import "HostTheme.h"
@@ -101,7 +102,7 @@ static NSAttributedString *CCTVResourceSymbolBadgeText(NSString *symbolName, NSS
         self.iconBadgeContainer=[UIView new];self.iconBadgeContainer.translatesAutoresizingMaskIntoConstraints=NO;self.iconBadgeContainer.backgroundColor=[HostAccent() colorWithAlphaComponent:0.14];self.iconBadgeContainer.layer.cornerRadius=10.5;self.iconBadgeContainer.layer.cornerCurve=kCACornerCurveContinuous;self.iconBadgeContainer.layer.borderWidth=0.65;HostSetLayerBorderColor(self.iconBadgeContainer,[HostAccent() colorWithAlphaComponent:0.28]);self.iconBadgeContainer.hidden=YES;self.iconBadgeContainer.alpha=0.0;self.iconBadgeContainer.userInteractionEnabled=NO;
         self.profileIconView=[UIImageView new];self.profileIconView.translatesAutoresizingMaskIntoConstraints=NO;self.profileIconView.contentMode=UIViewContentModeScaleAspectFit;
         [self.iconBadgeContainer addSubview:self.profileIconView];
-        self.leadingAccentBar=[UIView new];self.leadingAccentBar.translatesAutoresizingMaskIntoConstraints=NO;self.leadingAccentBar.backgroundColor=HostAccent();self.leadingAccentBar.layer.cornerRadius=1.75;self.leadingAccentBar.layer.cornerCurve=kCACornerCurveContinuous;self.leadingAccentBar.userInteractionEnabled=NO;
+        self.leadingAccentBar=[UIView new];self.leadingAccentBar.translatesAutoresizingMaskIntoConstraints=NO;self.leadingAccentBar.backgroundColor=HostAccent();self.leadingAccentBar.layer.cornerRadius=4;self.leadingAccentBar.layer.borderWidth=1;HostSetLayerBorderColor(self.leadingAccentBar,HostCard());self.leadingAccentBar.layer.cornerCurve=kCACornerCurveContinuous;self.leadingAccentBar.userInteractionEnabled=NO;
         self.profileTitleLabel=[UILabel new];self.profileTitleLabel.translatesAutoresizingMaskIntoConstraints=NO;self.profileTitleLabel.numberOfLines=1;self.profileTitleLabel.lineBreakMode=NSLineBreakByTruncatingTail;self.profileTitleLabel.adjustsFontForContentSizeCategory=YES;
         self.profileDetailLabel=[UILabel new];self.profileDetailLabel.translatesAutoresizingMaskIntoConstraints=NO;self.profileDetailLabel.numberOfLines=1;self.profileDetailLabel.lineBreakMode=NSLineBreakByTruncatingTail;self.profileDetailLabel.adjustsFontForContentSizeCategory=YES;
         self.protocolBadge=[UILabel new];self.protocolBadge.translatesAutoresizingMaskIntoConstraints=NO;self.protocolBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2);self.protocolBadge.textAlignment=NSTextAlignmentCenter;self.protocolBadge.layer.cornerRadius=8.0;self.protocolBadge.layer.cornerCurve=kCACornerCurveContinuous;self.protocolBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.protocolBadge,[HostAccent() colorWithAlphaComponent:0.32]);self.protocolBadge.clipsToBounds=YES;self.protocolBadge.backgroundColor=HostSelectedSurface();self.protocolBadge.textColor=HostAccent();self.protocolBadge.accessibilityIdentifier=@"resource.protocol.badge";
@@ -137,23 +138,23 @@ static NSAttributedString *CCTVResourceSymbolBadgeText(NSString *symbolName, NSS
             [self.topSpecularLine.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
             [self.topSpecularLine.topAnchor constraintEqualToAnchor:self.contentView.topAnchor],
             [self.topSpecularLine.heightAnchor constraintEqualToConstant:0.5],
-            [self.iconBadgeContainer.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor],
-            [self.iconBadgeContainer.topAnchor constraintEqualToAnchor:self.contentView.topAnchor],
-            [self.iconBadgeContainer.widthAnchor constraintEqualToConstant:0],
-            [self.iconBadgeContainer.heightAnchor constraintEqualToConstant:0],
+            [self.iconBadgeContainer.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:12],
+            [self.iconBadgeContainer.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+            [self.iconBadgeContainer.widthAnchor constraintEqualToConstant:30],
+            [self.iconBadgeContainer.heightAnchor constraintEqualToConstant:30],
             [self.profileIconView.centerXAnchor constraintEqualToAnchor:self.iconBadgeContainer.centerXAnchor],
             [self.profileIconView.centerYAnchor constraintEqualToAnchor:self.iconBadgeContainer.centerYAnchor],
-            [self.profileIconView.widthAnchor constraintEqualToConstant:0],
-            [self.profileIconView.heightAnchor constraintEqualToConstant:0],
+            [self.profileIconView.widthAnchor constraintEqualToConstant:17],
+            [self.profileIconView.heightAnchor constraintEqualToConstant:17],
             [self.leadingAccentBar.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
-            [self.leadingAccentBar.centerYAnchor constraintEqualToAnchor:self.profileTitleLabel.centerYAnchor],
-            [self.leadingAccentBar.widthAnchor constraintEqualToConstant:3.5],
-            [self.leadingAccentBar.heightAnchor constraintEqualToConstant:16],
+            [self.leadingAccentBar.centerYAnchor constraintEqualToAnchor:self.iconBadgeContainer.bottomAnchor constant:-1],
+            [self.leadingAccentBar.widthAnchor constraintEqualToConstant:8],
+            [self.leadingAccentBar.heightAnchor constraintEqualToConstant:8],
             [self.moreButton.widthAnchor constraintEqualToConstant:44],
             [self.moreButton.heightAnchor constraintEqualToConstant:44],
             [self.trailingControlsStack.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
             [self.trailingControlsStack.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
-            [self.profileTitleLabel.leadingAnchor constraintEqualToAnchor:self.leadingAccentBar.trailingAnchor constant:8],
+            [self.profileTitleLabel.leadingAnchor constraintEqualToAnchor:self.iconBadgeContainer.trailingAnchor constant:9],
             [self.profileTitleLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:14],
             [self.inlineBadgeStack.leadingAnchor constraintEqualToAnchor:self.profileTitleLabel.trailingAnchor constant:6],
             [self.inlineBadgeStack.centerYAnchor constraintEqualToAnchor:self.profileTitleLabel.centerYAnchor],
@@ -279,6 +280,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 @property(nonatomic,strong) UILabel *compactTitle;
 @property(nonatomic,strong) UIButton *compactAdd;
 @property(nonatomic,strong) UIButton *compactMore;
+@property(nonatomic,strong) UIButton *compactSearch;
 @property(nonatomic,strong) UIView *dashboardCard;
 @property(nonatomic,strong) UIButton *dashboardDisclosure;
 @property(nonatomic,strong) UILabel *dashboardSummaryLabel;
@@ -351,7 +353,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.tableView.dropDelegate = self;
     self.selectedKind=@"all";NSString *savedSort=[NSUserDefaults.standardUserDefaults stringForKey:@"resourceListSortMode"];self.sortMode=(savedSort.length&&[@[@"manual",@"name",@"recent",@"attention",@"latency"] containsObject:savedSort])?savedSort:@"manual";self.latencyResults=[NSMutableDictionary dictionary];self.detailSummaryCache=[NSMutableDictionary dictionary];self.rowHeightCache=[NSCache new];self.rowHeightCache.countLimit=256;
     self.resourceHeader=[[UIView alloc] initWithFrame:CGRectMake(0,0,MAX(1,self.tableView.bounds.size.width),220)];
-    self.resourceHeader.backgroundColor=HostBackground();
+    self.resourceHeader.backgroundColor=UIColor.clearColor;
 
     self.topActionsStack=[UIStackView new];self.topActionsStack.translatesAutoresizingMaskIntoConstraints=NO;self.topActionsStack.axis=UILayoutConstraintAxisHorizontal;self.topActionsStack.alignment=UIStackViewAlignmentCenter;self.topActionsStack.distribution=UIStackViewDistributionFill;self.topActionsStack.spacing=0;HostStyleGlassCard(self.topActionsStack,kHostRadiusToolbar);[self.resourceHeader addSubview:self.topActionsStack];
     NSArray *actions=@[@{ @"icon":@"plus", @"label":@"添加资源", @"selector":NSStringFromSelector(@selector(add)) }];
@@ -395,7 +397,14 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         [emptyStack.trailingAnchor constraintLessThanOrEqualToAnchor:self.emptyContainerView.trailingAnchor constant:-32],
         [self.emptyActionButton.heightAnchor constraintGreaterThanOrEqualToConstant:36]
     ]];
-    self.tableView.backgroundView=self.emptyContainerView;
+    UIView *canvas=[[UIView alloc] initWithFrame:self.tableView.bounds];
+    HostGlassBackdropView *back=[[HostCinemaBackdropView alloc] initWithFrame:canvas.bounds];
+    back.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    [canvas addSubview:back];
+    self.emptyContainerView.frame=canvas.bounds;
+    self.emptyContainerView.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    [canvas addSubview:self.emptyContainerView];
+    self.tableView.backgroundView=canvas;
     UIRefreshControl *r = [UIRefreshControl new];
     [r addTarget:self action:@selector(refreshProfiles) forControlEvents:UIControlEventValueChanged];
     self.refreshControl = r;
@@ -403,7 +412,11 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.compactHeader=[UIView new];self.compactHeader.backgroundColor=UIAccessibilityIsReduceTransparencyEnabled()?HostCard():UIColor.clearColor;self.compactHeader.hidden=YES;[self.tableView addSubview:self.compactHeader];
     self.compactBlur=[[UIVisualEffectView alloc] initWithEffect:HostGlassBlur()];HostRegisterGlassEffectView(self.compactBlur);self.compactBlur.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;self.compactBlur.userInteractionEnabled=NO;[self.compactHeader addSubview:self.compactBlur];
     self.compactSeparator=[UIView new];self.compactSeparator.backgroundColor=HostSeparator();self.compactSeparator.userInteractionEnabled=NO;[self.compactHeader addSubview:self.compactSeparator];
-    self.compactTitle=[UILabel new];self.compactTitle.text=@"资源";self.compactTitle.font=HostRoundedFont(17,UIFontWeightSemibold,UIFontTextStyleHeadline);self.compactTitle.textColor=HostText();self.compactTitle.userInteractionEnabled=YES;self.compactTitle.accessibilityHint=@"轻点返回页面顶部";UITapGestureRecognizer *compactTopTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(scrollToTopFromCompactHeader)];[self.compactTitle addGestureRecognizer:compactTopTap];[self.compactHeader addSubview:self.compactTitle];self.compactAdd=[UIButton buttonWithType:UIButtonTypeSystem];[self.compactAdd setImage:[UIImage systemImageNamed:@"plus"] forState:UIControlStateNormal];self.compactAdd.accessibilityLabel=@"添加资源";[self.compactAdd addTarget:self action:@selector(add) forControlEvents:UIControlEventTouchUpInside];self.compactMore=[UIButton buttonWithType:UIButtonTypeSystem];[self.compactMore setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];self.compactMore.menu=moreButton.menu;self.compactMore.showsMenuAsPrimaryAction=YES;self.compactMore.accessibilityLabel=@"更多资源操作";for(UIButton *button in @[self.compactAdd,self.compactMore]){HostApplyContinuousCorners(button,18.0);button.backgroundColor=UIColor.clearColor;button.tintColor=(button==self.compactAdd)?HostAccent():HostText();HostInstallPressFeedback(button);[self.compactHeader addSubview:button];}
+    self.compactTitle=[UILabel new];self.compactTitle.text=@"资源";self.compactTitle.font=HostRoundedFont(17,UIFontWeightSemibold,UIFontTextStyleHeadline);self.compactTitle.textColor=HostText();self.compactTitle.userInteractionEnabled=YES;self.compactTitle.accessibilityHint=@"轻点返回页面顶部";UITapGestureRecognizer *compactTopTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(scrollToTopFromCompactHeader)];[self.compactTitle addGestureRecognizer:compactTopTap];[self.compactHeader addSubview:self.compactTitle];self.compactSearch=[UIButton buttonWithType:UIButtonTypeSystem];
+    [self.compactSearch setImage:[UIImage systemImageNamed:@"magnifyingglass"] forState:UIControlStateNormal];
+    self.compactSearch.accessibilityLabel=@"搜索资源";
+    [self.compactSearch addTarget:self action:@selector(focusResourceSearch) forControlEvents:UIControlEventTouchUpInside];
+    self.compactAdd=[UIButton buttonWithType:UIButtonTypeSystem];[self.compactAdd setImage:[UIImage systemImageNamed:@"plus"] forState:UIControlStateNormal];self.compactAdd.accessibilityLabel=@"添加资源";[self.compactAdd addTarget:self action:@selector(add) forControlEvents:UIControlEventTouchUpInside];self.compactMore=[UIButton buttonWithType:UIButtonTypeSystem];[self.compactMore setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];self.compactMore.menu=moreButton.menu;self.compactMore.showsMenuAsPrimaryAction=YES;self.compactMore.accessibilityLabel=@"更多资源操作";for(UIButton *button in @[self.compactAdd,self.compactSearch,self.compactMore]){HostApplyContinuousCorners(button,18.0);button.backgroundColor=UIColor.clearColor;button.tintColor=(button==self.compactAdd)?HostAccent():HostText();HostInstallPressFeedback(button);[self.compactHeader addSubview:button];}
     [self reloadProfiles];
 }
 - (void)reloadThemeAppearance {
@@ -412,7 +425,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.view.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();
     self.tableView.backgroundColor=HostBackground();
     self.tableView.separatorColor=HostSeparator();
-    self.resourceHeader.backgroundColor=HostBackground();
+    self.resourceHeader.backgroundColor=UIColor.clearColor;
     HostStyleGlassCard(self.topActionsStack,kHostRadiusToolbar);
     for(UIView *sub in self.topActionsStack.arrangedSubviews){
         if([sub isKindOfClass:UIButton.class]){
@@ -437,7 +450,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.compactHeader.backgroundColor=UIAccessibilityIsReduceTransparencyEnabled()?HostCard():UIColor.clearColor;
     self.compactSeparator.backgroundColor=HostSeparator();
     self.compactTitle.textColor=HostText();
-    for(UIButton *button in @[self.compactAdd,self.compactMore]){
+    for(UIButton *button in @[self.compactAdd,self.compactSearch,self.compactMore]){
         button.tintColor=(button==self.compactAdd)?HostAccent():HostText();
         button.backgroundColor=UIColor.clearColor;
         button.layer.borderWidth=0;
@@ -476,6 +489,10 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         [self updateResourceHeaderLayoutReattaching:YES];
         [self.tableView reloadData];
     }
+}
+- (void)focusResourceSearch {
+    [self.tableView setContentOffset:CGPointMake(0,-self.tableView.adjustedContentInset.top) animated:NO];
+    [self.resourceSearchField becomeFirstResponder];
 }
 - (void)scrollToTopFromCompactHeader {
     CGFloat minY=-self.tableView.adjustedContentInset.top;
@@ -563,7 +580,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     }
 }
 - (void)layoutCompactHeader {
-    if(!self.compactHeader)return;CGFloat width=self.tableView.bounds.size.width,top=HostStatusBarSafeTop(self.view,MAX(self.statusBarSafeInset,self.view.safeAreaInsets.top));CGFloat offset=self.tableView.contentOffset.y;self.compactHeader.frame=CGRectMake(0,offset,width,top+52);self.compactBlur.frame=self.compactHeader.bounds;self.compactSeparator.frame=CGRectMake(0,top+51.5,width,0.5);self.compactTitle.frame=CGRectMake(20,top+4,MAX(1,width-132),44);self.compactAdd.frame=CGRectMake(width-104,top+4,44,44);self.compactMore.frame=CGRectMake(width-56,top+4,44,44);self.compactHeader.hidden=offset<=CGRectGetMaxY(self.topActionsStack.frame)-top;[self.tableView bringSubviewToFront:self.compactHeader];
+    if(!self.compactHeader)return;CGFloat width=self.tableView.bounds.size.width,top=HostStatusBarSafeTop(self.view,MAX(self.statusBarSafeInset,self.view.safeAreaInsets.top));CGFloat offset=self.tableView.contentOffset.y;self.compactHeader.frame=CGRectMake(0,offset,width,top+52);self.compactBlur.frame=self.compactHeader.bounds;self.compactSeparator.frame=CGRectMake(0,top+51.5,width,0.5);self.compactTitle.frame=CGRectMake(20,top+4,MAX(1,width-176),44);self.compactAdd.frame=CGRectMake(width-148,top+4,44,44);self.compactSearch.frame=CGRectMake(width-104,top+4,44,44);self.compactMore.frame=CGRectMake(width-56,top+4,44,44);self.compactHeader.hidden=offset<=CGRectGetMaxY(self.topActionsStack.frame)-top;[self.tableView bringSubviewToFront:self.compactHeader];
 }
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {[self layoutCompactHeader];}
 - (void)updateResourceHeaderLayout {
@@ -1745,7 +1762,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     if (!c)
         c = [[CCTVResourceProfileCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"profile"];
     if(ip.row<0||ip.row>=self.profiles.count)return c;
-    c.backgroundColor = HostCard();
+    c.backgroundColor = UIAccessibilityIsReduceTransparencyEnabled()?HostCard():[HostCard() colorWithAlphaComponent:.72];
     c.layer.cornerRadius = 0;
     c.layer.cornerCurve = kCACornerCurveContinuous;
     c.layer.borderWidth = 0;
@@ -1762,8 +1779,8 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     c.detailTextLabel.numberOfLines = 1;
     c.detailTextLabel.lineBreakMode=NSLineBreakByTruncatingTail;
     c.imageView.tintColor = HostAccent();
-    c.iconBadgeContainer.hidden = YES;
-    c.profileIconView.hidden = YES;
+    c.iconBadgeContainer.hidden = NO;c.iconBadgeContainer.alpha=1;
+    c.profileIconView.hidden = NO;
     c.imageView.image = nil;
     c.accessoryView = nil;
     c.accessoryType = UITableViewCellAccessoryNone;
@@ -1808,6 +1825,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         NSString *shortRuntime=[rtLower isEqualToString:@"javascript"]?@"JS":([rtLower isEqualToString:@"python"]?@"PY":([rtLower isEqualToString:@"node"]?@"Node":(rawRuntime.length>4?[[rawRuntime substringToIndex:3] uppercaseString]:(rawRuntime.length?rawRuntime:@"插件"))));
         NSString *protoTag=plugin?shortRuntime:(tvbox?([p[@"catalogKind"] isEqual:@"maccms"]?@"MacCMS":@"合集"):@"M3U");c.protocolBadge.text=[NSString stringWithFormat:@" %@ ",protoTag];
         BOOL showStatusInline=isCurrent||[self profile:p matchesKind:@"attention"]||[statusText isEqualToString:@"运行中"];
+        if(statusTextColor && !isCurrent)c.leadingAccentBar.backgroundColor=statusTextColor;
         c.statusBadge.hidden=!showStatusInline;
         c.protocolBadge.hidden=showStatusInline;
         c.latencyBadge.hidden=YES;

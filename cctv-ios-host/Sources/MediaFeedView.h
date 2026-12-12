@@ -12,6 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic,copy,nullable) void (^onScrollEnd)(UIScrollView *scrollView);
 @property(nonatomic,copy,nullable) void (^onNearEnd)(void);
 @property(nonatomic,copy,nullable) void (^onVisibleCategories)(NSArray<NSString *> *categoryIDs);
+@property(nonatomic,copy,nullable) void (^onQuickAction)(NSDictionary *item,NSDictionary *section,BOOL play);
+- (void)refreshLibraryIndicators;
 - (void)reloadAppearance;
 /// Apply an already built snapshot without evaluating sectionsProvider again.
 - (void)applySectionsSnapshot:(NSArray<NSDictionary *> *)sections;
