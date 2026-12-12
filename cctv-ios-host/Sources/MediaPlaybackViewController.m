@@ -266,7 +266,8 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
 @property(nonatomic,strong) UIView *videoView;
 @property(nonatomic,strong) MediaPlaybackCicadaControls *cicadaControlsBuilder;
 @property(nonatomic) BOOL cicadaScrubbing;
-@property(nonatomic) BOOL cicadaScrubWasPlaying;
+@property(nonatomic) NSUInteger scrubRevision;
+@property(nonatomic) BOOL scrubSeekPending;
 @property(nonatomic,strong) MediaPlaybackFullscreenHost *cicadaFullscreenHost;
 @property(nonatomic) BOOL cicadaFullscreenEntrySettling;
 @property(nonatomic,copy) NSArray<NSLayoutConstraint *> *cicadaRenderConstraints;
@@ -2090,7 +2091,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     [self.cicadaFullscreenHost updatePlayingState:playing enabled:ready&&!self.resumePromptPending];
     double duration=self.cicadaAdapter.duration,position=self.cicadaAdapter.currentPosition;if(!isfinite(position)||position<0)position=0;BOOL seekable=ready&&isfinite(duration)&&duration>0;
     self.cicadaControlsBuilder.seekSlider.enabled=seekable;self.cicadaControlsBuilder.rewindButton.enabled=seekable;self.cicadaControlsBuilder.forwardButton.enabled=seekable;
-    if(!self.cicadaScrubbing){self.cicadaControlsBuilder.seekSlider.value=seekable?(float)MIN(1,MAX(0,position/duration)):0;self.cicadaControlsBuilder.elapsedLabel.text=[self formatMediaTime:isfinite(position)?MAX(0,position):0];}
+    if(!self.cicadaScrubbing && !self.scrubSeekPending){self.cicadaControlsBuilder.seekSlider.value=seekable?(float)MIN(1,MAX(0,position/duration)):0;self.cicadaControlsBuilder.elapsedLabel.text=[self formatMediaTime:isfinite(position)?MAX(0,position):0];}
     self.cicadaControlsBuilder.durationLabel.text=seekable?[self formatMediaTime:duration]:(ready?@"直播":@"--:--");
     NSString *rateStr=[NSString stringWithFormat:@"%.2g×",self.cicadaAdapter.rate];
     if(![[self.cicadaControlsBuilder.rateButton titleForState:UIControlStateNormal] isEqualToString:rateStr]){[self.cicadaControlsBuilder.rateButton setTitle:rateStr forState:UIControlStateNormal];self.cicadaControlsBuilder.rateButton.accessibilityValue=[NSString stringWithFormat:@"%.2g×",self.cicadaAdapter.rate];}
@@ -2110,12 +2111,50 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
 - (void)seekCicadaBy:(NSTimeInterval)delta {if(!self.cicadaAdapter||!self.cicadaControlsBuilder.seekSlider.enabled||self.gestureLockActive)return;double duration=self.cicadaAdapter.duration,target=MIN(duration,MAX(0,self.cicadaAdapter.currentPosition+delta));id adapter=self.cicadaAdapter;[self seekActiveEngineToTime:target completion:^(BOOL finished){if(adapter==self.cicadaAdapter)[self refreshCicadaControls];}];}
 - (void)cicadaRewind {[self seekCicadaBy:-10];}
 - (void)cicadaForward {[self seekCicadaBy:10];}
-- (void)beginCicadaScrubbing {if(!self.cicadaControlsBuilder.seekSlider.enabled)return;self.cicadaScrubbing=YES;self.cicadaScrubWasPlaying=self.cicadaAdapter.state==MediaPlaybackCicadaAdapterStatePlaying;}
-- (void)changeCicadaScrubbing {if(!self.cicadaControlsBuilder.seekSlider.enabled)return;if(!self.cicadaScrubbing)[self beginCicadaScrubbing];self.cicadaControlsBuilder.elapsedLabel.text=[self formatMediaTime:self.cicadaControlsBuilder.seekSlider.value*self.cicadaAdapter.duration];}
-- (void)cancelCicadaScrubbing {self.cicadaScrubbing=NO;[self refreshCicadaControls];[self.controlsOverlay rearmAutoHide];}
+- (void)beginCicadaScrubbing {
+    if(!self.cicadaControlsBuilder.seekSlider.enabled || self.cicadaScrubbing)return;
+    self.scrubRevision++;
+    self.scrubSeekPending=NO;
+    self.cicadaScrubbing=YES;
+}
+- (void)changeCicadaScrubbing {
+    if(!self.cicadaControlsBuilder.seekSlider.enabled)return;
+    if(!self.cicadaScrubbing)[self beginCicadaScrubbing];
+    double duration=self.cicadaAdapter.duration;
+    if(isfinite(duration)&&duration>0)
+        self.cicadaControlsBuilder.elapsedLabel.text=[self formatMediaTime:self.cicadaControlsBuilder.seekSlider.value*duration];
+}
+- (void)cancelCicadaScrubbing {
+    self.scrubRevision++;
+    self.scrubSeekPending=NO;
+    self.cicadaScrubbing=NO;
+    [self refreshCicadaControls];
+    [self.controlsOverlay rearmAutoHide];
+}
 - (void)endCicadaScrubbing {
-    if(!self.cicadaScrubbing||!self.cicadaAdapter)return;self.cicadaScrubbing=NO;id adapter=self.cicadaAdapter;NSUInteger generation=self.playerGeneration;BOOL wasPlaying=self.cicadaScrubWasPlaying;double target=self.cicadaControlsBuilder.seekSlider.value*self.cicadaAdapter.duration;
-    [self seekActiveEngineToTime:target completion:^(BOOL finished){if(generation!=self.playerGeneration||adapter!=self.cicadaAdapter)return;if(finished){if(wasPlaying)[self playActiveEngine];else[self pauseActiveEngine];}[self refreshCicadaControls];[self.controlsOverlay rearmAutoHide];}];
+    if(!self.cicadaScrubbing)return;
+    double duration=self.cicadaAdapter.duration;
+    double target=self.cicadaControlsBuilder.seekSlider.value*duration;
+    if(!self.cicadaAdapter || !isfinite(target) || duration<=0 || !self.cicadaControlsBuilder.seekSlider.enabled){
+        [self cancelCicadaScrubbing];
+        return;
+    }
+    self.cicadaScrubbing=NO;
+    self.scrubSeekPending=YES;
+    id adapter=self.cicadaAdapter;
+    NSUInteger generation=self.playerGeneration,revision=self.scrubRevision,intent=self.playbackIntentGeneration;
+    [self seekActiveEngineToTime:MIN(duration,MAX(0,target)) completion:^(BOOL finished){
+        if(revision!=self.scrubRevision)return;
+        self.scrubSeekPending=NO;
+        if(generation!=self.playerGeneration || adapter!=self.cicadaAdapter)return;
+        // Never undo a pause or visibility change made while the decoder was seeking.
+        if(finished && intent==self.playbackIntentGeneration){
+            if([self sessionWantsPlayback])[self playActiveEngine];
+            else [self pauseActiveEngine];
+        }
+        [self refreshCicadaControls];
+        [self.controlsOverlay rearmAutoHide];
+    }];
 }
 - (void)mountCicadaRenderView:(UIView *)renderView inHost:(UIView *)host {
     if(!renderView||!host){
@@ -2180,7 +2219,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     [self presentViewController:host animated:NO completion:^{
         MediaPlaybackViewController *owner=weakSelf;
         if(owner.cicadaFullscreenHost!=host){
-            owner.cicadaFullscreenEntrySettling=NO;
+            // A late presentation callback must not unlock a newer fullscreen transition.
             if(host.presentingViewController&&!host.isBeingDismissed)[host dismissViewControllerAnimated:NO completion:nil];
             return;
         }
@@ -2267,6 +2306,8 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
 }
 - (void)teardownCicadaAdapterUpdatingUI:(BOOL)updateUI {
     MediaPlaybackCicadaAdapter *adapter=self.cicadaAdapter;self.cicadaAdapter=nil;
+    self.scrubRevision++;
+    self.scrubSeekPending=NO;
     self.cicadaScrubbing=NO;
     if(updateUI)[self restoreVideoFromCicadaFullscreen];
     if(updateUI)[self refreshCicadaControls];

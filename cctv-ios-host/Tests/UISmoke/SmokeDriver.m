@@ -1628,6 +1628,10 @@ static void next(NSArray *steps, NSUInteger index) {
             mpvFullscreenPreviousRoot=self.window.rootViewController;
             self.window.rootViewController=mpvFullscreenProbe;
             [mpvFullscreenProbe loadViewIfNeeded];
+          },
+          @{@"timeout":@5,@"until":^BOOL{
+            return mpvFullscreenProbe.view.window==self.window && !mpvFullscreenProbe.transitionCoordinator;
+          },@"run":^{
             [mpvFullscreenProbe setValue:@(9.0/16.0) forKey:@"videoAspectRatio"];
             NSURL *fixtureURL=[NSURL URLWithString:@"https://fixture.test/video.mp4"];
             mpvSurfaceAdapter=[[MediaPlaybackMPVAdapter alloc] initWithURL:fixtureURL headers:@{} networkTimeout:1];
@@ -1643,8 +1647,12 @@ static void next(NSArray *steps, NSUInteger index) {
             check(controls.fullscreenButton.enabled&&controls.fullscreenButton.superview!=nil&&!controls.view.hidden&&controls.view.userInteractionEnabled,@"MPV fullscreen button is enabled and interactive before entry");
             [controls.fullscreenButton sendActionsForControlEvents:UIControlEventTouchUpInside];
             [controls.fullscreenButton sendActionsForControlEvents:UIControlEventTouchUpInside];
-          },
-          ^{
+          }},
+          @{@"timeout":@5,@"until":^BOOL{
+            UIViewController *host=[mpvFullscreenProbe valueForKey:@"cicadaFullscreenHost"];
+            return host && host.view.window==self.window && mpvSurfaceAdapter.playerView.superview==host.view &&
+                !host.isBeingPresented && ![[mpvFullscreenProbe valueForKey:@"cicadaFullscreenEntrySettling"] boolValue];
+          },@"run":^{
             UIViewController *host=[mpvFullscreenProbe valueForKey:@"cicadaFullscreenHost"];
             UIView *inlineHost=[mpvFullscreenProbe valueForKey:@"videoView"];
             UIView *renderView=mpvSurfaceAdapter.playerView;
@@ -1653,35 +1661,49 @@ static void next(NSArray *steps, NSUInteger index) {
             check([metalLayer isKindOfClass:CAMetalLayer.class]&&metalLayer.drawableSize.width>1&&metalLayer.drawableSize.height>1,@"MPV fullscreen keeps a valid Metal drawable after duplicate entry taps");
             UIButton *close=[host valueForKey:@"closeButton"];
             [close sendActionsForControlEvents:UIControlEventTouchUpInside];
-          },
-          ^{
+          }},
+          @{@"timeout":@5,@"until":^BOOL{
+            return !mpvFullscreenProbe.presentedViewController && ![mpvFullscreenProbe valueForKey:@"cicadaFullscreenHost"] &&
+                mpvSurfaceAdapter.playerView.superview==[mpvFullscreenProbe valueForKey:@"videoView"];
+          },@"run":^{
             UIView *inlineHost=[mpvFullscreenProbe valueForKey:@"videoView"];
             check(![mpvFullscreenProbe valueForKey:@"cicadaFullscreenHost"]&&mpvSurfaceAdapter.playerView.superview==inlineHost&&[mpvFullscreenProbe valueForKey:@"cicadaAdapter"]==mpvSurfaceAdapter,@"MPV fullscreen closes back to the same inline render view and adapter");
             [mpvFullscreenProbe setValue:@(16.0/9.0) forKey:@"videoAspectRatio"];
             MediaPlaybackCicadaControls *controls=[mpvFullscreenProbe valueForKey:@"cicadaControlsBuilder"];
             check(controls.fullscreenButton.enabled&&controls.fullscreenButton.superview!=nil,@"MPV fullscreen button is enabled before reopen");
             [controls.fullscreenButton sendActionsForControlEvents:UIControlEventTouchUpInside];
-          },
-          ^{
+          }},
+          @{@"timeout":@5,@"until":^BOOL{
+            UIViewController *host=[mpvFullscreenProbe valueForKey:@"cicadaFullscreenHost"];
+            return host && host.view.window==self.window && mpvSurfaceAdapter.playerView.superview==host.view &&
+                !host.isBeingPresented && ![[mpvFullscreenProbe valueForKey:@"cicadaFullscreenEntrySettling"] boolValue];
+          },@"run":^{
             UIViewController *host=[mpvFullscreenProbe valueForKey:@"cicadaFullscreenHost"];
             check(host&&mpvSurfaceAdapter.playerView.superview==host.view,@"MPV fullscreen can reopen after exit");
             MediaPlaybackCicadaControls *controls=[mpvFullscreenProbe valueForKey:@"cicadaControlsBuilder"];
             check(controls.fullscreenButton.enabled&&controls.fullscreenButton.superview!=nil&&!controls.view.hidden&&controls.view.userInteractionEnabled,@"MPV fullscreen exit button is enabled and interactive in fullscreen");
             check(controls.pipButton.hidden,@"MPV fullscreen hides duplicate inline PiP button");
             [controls.fullscreenButton sendActionsForControlEvents:UIControlEventTouchUpInside];
-          },
-          ^{
+          }},
+          @{@"timeout":@5,@"until":^BOOL{
+            return !mpvFullscreenProbe.presentedViewController && ![mpvFullscreenProbe valueForKey:@"cicadaFullscreenHost"] &&
+                mpvSurfaceAdapter.playerView.superview==[mpvFullscreenProbe valueForKey:@"videoView"];
+          },@"run":^{
             UIView *inlineHost=[mpvFullscreenProbe valueForKey:@"videoView"];
             check(![mpvFullscreenProbe valueForKey:@"cicadaFullscreenHost"]&&mpvSurfaceAdapter.playerView.superview==inlineHost,@"MPV fullscreen exits when its own button is tapped after entry settles");
             MediaPlaybackCicadaControls *controls=[mpvFullscreenProbe valueForKey:@"cicadaControlsBuilder"];
             check(controls.fullscreenButton.enabled&&controls.fullscreenButton.superview!=nil,@"MPV fullscreen button is enabled before reopen after button exit");
             [controls.fullscreenButton sendActionsForControlEvents:UIControlEventTouchUpInside];
-          },
-          ^{
+          }},
+          @{@"timeout":@5,@"until":^BOOL{
+            UIViewController *host=[mpvFullscreenProbe valueForKey:@"cicadaFullscreenHost"];
+            return host && host.view.window==self.window && mpvSurfaceAdapter.playerView.superview==host.view &&
+                !host.isBeingPresented && ![[mpvFullscreenProbe valueForKey:@"cicadaFullscreenEntrySettling"] boolValue];
+          },@"run":^{
             UIViewController *host=[mpvFullscreenProbe valueForKey:@"cicadaFullscreenHost"];
             check(host&&mpvSurfaceAdapter.playerView.superview==host.view,@"MPV fullscreen can reopen after button exit");
             [mpvFullscreenProbe teardownCicadaAdapter];
-          },
+          }},
           ^{
             check(![mpvFullscreenProbe valueForKey:@"cicadaFullscreenHost"]&&!mpvFullscreenProbe.presentedViewController&&!mpvSurfaceAdapter.playerView.superview,@"MPV teardown dismisses an active fullscreen host and removes its render view");
             self.window.rootViewController=mpvFullscreenPreviousRoot;

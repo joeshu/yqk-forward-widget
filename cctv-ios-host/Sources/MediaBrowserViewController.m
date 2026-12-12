@@ -241,6 +241,8 @@ static NSInteger MediaBrowserUniqueIdentityIndex(NSArray *items, NSString *ident
 @property(nonatomic,copy) NSString *inFlightPlaySignature;
 @property(nonatomic) CFTimeInterval inFlightPlayStartedAt;
 @property(nonatomic,strong) MediaAPIClient *preResolveClient;
+@property(nonatomic,copy) NSString *pendingPreResolveSignature;
+@property(nonatomic,copy) void (^promotedPlayCompletion)(id,NSError *);
 @property(nonatomic,copy) NSDictionary *preResolvedResult;
 @property(nonatomic,copy) NSString *preResolvedSignature;
 @property(nonatomic) CFTimeInterval preResolvedAt;
@@ -660,10 +662,29 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     if(![result isKindOfClass:NSDictionary.class]||![context isKindOfClass:NSDictionary.class])return;
     if(self.inlinePlaybackController){[self.inlinePlaybackController playInlineResult:result context:context];self.heroView.hidden=YES;self.playButton.hidden=YES;return;}
     MediaPlaybackViewController *player=[MediaPlaybackViewController new];player.embeddedMode=YES;player.onPlaybackWillStart=self.onPlaybackWillStart;player.result=result;player.context=context;self.inlinePlaybackController=player;
-    __weak typeof(self) weakSelf=self;player.onEpisodeSelectionChanged=^(NSDictionary *updatedContext){MediaDetailViewController *owner=weakSelf;if(!owner)return;NSArray *lines=owner.lines;NSInteger lineIndex=[updatedContext[@"lineIndex"] integerValue],episodeIndex=[updatedContext[@"episodeIndex"] integerValue];NSString *episodeID=[updatedContext[@"episodeID"] description]?:@"",*episodeName=[updatedContext[@"episodeName"] description]?:@"";BOOL matched=NO;
+    __weak MediaPlaybackViewController *sourcePlayer=player;
+    __weak typeof(self) weakSelf=self;
+    player.onEpisodeSelectionChanged=^(NSDictionary *updatedContext){
+        MediaDetailViewController *owner=weakSelf;
+        if(!owner || !sourcePlayer || owner.inlinePlaybackController!=sourcePlayer)return;
+        NSArray *lines=owner.lines;NSInteger lineIndex=[updatedContext[@"lineIndex"] integerValue],episodeIndex=[updatedContext[@"episodeIndex"] integerValue];NSString *episodeID=[updatedContext[@"episodeID"] description]?:@"",*episodeName=[updatedContext[@"episodeName"] description]?:@"";BOOL matched=NO;
         if(lineIndex>=0&&lineIndex<lines.count){NSArray *episodes=[lines[(NSUInteger)lineIndex][@"episodes"] isKindOfClass:NSArray.class]?lines[(NSUInteger)lineIndex][@"episodes"]:@[];if(episodeIndex>=0&&episodeIndex<episodes.count){NSDictionary *candidate=episodes[(NSUInteger)episodeIndex];matched=!episodeID.length&&!episodeName.length||(episodeID.length&&[[candidate[@"id"] description] isEqual:episodeID])||(!episodeID.length&&episodeName.length&&[[candidate[@"name"] description] localizedCaseInsensitiveCompare:episodeName]==NSOrderedSame);}}
         if(!matched&&(episodeID.length||episodeName.length)){for(NSUInteger line=0;line<lines.count&&!matched;line++){NSArray *episodes=[lines[line][@"episodes"] isKindOfClass:NSArray.class]?lines[line][@"episodes"]:@[];for(NSUInteger episode=0;episode<episodes.count;episode++){NSDictionary *candidate=episodes[episode];if((episodeID.length&&[[candidate[@"id"] description] isEqual:episodeID])||(!episodeID.length&&episodeName.length&&[[candidate[@"name"] description] localizedCaseInsensitiveCompare:episodeName]==NSOrderedSame)){lineIndex=(NSInteger)line;episodeIndex=(NSInteger)episode;matched=YES;break;}}}}
-        if(!matched||lineIndex<0||lineIndex>=lines.count)return;NSArray *episodes=[lines[(NSUInteger)lineIndex][@"episodes"] isKindOfClass:NSArray.class]?lines[(NSUInteger)lineIndex][@"episodes"]:@[];if(episodeIndex<0||episodeIndex>=episodes.count)return;if(owner.selectedLineIndex!=lineIndex||owner.selectedEpisodeIndex!=episodeIndex){owner.generation++;owner.inFlightPlaySignature=nil;[owner.client cancel];}owner.selectedLineIndex=lineIndex;owner.selectedEpisodeIndex=episodeIndex;NSInteger grp=CCTVEpisodeGroupForSourceIndex((NSUInteger)episodeIndex,episodes.count,owner.episodeOrderReversed);owner.episodePage=grp==NSNotFound?0:grp;owner.resumeEntry=nil;[owner updateRouteAndEpisodeViews];};
+        if(!matched||lineIndex<0||lineIndex>=lines.count)return;NSArray *episodes=[lines[(NSUInteger)lineIndex][@"episodes"] isKindOfClass:NSArray.class]?lines[(NSUInteger)lineIndex][@"episodes"]:@[];if(episodeIndex<0||episodeIndex>=episodes.count)return;BOOL changed=owner.selectedLineIndex!=lineIndex||owner.selectedEpisodeIndex!=episodeIndex;
+        if(changed){
+            owner.generation++;
+            owner.inFlightPlaySignature=nil;
+            [owner.client cancel];
+        }
+        NSInteger grp=CCTVEpisodeGroupForSourceIndex((NSUInteger)episodeIndex,episodes.count,owner.episodeOrderReversed);
+        NSInteger page=grp==NSNotFound?0:grp;
+        if(!changed && owner.episodePage==page && !owner.resumeEntry)return;
+        owner.selectedLineIndex=lineIndex;
+        owner.selectedEpisodeIndex=episodeIndex;
+        owner.episodePage=page;
+        owner.resumeEntry=nil;
+        [owner updateRouteAndEpisodeViews];
+    };
     if(self.heroSpacer){[self.contentStack removeArrangedSubview:self.heroSpacer];[self.heroSpacer removeFromSuperview];self.heroSpacer=nil;}
     [self addChildViewController:player];[player loadViewIfNeeded];
     UIView *dock=[UIView new];dock.translatesAutoresizingMaskIntoConstraints=NO;dock.backgroundColor=UIColor.blackColor;dock.layer.cornerRadius=14;dock.layer.cornerCurve=kCACornerCurveContinuous;dock.clipsToBounds=YES;dock.accessibilityIdentifier=@"media-detail-floating-player";dock.accessibilityLabel=@"悬浮播放画面";[self.view addSubview:dock];self.inlinePlaybackDock=dock;
@@ -1210,7 +1231,15 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
 - (void)invalidatePreResolvedResult {
     // M03：作废已完成的预解析对象并取消在途预解析。详情重载/换线/换解析器/
     // 退出时调用；只清预解析，不动主 client 与当前播放。
-    [self.preResolveClient cancel];
+    MediaAPIClient *pending=self.preResolveClient;
+    if(self.promotedPlayCompletion && [self.inFlightPlaySignature isEqualToString:self.pendingPreResolveSignature]){
+        self.inFlightPlaySignature=nil;
+        [self.spinner stopAnimating];
+    }
+    self.preResolveClient=nil;
+    self.pendingPreResolveSignature=nil;
+    self.promotedPlayCompletion=nil;
+    [pending cancel];
     self.preResolvedResult=nil;
     self.preResolvedSignature=nil;
 }
@@ -1221,7 +1250,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     NSArray *episodes=lineIndex>=0&&lineIndex<self.lines.count&&[self.lines[lineIndex][@"episodes"] isKindOfClass:NSArray.class]?self.lines[lineIndex][@"episodes"]:@[];
     NSDictionary *line=lineIndex>=0&&lineIndex<self.lines.count?[self.lines[lineIndex] isKindOfClass:NSDictionary.class]?self.lines[lineIndex]:@{}:@{};
     NSDictionary *episode=episodeIndex>=0&&episodeIndex<episodes.count?[episodes[episodeIndex] isKindOfClass:NSDictionary.class]?episodes[episodeIndex]:@{}:@{};
-    return [NSString stringWithFormat:@"%@|%@|%@|%lu|%ld:%ld|%@|%@|%@",
+    return [NSString stringWithFormat:@"%@|%@|%@|%lu|%ld:%ld|%@|%@|%@|%d",
         MediaSourceConnectionFingerprint(self.source)?:@"",
         self.provider?:@"",
         [self.item[@"id"] description]?:@"",
@@ -1229,7 +1258,8 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
         (long)lineIndex,(long)episodeIndex,
         [line[@"id"] description]?:@"",
         [episode[@"id"] description]?:@"",
-        [self selectedPlaybackParserID]?:@""];
+        [self selectedPlaybackParserID]?:@"",
+        [NSUserDefaults.standardUserDefaults boolForKey:@"cctv.allowPublicMediaResolvers"]];
 }
 - (void)preResolveSelectedEpisodeIfNeeded {
     if(self.inlinePlaybackController||self.selectedLineIndex<0||self.selectedLineIndex>=self.lines.count)return;
@@ -1243,15 +1273,26 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     NSString *vodTitle=MediaDetailPreferredTitle([self safeDetailString:self.detail[@"name"]],[self safeDetailString:self.item[@"name"]],[self safeDetailString:self.item[@"id"]],[self safeDetailString:self.detail[@"description"]]);
     NSMutableDictionary *args=[@{@"id":episode[@"id"]?:@"",@"lineId":line[@"id"]?:@"",@"parserID":parserID?:@"",@"vodName":vodTitle?:@"",@"episodeName":[episode[@"name"] description]?:@"",@"episodeIndex":@(self.selectedEpisodeIndex),@"allowPublicMediaResolvers":@([NSUserDefaults.standardUserDefaults boolForKey:@"cctv.allowPublicMediaResolvers"])} mutableCopy];
     if(self.provider.length)args[@"provider"]=self.provider;
-    [self.preResolveClient cancel];
+    if(self.inFlightPlaySignature || [self.pendingPreResolveSignature isEqualToString:sig])return;
+    [self invalidatePreResolvedResult];
     NSString *preCatalogID=[self.source[@"catalogID"] isKindOfClass:NSString.class]?self.source[@"catalogID"]:([self.source[@"tvboxCatalogID"] isKindOfClass:NSString.class]?self.source[@"tvboxCatalogID"]:@"");
     self.preResolveClient=self.source?(MediaSourceUsesNativeCatalogAPI(self.source)?[[MediaAPIClient alloc] initWithTVBoxSource:self.source]:[[MediaAPIClient alloc] initWithPort:[self.source[@"port"] integerValue] catalogID:preCatalogID]):nil;
     if(!self.preResolveClient)return;
     NSUInteger generation=self.generation;
     __weak typeof(self) weakSelf=self;
+    self.pendingPreResolveSignature=sig;
+    __weak MediaAPIClient *request=self.preResolveClient;
     [self.preResolveClient call:@"play" arguments:args correlationID:self.diagnosticTraceID completion:^(id result,NSError *error){
         MediaDetailViewController *owner=weakSelf;
-        if(!owner||owner.generation!=generation||error||![result isKindOfClass:NSDictionary.class])return;
+        if(!owner || !request || owner.preResolveClient!=request)return;
+        void (^promoted)(id,NSError *)=owner.promotedPlayCompletion;
+        owner.promotedPlayCompletion=nil;
+        owner.pendingPreResolveSignature=nil;
+        if(promoted){
+            promoted(result,error);
+            return;
+        }
+        if(owner.generation!=generation||error||![result isKindOfClass:NSDictionary.class])return;
         NSString *url=[result[@"url"] isKindOfClass:NSString.class]?result[@"url"]:@"";
         if(!url.length)return;
         owner.preResolvedResult=result;
@@ -1281,13 +1322,22 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     }
     if(self.inFlightPlaySignature&&[self.inFlightPlaySignature isEqualToString:playSignature]&&(now-self.inFlightPlayStartedAt)<1.5)return;
     self.inFlightPlaySignature=playSignature;self.inFlightPlayStartedAt=now;
-    [self.preResolveClient cancel];
+    BOOL promote=[self.pendingPreResolveSignature isEqualToString:playSignature];
+    if(!promote)[self invalidatePreResolvedResult];
     NSInteger requestedLineIndex=self.selectedLineIndex,requestedEpisodeIndex=self.selectedEpisodeIndex;NSString *requestedEpisodeID=[episode[@"id"] description]?:@"";NSUInteger generation=++self.generation;[self.client cancel];self.status.hidden=NO;self.status.text=[NSString stringWithFormat:@"正在解析 %@…",episode[@"name"]?:@"当前分集"];if(self.inlinePlaybackController){self.inlinePlaybackController.status.text=self.status.text;self.inlinePlaybackController.status.accessibilityLabel=self.status.text;[self.inlinePlaybackController.spinner startAnimating];}[self.spinner startAnimating];[RuntimeDiagnostics.shared recordEvent:@"episode_resolve_requested" category:@"media_api" fields:@{@"correlation_id":self.diagnosticTraceID?:@"", @"service_id":self.source[@"id"]?:@"", @"provider_id":self.provider?:@"", @"source_revision":@(MediaSourceConnectionRevision(self.source)), @"request_generation":@(generation), @"line_index":@(self.selectedLineIndex), @"episode_index":@(self.selectedEpisodeIndex), @"line_count":@(self.lines.count), @"episode_count":@(episodes.count), @"episode_has_id":@([episode[@"id"] description].length>0), @"line_has_id":@([line[@"id"] description].length>0)}];
     NSString *vodTitle=MediaDetailPreferredTitle([self safeDetailString:self.detail[@"name"]],[self safeDetailString:self.item[@"name"]],[self safeDetailString:self.item[@"id"]],[self safeDetailString:self.detail[@"description"]]);NSMutableDictionary *args=[@{@"id":episode[@"id"]?:@"",@"lineId":line[@"id"]?:@"",@"parserID":parserID,@"vodName":vodTitle,@"episodeName":[episode[@"name"] description]?:@"",@"episodeIndex":@(self.selectedEpisodeIndex),@"allowPublicMediaResolvers":@([NSUserDefaults.standardUserDefaults boolForKey:@"cctv.allowPublicMediaResolvers"])} mutableCopy];if(self.provider.length)args[@"provider"]=self.provider;__weak typeof(self) weakSelf=self;
-    [self.client call:@"play" arguments:args correlationID:self.diagnosticTraceID completion:^(id result,NSError *error){MediaDetailViewController *owner=weakSelf;if(!owner)return;NSArray *curEps=(owner.selectedLineIndex>=0&&owner.selectedLineIndex<(NSInteger)owner.lines.count&&[owner.lines[(NSUInteger)owner.selectedLineIndex][@"episodes"] isKindOfClass:NSArray.class])?owner.lines[(NSUInteger)owner.selectedLineIndex][@"episodes"]:@[];NSString *curEpID=(owner.selectedEpisodeIndex>=0&&owner.selectedEpisodeIndex<(NSInteger)curEps.count)?([curEps[(NSUInteger)owner.selectedEpisodeIndex][@"id"] description]?:@""):@"";BOOL selMismatch=(owner.selectedLineIndex!=requestedLineIndex||owner.selectedEpisodeIndex!=requestedEpisodeIndex||(requestedEpisodeID.length&&![curEpID isEqualToString:requestedEpisodeID]));if(owner.generation!=generation||selMismatch){[RuntimeDiagnostics.shared recordEvent:@"episode_resolve_response_discarded" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"", @"request_generation":@(generation), @"current_generation":@(owner.generation), @"reason":@"superseded_selection"}];return;}owner.inFlightPlaySignature=nil;[owner.spinner stopAnimating];owner.status.hidden=NO;
+    void (^finishPlay)(id,NSError *)=^(id result,NSError *error){MediaDetailViewController *owner=weakSelf;if(!owner)return;NSArray *curEps=(owner.selectedLineIndex>=0&&owner.selectedLineIndex<(NSInteger)owner.lines.count&&[owner.lines[(NSUInteger)owner.selectedLineIndex][@"episodes"] isKindOfClass:NSArray.class])?owner.lines[(NSUInteger)owner.selectedLineIndex][@"episodes"]:@[];NSString *curEpID=(owner.selectedEpisodeIndex>=0&&owner.selectedEpisodeIndex<(NSInteger)curEps.count)?([curEps[(NSUInteger)owner.selectedEpisodeIndex][@"id"] description]?:@""):@"";BOOL selMismatch=(owner.selectedLineIndex!=requestedLineIndex||owner.selectedEpisodeIndex!=requestedEpisodeIndex||(requestedEpisodeID.length&&![curEpID isEqualToString:requestedEpisodeID]));if(owner.generation!=generation||selMismatch){[RuntimeDiagnostics.shared recordEvent:@"episode_resolve_response_discarded" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"", @"request_generation":@(generation), @"current_generation":@(owner.generation), @"reason":@"superseded_selection"}];return;}owner.inFlightPlaySignature=nil;[owner.spinner stopAnimating];owner.status.hidden=NO;
         if(error||![result isKindOfClass:NSDictionary.class]){[RuntimeDiagnostics.shared recordEvent:@"episode_resolve_failed" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"", @"service_id":owner.source[@"id"]?:@"", @"provider_id":owner.provider?:@"", @"request_generation":@(generation), @"line_index":@(owner.selectedLineIndex), @"episode_index":@(owner.selectedEpisodeIndex), @"error_domain":error.domain?:@"", @"error_code":@(error.code), @"error_message":error.localizedDescription?:@"", @"result_received":@([result isKindOfClass:NSDictionary.class])}];BOOL noMedia=[error.userInfo[@"plugin_error_code"] isEqual:@"NO_MEDIA"];owner.status.text=noMedia?@"此线路没有返回可播放地址 · 请切换线路或重试":[NSString stringWithFormat:@"解析失败：%@",error.localizedDescription?:@"来源没有返回可播放结果"];if(owner.inlinePlaybackController){[owner.inlinePlaybackController.spinner stopAnimating];owner.inlinePlaybackController.status.text=owner.status.text;owner.inlinePlaybackController.status.accessibilityLabel=owner.status.text;}[owner.scrollView setContentOffset:CGPointMake(0,-owner.scrollView.adjustedContentInset.top) animated:YES];[owner updateRouteAndEpisodeViews];return;}
         [RuntimeDiagnostics.shared recordEvent:@"episode_resolve_succeeded" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"", @"service_id":owner.source[@"id"]?:@"", @"provider_id":owner.provider?:@"", @"source_revision":@(MediaSourceConnectionRevision(owner.source)), @"request_generation":@(generation), @"line_index":@(owner.selectedLineIndex), @"episode_index":@(owner.selectedEpisodeIndex), @"result_has_media_url":@([result[@"url"] isKindOfClass:NSString.class]&&[result[@"url"] length]>0), @"result_parse_mode":@([result[@"parse"] respondsToSelector:@selector(integerValue)]?[result[@"parse"] integerValue]:0), @"result_alternate_count":@([result[@"alternates"] isKindOfClass:NSArray.class]?[result[@"alternates"] count]:0)}];owner.status.hidden=YES;NSDictionary *context=@{@"source":owner.source?:@{},@"provider":owner.provider?:@"",@"item":owner.item?:@{},@"detail":owner.detail?:@{},@"seasonIndex":@(owner.usesResumeSeason?owner.resumeSeasonIndex:-1),@"episodeID":[episode[@"id"] description]?:@"",@"episodeName":[episode[@"name"] description]?:@"",@"lineIndex":@(owner.selectedLineIndex),@"episodeIndex":@(owner.selectedEpisodeIndex),@"parserID":parserID,@"sourceRevision":@(MediaSourceConnectionRevision(owner.source)),@"correlationID":owner.diagnosticTraceID?:@""};if(owner.onPlay)owner.onPlay(result,context);
-    }];
+    };
+    if(promote){
+        // Keep the original transport and deadline, but deliver through the foreground selection guards.
+        self.promotedPlayCompletion=finishPlay;
+        [RuntimeDiagnostics.shared recordEvent:@"episode_resolve_reused_pending" category:@"media_api"
+            fields:@{@"correlation_id":self.diagnosticTraceID?:@"", @"request_generation":@(generation)}];
+        return;
+    }
+    [self.client call:@"play" arguments:args correlationID:self.diagnosticTraceID completion:finishPlay];
 }
 - (void)reloadThemeAppearance {self.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();if(!self.isViewLoaded)return;self.view.backgroundColor=HostBackground();self.view.tintColor=HostAccent();self.metadataLabel.textColor=HostText();self.descriptionLabel.textColor=HostSecondaryText();[self.descriptionToggle setTitleColor:HostAccent() forState:UIControlStateNormal];self.status.textColor=HostSecondaryText();self.episodeTitle.textColor=HostText();self.pageLabel.textColor=HostSecondaryText();HostStylePillButton(self.playButton,YES);MediaBrowserApplyScaledPillFont(self.playButton);[self updateFavoriteButton];[self updateParserSelectionButton];[self updateRouteAndEpisodeViews];if(self.inlinePlaybackController)[self.inlinePlaybackController reloadThemeAppearance];}
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {[super traitCollectionDidChange:previousTraitCollection];if([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection])[self reloadThemeAppearance];}
@@ -2071,7 +2121,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     feed.onSelectItem=^(NSDictionary *item,NSDictionary *section){MediaBrowserViewController *owner=weakSelf;if(!owner)return;NSDictionary *history=item[@"__historyEntry"];if(history){[owner openHistoryEntry:history];return;}if(![section[@"sourceID"] isEqual:([owner.source[@"id"] description]?:@"")]||![section[@"providerID"] isEqual:owner.provider?:@""])return;if([item[@"directory"] boolValue]){owner.categoryDisplayName=[item[@"name"] isKindOfClass:NSString.class]?item[@"name"]:@"文件夹";[owner selectMediaCategory:[item[@"id"] description]];return;}[owner openHomeRecommendation:item source:section[@"source"] provider:section[@"providerID"]];};
     feed.onSelectSection=^(NSDictionary *section){[weakSelf selectFeedSection:section];};
     feed.onScroll=^(UIScrollView *scroll){[weakSelf scrollViewDidScroll:scroll];};
-    feed.onScrollEnd=^(UIScrollView *scroll){MediaBrowserViewController *owner=weakSelf;if(owner&&owner.homeMode)[owner saveHomeScrollOffset];};
+    feed.onScrollEnd=^(UIScrollView *scroll){MediaBrowserViewController *owner=weakSelf;if(owner&&owner.homeMode){[owner saveHomeScrollOffset];[owner updateVisibleHomePosters];}};
     feed.onNearEnd=^{MediaBrowserViewController *owner=weakSelf;if(owner&&!owner.homeMode&&owner.failedListingPage==0)[owner loadMore];};
     feed.onVisibleCategories=^(NSArray *identifiers){MediaBrowserViewController *owner=weakSelf;if(!owner)return;owner.visibleCategoryIDs=[NSSet setWithArray:identifiers];[owner loadVisibleHomeShelves];};
     UIRefreshControl *refresh=[UIRefreshControl new];refresh.tintColor=HostAccent();[refresh addTarget:self action:@selector(refreshMediaContent) forControlEvents:UIControlEventValueChanged];feed.refreshControl=refresh;
@@ -2190,8 +2240,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {if(scrollView==self.homeScroll&&!decelerate)[self saveHomeScrollOffset];}
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
     if(scrollView==self.homeScroll){
-        [self updateMediaFeedInsets];
-        [self updateVisibleHomePosters];
+        // Layout and feed updates own the insets. Scrolling only changes visibility.
         CGFloat offset=scrollView.contentOffset.y+scrollView.adjustedContentInset.top;
         CGFloat collapseProgress=MIN(1.0,MAX(0.0,(offset-24.0)/96.0));
         self.selectionRow.alpha=1.0-collapseProgress*0.18;
