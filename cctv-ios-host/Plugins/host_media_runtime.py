@@ -3,7 +3,7 @@
 Only explicitly enabled packages are loaded. This module never resolves a stream
 by executing a plugin during import/inspection of an archive.
 """
-from host_media_capabilities import NETWORK_TRANSPORTS, CICADA_FORMATS, UNSUPPORTED_CONTAINERS, UNSUPPORTED_VIDEO_CODECS, AV_FORMATS
+from host_media_capabilities import is_direct_media_url, NETWORK_TRANSPORTS, CICADA_FORMATS, UNSUPPORTED_CONTAINERS, UNSUPPORTED_VIDEO_CODECS, AV_FORMATS
 import builtins
 import collections
 import importlib
@@ -1275,12 +1275,14 @@ class PythonSpider:
                 if self._is_tvbox_spider and not rows(result):
                     cats = result.get('class') or result.get('categories') or []
                     if isinstance(cats, list):
+                        tried_categories = set()
                         for cat_row in cats[:3]:
                             if not isinstance(cat_row, dict):
                                 continue
                             cand_tid = str(cat_row.get('type_id') or cat_row.get('id') or '').strip()
-                            if not cand_tid:
+                            if not cand_tid or cand_tid in tried_categories:
                                 continue
+                            tried_categories.add(cand_tid)
                             try:
                                 cat_res = decoded(spider.categoryContent(cand_tid, '1', True, {}))
                                 if rows(cat_res):
@@ -1467,10 +1469,13 @@ class PythonSpider:
             query_low = parsed.query.lower() if parsed else ''
             is_dead_cdn = any(dead in low for dead in ('lzcdn', 'lzfile', 'lfthirtytwo'))
             is_wrapper = 'url=http' in query_low or 'v=http' in query_low or 'xmflv.com' in low
-            is_direct = (
-                not is_dead_cdn and not is_wrapper and
-                any(tok in path_low for tok in ('.m3u8', '.mp4', '.flv', '.mpd'))
-            )
+            needs_parse = isinstance(result, dict) and any(
+                enabled(result.get(key)) for key in ('parse', 'jx', 'requiresWebPlayback', 'webPlayback'))
+            # Preserve legacy path hints. Only expand the fast path when the
+            # source has not explicitly requested web playback or parsing.
+            legacy_path = any(tok in path_low for tok in ('.m3u8', '.mp4', '.flv', '.mpd'))
+            is_direct = (not is_dead_cdn and not is_wrapper and
+                         (legacy_path or (not needs_parse and is_direct_media_url(url))))
             host_low = (parsed.hostname or '').lower() if parsed else ''
             if host_low in ('127.0.0.1', 'localhost', '::1') and not is_direct:
                 try:
