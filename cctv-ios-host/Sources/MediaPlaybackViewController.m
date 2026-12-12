@@ -2219,7 +2219,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     [self presentViewController:host animated:NO completion:^{
         MediaPlaybackViewController *owner=weakSelf;
         if(owner.cicadaFullscreenHost!=host){
-            owner.cicadaFullscreenEntrySettling=NO;
+            // A late presentation callback must not unlock a newer fullscreen transition.
             if(host.presentingViewController&&!host.isBeingDismissed)[host dismissViewControllerAnimated:NO completion:nil];
             return;
         }
