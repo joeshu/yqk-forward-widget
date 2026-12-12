@@ -214,11 +214,16 @@ static void MediaFeedLoadPosterWithRetry(NSString *url, UIImageView *imageView, 
 - (void)updateTimer {
     BOOL active=[self canAnimate];
     if(!active){[self.timer invalidate];self.timer=nil;return;}if(self.timer)return;
-    __weak typeof(self) weakSelf=self;self.timer=[NSTimer timerWithTimeInterval:3 repeats:YES block:^(NSTimer *timer){MediaFeedHeroCell *owner=weakSelf;if(!owner)return;if(![owner canAnimate]){[owner updateTimer];return;}owner.page=(owner.page+1)%owner.items.count;[owner displayCurrent:YES];}];[NSRunLoop.mainRunLoop addTimer:self.timer forMode:NSRunLoopCommonModes];
+    __weak typeof(self) weakSelf=self;self.timer=[NSTimer timerWithTimeInterval:5 repeats:YES block:^(NSTimer *timer){MediaFeedHeroCell *owner=weakSelf;if(!owner||owner.pages.tracking||owner.highlighted)return;if(![owner canAnimate]){[owner updateTimer];return;}owner.page=(owner.page+1)%owner.items.count;[owner displayCurrent:YES];}];[NSRunLoop.mainRunLoop addTimer:self.timer forMode:NSRunLoopCommonModes];
 }
 - (void)didMoveToWindow {[super didMoveToWindow];[self updateTimer];}
-- (void)pageChanged {self.page=(NSUInteger)MAX(0,MIN(self.pages.currentPage,(NSInteger)self.items.count-1));[self displayCurrent:YES];}
-- (void)swiped:(UISwipeGestureRecognizer *)swipe {if(self.items.count<2)return;self.page=(self.page+self.items.count+(swipe.direction==UISwipeGestureRecognizerDirectionLeft?1:-1))%self.items.count;[self displayCurrent:YES];}
+- (void)restartAfterManualPaging {
+    [self.timer invalidate];
+    self.timer=nil;
+    [self updateTimer];
+}
+- (void)pageChanged {self.page=(NSUInteger)MAX(0,MIN(self.pages.currentPage,(NSInteger)self.items.count-1));[self displayCurrent:YES];[self restartAfterManualPaging];}
+- (void)swiped:(UISwipeGestureRecognizer *)swipe {if(self.items.count<2)return;self.page=(self.page+self.items.count+(swipe.direction==UISwipeGestureRecognizerDirectionLeft?1:-1))%self.items.count;[self displayCurrent:YES];[self restartAfterManualPaging];}
 - (void)selectCurrent {if(self.items.count&&self.onSelect)self.onSelect(self.items[self.page]);}
 - (BOOL)accessibilityActivate {[self selectCurrent];return YES;}
 - (BOOL)accessibilityNext {if(self.items.count<2)return NO;self.page=(self.page+1)%self.items.count;[self displayCurrent:NO];UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,self.accessibilityLabel);return YES;}
@@ -237,7 +242,35 @@ static void MediaFeedLoadPosterWithRetry(NSString *url, UIImageView *imageView, 
     void (^labels)(void)=^{self.nameLabel.text=MediaFeedString(item[@"name"]);NSString *remarks=MediaFeedString(item[@"remarks"]);NSString *heroSub=MediaFeedString(item[@"feedSubtitle"]);if(!heroSub.length||[heroSub isEqualToString:remarks]){NSMutableArray<NSString *> *meta=[NSMutableArray array];for(NSString *k in @[@"type",@"year",@"area"]){NSString *v=MediaFeedString(item[k]);if(v.length&&![v isEqualToString:remarks])[meta addObject:v];}heroSub=meta.count?[meta componentsJoinedByString:@" · "]:@"精选热播 · 点按查看详情";}self.detailLabel.text=heroSub;self.heroBadgeLabel.text=[NSString stringWithFormat:@"  %@  ",remarks.length?remarks:@"精选热播"];self.pages.currentPage=(NSInteger)self.page;self.accessibilityLabel=[NSString stringWithFormat:@"%@，%@，第 %lu 页，共 %lu 页",self.nameLabel.text,self.detailLabel.text,(unsigned long)self.page+1,(unsigned long)self.items.count];};
     if(animated&&!UIAccessibilityIsReduceMotionEnabled()){self.poster.transform=CGAffineTransformMakeScale(1.03,1.03);[UIView transitionWithView:self.contentView duration:.28 options:UIViewAnimationOptionTransitionCrossDissolve|UIViewAnimationOptionAllowAnimatedContent animations:^{labels();self.poster.transform=CGAffineTransformIdentity;} completion:nil];}else labels();[self setNeedsLayout];
 }
-- (void)layoutSubviews {[super layoutSubviews];CGFloat width=CGRectGetWidth(self.bounds),height=CGRectGetHeight(self.bounds);self.poster.frame=self.contentView.bounds;[CATransaction begin];[CATransaction setDisableActions:YES];self.fade.frame=CGRectMake(0,height*.30,width,height*.70);[CATransaction commit];self.pages.frame=CGRectMake(14,height-44,MAX(0,width-28),44);CGFloat detail=ceil(self.detailLabel.font.lineHeight);self.detailLabel.frame=CGRectMake(18,height-57-detail,MAX(0,width-124),detail);CGRect playPillFrame=CGRectMake(MAX(18,width-102),height-61-detail,84,28);self.playHintPillGlass.frame=playPillFrame;self.playHintPill.frame=playPillFrame;CGFloat title=MIN(ceil(self.nameLabel.font.lineHeight)*2,MAX(0,height-120-detail));self.nameLabel.frame=CGRectMake(18,height-65-detail-title,MAX(0,width-36),title);CGSize badgeSize=[self.heroBadgeLabel sizeThatFits:CGSizeMake(width-36,22)];self.heroBadgeLabel.frame=CGRectMake(18,MAX(16,CGRectGetMinY(self.nameLabel.frame)-26),MIN(width-36,MAX(54,badgeSize.width+10)),20);}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width=CGRectGetWidth(self.bounds),height=CGRectGetHeight(self.bounds);
+    CGFloat available=MAX(0,width-36);
+    self.poster.frame=self.contentView.bounds;
+    CGFloat bottom=self.items.count>1?48:22;
+    self.pages.frame=CGRectMake(14,height-44,MAX(0,width-28),44);
+    CGFloat detail=ceil(self.detailLabel.font.lineHeight);
+    CGFloat row=MAX(28,detail);
+    CGFloat y=height-bottom-row;
+    BOOL compact=available<240 || UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    compact=compact || [self.detailLabel.text isEqual:@"精选热播 · 点按查看详情"];
+    self.playHintPill.hidden=compact;
+    self.playHintPillGlass.hidden=compact;
+    CGRect pill=CGRectMake(width-102,y+(row-28)/2,84,28);
+    self.playHintPillGlass.frame=pill;
+    self.playHintPill.frame=pill;
+    self.detailLabel.frame=CGRectMake(18,y+(row-detail)/2,compact?available:MAX(0,available-96),detail);
+    CGFloat title=MIN(ceil([self.nameLabel sizeThatFits:CGSizeMake(available,CGFLOAT_MAX)].height),
+                      MIN(ceil(self.nameLabel.font.lineHeight)*2,MAX(0,y-52)));
+    self.nameLabel.frame=CGRectMake(18,y-8-title,available,title);
+    CGSize badge=[self.heroBadgeLabel sizeThatFits:CGSizeMake(available,22)];
+    self.heroBadgeLabel.frame=CGRectMake(18,MAX(12,y-title-36),MIN(available,MAX(54,badge.width+10)),20);
+    CGFloat fadeTop=MAX(0,CGRectGetMinY(self.heroBadgeLabel.frame)-90);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.fade.frame=CGRectMake(0,fadeTop,width,MAX(0,height-fadeTop));
+    [CATransaction commit];
+}
 @end
 
 @interface MediaFeedView () <UICollectionViewDataSource,UICollectionViewDelegate>
@@ -267,7 +300,7 @@ static void MediaFeedLoadPosterWithRetry(NSString *url, UIImageView *imageView, 
 - (NSDictionary *)sectionAt:(NSInteger)section {return section>=0&&section<self.sections.count?self.sections[(NSUInteger)section]:@{};}
 - (NSCollectionLayoutSection *)layoutForSection:(NSInteger)index environment:(id<NSCollectionLayoutEnvironment>)environment {
     NSDictionary *definition=[self sectionAt:index];NSString *kind=MediaFeedString(definition[@"kind"]);CGFloat width=environment.container.effectiveContentSize.width;BOOL large=UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);NSCollectionLayoutSection *section;
-    if([kind isEqual:@"hero"]){CGFloat titleHeight=ceil([[[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle1] scaledFontForFont:[UIFont systemFontOfSize:27 weight:UIFontWeightBold]] lineHeight])*2;CGFloat detailHeight=ceil([UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline].lineHeight);CGFloat textTop=[definition[@"heroTopInset"] respondsToSelector:@selector(doubleValue)]?[definition[@"heroTopInset"] doubleValue]:HostStatusBarSafeTop(self,self.safeAreaInsets.top)+100;CGFloat height=MAX(MAX(300,MIN(460,CGRectGetHeight(self.bounds)*.5)),textTop+titleHeight+detailHeight+72);NSCollectionLayoutSize *size=[NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1] heightDimension:[NSCollectionLayoutDimension absoluteDimension:height]];NSCollectionLayoutItem *item=[NSCollectionLayoutItem itemWithLayoutSize:size];section=[NSCollectionLayoutSection sectionWithGroup:[NSCollectionLayoutGroup verticalGroupWithLayoutSize:size subitems:@[item]]];section.contentInsets=NSDirectionalEdgeInsetsMake(0,0,12,0);}
+    if([kind isEqual:@"hero"]){CGFloat titleHeight=ceil([[[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle1] scaledFontForFont:[UIFont systemFontOfSize:27 weight:UIFontWeightBold]] lineHeight])*2;CGFloat detailHeight=ceil([UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline].lineHeight);CGFloat textTop=[definition[@"heroTopInset"] respondsToSelector:@selector(doubleValue)]?[definition[@"heroTopInset"] doubleValue]:HostStatusBarSafeTop(self,self.safeAreaInsets.top)+100;CGFloat height=MAX(MAX(300,MIN(460,CGRectGetHeight(self.bounds)*.5)),textTop+titleHeight+detailHeight+98);NSCollectionLayoutSize *size=[NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1] heightDimension:[NSCollectionLayoutDimension absoluteDimension:height]];NSCollectionLayoutItem *item=[NSCollectionLayoutItem itemWithLayoutSize:size];section=[NSCollectionLayoutSection sectionWithGroup:[NSCollectionLayoutGroup verticalGroupWithLayoutSize:size subitems:@[item]]];section.contentInsets=NSDirectionalEdgeInsetsMake(0,0,12,0);}
     else if([kind isEqual:@"status"]){NSCollectionLayoutSize *size=[NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1] heightDimension:[NSCollectionLayoutDimension estimatedDimension:170]];NSCollectionLayoutItem *item=[NSCollectionLayoutItem itemWithLayoutSize:size];section=[NSCollectionLayoutSection sectionWithGroup:[NSCollectionLayoutGroup verticalGroupWithLayoutSize:size subitems:@[item]]];section.contentInsets=NSDirectionalEdgeInsetsMake(8,14,12,14);}
     else {
         BOOL grid=[kind isEqual:@"grid"];NSInteger preferred=[NSUserDefaults.standardUserDefaults integerForKey:@"cctv.mediaGridColumns.v1"];NSInteger columns=large?(width<500?1:2):(preferred>=2&&preferred<=4?preferred:3);CGFloat cardWidth=grid?floor((width-28-(columns-1)*10)/columns):floor((width-28)/2.5);if(large&&!grid)cardWidth=floor((width-28)/1.6);cardWidth=MAX(44,cardWidth);

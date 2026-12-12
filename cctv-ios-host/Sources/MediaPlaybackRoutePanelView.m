@@ -1,3 +1,4 @@
+#import "HostSelectionStrip.h"
 #import "MediaPlaybackRoutePanelView.h"
 
 // HostStylePillButton 会把标题字体写死为 14pt 固定字体；调用点再套一层按
@@ -12,6 +13,8 @@ static void MediaPlaybackApplyScaledPillFont(UIButton *button) {
 @interface MediaPlaybackRoutePanelView ()
 @property(nonatomic,strong) UIScrollView *lineScroll;
 @property(nonatomic,strong) UIStackView *lineButtons;
+@property(nonatomic,weak) UIButton *activeChoice;
+@property(nonatomic) CGFloat revealedWidth;
 @end
 
 @implementation MediaPlaybackRoutePanelView
@@ -38,12 +41,33 @@ static void MediaPlaybackApplyScaledPillFont(UIButton *button) {
     return self;
 }
 
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width=self.lineScroll.bounds.size.width;
+    if(!self.activeChoice || width<=0 || self.revealedWidth==width)return;
+    [self.lineScroll layoutIfNeeded];
+    self.revealedWidth=width;
+    HostRevealStripItem(self.lineScroll,self.activeChoice,NO);
+}
+
 - (void)rebuildWithLines:(NSArray *)lines
             selectedIndex:(NSInteger)selectedIndex
                    target:(id)target
                    action:(SEL)action {
+    self.activeChoice=nil;
+    self.revealedWidth=0;
+    [self setNeedsLayout];
     for(UIView *view in self.lineButtons.arrangedSubviews.copy){[self.lineButtons removeArrangedSubview:view];[view removeFromSuperview];}
-    for(NSUInteger idx=0;idx<lines.count;idx++){NSDictionary *line=lines[idx];NSString *lineName=[line[@"name"] isKindOfClass:NSString.class]?line[@"name"]:nil;UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];[button setTitle:lineName.length?lineName:[NSString stringWithFormat:@"线路 %lu",(unsigned long)idx+1] forState:UIControlStateNormal];button.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightMedium];HostStylePillButton(button,idx==selectedIndex);HostApplyContinuousCorners(button,kHostRadiusChip);HostInstallPressFeedback(button);MediaPlaybackApplyScaledPillFont(button);[button addAction:[UIAction actionWithHandler:^(__unused UIAction *a){HostHapticSelection();}] forControlEvents:UIControlEventTouchUpInside];button.tag=idx;button.accessibilityIdentifier=[NSString stringWithFormat:@"media-playback-line-%lu",(unsigned long)idx];button.accessibilityLabel=[NSString stringWithFormat:@"线路 %@",lineName.length?lineName:[NSString stringWithFormat:@"%lu",(unsigned long)idx+1]];button.accessibilityHint=@"切换到此播放线路并重新加载分集";button.accessibilityTraits=UIAccessibilityTraitButton|(idx==selectedIndex?UIAccessibilityTraitSelected:0);[button addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];[self.lineButtons addArrangedSubview:button];}
+    for(NSUInteger idx=0;idx<lines.count;idx++){NSDictionary *line=lines[idx];NSString *lineName=[line[@"name"] isKindOfClass:NSString.class]?line[@"name"]:nil;UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];[button setTitle:lineName.length?lineName:[NSString stringWithFormat:@"线路 %lu",(unsigned long)idx+1] forState:UIControlStateNormal];button.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightMedium];HostStylePillButton(button,idx==selectedIndex);HostApplyContinuousCorners(button,kHostRadiusChip);HostInstallPressFeedback(button);MediaPlaybackApplyScaledPillFont(button);[button addAction:[UIAction actionWithHandler:^(__unused UIAction *a){HostHapticSelection();}] forControlEvents:UIControlEventTouchUpInside];button.tag=idx;button.accessibilityIdentifier=[NSString stringWithFormat:@"media-playback-line-%lu",(unsigned long)idx];button.accessibilityLabel=[NSString stringWithFormat:@"线路 %@",lineName.length?lineName:[NSString stringWithFormat:@"%lu",(unsigned long)idx+1]];button.accessibilityHint=@"切换到此播放线路并重新加载分集";button.accessibilityTraits=UIAccessibilityTraitButton|(idx==selectedIndex?UIAccessibilityTraitSelected:0);[button addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];[self.lineButtons addArrangedSubview:button];
+        button.titleLabel.lineBreakMode=NSLineBreakByTruncatingMiddle;
+        NSLayoutConstraint *cap=[button.widthAnchor constraintLessThanOrEqualToAnchor:self.lineScroll.frameLayoutGuide.widthAnchor multiplier:0.88];
+        cap.priority=UILayoutPriorityDefaultHigh;
+        cap.active=YES;
+        if((NSInteger)idx==selectedIndex){
+            self.activeChoice=button;
+            button.accessibilityTraits|=UIAccessibilityTraitSelected;
+        }
+    }
 }
 
 @end

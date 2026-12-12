@@ -1,3 +1,4 @@
+#import "HostSelectionStrip.h"
 #import "ConfigCenterViewController.h"
 #import "HostTheme.h"
 #import "HostGlassActionSheetViewController.h"
@@ -232,6 +233,8 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 @property(nonatomic, strong) NSArray<NSDictionary *> *profiles;
 @property(nonatomic, strong) NSArray<NSDictionary *> *allProfiles;
 @property(nonatomic, strong) UIScrollView *kindScroll;
+@property(nonatomic, weak) UIButton *activeKindButton;
+@property(nonatomic) CGFloat lastKindWidth;
 @property(nonatomic, strong) UIStackView *kindStack;
 @property(nonatomic, copy) NSArray<UIButton *> *kindFilterButtons;
 @property(nonatomic, strong) UIView *resourceHeader;
@@ -357,7 +360,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     UIButton *moreButton=[UIButton buttonWithType:UIButtonTypeSystem];moreButton.translatesAutoresizingMaskIntoConstraints=NO;moreButton.accessibilityLabel=@"更多资源操作";moreButton.accessibilityIdentifier=@"resource-action.more";UIButtonConfiguration *moreConfig=[UIButtonConfiguration plainButtonConfiguration];moreConfig.image=[UIImage systemImageNamed:@"ellipsis"];moreConfig.baseForegroundColor=HostText();moreConfig.contentInsets=NSDirectionalEdgeInsetsMake(8,8,8,8);moreButton.configuration=moreConfig;HostInstallPressFeedback(moreButton);[moreButton.widthAnchor constraintEqualToConstant:44].active=YES;[moreButton.heightAnchor constraintEqualToConstant:44].active=YES;__weak typeof(self) weakSelf=self;UIAction *servicesAction=[UIAction actionWithTitle:@"脚本与服务" image:[UIImage systemImageNamed:@"slider.horizontal.3"] identifier:nil handler:^(UIAction *action){[weakSelf openServices];}];UIAction *filterAction=[UIAction actionWithTitle:@"筛选与排序" image:[UIImage systemImageNamed:@"line.3.horizontal.decrease"] identifier:nil handler:^(UIAction *action){[weakSelf showResourceFilters];}];UIAction *probeAction=[UIAction actionWithTitle:@"检查全部资源连接" image:[UIImage systemImageNamed:@"network"] identifier:nil handler:^(UIAction *action){[weakSelf probeResources];}];UIAction *monitorAction=[UIAction actionWithTitle:@"站点与播放适配监测" image:[UIImage systemImageNamed:@"waveform.path.ecg"] identifier:nil handler:^(UIAction *action){[weakSelf openAdaptationMonitor];}];moreButton.menu=[UIMenu menuWithChildren:@[filterAction,probeAction,monitorAction,servicesAction]];moreButton.showsMenuAsPrimaryAction=YES;[self.topActionsStack addArrangedSubview:moreButton];
 
     self.resourceTitleLabel=[UILabel new];self.resourceTitleLabel.translatesAutoresizingMaskIntoConstraints=NO;self.resourceTitleLabel.text=@"资源";self.resourceTitleLabel.textColor=HostText();self.resourceTitleLabel.font=HostRoundedFont(34,UIFontWeightBold,UIFontTextStyleLargeTitle);self.resourceTitleLabel.adjustsFontForContentSizeCategory=YES;[self.resourceHeader addSubview:self.resourceTitleLabel];
-    self.resourceSearchField=[UITextField new];self.resourceSearchField.translatesAutoresizingMaskIntoConstraints=NO;self.resourceSearchField.accessibilityIdentifier=@"resource-search-field";self.resourceSearchField.accessibilityLabel=@"搜索资源";self.resourceSearchField.placeholder=@"搜索资源";self.resourceSearchField.clearButtonMode=UITextFieldViewModeWhileEditing;self.resourceSearchField.returnKeyType=UIReturnKeySearch;self.resourceSearchField.delegate=self;self.resourceSearchField.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];self.resourceSearchField.adjustsFontForContentSizeCategory=YES;self.resourceSearchField.textColor=HostText();self.resourceSearchField.tintColor=HostAccent();self.resourceSearchField.backgroundColor=HostRaisedSurface();self.resourceSearchField.layer.cornerRadius=12;self.resourceSearchField.layer.cornerCurve=kCACornerCurveContinuous;self.resourceSearchField.layer.borderWidth=0.65;HostSetLayerBorderColor(self.resourceSearchField,HostBorder());self.resourceSearchField.leftViewMode=UITextFieldViewModeAlways;UIView *searchIconContainer=[[UIView alloc] initWithFrame:CGRectMake(0,0,38,44)];UIImageView *searchIcon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];searchIcon.tintColor=HostMutedText();searchIcon.frame=CGRectMake(12,13,18,18);searchIconContainer.userInteractionEnabled=NO;[searchIconContainer addSubview:searchIcon];self.resourceSearchField.leftView=searchIconContainer;
+    self.resourceSearchField=[UITextField new];self.resourceSearchField.translatesAutoresizingMaskIntoConstraints=NO;self.resourceSearchField.accessibilityIdentifier=@"resource-search-field";self.resourceSearchField.accessibilityLabel=@"搜索资源";self.resourceSearchField.placeholder=@"搜索资源";self.resourceSearchField.clearButtonMode=UITextFieldViewModeAlways;self.resourceSearchField.autocorrectionType=UITextAutocorrectionTypeNo;self.resourceSearchField.autocapitalizationType=UITextAutocapitalizationTypeNone;self.resourceSearchField.returnKeyType=UIReturnKeySearch;self.resourceSearchField.delegate=self;self.resourceSearchField.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];self.resourceSearchField.adjustsFontForContentSizeCategory=YES;self.resourceSearchField.textColor=HostText();self.resourceSearchField.tintColor=HostAccent();self.resourceSearchField.backgroundColor=HostRaisedSurface();self.resourceSearchField.layer.cornerRadius=12;self.resourceSearchField.layer.cornerCurve=kCACornerCurveContinuous;self.resourceSearchField.layer.borderWidth=0.65;HostSetLayerBorderColor(self.resourceSearchField,HostBorder());self.resourceSearchField.leftViewMode=UITextFieldViewModeAlways;UIView *searchIconContainer=[[UIView alloc] initWithFrame:CGRectMake(0,0,38,44)];UIImageView *searchIcon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];searchIcon.tintColor=HostMutedText();searchIcon.frame=CGRectMake(12,13,18,18);searchIconContainer.userInteractionEnabled=NO;[searchIconContainer addSubview:searchIcon];self.resourceSearchField.leftView=searchIconContainer;
     self.sortFilterButton=[UIButton buttonWithType:UIButtonTypeSystem];self.sortFilterButton.accessibilityIdentifier=@"resource-sort-pill";self.sortFilterButton.titleLabel.font=HostMonospacedDigitFont(13.0,UIFontWeightSemibold,UIFontTextStyleFootnote);[self.sortFilterButton setImage:[UIImage systemImageNamed:@"arrow.up.arrow.down" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];self.sortFilterButton.layer.cornerRadius=8.0;self.sortFilterButton.layer.cornerCurve=kCACornerCurveContinuous;self.sortFilterButton.layer.borderWidth=0.5;HostSetLayerBorderColor(self.sortFilterButton,HostBorder());self.sortFilterButton.tintColor=HostSecondaryText();self.sortFilterButton.contentEdgeInsets=UIEdgeInsetsMake(4,8,4,8);self.sortFilterButton.imageEdgeInsets=UIEdgeInsetsMake(0,-3,0,3);self.sortFilterButton.showsMenuAsPrimaryAction=YES;HostInstallPressFeedback(self.sortFilterButton);
     UIView *sortRightContainer=[[UIView alloc] initWithFrame:CGRectMake(0,0,86,44)];self.sortFilterButton.frame=CGRectMake(0,5,78,34);[sortRightContainer addSubview:self.sortFilterButton];self.resourceSearchField.rightView=sortRightContainer;self.resourceSearchField.rightViewMode=UITextFieldViewModeAlways;
     [self updateSortPillButton];
@@ -553,6 +556,11 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     [self updateResourceHeaderLayout];[self layoutCompactHeader];
+    CGFloat width=self.kindScroll.bounds.size.width;
+    if(width>0 && width!=self.lastKindWidth && self.activeKindButton){
+        self.lastKindWidth=width;
+        HostRevealStripItem(self.kindScroll,self.activeKindButton,NO);
+    }
 }
 - (void)layoutCompactHeader {
     if(!self.compactHeader)return;CGFloat width=self.tableView.bounds.size.width,top=HostStatusBarSafeTop(self.view,MAX(self.statusBarSafeInset,self.view.safeAreaInsets.top));CGFloat offset=self.tableView.contentOffset.y;self.compactHeader.frame=CGRectMake(0,offset,width,top+52);self.compactBlur.frame=self.compactHeader.bounds;self.compactSeparator.frame=CGRectMake(0,top+51.5,width,0.5);self.compactTitle.frame=CGRectMake(20,top+4,MAX(1,width-132),44);self.compactAdd.frame=CGRectMake(width-104,top+4,44,44);self.compactMore.frame=CGRectMake(width-56,top+4,44,44);self.compactHeader.hidden=offset<=CGRectGetMaxY(self.topActionsStack.frame)-top;[self.tableView bringSubviewToFront:self.compactHeader];
@@ -676,6 +684,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
             button.titleLabel.adjustsFontForContentSizeCategory=YES;
             button.contentEdgeInsets=UIEdgeInsetsMake(7,12,7,12);
             button.layer.cornerRadius=16;
+            [button.widthAnchor constraintLessThanOrEqualToAnchor:self.kindScroll.frameLayoutGuide.widthAnchor multiplier:0.85].active=YES;
             [button addTarget:self action:@selector(selectKind:) forControlEvents:UIControlEventTouchUpInside];
             [self.kindStack addArrangedSubview:button];
             [buttons addObject:button];
@@ -690,11 +699,17 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         UIButton *button=self.kindFilterButtons[index];
         button.accessibilityIdentifier=[@"resource-filter-" stringByAppendingString:identifier];
         BOOL selected=[identifier isEqual:self.selectedKind];
+        if(selected && self.activeKindButton!=button){
+            self.activeKindButton=button;
+            self.lastKindWidth=0;
+            [self.view setNeedsLayout];
+        }
         HostStylePillButton(button,selected);
         UIFont *pillFont=HostRoundedFont(15,UIFontWeightSemibold,UIFontTextStyleSubheadline);
         button.titleLabel.font=pillFont;
         button.titleLabel.adjustsFontForContentSizeCategory=YES;
         button.contentEdgeInsets=UIEdgeInsetsMake(6,12,6,12);
+        button.titleLabel.lineBreakMode=NSLineBreakByTruncatingMiddle;
         button.layer.cornerRadius=18;
         button.accessibilityLabel=[NSString stringWithFormat:@"%@，%lu 项",definition[@"name"],(unsigned long)count];
         button.accessibilityTraits=selected?(UIAccessibilityTraitButton|UIAccessibilityTraitSelected):UIAccessibilityTraitButton;
@@ -1243,7 +1258,13 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
-- (void)selectKind:(UIButton *)sender {NSString *kind=[sender.accessibilityIdentifier stringByReplacingOccurrencesOfString:@"resource-filter-" withString:@""];if(!kind.length||[kind isEqual:self.selectedKind])return;self.selectedKind=kind;[self reloadProfiles];}
+- (void)selectKind:(UIButton *)sender {NSString *kind=[sender.accessibilityIdentifier stringByReplacingOccurrencesOfString:@"resource-filter-" withString:@""];if(!kind.length||[kind isEqual:self.selectedKind])return;HostHapticSelection();
+    [self.resourceSearchField resignFirstResponder];
+    self.selectedKind=kind;
+    [self reloadProfiles];
+    [self.kindScroll layoutIfNeeded];
+    HostRevealStripItem(self.kindScroll,self.activeKindButton,YES);
+}
 - (BOOL)profile:(NSDictionary *)profile matchesSearchQuery:(NSString *)query {
     if(!query.length)return YES;
     NSString *title=[[self resourceTitleForProfile:profile] lowercaseString]?:@"";
