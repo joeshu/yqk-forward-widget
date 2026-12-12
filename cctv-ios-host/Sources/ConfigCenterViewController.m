@@ -277,6 +277,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 @property(nonatomic,strong) UIButton *compactAdd;
 @property(nonatomic,strong) UIButton *compactMore;
 @property(nonatomic,strong) UIView *dashboardCard;
+@property(nonatomic,strong) UIButton *dashboardDisclosure;
 @property(nonatomic,strong) UILabel *dashboardSummaryLabel;
 @property(nonatomic,strong) UILabel *dashboardHealthBadge;
 @property(nonatomic,strong) UIStackView *dashboardMetricsStack;
@@ -592,6 +593,8 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     CGFloat width=CGRectGetWidth(table.bounds);
     if(!header||width<=0||self.updatingResourceHeaderLayout)return;
     self.updatingResourceHeaderLayout=YES;
+    BOOL largeText=UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    self.dashboardActionsStack.axis=largeText?UILayoutConstraintAxisVertical:UILayoutConstraintAxisHorizontal;
     UIView *oldHeader=table.tableHeaderView;
     CGFloat oldHeight=CGRectGetHeight(oldHeader.frame);
     CGPoint oldOffset=table.contentOffset;
@@ -742,7 +745,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.dashboardSummaryLabel.numberOfLines=0;
     self.dashboardSummaryLabel.adjustsFontForContentSizeCategory=YES;
     self.dashboardSummaryLabel.textColor=HostText();
-    self.dashboardSummaryLabel.text=@"资源架构总览";
+    self.dashboardSummaryLabel.text=@"资源概览";
     [self.dashboardCard addSubview:self.dashboardSummaryLabel];
 
     self.dashboardHealthBadge=[UILabel new];
@@ -761,7 +764,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.dashboardMetricsStack.axis=UILayoutConstraintAxisHorizontal;
     self.dashboardMetricsStack.distribution=UIStackViewDistributionFillEqually;
     self.dashboardMetricsStack.spacing=8;
-    [self.dashboardCard addSubview:self.dashboardMetricsStack];
+    self.dashboardMetricsStack.hidden=YES;
 
     NSArray<NSDictionary *> *metricSpecs=@[
         @{@"id":@"all",@"title":@"总资源"},
@@ -797,13 +800,18 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 
         UILabel *tLbl=[UILabel new];
         tLbl.translatesAutoresizingMaskIntoConstraints=NO;
-        tLbl.font=[UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
+        tLbl.font=HostRoundedFont(11,UIFontWeightMedium,UIFontTextStyleCaption2);
+        tLbl.numberOfLines=0;
+        tLbl.adjustsFontForContentSizeCategory=YES;
         tLbl.textColor=HostSecondaryText();
         tLbl.textAlignment=NSTextAlignmentCenter;
         tLbl.text=spec[@"title"];
         tLbl.userInteractionEnabled=NO;
         [tile addSubview:tLbl];
 
+        // The enclosing stack collapses this row to zero height when hidden.
+        NSLayoutConstraint *captionBottom=[tLbl.bottomAnchor constraintEqualToAnchor:tile.bottomAnchor constant:-6];
+        captionBottom.priority=999;
         [NSLayoutConstraint activateConstraints:@[
             [vLbl.topAnchor constraintEqualToAnchor:tile.topAnchor constant:7],
             [vLbl.leadingAnchor constraintEqualToAnchor:tile.leadingAnchor constant:2],
@@ -811,7 +819,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
             [tLbl.topAnchor constraintEqualToAnchor:vLbl.bottomAnchor constant:2],
             [tLbl.leadingAnchor constraintEqualToAnchor:tile.leadingAnchor constant:2],
             [tLbl.trailingAnchor constraintEqualToAnchor:tile.trailingAnchor constant:-2],
-            [tLbl.bottomAnchor constraintEqualToAnchor:tile.bottomAnchor constant:-6]
+            captionBottom
         ]];
         [self.dashboardMetricsStack addArrangedSubview:tile];
         [valLabels addObject:vLbl];
@@ -827,7 +835,22 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.dashboardActionsStack.axis=UILayoutConstraintAxisHorizontal;
     self.dashboardActionsStack.distribution=UIStackViewDistributionFillEqually;
     self.dashboardActionsStack.spacing=8;
-    [self.dashboardCard addSubview:self.dashboardActionsStack];
+    UIStackView *rows=[[UIStackView alloc] initWithArrangedSubviews:@[self.dashboardMetricsStack,self.dashboardActionsStack]];
+    rows.translatesAutoresizingMaskIntoConstraints=NO;
+    rows.axis=UILayoutConstraintAxisVertical;
+    rows.spacing=8;
+    [self.dashboardCard addSubview:rows];
+
+    UIButton *toggle=[UIButton buttonWithType:UIButtonTypeSystem];
+    toggle.translatesAutoresizingMaskIntoConstraints=NO;
+    toggle.contentHorizontalAlignment=UIControlContentHorizontalAlignmentTrailing;
+    toggle.tintColor=HostSecondaryText();
+    toggle.accessibilityIdentifier=@"resource.dashboard.disclosure";
+    [toggle addTarget:self action:@selector(toggleDashboardDetails) forControlEvents:UIControlEventTouchUpInside];
+    self.dashboardSummaryLabel.isAccessibilityElement=NO;
+    self.dashboardHealthBadge.isAccessibilityElement=NO;
+    self.dashboardDisclosure=toggle;
+    [self.dashboardCard addSubview:toggle];
 
     NSArray<NSDictionary *> *quickSpecs=@[
         @{@"id":@"services",@"title":@"脚本服务",@"icon":@"terminal.fill",@"sel":NSStringFromSelector(@selector(openServices))},
@@ -859,18 +882,27 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     [NSLayoutConstraint activateConstraints:@[
         [self.dashboardSummaryLabel.leadingAnchor constraintEqualToAnchor:self.dashboardCard.leadingAnchor constant:13],
         [self.dashboardSummaryLabel.topAnchor constraintEqualToAnchor:self.dashboardCard.topAnchor constant:11],
-        [self.dashboardHealthBadge.trailingAnchor constraintEqualToAnchor:self.dashboardCard.trailingAnchor constant:-12],
+        [self.dashboardHealthBadge.trailingAnchor constraintEqualToAnchor:self.dashboardCard.trailingAnchor constant:-40],
         [self.dashboardHealthBadge.topAnchor constraintEqualToAnchor:self.dashboardSummaryLabel.topAnchor],
-        [self.dashboardHealthBadge.heightAnchor constraintEqualToConstant:20],
+        [self.dashboardHealthBadge.heightAnchor constraintGreaterThanOrEqualToConstant:22],
         [self.dashboardSummaryLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.dashboardHealthBadge.leadingAnchor constant:-8],
-        [self.dashboardMetricsStack.leadingAnchor constraintEqualToAnchor:self.dashboardCard.leadingAnchor constant:11],
-        [self.dashboardMetricsStack.trailingAnchor constraintEqualToAnchor:self.dashboardCard.trailingAnchor constant:-11],
-        [self.dashboardMetricsStack.topAnchor constraintEqualToAnchor:self.dashboardSummaryLabel.bottomAnchor constant:9],
-        [self.dashboardActionsStack.leadingAnchor constraintEqualToAnchor:self.dashboardCard.leadingAnchor constant:11],
-        [self.dashboardActionsStack.trailingAnchor constraintEqualToAnchor:self.dashboardCard.trailingAnchor constant:-11],
-        [self.dashboardActionsStack.topAnchor constraintEqualToAnchor:self.dashboardMetricsStack.bottomAnchor constant:8],
-        [self.dashboardActionsStack.bottomAnchor constraintEqualToAnchor:self.dashboardCard.bottomAnchor constant:-11]
+        [toggle.leadingAnchor constraintEqualToAnchor:self.dashboardCard.leadingAnchor],
+        [toggle.trailingAnchor constraintEqualToAnchor:self.dashboardCard.trailingAnchor constant:-12],
+        [toggle.topAnchor constraintEqualToAnchor:self.dashboardCard.topAnchor],
+        [toggle.bottomAnchor constraintEqualToAnchor:rows.topAnchor],
+        [toggle.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        [rows.leadingAnchor constraintEqualToAnchor:self.dashboardCard.leadingAnchor constant:11],
+        [rows.trailingAnchor constraintEqualToAnchor:self.dashboardCard.trailingAnchor constant:-11],
+        [rows.topAnchor constraintEqualToAnchor:self.dashboardSummaryLabel.bottomAnchor constant:11],
+        [rows.topAnchor constraintGreaterThanOrEqualToAnchor:self.dashboardHealthBadge.bottomAnchor constant:11],
+        [rows.bottomAnchor constraintEqualToAnchor:self.dashboardCard.bottomAnchor constant:-11]
     ]];
+}
+
+- (void)toggleDashboardDetails {
+    self.dashboardMetricsStack.hidden=!self.dashboardMetricsStack.hidden;
+    [self updateDashboardCard];
+    [self updateResourceHeaderLayoutReattaching:YES];
 }
 
 - (void)handleDashboardMetricTap:(UIButton *)sender {
@@ -893,7 +925,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
             probeable++;
             NSDictionary *result=self.latencyResults[source];
             latestCheck=MAX(latestCheck,[result[@"checkedAt"] doubleValue]);
-            if(!result){
+            if(!result || [result[@"probing"] boolValue] || [result[@"notProbeable"] boolValue]){
                 unprobed++;
             }else{
                 probed++;
@@ -923,14 +955,21 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     UIFont *metricFont=HostMonospacedDigitFont(13,UIFontWeightRegular,UIFontTextStyleFootnote);
     UIFont *metricNumFont=HostMonospacedDigitFont(13,UIFontWeightBold,UIFontTextStyleFootnote);
     UIFont *metaFont=HostMonospacedDigitFont(12.5,UIFontWeightRegular,UIFontTextStyleFootnote);
-    NSMutableAttributedString *summaryAttr=[[NSMutableAttributedString alloc] initWithString:@"资源架构总览\n" attributes:@{NSFontAttributeName:titleFont,NSForegroundColorAttributeName:HostText(),NSParagraphStyleAttributeName:summaryPara}];
-    [summaryAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@"未检测 " attributes:@{NSFontAttributeName:metricFont,NSForegroundColorAttributeName:HostSecondaryText(),NSParagraphStyleAttributeName:summaryPara}]];
-    [summaryAttr appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%lu",(unsigned long)unprobed] attributes:@{NSFontAttributeName:metricNumFont,NSForegroundColorAttributeName:HostText(),NSParagraphStyleAttributeName:summaryPara}]];
-    [summaryAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" · 检测失败 " attributes:@{NSFontAttributeName:metricFont,NSForegroundColorAttributeName:HostSecondaryText(),NSParagraphStyleAttributeName:summaryPara}]];
-    [summaryAttr appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%lu\n",(unsigned long)failed] attributes:@{NSFontAttributeName:metricNumFont,NSForegroundColorAttributeName:(failed>0?UIColor.systemOrangeColor:HostText()),NSParagraphStyleAttributeName:summaryPara}]];
-    [summaryAttr appendAttributedString:[[NSAttributedString alloc] initWithString:coverageLine attributes:@{NSFontAttributeName:metaFont,NSForegroundColorAttributeName:HostMutedText(),NSParagraphStyleAttributeName:summaryPara}]];
+    BOOL compact=self.dashboardMetricsStack.hidden;
+    NSMutableAttributedString *summaryAttr;
+    if(compact){
+        NSString *summary=probeable?[NSString stringWithFormat:@"已检测 %lu/%lu",(unsigned long)probed,(unsigned long)probeable]:@"资源概览";
+        summaryAttr=[[NSMutableAttributedString alloc] initWithString:summary attributes:@{NSFontAttributeName:titleFont,NSForegroundColorAttributeName:HostText()}];
+    }else{
+        summaryAttr=[[NSMutableAttributedString alloc] initWithString:@"资源概览\n" attributes:@{NSFontAttributeName:titleFont,NSForegroundColorAttributeName:HostText(),NSParagraphStyleAttributeName:summaryPara}];
+        [summaryAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@"未检测 " attributes:@{NSFontAttributeName:metricFont,NSForegroundColorAttributeName:HostSecondaryText(),NSParagraphStyleAttributeName:summaryPara}]];
+        [summaryAttr appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%lu",(unsigned long)unprobed] attributes:@{NSFontAttributeName:metricNumFont,NSForegroundColorAttributeName:HostText(),NSParagraphStyleAttributeName:summaryPara}]];
+        [summaryAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" · 检测失败 " attributes:@{NSFontAttributeName:metricFont,NSForegroundColorAttributeName:HostSecondaryText(),NSParagraphStyleAttributeName:summaryPara}]];
+        [summaryAttr appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%lu\n",(unsigned long)failed] attributes:@{NSFontAttributeName:metricNumFont,NSForegroundColorAttributeName:(failed>0?UIColor.systemOrangeColor:HostText()),NSParagraphStyleAttributeName:summaryPara}]];
+        [summaryAttr appendAttributedString:[[NSAttributedString alloc] initWithString:coverageLine attributes:@{NSFontAttributeName:metaFont,NSForegroundColorAttributeName:HostMutedText(),NSParagraphStyleAttributeName:summaryPara}]];
+    }
     self.dashboardSummaryLabel.attributedText=summaryAttr;
-    self.dashboardSummaryLabel.accessibilityLabel=[NSString stringWithFormat:@"资源架构总览，订阅启用 %lu 项，未检测 %lu 项，检测失败 %lu 项，%@。检测结果仅表示连接状态。",(unsigned long)enabledSubs,(unsigned long)unprobed,(unsigned long)failed,coverageLine];
+    self.dashboardSummaryLabel.accessibilityLabel=[NSString stringWithFormat:@"资源概览，订阅启用 %lu 项，未检测 %lu 项，检测失败 %lu 项，%@。检测结果仅表示连接状态。",(unsigned long)enabledSubs,(unsigned long)unprobed,(unsigned long)failed,coverageLine];
     UIFont *healthFont=self.dashboardHealthBadge.font;
     if(self.probingResources){
         UIColor *c=UIColor.systemOrangeColor;
@@ -945,13 +984,23 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         self.dashboardHealthBadge.accessibilityLabel=lbl;
         self.dashboardHealthBadge.backgroundColor=[c colorWithAlphaComponent:0.14];
         HostSetLayerBorderColor(self.dashboardHealthBadge,[c colorWithAlphaComponent:0.35]);
+    }else if(unprobed || !probeable){
+        NSString *status=probeable?@"待检测":@"暂无可测资源";
+        self.dashboardHealthBadge.attributedText=CCTVResourceSymbolBadgeText(@"clock",status,HostSecondaryText(),healthFont);
+        self.dashboardHealthBadge.accessibilityLabel=status;
+        self.dashboardHealthBadge.backgroundColor=HostNeutralSurface();
+        HostSetLayerBorderColor(self.dashboardHealthBadge,HostBorder());
     }else{
-        UIColor *okColor=[UIColor colorWithRed:0.19 green:0.82 blue:0.35 alpha:1.0];
+        UIColor *okColor=self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark?UIColor.systemGreenColor:[UIColor colorWithRed:0.09 green:0.43 blue:0.21 alpha:1.0];
         self.dashboardHealthBadge.attributedText=CCTVResourceSymbolBadgeText(@"circle.fill",@"无待处理项",okColor,healthFont);
         self.dashboardHealthBadge.accessibilityLabel=@"无待处理项";
         self.dashboardHealthBadge.backgroundColor=HostSuccessSurface();
         HostSetLayerBorderColor(self.dashboardHealthBadge,[okColor colorWithAlphaComponent:0.36]);
     }
+    [self.dashboardDisclosure setImage:[UIImage systemImageNamed:compact?@"chevron.down":@"chevron.up"] forState:UIControlStateNormal];
+    self.dashboardDisclosure.accessibilityLabel=[NSString stringWithFormat:@"%@，%@",self.dashboardSummaryLabel.accessibilityLabel,self.dashboardHealthBadge.accessibilityLabel];
+    self.dashboardDisclosure.accessibilityValue=compact?@"已折叠":@"已展开";
+    self.dashboardDisclosure.accessibilityHint=compact?@"展开资源统计":@"收起资源统计";
     NSArray<NSString *> *values=@[
         [NSString stringWithFormat:@"%lu",(unsigned long)total],
         [NSString stringWithFormat:@"%lu",(unsigned long)runningServices],
