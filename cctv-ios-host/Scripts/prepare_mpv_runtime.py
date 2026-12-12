@@ -14,9 +14,7 @@ CNPlayerSDK (IJK FFmpeg) and Python.framework can never suffer symbol collisions
 
 NOTE: the *-all.zip archives carry NO dependency libraries at all — linking
 only them fails on undefined _pl_/_ass_/_gnutls_/... symbols once libmpv is
-force-loaded, which is why DEP_ARCHIVES exists. Libssl/Libcrypto are
-deliberately NOT fetched: nothing in this closure references _SSL_/_EVP_
-(FFmpeg 1.0.0 was built against gnutls). Libsmbclient is GPL-only and
+force-loaded, which is why DEP_ARCHIVES exists. SRT uses a private static Libcrypto slice. FFmpeg uses gnutls. Libsmbclient is GPL-only and
 Libluajit is macOS-only, so both are excluded like upstream's LGPL target.
 """
 import argparse
@@ -42,6 +40,12 @@ ARCHIVES = (
 # Package.swift (LGPL targets _MPVKit + _FFmpeg). (filename, url, sha256).
 # Verified 2026-11-25: every checksum below matches the downloaded asset.
 DEP_ARCHIVES = (
+    ('libsrt.xcframework.zip',
+     'https://github.com/HaishinKit/libsrt-xcframework/releases/download/v1.5.7/libsrt.xcframework.zip',
+     '1761d2c2dcb94014af68417b0ed254dfc5af730df985beb7b681ba202fb5af8d'),
+    ('Libcrypto.xcframework.zip',
+     'https://github.com/mpvkit/openssl-build/releases/download/3.3.5/Libcrypto.xcframework.zip',
+     '593283be2a90f7fd66f6e6ed331b2f099cf403e0926fe3b4ac09a7062b793965'),
     ('Libass.xcframework.zip',
      'https://github.com/mpvkit/libass-build/releases/download/0.17.5/Libass.xcframework.zip',
      '3f4c576d2818ceb4544aa2a20e1f55846511c5e706fd19adc3ea9fd842270498'),
@@ -388,10 +392,7 @@ def prepare(app: str, simulator: bool = False) -> pathlib.Path:
         framework_dir.mkdir(parents=True, exist_ok=True)
         out_binary = framework_dir / 'CCTVMPVCore'
 
-        # Tiny stub translation unit so clang drives the dynamiclib link cleanly
-        stub_c = tmp / 'mpv_core_stub.c'
-        stub_c.write_text('/* CCTVMPVCore dynamic wrapper stub */\n', encoding='utf-8')
-
+        srt_headers = next(lib.parent / 'Headers' for lib in static_libs if lib.name == 'libsrt.a')
         cmd = [
             'xcrun', '--sdk', sdk_name, 'clang',
             '-arch', 'arm64',
@@ -403,7 +404,9 @@ def prepare(app: str, simulator: bool = False) -> pathlib.Path:
             '-install_name', '@rpath/CCTVMPVCore.framework/CCTVMPVCore',
             f'-Wl,-exported_symbols_list,{symbols_file}',
             '-Wl,-dead_strip',
-            str(stub_c),
+            '-fobjc-arc', '-fblocks', '-I', str(srt_headers),
+            '-I', str(tmp / 'mpv-source/mpv-0.41.0/include'),
+            str(repo_root / 'Scripts/MPVSRTStream.m'),
         ]
         # Force-load Libmpv so exported mpv_* symbols are retained, then pass all
         # FFmpeg/dependency static libs for symbol resolution. Match

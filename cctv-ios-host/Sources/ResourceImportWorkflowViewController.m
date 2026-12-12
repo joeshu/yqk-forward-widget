@@ -958,6 +958,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
         @{@"id":@"emby",@"sub":@"个人 Emby 媒体库（支持账号或 API Key）",@"icon":@"play.rectangle.on.rectangle"},
         @{@"id":@"jellyfin",@"sub":@"开源 Jellyfin 媒体服务器",@"icon":@"film.stack"},
         @{@"id":@"xtream",@"sub":@"Xtream Codes 直播与点播接口",@"icon":@"antenna.radiowaves.left.and.right"},
+        @{@"id":@"smb",@"sub":@"SMB2 访客共享 · 局域网文件播放",@"icon":@"externaldrive.connected.to.line.below"},
         @{@"id":@"webdav",@"sub":@"WebDAV 网盘与局域网共享目录",@"icon":@"externaldrive.connected.to.line.below"}
     ];
     NSMutableArray<HostGlassSheetAction *> *acts=[NSMutableArray array];
@@ -975,7 +976,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
 }
 - (void)configureMediaServer:(NSString *)type {
     UIAlertController *form=[UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"添加 %@",type.capitalizedString] message:@"保存后由你手动启用；媒体是否可播放取决于格式与来源权限。" preferredStyle:UIAlertControllerStyleAlert];
-    NSArray *labels=@[@"名称",@"服务器地址（http/https）",@"用户名",@"密码",@"API Key（Emby/Jellyfin，可选）",@"用户 ID（API Key 方式，可选）"];
+    NSArray *labels=[type isEqual:@"smb"]?@[@"名称",@"smb://主机/共享名/目录"]:@[@"名称",@"服务器地址（http/https）",@"用户名",@"密码",@"API Key（Emby/Jellyfin，可选）",@"用户 ID（API Key 方式，可选）"];
     for(NSUInteger i=0;i<labels.count;i++){NSUInteger index=i;[form addTextFieldWithConfigurationHandler:^(UITextField *field){field.placeholder=labels[index];field.autocorrectionType=UITextAutocorrectionTypeNo;field.autocapitalizationType=UITextAutocapitalizationTypeNone;field.secureTextEntry=index==3||index==4;if(index==1)field.keyboardType=UIKeyboardTypeURL;}];}
     [form addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf=self;

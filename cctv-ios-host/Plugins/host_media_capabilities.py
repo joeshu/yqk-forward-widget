@@ -3,6 +3,7 @@ import json
 from urllib.parse import urlsplit
 from pathlib import Path
 REGISTRY=json.loads(Path(__file__).with_name('media-capabilities.json').read_text())
+MPV_TRANSPORTS=frozenset(REGISTRY['mpvTransports'])
 NETWORK_TRANSPORTS=frozenset(REGISTRY['networkTransports'])
 CICADA_FORMATS=frozenset(REGISTRY['cicadaFormats'])
 UNSUPPORTED_CONTAINERS=frozenset(REGISTRY['unsupportedContainers'])
@@ -34,6 +35,8 @@ def is_direct_media_url(url):
         parts.port  # Reject malformed ports before selecting a direct route.
         if not parts.hostname or parts.username or parts.password:
             return False
+        if parts.scheme in MPV_TRANSPORTS:
+            return not parts.fragment and (bool(parts.port) or (parts.port is None and parts.scheme in ('rtsp','rtsps')))
         if parts.scheme in ('rtmp', 'rtmps'):
             return parts.scheme in NETWORK_TRANSPORTS
         return parts.scheme in ('http', 'https') and parts.path.lower().endswith(_DIRECT_SUFFIXES)

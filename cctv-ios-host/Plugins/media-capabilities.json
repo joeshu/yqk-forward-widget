@@ -6,6 +6,7 @@
     "rtmp",
     "rtmps"
   ],
+  "mpvTransports": ["rtsp", "rtsps", "srt", "udp", "rtp"],
   "cicadaFormats": [
     "flv",
     "live_flv",

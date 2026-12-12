@@ -3,7 +3,7 @@
 Only explicitly enabled packages are loaded. This module never resolves a stream
 by executing a plugin during import/inspection of an archive.
 """
-from host_media_capabilities import is_direct_media_url, NETWORK_TRANSPORTS, CICADA_FORMATS, UNSUPPORTED_CONTAINERS, UNSUPPORTED_VIDEO_CODECS, AV_FORMATS
+from host_media_capabilities import is_direct_media_url, NETWORK_TRANSPORTS, MPV_TRANSPORTS, CICADA_FORMATS, UNSUPPORTED_CONTAINERS, UNSUPPORTED_VIDEO_CODECS, AV_FORMATS
 import builtins
 import collections
 import importlib
@@ -415,7 +415,7 @@ def valid_media_url(value, transports=('http', 'https')):
 
 
 def valid_playback_url(value):
-    return valid_media_url(value, NETWORK_TRANSPORTS)
+    return valid_media_url(value, NETWORK_TRANSPORTS) or is_direct_media_url(value)
 
 
 def valid_proxy_address(value):
@@ -878,12 +878,15 @@ def playback(value, _depth=0):
                     declared_mime in cicada_mimes)
     native_media = (extension in native_extensions or declared_format in native_formats or
                     declared_mime in native_mimes or (app_player_hint and not cicada_media))
-    direct_media = (native_media or cicada_media or app_player_hint or extension in stream_extensions or
+    stream_transport = urllib.parse.urlsplit(url).scheme.lower() in MPV_TRANSPORTS
+    if stream_transport:
+        native_media = False
+    direct_media = (stream_transport or native_media or cicada_media or app_player_hint or extension in stream_extensions or
                     declared_format in native_formats | {'mpd', 'dash', 'flv', 'mkv', 'avi', 'webm', 'wmv', 'rmvb'} or
                     declared_mime.startswith(('video/', 'audio/')))
     requires_web = bool(enabled(value.get('requiresWebPlayback')) or
                         enabled(value.get('webPlayback')) or parse or jx)
-    if native_media or cicada_media:
+    if stream_transport or native_media or cicada_media:
         # Legacy spiders often leave parser flags on direct media. An explicit
         # HLS/MP4 or Cicada-supported format must reach the native decoder.
         requires_web = False

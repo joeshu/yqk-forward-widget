@@ -107,6 +107,7 @@ class Server(ThreadingHTTPServer):
         self.artwork_relay = MediaRelay(limit=1024)
         self.plugin_proxy_lock = threading.Lock()
         self.plugin_proxy_entries = collections.OrderedDict()
+        self.smb_tickets = collections.OrderedDict()
         self.cenc_entries = collections.OrderedDict()
         self.cenc_sessions = collections.OrderedDict()
         self.host_fetch_token = uuid.uuid4().hex
@@ -115,6 +116,14 @@ class Server(ThreadingHTTPServer):
         self._host_workers = self.slots
         super().__init__(address, Handler)
         self._host_workers = self.slots
+
+    def register_smb_file(self, connect, path):
+        ticket = uuid.uuid4().hex + os.path.splitext(path)[1].lower()
+        with self.plugin_proxy_lock:
+            self.smb_tickets[ticket] = (connect, path)
+            while len(self.smb_tickets) > 128:
+                self.smb_tickets.popitem(last=False)
+        return f'http://127.0.0.1:{self.server_port}/smb/{ticket}'
 
     def server_close(self):
         self.artwork_relay.close()
@@ -651,7 +660,72 @@ class Handler(BaseHTTPRequestHandler):
                 return True
         return False
 
+    def serve_smb_file(self):
+        if self.client_address[0] != '127.0.0.1' or not self._check_control_token():
+            self.send_error(403)
+            return
+        with self.server.plugin_proxy_lock:
+            entry = self.server.smb_tickets.get(self.path[5:])
+        if not entry:
+            self.send_error(404)
+            return
+        connect, path = entry
+        client = None
+        sent = False
+        try:
+            client = connect()
+            handle, total = client.open_file(path)
+            start, stop = 0, total
+            requested = self.headers.get('Range')
+            if requested:
+                match = re.fullmatch(r'bytes=(\d*)-(\d*)', requested.strip(), re.I)
+                if match and any(match.groups()):
+                    first, last = match.groups()
+                    if first:
+                        start = int(first)
+                        if last:
+                            stop = min(total, int(last)+1)
+                    else:
+                        start = max(0,total-int(last))
+                else:
+                    start = total
+                if start >= stop:
+                    self.send_response(416)
+                    self.send_header('Content-Range', f'bytes */{total}')
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return
+            self.send_response(206 if requested else 200)
+            if requested:
+                self.send_header('Content-Range', f'bytes {start}-{stop-1}/{total}')
+            self.send_header('Accept-Ranges', 'bytes')
+            self.send_header('Content-Length', str(stop-start))
+            mime = {'.mp4':'video/mp4','.m4v':'video/mp4','.mkv':'video/x-matroska',
+                    '.ts':'video/mp2t','.mov':'video/quicktime','.mp3':'audio/mpeg',
+                    '.vtt':'text/vtt','.srt':'application/x-subrip'}
+            self.send_header('Content-Type', mime.get(os.path.splitext(path)[1].lower(), 'application/octet-stream'))
+            self.send_header('Cache-Control','no-store')
+            self.end_headers()
+            sent = True
+            if self.command == 'HEAD':
+                return
+            while start < stop and not self.server.runtime.stopping.is_set():
+                chunk = client.read_at(handle, start, min(65536,stop-start))
+                self.wfile.write(chunk)
+                start += len(chunk)
+            if start < stop:
+                self.close_connection = True
+        except (OSError, RuntimeError, ValueError):
+            self.close_connection = True
+            if not sent:
+                self.send_error(502, 'SMB file unavailable')
+        finally:
+            if client:
+                client.close()
+
     def do_HEAD(self):
+        if self.path.startswith('/smb/'):
+            return self.serve_smb_file()
         path = urllib.parse.urlsplit(self.path).path
         if path == '/_cctvhost/host-fetch':
             if not self._check_control_token(allow_host_fetch_token=True):
@@ -700,6 +774,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, {'ok': not self.server.runtime.stopping.is_set()}, True)
 
     def do_GET(self):
+        if self.path.startswith('/smb/'):
+            return self.serve_smb_file()
         self.route(False)
 
     def do_POST(self):
@@ -1049,6 +1125,8 @@ def main():
             engine = PythonSpider(args.package, manifest['entry'], manifest.get('options'),
                                   f'http://127.0.0.1:{server.server_port}/proxy', args.data_dir)
             engine.spider._cctvhost_file_proxy_supported = True
+            if manifest.get('entry') == 'server.py' and getattr(engine.spider, 'kind', '') == 'smb':
+                engine.spider._register_smb_file = server.register_smb_file
             return engine
         if manifest['runtime'] in ('jar-bridge', 'csp'):
             CSPAdapter = _load_csp_adapter_module().CSPAdapter

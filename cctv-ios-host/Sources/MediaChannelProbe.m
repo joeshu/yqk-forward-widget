@@ -22,6 +22,10 @@ static const NSUInteger MediaChannelProbeSegmentByteLimit = 65536;
 @property(nonatomic) NSUInteger redirectCount;
 @property(nonatomic) BOOL probingSegment;
 @property(nonatomic) double manifestRequestMs;
+@property(nonatomic) CFTimeInterval probeStart;
+@property(nonatomic) CFTimeInterval firstByte;
+@property(nonatomic) NSUInteger playlistDepth;
+@property(nonatomic) BOOL invalidSample;
 @property(nonatomic) BOOL finished;
 - (void)startRequestForURL:(NSURL *)url rangeLimit:(NSUInteger)limit;
 @end
@@ -59,7 +63,7 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
     self.buffer=[NSMutableData data];
     self.byteLimit=MediaChannelProbeByteLimit;
     self.probingSegment=NO;
-    self.startedAt=CACurrentMediaTime();
+    self.probeStart=self.startedAt=CACurrentMediaTime();
     NSURLSessionConfiguration *configuration=NSURLSessionConfiguration.ephemeralSessionConfiguration;
     configuration.timeoutIntervalForRequest=3.0;
     configuration.timeoutIntervalForResource=4.0;
@@ -68,6 +72,10 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
     configuration.HTTPCookieStorage=nil;
     configuration.HTTPShouldSetCookies=NO;
     self.session=[NSURLSession sessionWithConfiguration:configuration delegate:self delegateQueue:nil];
+    __weak typeof(self) weakSelf=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,6*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        [weakSelf finishWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil]];
+    });
     self.credentialOrigin=url;
     [self startRequestForURL:url rangeLimit:self.byteLimit];
 }
@@ -83,8 +91,10 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
     if(![request valueForHTTPHeaderField:@"User-Agent"])[request setValue:@"CCTVHost/1" forHTTPHeaderField:@"User-Agent"];
     [request setValue:[NSString stringWithFormat:@"bytes=0-%lu",(unsigned long)(limit-1)] forHTTPHeaderField:@"Range"];
     [request setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
-    NSURLSessionDataTask *task=[self.session dataTaskWithRequest:request];
+    NSURLSessionDataTask *task=nil;
     @synchronized(self){
+        if(self.finished)return;
+        task=[self.session dataTaskWithRequest:request];
         self.task=task;
     }
     [task resume];
@@ -111,11 +121,12 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
     @synchronized(self){
         if(self.finished)return;
         self.finished=YES;
-        BOOL ok=!error&&self.statusCode>=200&&self.statusCode<300;
+        BOOL ok=!error&&!self.invalidSample&&self.byteCount>0&&self.statusCode>=200&&self.statusCode<300;
         double requestMs=self.manifestRequestMs>0?self.manifestRequestMs:(self.responseAt>0?MAX(0,(self.responseAt-self.startedAt)*1000.0):MAX(0,(CACurrentMediaTime()-self.startedAt)*1000.0));
-        double elapsed=self.responseAt>0?MAX(0.001,CACurrentMediaTime()-self.responseAt):MAX(0.001,CACurrentMediaTime()-self.startedAt);
-        double sampleKBps=self.byteCount>0?(self.byteCount/1024.0)/elapsed:0;
+        double elapsed=MAX(0.001,CACurrentMediaTime()-self.startedAt);
+        double sampleKBps=ok?(self.byteCount/1024.0)/elapsed:0;
         NSMutableDictionary *dict=[@{@"ok":@(ok),@"status":@(self.statusCode),@"requestMs":@(requestMs),@"sampleBytes":@(self.byteCount),@"sampleKBps":@(sampleKBps),@"error":@(error!=nil)} mutableCopy];
+        if(ok)dict[@"mediaFirstByteMs"]=@((self.firstByte-self.probeStart)*1000);
         if(self.contentType.length)dict[@"contentType"]=self.contentType;
         if(self.buffer.length>0&&!self.probingSegment){
             dict[@"headerBytes"]=[self.buffer subdataWithRange:NSMakeRange(0,MIN(self.buffer.length,(NSUInteger)512))];
@@ -126,7 +137,7 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
         session=self.session;
         self.session=nil;self.task=nil;self.buffer=nil;
     }
-    [session finishTasksAndInvalidate];
+    [session invalidateAndCancel];
     if(completion){if(NSThread.isMainThread)completion(result);else dispatch_async(dispatch_get_main_queue(),^{completion(result);});}
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
@@ -135,49 +146,62 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
         if(task!=self.task){completionHandler(NSURLSessionResponseCancel);return;}
         if([response isKindOfClass:NSHTTPURLResponse.class])self.statusCode=[(NSHTTPURLResponse *)response statusCode];
         self.responseAt=CACurrentMediaTime();
-        if(!self.probingSegment){
-            self.contentType=response.MIMEType?:@"";
-            self.finalURL=response.URL;
-        }
+        self.finalURL=response.URL;
+        NSString *mime=response.MIMEType.lowercaseString?:@"";
+        if(!self.probingSegment)self.contentType=mime;
+        self.invalidSample=[mime isEqual:@"text/html"]||[mime containsString:@"json"];
         code=self.statusCode;
     }
-    if(code<200||code>=300){completionHandler(NSURLSessionResponseCancel);[self finishWithError:nil];return;}
+    if(self.invalidSample||code<200||code>=300){completionHandler(NSURLSessionResponseCancel);[self finishWithError:nil];return;}
     completionHandler(NSURLSessionResponseAllow);
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
-    BOOL reachedLimit=NO;
-    NSURL *nextSegmentURL=nil;
     @synchronized(self){
-        if(task!=self.task)return;
-        NSUInteger remaining=self.byteLimit>self.byteCount?(self.byteLimit-self.byteCount):0;
-        NSUInteger toTake=MIN(remaining,data.length);
-        if(toTake>0&&!self.probingSegment&&self.buffer.length<MediaChannelProbeByteLimit){
-            [self.buffer appendBytes:data.bytes length:MIN(toTake,MediaChannelProbeByteLimit-self.buffer.length)];
+        if(self.finished||task!=self.task)return;
+        NSUInteger count=MIN(data.length,self.byteLimit-self.byteCount);
+        if(!count)return;
+        if(!self.byteCount)self.firstByte=CACurrentMediaTime();
+        [self.buffer appendBytes:data.bytes length:count];
+        self.byteCount+=count;
+        if(self.byteCount<self.byteLimit)return;
+    }
+    [self completeSample:task truncated:YES];
+}
+
+- (void)completeSample:(NSURLSessionTask *)task truncated:(BOOL)truncated {
+    @synchronized(self){
+        if(self.finished||task!=self.task)return;
+        NSData *data=self.buffer;
+        if(truncated){
+            NSRange end=[data rangeOfData:[@"\n" dataUsingEncoding:NSUTF8StringEncoding]
+                                  options:NSDataSearchBackwards range:NSMakeRange(0,data.length)];
+            data=[data subdataWithRange:NSMakeRange(0,end.location==NSNotFound?MIN(data.length,7):end.location)];
         }
-        self.byteCount+=toTake;
-        reachedLimit=(self.byteCount>=self.byteLimit);
-        if(reachedLimit&&!self.probingSegment&&self.buffer.length>=7){
-            NSString *prefix=[[NSString alloc] initWithData:self.buffer encoding:NSUTF8StringEncoding];
-            if([prefix containsString:@"#EXTM3U"]){
-                nextSegmentURL=MediaChannelProbeExtractFirstHLSSegment(prefix,self.finalURL);
-                if(nextSegmentURL){
-                    self.probingSegment=YES;
-                    self.manifestRequestMs=self.responseAt>0?MAX(0,(self.responseAt-self.startedAt)*1000.0):0;
-                    self.byteCount=0;
-                    self.byteLimit=MediaChannelProbeSegmentByteLimit;
-                    self.startedAt=CACurrentMediaTime();
-                    self.responseAt=0;
-                    self.redirectCount=0;
-                }
+        NSString *text=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        text=[text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if([text hasPrefix:@"#EXTM3U"]){
+            NSURL *next=MediaChannelProbeExtractFirstHLSSegment(text,self.finalURL);
+            BOOL downgrade=[self.finalURL.scheme.lowercaseString isEqual:@"https"]&&[next.scheme.lowercaseString isEqual:@"http"];
+            if(next&&!next.user&&!next.password&&!downgrade&&self.playlistDepth<2){
+                if(!self.playlistDepth)self.manifestRequestMs=(self.responseAt-self.probeStart)*1000;
+                self.playlistDepth++;
+                self.probingSegment=YES;
+                self.byteLimit=MediaChannelProbeSegmentByteLimit;
+                self.byteCount=0;
+                self.statusCode=0;
+                self.buffer.length=0;
+                self.startedAt=CACurrentMediaTime();
+                self.responseAt=self.firstByte=0;
+                [task cancel];
+                [self startRequestForURL:next rangeLimit:self.byteLimit];
+                return;
             }
+            self.invalidSample=YES;
+        }else if([text hasPrefix:@"<"]||[text hasPrefix:@"{"]){
+            self.invalidSample=YES;
         }
     }
-    if(nextSegmentURL){
-        [task cancel];
-        [self startRequestForURL:nextSegmentURL rangeLimit:MediaChannelProbeSegmentByteLimit];
-        return;
-    }
-    if(reachedLimit){[task cancel];[self finishWithError:nil];}
+    [self finishWithError:nil];
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
     NSURL *target=request.URL;
@@ -206,29 +230,10 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
     completionHandler(safe);
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
-    NSURL *nextSegmentURL=nil;
     @synchronized(self){
         if(self.finished||task!=self.task)return;
-        if(!error&&!self.probingSegment&&self.statusCode>=200&&self.statusCode<300&&self.buffer.length>=7){
-            NSString *prefix=[[NSString alloc] initWithData:self.buffer encoding:NSUTF8StringEncoding];
-            if([prefix containsString:@"#EXTM3U"]){
-                nextSegmentURL=MediaChannelProbeExtractFirstHLSSegment(prefix,self.finalURL);
-                if(nextSegmentURL){
-                    self.probingSegment=YES;
-                    self.manifestRequestMs=self.responseAt>0?MAX(0,(self.responseAt-self.startedAt)*1000.0):0;
-                    self.byteCount=0;
-                    self.byteLimit=MediaChannelProbeSegmentByteLimit;
-                    self.startedAt=CACurrentMediaTime();
-                    self.responseAt=0;
-                    self.redirectCount=0;
-                }
-            }
-        }
     }
-    if(nextSegmentURL){
-        [self startRequestForURL:nextSegmentURL rangeLimit:MediaChannelProbeSegmentByteLimit];
-        return;
-    }
-    [self finishWithError:error];
+    if(error)[self finishWithError:error];
+    else [self completeSample:task truncated:NO];
 }
 @end
