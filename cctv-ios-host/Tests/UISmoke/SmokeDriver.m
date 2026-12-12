@@ -828,6 +828,10 @@ static void next(NSArray *steps, NSUInteger index) {
                   &&settingsSearch&&settingsMore&&CGRectGetHeight(settingsHeader.bounds)<180
                   &&CGRectGetMaxX(settingsSearch.frame)<=CGRectGetMinX(settingsMore.frame),
                   @"settings uses an inline title with search and quick actions at the top");
+            check(settingsTable.numberOfSections>0, @"settings shows group headers");
+            for(NSInteger i=0;i<settingsTable.numberOfSections;i++){
+                check([settingsTable numberOfRowsInSection:i]==0, @"settings groups start collapsed");
+            }
             capture(self.window, @"07-settings");
             [root selectBottomTab:(id)tabs.arrangedSubviews[0]];
             [root setValue:@NO forKey:@"gridMode"];
@@ -1586,6 +1590,13 @@ static void next(NSArray *steps, NSUInteger index) {
             SettingsViewController *settings=(id)[root valueForKey:@"tabPage"];
             UITableView *settingsTable=[settings valueForKey:@"table"];
             [settingsTable layoutIfNeeded];check(fabs(CGRectGetMinY(settingsTable.frame))<1&&settingsTable.contentInset.top>=settings.view.safeAreaInsets.top-1&&fabs(settingsTable.contentOffset.y+settingsTable.contentInset.top)<1.5,@"settings content extends beneath the status region while its first section stays below the safe area");
+            UIButton *appearanceHeader=(id)SmokeFindViewWithIdentifier(settingsTable,@"settings.section.header.appearance");
+            check(appearanceHeader!=nil, @"appearance header is visible");
+            [UIView performWithoutAnimation:^{
+                [appearanceHeader sendActionsForControlEvents:UIControlEventTouchUpInside];
+                [settingsTable layoutIfNeeded];
+            }];
+            check([settingsTable numberOfRowsInSection:0]>0, @"appearance opens on tap");
             UITableViewCell *themeCell=[settingsTable cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
             UISegmentedControl *theme=(id)themeCell.accessoryView;
             check(settings.view.window==self.window, @"settings selector is attached to the visible app window");
