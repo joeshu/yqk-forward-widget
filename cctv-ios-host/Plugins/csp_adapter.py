@@ -30,6 +30,8 @@ CRYPTO_DIR = PLUGINS_DIR / 'crypto_compat'
 if str(CRYPTO_DIR) not in sys.path:
     sys.path.insert(0, str(CRYPTO_DIR))
 
+from host_media_capabilities import is_direct_media_url
+
 try:
     from Crypto.Cipher import AES
 except ImportError:
@@ -799,6 +801,14 @@ def _first_valid_http_url(candidate, allow_txt=True):
 # =====================================================================
 # L2: XBPQ / XYQHiker Rule Engine (小白盘取 / 海阔规则抓取引擎)
 # =====================================================================
+def _direct_episode_url(url):
+    # Keep legacy provider hints on extensionless signed endpoints. Sending
+    # those URLs to the page reader could download the entire stream.
+    return is_direct_media_url(url) or (
+        url.startswith(('http://', 'https://')) and
+        any(token in url.lower() for token in ('.m3u8', '.mp4', '.flv', '.mpd')))
+
+
 class XBPQEngine:
     def __init__(self, ext_config):
         self.raw_ext = ext_config
@@ -1017,7 +1027,7 @@ class XBPQEngine:
     def playerContent(self, flag, id, vipFlags):
         self._ensure_remote_config()
         raw_id = str(id or '').strip()
-        is_direct = any(tok in raw_id.lower() for tok in ('.m3u8', '.mp4', '.flv', '.mpd'))
+        is_direct = _direct_episode_url(raw_id)
         if not is_direct and raw_id.startswith(('http://', 'https://')):
             if is_vip_watch_url(raw_id):
                 vip_stream, vip_hdrs = resolve_vip_watch_url(raw_id, flag=flag, headers=self.headers)
@@ -1084,6 +1094,7 @@ class AppVideoEngine:
             'Accept': 'application/json, text/plain, */*',
         }
         self._last_vod_name = ''
+        self._preferred_paths = {}
 
     def _is_test_host(self):
         return any(tok in self.base_url.lower() for tok in ('.test', '.example', '127.0.0.1', 'localhost'))
@@ -1195,6 +1206,31 @@ class AppVideoEngine:
             })
         return out
 
+    def _catalog_request(self, operation, paths, params=None):
+        # Remember only the working endpoint for this engine, never its response.
+        preferred = self._preferred_paths.get(operation)
+        for path in sorted(paths, key=lambda candidate: candidate != preferred):
+            data = self._request_json(path, params=params) if params is not None else self._request_json(path)
+            if not isinstance(data, dict):
+                continue
+            rows = data.get('list') or data.get('data')
+            if operation == 'home':
+                rows = data.get('class') or rows
+            if isinstance(rows, dict):
+                rows = rows.get('list') or rows.get('typelist' if operation == 'home' else 'videos')
+            if not isinstance(rows, list):
+                continue
+            if operation == 'home':
+                usable = any(isinstance(row, dict) and
+                             (('type_id' in row and 'type_name' in row) or
+                              ('vod_id' in row and 'vod_name' in row)) for row in rows)
+            else:
+                usable = any(isinstance(row, dict) and ('vod_id' in row or 'id' in row) for row in rows)
+            if usable:
+                self._preferred_paths[operation] = path
+                return data
+        return {}
+
     def homeContent(self, filter=True):
         if self._is_yqk and not self._is_test_host():
             data = self._yqk_post('/v2/api/home/body', {})
@@ -1213,12 +1249,7 @@ class AppVideoEngine:
                         ],
                         'list': items,
                     }
-        for candidate_path in ('api.php/app/nav', 'api.php/app/index_video', 'api.php/v1.vod/types', 'api.php/provide/vod/'):
-            data = self._request_json(candidate_path)
-            if data and (data.get('list') or data.get('data') or data.get('class')):
-                break
-        else:
-            data = {}
+        data = self._catalog_request('home', ('api.php/app/nav', 'api.php/app/index_video', 'api.php/v1.vod/types', 'api.php/provide/vod/'))
         classes = []
         items = []
         raw_classes = data.get('class') or data.get('list') or data.get('data') or []
@@ -1230,7 +1261,7 @@ class AppVideoEngine:
                     continue
                 if 'type_id' in row and 'type_name' in row:
                     classes.append({'type_id': str(row['type_id']), 'type_name': str(row['type_name'])})
-                elif 'vod_id' in row and 'vod_name' in row:
+                elif raw_classes is not data.get('list') and 'vod_id' in row and 'vod_name' in row:
                     items.append({'vod_id': str(row['vod_id']), 'vod_name': str(row['vod_name']), 'vod_pic': row.get('vod_pic', '')})
         if isinstance(data.get('list'), list):
             for row in data['list']:
@@ -1247,19 +1278,16 @@ class AppVideoEngine:
         meta_low = f"{self.api_type} {self.config.get('siteName', '')} {self.config.get('categoryHint', '')}".lower()
         is_adult = any(k in meta_low for k in ('adultdj', '2048', '成人', '野果', '橙果', '吃瓜', 'chigua', '海角', 'haijiao', '黑料', 'heiliao', '51cg', '伦理', '福利', '🔞'))
         is_drama = not is_adult and any(k in meta_low for k in ('dj', '短剧', 'duanju', '七猫', '围观', '好看', '喜番'))
+        preferred = []
         if (is_adult or is_drama) and len(classes) > 1:
             kw_list = ('福利', '伦理', '写真', '热舞', '短剧', '解说') if is_adult else ('短剧', '爽文', '都市', '女频', '反转', '古装', '脑洞')
             preferred = [c for c in classes if any(kw in str(c.get('type_name', '')) for kw in kw_list)]
             others = [c for c in classes if c not in preferred]
             if preferred:
                 classes = preferred + others
-                if not self._is_test_host():
-                    pref_items = self.categoryContent(classes[0]['type_id'], '1', filter, {}).get('list', [])
-                    if pref_items:
-                        items = pref_items
-        if not items and not self._is_test_host():
+        if (preferred or not items) and not self._is_test_host():
             first_tid = classes[0]['type_id'] if classes else '1'
-            items = self.categoryContent(first_tid, '1', filter, {}).get('list', [])
+            items = self.categoryContent(first_tid, '1', filter, {}).get('list') or items
         return {'class': classes, 'list': items}
 
     def categoryContent(self, tid, pg, filter, extend):
@@ -1269,12 +1297,7 @@ class AppVideoEngine:
             if items:
                 return {'list': items, 'page': int(pg or 1)}
         params = {'tid': str(tid), 'type': str(tid), 't': str(tid), 'pg': str(pg), 'page': str(pg), 'limit': '20', 'ac': 'videolist'}
-        for candidate_path in ('api.php/app/video', 'api.php/v1.vod', 'api.php/provide/vod/'):
-            data = self._request_json(candidate_path, params=params)
-            if data and (data.get('list') or data.get('data')):
-                break
-        else:
-            data = {}
+        data = self._catalog_request('category', ('api.php/app/video', 'api.php/v1.vod', 'api.php/provide/vod/'), params)
         raw_list = data.get('list') or data.get('data') or []
         if isinstance(raw_list, dict):
             raw_list = raw_list.get('list') or raw_list.get('videos') or []
@@ -1424,14 +1447,14 @@ class AppVideoEngine:
                             'Referer': 'https://m.yqk3hxe.com/',
                         },
                     }
-        if any(tok in vid.lower() for tok in ('.m3u8', '.mp4', '.flv', '.mpd')) and vid.startswith(('http://', 'https://')):
+        if _direct_episode_url(vid):
             return {'parse': 0, 'url': vid, 'header': self.headers}
         data = self._request_json('api.php/app/video_url', params={'url': vid, 'id': vid})
         url = data.get('url') if isinstance(data, dict) else None
-        if not url and isinstance(data.get('data'), dict):
+        if not url and isinstance(data, dict) and isinstance(data.get('data'), dict):
             url = data['data'].get('url')
         final_url = str(url or vid).strip()
-        is_direct = any(tok in final_url.lower() for tok in ('.m3u8', '.mp4', '.flv', '.mpd'))
+        is_direct = _direct_episode_url(final_url)
         if not is_direct and not self._is_test_host():
             if final_url.startswith(('http://', 'https://')):
                 if is_vip_watch_url(final_url):

@@ -61,26 +61,30 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     self.subscriptionRequestVersions = [NSMutableDictionary dictionary];
     NSArray *saved = [[NSUserDefaults standardUserDefaults] arrayForKey:@"subscriptions"];
     NSMutableDictionary<NSString *,NSString *> *migratedIDs=[NSMutableDictionary dictionary];
+    // Build one snapshot instead of copying every preceding subscription per append.
+    NSMutableArray *channels = [self.allChannels mutableCopy];
+    NSMutableSet *favoriteIDs = [NSMutableSet setWithArray:self.favorites];
     for (NSString *u in saved) {
         NSString *key=[ProfileStore isHTTP:u]?[self stableURLKey:u]:([ProfileStore isSource:u]?u:nil);
         if(!key.length)continue;[self.subscriptionURLs addObject:key];
         NSArray *cache=[ProfileStore metadata:key][@"cachedChannels"];
         if([cache isKindOfClass:NSArray.class]){
-            NSMutableArray *scoped=[NSMutableArray arrayWithCapacity:cache.count];
             for(id value in cache){
                 if(![value isKindOfClass:NSDictionary.class])continue;
                 NSString *url=[self stableURLKey:value[@"remoteURL"]];
                 if(!url.length)continue;
                 NSMutableDictionary *channel=[value mutableCopy];
                 NSString *newID=CCTVSubscriptionChannelID(key,url);
-                if([self.favorites containsObject:url]&&![self.favorites containsObject:newID])[self.favorites addObject:newID];
+                if([favoriteIDs containsObject:url] && ![favoriteIDs containsObject:newID]){
+                    [favoriteIDs addObject:newID];
+                    [self.favorites addObject:newID];
+                }
                 NSString *oldID=[value[@"id"] isKindOfClass:NSString.class]?value[@"id"]:url;
                 if(![oldID isEqual:newID]&&!migratedIDs[oldID])migratedIDs[oldID]=newID;
                 channel[@"id"]=newID;
                 channel[@"subscriptionSources"]=@[key];
-                [scoped addObject:channel];
+                [channels addObject:channel];
             }
-            self.allChannels=[self.allChannels arrayByAddingObjectsFromArray:scoped]; CCTVBumpCatalogVersion(self);
         }
         [self.deferredLocalSubscriptions addObject:key];
     }
@@ -98,7 +102,7 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
         NSString *identifier=migratedIDs[last[@"id"]?:@""];
         if(identifier){NSMutableDictionary *updated=[last mutableCopy];updated[@"id"]=identifier;[defaults setObject:updated forKey:@"lastChannel"];}
     }
-    NSMutableDictionary *unique=[NSMutableDictionary dictionary];NSMutableArray *dedup=[NSMutableArray array];for(id rawChannel in self.allChannels){if(![rawChannel isKindOfClass:NSDictionary.class])continue;NSDictionary *c=rawChannel;NSString *cid=[c[@"id"] isKindOfClass:NSString.class]?c[@"id"]:nil;if(!cid.length){[dedup addObject:c];continue;}NSNumber *index=unique[cid];if(index){NSMutableDictionary *existing=[dedup[index.unsignedIntegerValue] mutableCopy];NSMutableSet *owners=[NSMutableSet setWithArray:CCTVStringArrayValue(existing[@"subscriptionSources"])];[owners addObjectsFromArray:CCTVStringArrayValue(c[@"subscriptionSources"])];if(owners.count)existing[@"subscriptionSources"]=owners.allObjects;dedup[index.unsignedIntegerValue]=existing;}else{unique[cid]=@(dedup.count);[dedup addObject:c];}}self.allChannels=dedup; CCTVBumpCatalogVersion(self);
+    NSMutableDictionary *unique=[NSMutableDictionary dictionary];NSMutableArray *dedup=[NSMutableArray array];for(id rawChannel in channels){if(![rawChannel isKindOfClass:NSDictionary.class])continue;NSDictionary *c=rawChannel;NSString *cid=[c[@"id"] isKindOfClass:NSString.class]?c[@"id"]:nil;if(!cid.length){[dedup addObject:c];continue;}NSNumber *index=unique[cid];if(index){NSMutableDictionary *existing=[dedup[index.unsignedIntegerValue] mutableCopy];NSMutableSet *owners=[NSMutableSet setWithArray:CCTVStringArrayValue(existing[@"subscriptionSources"])];[owners addObjectsFromArray:CCTVStringArrayValue(c[@"subscriptionSources"])];if(owners.count)existing[@"subscriptionSources"]=owners.allObjects;dedup[index.unsignedIntegerValue]=existing;}else{unique[cid]=@(dedup.count);[dedup addObject:c];}}self.allChannels=dedup; CCTVBumpCatalogVersion(self);
     [self.altSources removeAllObjects];
     for(NSDictionary *c in self.allChannels){
         NSString *url=[c[@"remoteURL"] isKindOfClass:NSString.class]?c[@"remoteURL"]:@"";

@@ -659,6 +659,13 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     if(self.table)self.table.backgroundView=kwSections.count?nil:[self buildSettingsSearchEmptyView];
 }
 
+- (void)collapseAllSettingsGroups {
+    for(NSDictionary *section in self.allSections){
+        NSString *category=section[@"category"];
+        if(category.length)[self.collapsedCategories addObject:category];
+    }
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title=@"设置";
@@ -669,6 +676,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     self.view.backgroundColor=HostBackground();
     self.navigationController.navigationBar.tintColor=HostAccent();
     [self buildSettingsSchema];
+    [self collapseAllSettingsGroups];
 
     self.table=[[UITableView alloc]initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
     self.table.translatesAutoresizingMaskIntoConstraints=NO;
@@ -901,15 +909,12 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         }]
     ]];
     HostGlassSheetSection *viewCacheSection=[HostGlassSheetSection sectionWithTitle:@"视图与缓存" actions:@[
-        [HostGlassSheetAction actionWithTitle:(hasCollapsed?@"展开全部分组":@"收起非首屏分组") subtitle:@"快速调整设置页面的分组折叠状态" value:nil icon:(hasCollapsed?@"rectangle.expand.vertical":@"rectangle.compress.vertical") tint:HostAccent() destructive:NO selected:NO handler:^{
+        [HostGlassSheetAction actionWithTitle:(hasCollapsed?@"展开全部分组":@"收起全部分组") subtitle:@"快速调整设置页面的分组折叠状态" value:nil icon:(hasCollapsed?@"rectangle.expand.vertical":@"rectangle.compress.vertical") tint:HostAccent() destructive:NO selected:NO handler:^{
             SettingsViewController *owner=weakSelf;if(!owner)return;
             if(hasCollapsed){
                 [owner.collapsedCategories removeAllObjects];
             }else{
-                for(NSDictionary *sec in owner.allSections){
-                    NSString *cat=sec[@"category"];
-                    if(cat.length && ![cat isEqualToString:@"appearance"])[owner.collapsedCategories addObject:cat];
-                }
+                [owner collapseAllSettingsGroups];
             }
             [owner.table reloadData];
         }],

@@ -1061,7 +1061,7 @@ class MediaRelay:
         warmup_map_token = None
         warmup_segment_token = None
 
-        def local(value, manifest=False, resource_kind="media"):
+        def local(value, manifest=False, resource_kind="media", warm=True):
             nonlocal segment_count, warmup_key_token, warmup_map_token, warmup_segment_token
             if isinstance(value, str):
                 value = re.sub(r'(?i)&(?:amp|#0*38|#x0*26);', '&', value.strip())
@@ -1094,7 +1094,7 @@ class MediaRelay:
                 refresh_after=refresh_after if is_manifest else 0,
                 refresh_interval=refresh_interval if is_manifest else 0,
                 refresh_relative=relative, expected_hls=is_manifest, segment=not is_manifest, resource_kind=resource_kind, resource_scope=resource_scope)
-            if not is_manifest:
+            if not is_manifest and warm:
                 if resource_kind == 'key' and warmup_key_token is None:
                     warmup_key_token = token
                 elif resource_kind == 'map' and warmup_map_token is None:
@@ -1104,6 +1104,7 @@ class MediaRelay:
             return base + '/media/' + token
         lines = []
         variant_pending = False
+        skip_segment_warmup = False
         for line in text.splitlines():
             if line.startswith('#'):
                 # HLS identifies playlists by tag semantics, not URL suffix.
@@ -1114,11 +1115,18 @@ class MediaRelay:
                 res_kind = ("key" if tag in ("#EXT-X-KEY", "#EXT-X-SESSION-KEY")
                             else "map" if (tag == "#EXT-X-MAP" or (tag == "#EXT-X-PRELOAD-HINT" and "TYPE=MAP" in line))
                             else "media")
-                line = re.sub(r'\bURI=(?:"([^"]+)"|\x27([^\x27]+)\x27)', lambda match: 'URI="' + local(match[1] or match[2], uri_manifest, res_kind) + '"', line)
+                # Warmup issues an unconditional GET. Byte ranges need the
+                # player's exact offsets, and a future LL-HLS hint may block.
+                if tag in ('#EXT-X-BYTERANGE', '#EXT-X-GAP'):
+                    skip_segment_warmup = True
+                warm = (tag in ('#EXT-X-KEY', '#EXT-X-SESSION-KEY', '#EXT-X-MAP', '#EXT-X-PART')
+                        and not re.search(r'[:,]\s*(?:BYTERANGE=|GAP=YES(?:,|$))', line))
+                line = re.sub(r'\bURI=(?:"([^"]+)"|\x27([^\x27]+)\x27)', lambda match: 'URI="' + local(match[1] or match[2], uri_manifest, res_kind, warm=warm) + '"', line)
                 if tag == '#EXT-X-STREAM-INF':
                     variant_pending = True
             elif line.strip():
-                line = local(line.strip(), variant_pending)
+                line = local(line.strip(), variant_pending, warm=not skip_segment_warmup)
+                skip_segment_warmup = False
                 variant_pending = False
             lines.append(line)
         if (warmup_key_token or warmup_map_token or warmup_segment_token) and self._should_speculative_warmup(parent.hostname):
