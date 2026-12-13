@@ -20,6 +20,16 @@ class ResourcePagePolish20261201Tests(unittest.TestCase):
 
     # --- BRIEF core assertions ---
 
+    def test_filter_buttons_attached_before_scroll_width_constraint(self):
+        for source, stack, scroll in [
+            (self.cc, "kindStack", "kindScroll"),
+            (read_src("MediaPlaybackQualityPanelView.m"), "qualityButtons", "qualityScroll"),
+            (read_src("MediaPlaybackRoutePanelView.m"), "lineButtons", "lineScroll"),
+        ]:
+            with self.subTest(stack=stack):
+                self.assertLess(source.index(f"[self.{stack} addArrangedSubview:button]"),
+                                source.index(f"constraintLessThanOrEqualToAnchor:self.{scroll}.frameLayoutGuide.widthAnchor"))
+
     def test_01_p01_p28_header_actions_divider_and_accent_hierarchy(self):
         # P-01: + / ... vertical divider, + primary HostAccent(), ... secondary HostText()
         self.assertIn('topActionsDivider.accessibilityIdentifier=@"resource-action.divider";', self.cc)

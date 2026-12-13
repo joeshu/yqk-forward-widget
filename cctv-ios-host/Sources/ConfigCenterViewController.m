@@ -703,9 +703,9 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
             button.titleLabel.adjustsFontForContentSizeCategory=YES;
             button.contentEdgeInsets=UIEdgeInsetsMake(7,12,7,12);
             button.layer.cornerRadius=16;
-            [button.widthAnchor constraintLessThanOrEqualToAnchor:self.kindScroll.frameLayoutGuide.widthAnchor multiplier:0.85].active=YES;
             [button addTarget:self action:@selector(selectKind:) forControlEvents:UIControlEventTouchUpInside];
             [self.kindStack addArrangedSubview:button];
+            [button.widthAnchor constraintLessThanOrEqualToAnchor:self.kindScroll.frameLayoutGuide.widthAnchor multiplier:0.85].active=YES;
             [buttons addObject:button];
         }
         self.kindFilterButtons=buttons;
