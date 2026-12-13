@@ -16,3 +16,10 @@ Validation on 2026-11-13:
 - ffprobe identified H.264 1920x1080 video and AAC audio in the selected MP4.
 - Fixture tests exercise the production Python Spider loader and generated JavaScript runtime, including opaque HLS, signed query parameters, Referer preservation and error-body rejection.
 - iPhone device playback requires device acceptance; Linux network/media checks do not establish AVFoundation device behavior.
+
+## 2026-12-13 playback regression
+
+- Request raw bytes for the drpy media probe. HostSyncRequest can return an empty text field for a valid binary response. Keep the MP4, TS or FLV hint after probing.
+- Honor short drpy request timeouts in the synchronous native bridge. Bound the Python secret parser by the remaining playback budget and eight seconds per attempt.
+- FFmpeg rejected opaque loopback HLS segment paths with `not in allowed_segment_extensions`. Use local extensions for HLS segments and initialization maps while keeping upstream signatures intact. For opaque media paths assume TS, or fragmented MP4 after an initialization map. Other opaque formats may require additional hints.
+- Linux network smoke test with 云初令 episode 1 (1222187), lines 独家1, 大师兄 and 大师兄·解析备用. Each adapter returned MP4, HLS and HLS respectively. FFmpeg decoded two seconds per case through the Python service relay. The JS test ran the built bundle in Node with curl as the synchronous transport. This does not cover iOS JavaScriptCore, device playback, seeking or sustained viewing. Signed URLs and responses are not stored in the repository.

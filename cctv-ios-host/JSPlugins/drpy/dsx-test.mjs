@@ -11,7 +11,8 @@ class FakeDate extends Date{static now(){return fakeNow}}
 const context=vm.createContext({Date:FakeDate,__hostLog(){},__hostUUID:randomUUID,__hostRandomBytes:n=>[...randomBytes(n)],__hostStorage(){return null},__hostListPackageFiles:()=>['rule.js'],__hostReadPackageFile:()=>source,
  __hostFetchSync(url,optionsJson){if(url.includes('/logs')){try{const opts=JSON.parse(optionsJson||'{}');if(typeof opts.timeout==='number')logTimeouts.push(opts.timeout)}catch{};return {code:200,headers:{},content:JSON.stringify({code:1,data:[]})}}
   if(url.includes('/parser-stall')){let took=4000;try{const opts=JSON.parse(optionsJson||'{}');if(typeof opts.timeout==='number')took=Math.min(opts.timeout,15000)}catch{};fakeNow+=took;parserFetches++;return {code:200,headers:{'Content-Type':'application/json'},content:'{"code":200,"data":{}}',url}}
-  return {code:errorPage?403:200,headers:{'Content-Type':errorPage?'text/html':'application/vnd.apple.mpegurl'},content:errorPage?'<html>denied</html>':manifest,url}},
+  if(url.endsWith('/binary'))return {code:206,headers:{},content:'',base64:Buffer.from([0,0,0,24,102,116,121,112,105,115,111,109,0,0,255,254]).toString('base64'),url}
+  return {base64:Buffer.from(errorPage?'<html>denied</html>':manifest).toString('base64'),code:errorPage?403:200,headers:{'Content-Type':errorPage?'text/html':'application/vnd.apple.mpegurl'},content:errorPage?'<html>denied</html>':manifest,url}},
  __hostSetTimeout:setTimeout,__hostClearTimeout:clearTimeout})
 vm.runInContext(readFileSync(new URL('../../GeneratedJS/js-runtime.bundle.js',import.meta.url),'utf8'),context)
 const invoke=(op,payload={})=>new Promise(resolve=>context.__cctvInvoke(op,payload,raw=>resolve(JSON.parse(raw))))
@@ -21,6 +22,11 @@ const meta={v:1,u:'https://fixture.test/stream?sig=a%2Bb',c:'',p:[],h:{Referer:'
 const token='dsxplay:'+Buffer.from(JSON.stringify(meta)).toString('base64url')
 result=await invoke('play',{id:token,lineId:'fixture'})
 if(typeof result.result==='string')result.result=JSON.parse(result.result);assert.equal(result.ok,true,JSON.stringify(result));assert.equal(result.result.url,meta.u);assert.equal(result.result.format,'hls');assert.equal(result.result.header.Referer,meta.h.Referer)
+const binary={...meta,u:'https://fixture.test/binary'}
+result=await invoke('play',{id:'dsxplay:'+Buffer.from(JSON.stringify(binary)).toString('base64url'),lineId:'fixture'})
+if(typeof result.result==='string')result.result=JSON.parse(result.result)
+assert.equal(result.result.format,'mp4')
+assert.equal(result.result.parse,0)
 errorPage=true
 meta.u='https://fixture.test/error.m3u8';meta.p=['https://fixture.test/parser?url=']
 result=await invoke('play',{id:'dsxplay:'+Buffer.from(JSON.stringify(meta)).toString('base64url'),lineId:'fixture'})

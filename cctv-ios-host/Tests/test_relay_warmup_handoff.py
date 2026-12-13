@@ -101,7 +101,7 @@ class WarmupHandoffTests(unittest.TestCase):
     def rewrite(self):
         playlist = '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="key"\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:4,\nfirst.m4s\n'
         rewritten = self.media.rewrite(playlist, self.base + '/playlist.m3u8', {}, ('http', self.server.server_address[0] + ':' + str(self.server.server_port)), self.base)
-        return re.findall(r'/media/([0-9a-f]{32})', rewritten)
+        return re.findall(r'/media/([0-9a-f]{32}(?:\.[a-z0-9]+)?)', rewritten)
 
     def fetch(self, token, method='GET', headers=None):
         conn = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=3)

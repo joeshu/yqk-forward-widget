@@ -14,17 +14,18 @@
 @implementation HostSyncRequest
 - (instancetype)initWithConfiguration:(NSURLSessionConfiguration *)configuration {if((self=[super init]))_configuration=configuration.copy;return self;}
 - (NSDictionary *)performRequest:(NSURLRequest *)request {
+    NSTimeInterval budget=request.timeoutInterval<10 ? request.timeoutInterval : 12;
     if(NSThread.isMainThread)return @{@"error":@"同步 JS 请求须从后台调用"};
     @synchronized(self){
         if(self.cancelled)return @{@"error":@"请求已取消"};
         self.body=[NSMutableData data];self.done=dispatch_semaphore_create(0);
         NSURLSessionConfiguration *configuration=self.configuration.copy?:NSURLSessionConfiguration.ephemeralSessionConfiguration;
-        configuration.URLCache=nil;configuration.HTTPCookieStorage=nil;configuration.timeoutIntervalForRequest=10;configuration.timeoutIntervalForResource=12;
+        configuration.URLCache=nil;configuration.HTTPCookieStorage=nil;configuration.timeoutIntervalForRequest=10;configuration.timeoutIntervalForResource=budget;
         NSOperationQueue *delegate=[NSOperationQueue new];delegate.maxConcurrentOperationCount=1;
         self.session=[NSURLSession sessionWithConfiguration:configuration delegate:self delegateQueue:delegate];
         [[self.session dataTaskWithRequest:request] resume];
     }
-    if(dispatch_semaphore_wait(self.done,dispatch_time(DISPATCH_TIME_NOW,13*NSEC_PER_SEC))!=0){@synchronized(self){if(!self.failure.length)self.failure=@"同步 JS 请求超时";}[self cancel];}
+    if(dispatch_semaphore_wait(self.done,dispatch_time(DISPATCH_TIME_NOW,(int64_t)((budget+0.25)*NSEC_PER_SEC)))!=0){@synchronized(self){if(!self.failure.length)self.failure=@"同步 JS 请求超时";}[self cancel];}
     @synchronized(self){
         [self.session invalidateAndCancel];self.session=nil;
         if(self.failure.length)return @{@"error":self.failure};

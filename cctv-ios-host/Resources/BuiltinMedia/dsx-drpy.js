@@ -307,11 +307,13 @@ var rule = {
   if(!this.httpURL(url))return{state:'error',note:'媒体地址无效'};
   var remaining=deadline-Date.now();if(remaining<=0)return{state:'error',note:'解析时限已到'};
   try{
-   var response=request(url,{method:'GET',headers:this.mergeHeaders(headers,{Range:'bytes=0-1023'}),timeout:Math.min(4000,remaining),withHeaders:true}),body=response,status=0,h={};
+   var response=request(url,{method:'GET',headers:this.mergeHeaders(headers,{Range:'bytes=0-1023','Accept-Encoding':'identity'}),buffer:2,timeout:Math.min(4000,remaining),withHeaders:true}),body=response,status=0,h={};
    if(typeof response==='string'){try{var obj=JSON.parse(response);if(obj&&Object.prototype.hasOwnProperty.call(obj,'body'))response=obj;}catch(e){}}
    if(response&&typeof response==='object'&&!Array.isArray(response)){body=response.body;status=Number(response.statusCode||response.status)||0;h=response.headers||response.header||response;}
    if(status>=300)return{state:'error',note:'媒体HTTP '+status};var type='';Object.keys(h).forEach(function(k){if(k.toLowerCase()==='content-type')type=String(h[k]).toLowerCase();});
    if(/text\/html|application\/(?:json|xml)|image\/svg/.test(type))return{state:'error',note:'媒体返回错误正文类型'};
+   // HostSyncRequest cannot decode arbitrary media bytes as UTF-8.
+   if(Array.isArray(body))body=String.fromCharCode.apply(null,body.slice(0,1024)).replace(/^\xEF\xBB\xBF/,'');
    if(typeof body==='string'){
     var start=body.slice(0,1024),trim=start.replace(/^\uFEFF/,'').trim();
     if(/^(?:<(?:!|\?|[a-z])|\{|\[)/i.test(trim))return{state:'error',note:'媒体实际为错误页面'};
@@ -319,12 +321,12 @@ var rule = {
     var at=0;for(var box=0;box<8&&at+8<=start.length;box++){
      var size=0,valid=true;for(var byte=0;byte<4;byte++){var code=start.charCodeAt(at+byte);if(code>255){valid=false;break;}size=size*256+code;}
      if(!valid||size<8)break;var kind=start.slice(at+4,at+8);
-     if(/^(?:ftyp|styp)$/.test(kind)){if(size>=16&&size<=4096&&size%4===0)return{state:'ok',note:'MP4媒体头'};break;}
-     if(/^(?:moof|moov|mdat)$/.test(kind))return{state:'ok',note:'MP4媒体头'};
+     if(/^(?:ftyp|styp)$/.test(kind)){if(size>=16&&size<=4096&&size%4===0)return{state:'ok',note:'MP4媒体头',format:'mp4'};break;}
+     if(/^(?:moof|moov|mdat)$/.test(kind))return{state:'ok',note:'MP4媒体头',format:'mp4'};
      if(kind!=='free'&&kind!=='skip')break;if(at+size>start.length)break;at+=size;
     }
-    if(/^FLV/.test(start))return{state:'ok',note:'FLV媒体头'};
-    for(var i=0;i<Math.min(188,start.length-376);i++)if(start.charCodeAt(i)===71&&start.charCodeAt(i+188)===71&&start.charCodeAt(i+376)===71)return{state:'ok',note:'TS媒体头'};
+    if(/^FLV/.test(start))return{state:'ok',note:'FLV媒体头',format:'flv'};
+    for(var i=0;i<Math.min(188,start.length-376);i++)if(start.charCodeAt(i)===71&&start.charCodeAt(i+188)===71&&start.charCodeAt(i+376)===71)return{state:'ok',note:'TS媒体头',format:'ts'};
     if(!trim)return{state:'error',note:'媒体正文为空'};
    }
    // Some drpy bridges expose decoded text but no binary data or status.
