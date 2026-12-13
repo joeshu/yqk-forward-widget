@@ -211,11 +211,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 class NativeClient:
     def __init__(self, base_url=DEFAULT_BASE, timeout=12):
         self.base_url, self.timeout = base_url.rstrip('/'), timeout
-    def call(self, method, data=None):
+    def call(self, method, data=None, timeout=None):
         req = urllib.request.Request(self.base_url+'/ndsx.php/v7/logs',
               data=encrypt_request(method,data).encode('ascii'),headers=request_headers(),method='POST')
         try:
-            with urllib.request.build_opener(_NoRedirect()).open(req,timeout=self.timeout) as r:
+            with urllib.request.build_opener(_NoRedirect()).open(req,timeout=min(self.timeout, timeout) if timeout is not None else self.timeout) as r:
                 raw = r.read(32*1024*1024+1)
             if len(raw)>32*1024*1024: raise ValueError('Response too large')
             obj = decode_response(raw.decode('utf-8-sig'),derive_key())
@@ -643,7 +643,10 @@ class Spider(BaseSpider):
             except Exception as exc: failures.append(str(exc))
         if _is_true(meta.get('s')):
             try:
-                reply = self._api().call('secret_parse_api_url',{'url':origin,'player_code':meta.get('c','')})
+                remaining = deadline - time.monotonic()
+                if remaining <= 0: raise ValueError('解析达到总时限')
+                reply = self._api().call('secret_parse_api_url',{'url':origin,'player_code':meta.get('c','')},
+                                         timeout=min(8, remaining))
                 play = _play_data(reply)
                 if play: return verified(play)
                 failures.append('原生解析未返回有效媒体地址')

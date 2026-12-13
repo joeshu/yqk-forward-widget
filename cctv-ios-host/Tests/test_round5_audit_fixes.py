@@ -76,7 +76,7 @@ class Round5PrincipalArchitectAuditFixesTests(unittest.TestCase):
     def test_iss39_host_sync_request_preserves_timeout_error_and_synchronizes_response(self):
         sync_m = (SOURCES / "HostSyncRequest.m").read_text(encoding="utf-8")
         self.assertIn(
-            'if(dispatch_semaphore_wait(self.done,dispatch_time(DISPATCH_TIME_NOW,13*NSEC_PER_SEC))!=0){@synchronized(self){if(!self.failure.length)self.failure=@"同步 JS 请求超时";}[self cancel];}',
+            'if(dispatch_semaphore_wait(self.done,dispatch_time(DISPATCH_TIME_NOW,(int64_t)((budget+0.25)*NSEC_PER_SEC)))!=0){@synchronized(self){if(!self.failure.length)self.failure=@"同步 JS 请求超时";}[self cancel];}',
             sync_m,
         )
         self.assertIn("if(failure.length&&!self.failure.length)self.failure=failure;", sync_m)

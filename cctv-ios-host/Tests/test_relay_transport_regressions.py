@@ -238,7 +238,7 @@ class RelayTransportTests(unittest.TestCase):
             status, _, m_body = self.fetch(m_tok)
             self.assertEqual(status, 200)
             import re as _re, time as _time
-            tokens = _re.findall(r'/media/([0-9a-f]{32})', m_body.decode('utf-8'))
+            tokens = _re.findall(r'/media/([0-9a-f]{32}(?:\.[a-z0-9]+)?)', m_body.decode('utf-8'))
             self.assertEqual(len(tokens), 3)
             deadline = _time.monotonic() + 2.0
             while _time.monotonic() < deadline and (

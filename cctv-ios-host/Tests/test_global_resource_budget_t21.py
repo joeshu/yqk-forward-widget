@@ -512,8 +512,10 @@ class GlobalResourceBudgetTests(unittest.TestCase):
     def test_sync_request_timeouts_caps_and_cancel(self):
         self.assertIn('if(NSThread.isMainThread)return @{@"error":@"同步 JS 请求须从后台调用"}', SYNC_M)
         self.assertIn("timeoutIntervalForRequest=10", SYNC_M)
-        self.assertIn("timeoutIntervalForResource=12", SYNC_M)
-        self.assertIn("13*NSEC_PER_SEC", SYNC_M)
+        self.assertIn("milliseconds.doubleValue/1000.0", JS_M)
+        self.assertIn("request.timeoutInterval<10 ? request.timeoutInterval : 12", SYNC_M)
+        self.assertIn("timeoutIntervalForResource=budget", SYNC_M)
+        self.assertIn("(budget+0.25)*NSEC_PER_SEC", SYNC_M)
         self.assertIn("2*1024*1024", SYNC_M)
         self.assertIn("for(HostSyncRequest *request in self.syncRequests)[request cancel]", JS_M)
 

@@ -914,7 +914,7 @@ class MediaRelay:
 
     def register(self, url, headers, origin=None, diagnostic_id=None, fallback_url=None,
                  refresh=None, refresh_after=0, refresh_interval=0, refresh_relative=None,
-                 expected_hls=False, segment=False, resource_kind="media", resource_scope=None):
+                 expected_hls=False, segment=False, resource_kind="media", resource_scope=None, segment_fallback=""):
         url = http_url(url)
         if fallback_url:
             fallback_url = http_url(fallback_url)
@@ -934,8 +934,17 @@ class MediaRelay:
         resource_scope = str(resource_scope or diagnostic_id)[:96]
         if resource_scope and not re.fullmatch(r"[A-Za-z0-9._-]{1,96}", resource_scope): resource_scope = ""
         origin = origin or (parsed.scheme.lower(), parsed.netloc.lower())
+        # FFmpeg checks HLS extensions before fetching a segment. Preserve known
+        # extensions on local tokens without changing signed upstream URLs.
+        suffix = ''
+        if segment and resource_kind == 'media':
+            ext = parsed.path.lower().rsplit('/', 1)[-1].rpartition('.')[2]
+            allowed = ('ts', 'm4s', 'mp4', 'm4a', 'aac', 'ac3', 'eac3', 'mp3', 'vtt', 'webvtt')
+            suffix = '.' + ext if ext in allowed else segment_fallback
+        elif segment and resource_kind == 'map':
+            suffix = '.mp4'
         key = (url, tuple(sorted(headers.items())), origin, fallback_url, diagnostic_id,
-               bool(expected_hls), resource_kind if resource_kind in ("key", "map", "media") else "media", resource_scope)
+               bool(expected_hls), resource_kind if resource_kind in ("key", "map", "media") else "media", resource_scope, suffix)
         refresh = refresh if callable(refresh) else None
         refresh_after = float(refresh_after or 0)
         refresh_interval = max(0.0, min(float(refresh_interval or 0), 3600.0))
@@ -949,6 +958,7 @@ class MediaRelay:
                     self.segments.move_to_end(existing)
                     return existing
                 token = uuid.uuid4().hex
+                token += suffix
                 self.segments[token] = (key, time.monotonic(), diagnostic_id, None, 0, 0, None)
                 self.segment_index[key] = token
                 while len(self.segments) > self.segment_limit:
@@ -1093,7 +1103,7 @@ class MediaRelay:
                 refresh=refresh if is_manifest else None,
                 refresh_after=refresh_after if is_manifest else 0,
                 refresh_interval=refresh_interval if is_manifest else 0,
-                refresh_relative=relative, expected_hls=is_manifest, segment=not is_manifest, resource_kind=resource_kind, resource_scope=resource_scope)
+                refresh_relative=relative, expected_hls=is_manifest, segment=not is_manifest, resource_kind=resource_kind, resource_scope=resource_scope, segment_fallback=default_suffix)
             if not is_manifest and warm:
                 if resource_kind == 'key' and warmup_key_token is None:
                     warmup_key_token = token
@@ -1103,6 +1113,7 @@ class MediaRelay:
                     warmup_segment_token = token
             return base + '/media/' + token
         lines = []
+        default_suffix = ".ts"
         variant_pending = False
         skip_segment_warmup = False
         for line in text.splitlines():
@@ -1110,6 +1121,8 @@ class MediaRelay:
                 # HLS identifies playlists by tag semantics, not URL suffix.
                 # Keys/maps/parts remain byte resources even on PHP endpoints.
                 tag = line.split(':', 1)[0]
+                if tag == '#EXT-X-MAP':
+                    default_suffix = '.m4s'
                 uri_manifest = tag in ('#EXT-X-MEDIA', '#EXT-X-I-FRAME-STREAM-INF',
                                        '#EXT-X-IMAGE-STREAM-INF', '#EXT-X-RENDITION-REPORT')
                 res_kind = ("key" if tag in ("#EXT-X-KEY", "#EXT-X-SESSION-KEY")
