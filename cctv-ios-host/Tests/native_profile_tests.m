@@ -17,8 +17,13 @@ int main(int argc,const char **argv){@autoreleasepool{
     check([M3UParser parse:@"class Spider:\n    pass" baseURL:[NSURL URLWithString:@"https://source.test/script"]].count==0,@"script words cannot become relative channel URLs");
     NSArray *hls=[M3UParser parse:@"#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\na.ts\n#EXTINF:6,\nb.ts" baseURL:[NSURL URLWithString:@"https://stream.test/live.m3u8"]];
     check(hls.count==1&&[[(M3UChannel *)hls[0] url] isEqual:@"https://stream.test/live.m3u8"],@"HLS segments stay inside a single media resource");
-    NSDictionary *report=[M3UParser reportForText:@"udp://239.1.1.1:1234\nrtsp://camera.test/live\nhttps://stream.test/a.m3u8" baseURL:nil];
+    NSDictionary *report=[M3UParser reportForText:@"ftp://files.test/channel.ts\nsmb://nas.test/share/movie.mkv\nhttps://stream.test/a.m3u8" baseURL:nil];
     check([report[@"recognizedCount"] integerValue]==1&&[report[@"unsupportedProtocols"] count]==2,@"unsupported transports are reported, not silently counted as success");
+    NSDictionary *live=[M3UParser reportForText:@"udp://239.1.1.1:1234\nrtsp://camera.test/live\nsrt://stream.test:9000?mode=caller" baseURL:nil];
+    check([live[@"recognizedCount"] integerValue]==3&&[live[@"unsupportedProtocols"] count]==0,@"MPV live transports are recognized by the playlist parser");
+    NSArray *streams=live[@"channels"];
+    check([[(M3UChannel *)streams[1] url] isEqual:@"rtsp://camera.test/live"]&&[[(M3UChannel *)streams[2] url] isEqual:@"srt://stream.test:9000?mode=caller"],@"RTSP and SRT retain transport options");
+    check([M3UParser parse:@"srt://stream.test/live\nudp://239.1.1.1" baseURL:nil].count==0,@"SRT and UDP require valid destination ports");
     M3UChannel *catchup=[M3UChannel new];catchup.url=@"https://stream.test/live";catchup.catchupMode=@"append";catchup.catchupSource=@"?utc={utc}&duration={duration}";catchup.catchupDays=7;
     NSDate *start=[NSDate dateWithTimeIntervalSinceNow:-3600];NSURL *replay=[catchup catchupURLForStart:start end:[start dateByAddingTimeInterval:1800]];
     check([replay.query containsString:@"duration=1800"],@"catchup expands the requested EPG interval");
