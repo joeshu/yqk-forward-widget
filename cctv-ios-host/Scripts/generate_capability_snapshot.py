@@ -116,7 +116,7 @@ GROUPS = [
                          "note": "不在 CN 授权直播路径内"},
         },
         "evidence": [
-            {"file": "Sources/MediaPlaybackDecodeRouter.m", "symbol": "cenc://"},
+            {"file": "Plugins/example-encrypted-media.py", "symbol": "cenc://"},
         ],
     },
     {
@@ -135,7 +135,7 @@ GROUPS = [
                          "note": "不在 CN 授权直播路径内"},
         },
         "evidence": [
-            {"file": "Sources/MediaPlaybackDecodeRouter.m", "symbol": "cenc://"},
+            {"file": "Plugins/example-encrypted-media.py", "symbol": "cenc://"},
         ],
     },
     {

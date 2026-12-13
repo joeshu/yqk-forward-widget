@@ -28,6 +28,8 @@ static const NSUInteger MediaChannelProbeSegmentByteLimit = 65536;
 @property(nonatomic) BOOL invalidSample;
 @property(nonatomic) BOOL finished;
 - (void)startRequestForURL:(NSURL *)url rangeLimit:(NSUInteger)limit;
+- (void)finishWithError:(NSError *)error;
+- (void)completeSample:(NSURLSessionTask *)task truncated:(BOOL)truncated;
 @end
 
 static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL *baseURL) {

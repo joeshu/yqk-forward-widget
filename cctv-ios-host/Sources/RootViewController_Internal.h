@@ -804,6 +804,14 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 - (void)onPullRefresh;
 @end
 
+@interface RootViewController (LiveEngine)
+- (void)cicadaAdapterDidShowFirstFrame:(id)adapter;
+- (void)cicadaAdapter:(id)adapter didUpdateVideoSize:(CGSize)size rotation:(NSInteger)rotation;
+- (void)cicadaAdapter:(id)adapter didUpdateDownloadSpeed:(double)bitsPerSecond;
+- (void)cicadaAdapter:(id)adapter didFailWithError:(NSError *)error;
+- (void)cicadaAdapterDidComplete:(id)adapter;
+@end
+
 @interface RootViewController (Playback)
 - (void)completeNativeFirstRenderIfNeededForTrigger:(NSString *)trigger;
 - (void)ensureNativeTimeshiftPlayingForTrigger:(NSString *)trigger;
@@ -817,6 +825,7 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 - (void)rebuildTimeshiftController;
 - (void)playViaSDKURL:(NSString *)url channelID:(NSString *)cid title:(NSString *)title;
 - (void)playViaSDK:(NSString *)cid title:(NSString *)title;
+- (void)recordLiveEngineFailure:(id)adapter;
 - (void)recordStartupStage:(NSString *)stage;
 - (void)stopPlayback;
 - (void)attachVideoView;
@@ -834,11 +843,6 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 - (void)continueRemotePlaybackForURL:(NSString *)u service:(NSDictionary *)service generation:(NSUInteger)generation;
 - (void)failRemoteReadiness:(NSError *)error generation:(NSUInteger)generation;
 - (BOOL)startRemoteCicada:(NSString *)address generation:(NSUInteger)generation;
-- (void)cicadaAdapterDidShowFirstFrame:(id)adapter;
-- (void)cicadaAdapter:(id)adapter didUpdateVideoSize:(CGSize)size rotation:(NSInteger)rotation;
-- (void)cicadaAdapter:(id)adapter didUpdateDownloadSpeed:(double)bitsPerSecond;
-- (void)cicadaAdapter:(id)adapter didFailWithError:(NSError *)error;
-- (void)cicadaAdapterDidComplete:(id)adapter;
 - (void)startRemoteURL:(NSString *)url generation:(NSUInteger)generation;
 - (void)avItemStalled:(NSNotification *)n;
 - (void)checkRemotePlaybackProgressForItem:(AVPlayerItem *)item generation:(NSUInteger)generation;
