@@ -1002,6 +1002,13 @@ enum {
         [self mpvSetOptionString:ctx name:"demuxer-max-bytes" value:"16MiB"];
         [self mpvSetOptionString:ctx name:"demuxer-readahead-secs" value:"12"];
     } else {
+        if ([@[@"http",@"https"] containsObject:scheme] &&
+            [self.url.pathExtension.lowercaseString isEqual:@"m3u8"]) {
+            // Let the HLS demuxer reuse the playlist connection and open the
+            // next segment while the current segment is being read.
+            [self mpvSetOptionString:ctx name:"demuxer-lavf-o" value:"http_persistent=1,http_multiple=1"];
+            [self mpvSetOptionString:ctx name:"cache-pause-initial" value:"no"];
+        }
         [self mpvSetOptionString:ctx name:"demuxer-max-bytes" value:"64MiB"];
         [self mpvSetOptionString:ctx name:"demuxer-readahead-secs" value:"45"];
     }
@@ -1057,6 +1064,9 @@ enum {
     // S2：暂停后恢复重新按剩余预算计时（watchdog 已存在时 arm 是 no-op；
     // prepare 尚未完成时不 arm，预算从 prepare 末尾开始计）。
     if (self.preparedNotified) [self armFirstFrameWatchdog];
+    // A pause can also interrupt the interval between loadfile and FILE_LOADED.
+    else if (self.firstFrameBudgetStarted>0 && self.firstFrameRemaining<MediaPlaybackMPVFirstFrameTimeout)
+        [self armFirstFrameWatchdog];
     // Media commands may only touch the handle while the lifecycle is
     // PREPARED (T02/S1): after destroy the handle is gone.
     if (!host_mpv_lifecycle_command_allowed(_lifecycle)) return;
@@ -1121,6 +1131,7 @@ enum {
     self.preparedNotified = NO;
     self.wantStartAfterPrepare = NO;
     self.loading = NO;
+    self.firstFrameBudgetStarted = 0;
     [self cancelFirstFrameWatchdog];
     [self finishPendingSeek:NO];
     // T20：stop 命令进命令队列（排在已发出的 seek/控制之后有序执行）；
@@ -1627,6 +1638,20 @@ enum {
                                                                 block:^(__unused NSTimer *timer) {
         [weakSelf handleFirstFrameTimeout];
     }];
+    if (!self.onSlowStartup || self.liveStreamHint) return;
+    // Use the same active-play budget as the hard deadline, including pauses.
+    NSTimeInterval delay=MAX(0.01,7.0-(MediaPlaybackMPVFirstFrameTimeout-self.firstFrameRemaining));
+    __weak NSTimer *armedTimer=self.firstFrameWatchdog;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        MediaPlaybackMPVAdapter *owner=weakSelf;
+        if (!owner || !armedTimer.valid || owner.firstFrameWatchdog!=armedTimer ||
+            owner.destroyed || owner.pausedByUser || owner.videoDisabledForBackground ||
+            owner.firstFrameNotified || owner.audioOnlyNotified || owner.loadFirstCacheAt>0 ||
+            owner.loadFirstVideoParamsAt>0 || owner.preparedNotified) return;
+        void (^handler)(void)=owner.onSlowStartup;
+        owner.onSlowStartup=nil;
+        if(handler)handler();
+    });
 }
 
 - (void)cancelFirstFrameWatchdog {

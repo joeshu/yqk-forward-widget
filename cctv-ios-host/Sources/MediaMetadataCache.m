@@ -33,6 +33,20 @@ static const NSTimeInterval MediaDetailFreshLifetime = 60;
 
 // Detail is memory-only and short-lived. Do not keep signed episode URLs,
 // localhost proxy tokens or credentials across page visits.
+static BOOL MediaDetailHasPlayableEpisode(id result) {
+    if (![result isKindOfClass:NSDictionary.class] || ![result[@"lines"] isKindOfClass:NSArray.class]) return NO;
+    for (id line in result[@"lines"]) {
+        if (![line isKindOfClass:NSDictionary.class] || ![line[@"episodes"] isKindOfClass:NSArray.class]) continue;
+        for (id episode in line[@"episodes"]) {
+            if (![episode isKindOfClass:NSDictionary.class]) continue;
+            id key=episode[@"id"];
+            if ([key isKindOfClass:NSNumber.class] || ([key isKindOfClass:NSString.class] &&
+                [key stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length)) return YES;
+        }
+    }
+    return NO;
+}
+
 static BOOL MediaDetailContainsTransientAddress(id value, NSUInteger depth) {
     if(depth>24)return YES;
     if([value isKindOfClass:NSDictionary.class]){
@@ -298,7 +312,7 @@ NSUInteger MediaSourceConnectionRevision(NSDictionary *source) {
 - (void)storeResult:(id)result forSource:(NSDictionary *)source operation:(NSString *)operation arguments:(NSDictionary *)arguments {
     if(!result||![@[@"home",@"category",@"search",@"detail"] containsObject:operation])return;
     NSString *key=[self keyForSource:source operation:operation arguments:arguments];if(!key.length)return;
-    if([operation isEqual:@"detail"]&&MediaDetailContainsTransientAddress(result,0)){
+    if([operation isEqual:@"detail"]&&(!MediaDetailHasPlayableEpisode(result)||MediaDetailContainsTransientAddress(result,0))){
         dispatch_sync(self.queue,^{[self.entries removeObjectForKey:key];[self.order removeObjectForKey:key];});
         return;
     }

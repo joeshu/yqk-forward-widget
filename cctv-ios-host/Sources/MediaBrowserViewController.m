@@ -889,6 +889,15 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
             dispatch_async(dispatch_get_main_queue(),^{
                 MediaDetailViewController *owner=weakSelf;if(!owner||owner.generation!=generation)return;
                 if(!sanitizedDetail){owner.status.text=@"来源返回的影片详情格式无法识别";owner.status.hidden=NO;return;}
+                if(!episodeCount && owner.lines.count){
+                    owner.feedDetailReady=YES;
+                    [owner.inlinePlaybackController.spinner stopAnimating];
+                    owner.status.text=@"刷新未返回分集，已保留现有线路";owner.status.hidden=NO;
+                    owner.pageLabel.text=owner.status.text;
+                    [RuntimeDiagnostics.shared recordEvent:@"media_detail_empty_refresh_ignored" category:@"media_api"
+                        fields:@{@"service_id":owner.source[@"id"]?:@"",@"line_count":@(owner.lines.count)}];
+                    return;
+                }
                 NSDictionary *previousDetail=owner.detail;owner.detail=sanitizedDetail;owner.detailRevision++;[owner invalidatePreResolvedResult];[owner restoreSelectionFromDetail:previousDetail];
                 if(discardedLines||discardedEpisodes)[RuntimeDiagnostics.shared recordEvent:@"media_detail_malformed_rows_skipped" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"",@"service_id":owner.source[@"id"]?:@"",@"discarded_line_count":@(discardedLines),@"discarded_episode_count":@(discardedEpisodes)}];
                 [RuntimeDiagnostics.shared recordEvent:@"media_detail_readable" category:@"media_api" fields:@{
@@ -906,6 +915,10 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
                 [owner performPendingFeedAction];
                 [MediaAdaptationMonitor.shared recordAPICallWithOperation:@"detail" source:owner.source provider:owner.provider arguments:args result:sanitizedDetail error:nil elapsedMs:elapsedMS];
                 if(!owner.lines.count){
+                    [owner.inlinePlaybackController.spinner stopAnimating];
+                    [owner.detailRetryButton setTitle:@"重新获取分集" forState:UIControlStateNormal];
+                    owner.detailRetryButton.accessibilityHint=@"从当前片源重新加载播放线路";
+                    owner.detailRetryButton.hidden=NO;
                     owner.status.text=@"此来源未返回可播放分集，请更换站点或检查源配置";owner.status.hidden=NO;
                     [RuntimeDiagnostics.shared recordEvent:@"media_detail_no_episodes" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"",@"service_id":owner.source[@"id"]?:@"",@"provider_id":owner.provider?:@"",@"line_count":@(owner.lines.count),@"episode_count":@(episodeCount)}];
                 }else if(forceRefresh){
@@ -1856,6 +1869,7 @@ typedef NS_ENUM(NSInteger, MediaContentMode) { MediaContentModeFeatured, MediaCo
 @property(nonatomic,copy) NSString *activeHomeRequestProviderID;
 @property(nonatomic,copy) NSString *activeHomeRequestSourceFingerprint;
 @property(nonatomic) BOOL forceNextHomeRequest;
+@property(nonatomic) BOOL homeRefreshInFlight;
 @property(nonatomic) BOOL forceNextListingRequest;
 @property(nonatomic) NSUInteger listingRequestSerial;
 @property(nonatomic,copy) NSDictionary *activeListingArguments;
@@ -2074,6 +2088,14 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     if([self.activeMediaOperation isEqualToString:@"home_shelf"])self.activeMediaOperation=nil;
 }
 - (void)refreshMediaContent {
+    if(self.homeMode && self.loading && !self.sourceInvalidated && [self.activeMediaOperation isEqual:@"home"] &&
+       [self.activeHomeRequestSourceID isEqual:self.source[@"id"]] &&
+       [self.activeHomeRequestProviderID isEqual:(self.provider?:@"")] &&
+       [self.activeHomeRequestSourceFingerprint isEqual:MediaSourceConnectionFingerprint(self.source)] &&
+       self.homeRefreshInFlight){
+        [self.grid.refreshControl endRefreshing];
+        return;
+    }
     if(self.homeMode)self.forceNextHomeRequest=YES;else self.forceNextListingRequest=YES;
     [self.homeShelfAttempts removeAllObjects];[self.homeShelfFailedAt removeAllObjects];self.forceVisibleShelfRefresh=YES;[self.categorySessions removeObjectForKey:[self categorySessionKey]];self.deferAutomaticLoading=NO;self.homeLoadDeferred=NO;self.pendingRestorePage=0;self.pendingRestoreOffset=nil;
     if(!self.source){[self.grid.refreshControl endRefreshing];[self performHomeStatusAction];return;}
@@ -2441,7 +2463,15 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
         }];
         return;
     }
-    dispatch_async(dispatch_get_main_queue(),^{MediaBrowserViewController *owner=weakSelf;if(!owner)return;owner.homeRebuildScheduled=NO;[owner rebuildHomeModulesNow];});
+    // First paint stays immediate. Batch shelf completions while content is visible.
+    dispatch_block_t rebuild=^{
+        MediaBrowserViewController *owner=weakSelf;if(!owner)return;
+        owner.homeRebuildScheduled=NO;
+        [owner rebuildHomeModulesNow];
+    };
+    if([(MediaFeedView *)self.grid sections].count && self.homeMode)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 65*NSEC_PER_MSEC),dispatch_get_main_queue(),rebuild);
+    else dispatch_async(dispatch_get_main_queue(),rebuild);
 }
 - (void)rebuildHomeModulesNow {
     NSArray<NSDictionary *> *currentSections=[(MediaFeedView *)self.grid sections];
@@ -2942,6 +2972,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     if(sameRequestInFlight&&!forceRefresh){[RuntimeDiagnostics.shared recordEvent:@"media_home_duplicate_request_suppressed" category:@"media_api" fields:@{@"service_id":requestedSourceID,@"provider_id":requestedProvider,@"trigger":trigger,@"reason":@"same_resource_site_request_in_flight"}];return;}
     [self cancelHomeShelfLoads];
     NSUInteger generation=++self.generation;self.homeShelfGeneration=generation;[self.homeShelfAttempts removeAllObjects];
+    self.homeRefreshInFlight=forceRefresh;
     self.activeMediaRequestAppend=NO;self.activeMediaOperation=@"home";
     self.activeHomeRequestSourceID=requestedSourceID;self.activeHomeRequestProviderID=requestedProvider;self.activeHomeRequestSourceFingerprint=requestedFingerprint;
     self.filters=@{};self.selectedFilters=[NSMutableDictionary dictionary];

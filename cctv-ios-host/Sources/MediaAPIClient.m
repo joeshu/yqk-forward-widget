@@ -278,10 +278,26 @@ static NSArray<NSDictionary *> *MediaTVBoxEpisodes(NSString *playList,NSString *
     return episodes;
 }
 static NSDictionary *MediaTVBoxDetail(NSDictionary *root,NSDictionary *arguments,NSDictionary *source) {
-    id raw=MediaTVBoxArray(root[@"list"]).firstObject?:root[@"data"];NSDictionary *row=MediaTVBoxObject(raw);NSMutableDictionary *item=[(MediaTVBoxItem(row,source)?:@{@"name":@"影片详情"}) mutableCopy];if(![item[@"id"] length])item[@"id"]=MediaTVBoxString(arguments[@"id"]);
+    id raw=MediaTVBoxArray(root[@"list"]).firstObject?:root[@"data"];
+    // Some spiders return a single VOD directly or inside data.vod.
+    NSDictionary *row=MediaTVBoxObject(raw);
+    if(!row.count)row=root;
+    if(!row[@"vod_play_url"]&&!row[@"play_url"]&&[row[@"vod"] isKindOfClass:NSDictionary.class])row=row[@"vod"];
+    NSMutableDictionary *item=[(MediaTVBoxItem(row,source)?:@{@"name":@"影片详情"}) mutableCopy];if(![item[@"id"] length])item[@"id"]=MediaTVBoxString(arguments[@"id"]);
     NSString *playFrom=MediaTVBoxFirstString(row,@[@"vod_play_from",@"play_from"]),*playURL=MediaTVBoxFirstString(row,@[@"vod_play_url",@"play_url"]);
     NSArray *names=playFrom.length?[playFrom componentsSeparatedByString:@"$$$"]:@[];NSArray *groups=playURL.length?[playURL componentsSeparatedByString:@"$$$"]:@[];
     NSMutableArray *lines=[NSMutableArray array];for(NSUInteger i=0;i<groups.count;i++){NSString *flag=i<names.count?[names[i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]:@"";if(!flag.length)flag=[NSString stringWithFormat:@"线路 %lu",(unsigned long)i+1];NSArray *episodes=MediaTVBoxEpisodes(groups[i],flag,source);if(!episodes.count)continue;[lines addObject:@{@"id":flag,@"name":flag,@"episodes":episodes}];}
+    if(!lines.count){
+        for(id value in MediaTVBoxArray(row[@"vod_play_list"])){
+            NSDictionary *group=MediaTVBoxObject(value);
+            NSString *flag=MediaTVBoxFirstString(group,@[@"flag",@"from",@"name"]);
+            if(!flag.length)flag=MediaTVBoxFirstString(MediaTVBoxObject(group[@"player_info"]),@[@"from",@"show"]);
+            if(!flag.length)continue;
+            NSString *playlist=MediaTVBoxFirstString(group,@[@"url",@"play_url",@"vod_play_url"]);
+            NSArray *episodes=MediaTVBoxEpisodes(playlist,flag,source);
+            if(episodes.count)[lines addObject:@{@"id":flag,@"name":flag,@"episodes":episodes}];
+        }
+    }
     BOOL macCMS=[source[@"protocol"] isEqual:@"maccms-api"]||[source[@"protocol"] isEqual:@"jar-bridge"]||[source[@"_jarBridge"] boolValue];
     BOOL directType1=[source[@"tvboxType"] integerValue]==1&&!MediaTVBoxString(source[@"playUrl"]).length;
     if((macCMS||directType1)&&lines.count>1){
