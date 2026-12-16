@@ -51,6 +51,8 @@ FOUNDATION_EXPORT NSString * const MediaPlaybackMPVAdapterErrorDomain;
 @property (nonatomic) float rate;
 /// 显式直播提示：点播为 NO（默认），直播为 YES。
 @property (nonatomic) BOOL liveStreamHint;
+/// Called on main once per load when a playing VOD has received no media.
+@property (nonatomic, copy, nullable) void (^onSlowStartup)(void);
 
 - (void)prepare;
 - (void)prepareWithHardwareDecoder:(BOOL)enableHardwareDecoder;

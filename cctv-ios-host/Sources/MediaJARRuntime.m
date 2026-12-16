@@ -266,8 +266,35 @@ static void JARThread(void (^work)(void)) {
     ticket.executing=YES;
     if(ticket.cancelled){ticket.executing=NO;return nil;}
     NSTimeInterval bridgeStarted=NSProcessInfo.processInfo.systemUptime;
-    NSDictionary *envelope=JARInvoke(input);ticket.executing=NO;
+    NSDictionary *envelope=JARInvoke(input);
+    // JBD can fail inside homeContent. Try page one through the same spider,
+    // keeping its profile and request cancellation. Keep the original error on failure.
+    if(!ticket.cancelled && [operation isEqual:@"home"] && [envelope[@"errorCode"] isEqual:@"plugin_crash"] &&
+       [source[@"id"] isEqual:@"jar-bridge:builtin-for-adm:joeshu.jar.chuyi.jbd"]){
+        input[@"params"]=MediaJARParameters(@"category",@{@"categoryId":@"1",@"page":@1});
+        input[@"deadline"]=@12;
+        NSDictionary *recovery=ticket.cancelled?nil:JARInvoke(input);
+        id page=recovery[@"result"];
+        if([page isKindOfClass:NSString.class])page=[NSJSONSerialization JSONObjectWithData:[page dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+        if(!recovery[@"error"]&&!recovery[@"errorCode"]&&[page isKindOfClass:NSDictionary.class]&&
+           [page[@"list"] isKindOfClass:NSArray.class]&&[page[@"list"] count]){
+            for(id row in page[@"list"]){
+                if(![row isKindOfClass:NSDictionary.class])continue;
+                if([row[@"vod_name"] isKindOfClass:NSString.class] && [row[@"vod_name"] length] &&
+                   ([row[@"vod_id"] isKindOfClass:NSNumber.class] ||
+                    ([row[@"vod_id"] isKindOfClass:NSString.class] && [row[@"vod_id"] length]))){
+                    envelope=@{@"result":page};
+                    break;
+                }
+            }
+        }
+    }
+    ticket.executing=NO;
 #if TARGET_OS_IOS && !defined(CCTV_JAR_SMOKE)
+    if(input[@"params"][@"t"] && [operation isEqual:@"home"]){
+        [RuntimeDiagnostics.shared recordEvent:@"jar_home_category_recovery" category:@"media_api"
+            fields:@{@"correlation_id":ticket.requestID,@"recovered":@(envelope[@"result"]!=nil && !envelope[@"errorCode"])}];
+    }
     [RuntimeDiagnostics.shared recordEvent:@"jar_bridge_returned" category:@"media_api"
         fields:@{@"operation":operation?:@"",@"correlation_id":ticket.requestID,
         @"elapsed_ms":@((NSProcessInfo.processInfo.systemUptime-bridgeStarted)*1000)}];
