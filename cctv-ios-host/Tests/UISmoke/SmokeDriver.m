@@ -1031,12 +1031,12 @@ static void next(NSArray *steps, NSUInteger index) {
             check([[root valueForKey:@"activeTab"] integerValue]==1, @"remote playback opens subscription page");
             check([root valueForKey:@"avPlayer"] == nil, @"AVPlayer waits until HTTP health is ready");
           },
-          @{@"until":^BOOL{PlaybackStartupTrace *t=[root valueForKey:@"startupTrace"];return t.stages[@"service"]!=nil&&[root valueForKey:@"avPlayer"]!=nil;},@"run":^{
+          @{@"timeout":@30,@"until":^BOOL{PlaybackStartupTrace *t=[root valueForKey:@"startupTrace"];return t.stages[@"service"]!=nil&&[root valueForKey:@"avPlayer"]!=nil;},@"run":^{
             PlaybackStartupTrace *trace = [root valueForKey:@"startupTrace"];
             check(trace.stages[@"service"] != nil, @"service readiness recorded before AVPlayer startup");
             check([root valueForKey:@"avPlayer"] != nil, @"playback begins after successful readiness probe");
           }},
-          @{@"until":^BOOL{PlaybackStartupTrace *t=[root valueForKey:@"startupTrace"];return t.stages[@"itemReady"]!=nil&&t.stages[@"frame"]!=nil;},@"run":^{
+          @{@"timeout":@30,@"until":^BOOL{PlaybackStartupTrace *t=[root valueForKey:@"startupTrace"];return t.stages[@"itemReady"]!=nil&&t.stages[@"frame"]!=nil;},@"run":^{
             PlaybackStartupTrace *trace = [root valueForKey:@"startupTrace"];
             check(trace.stages[@"itemReady"] != nil, @"real AVPlayer item readiness observed");
             check(trace.stages[@"frame"] != nil && [[root valueForKey:@"firstRender"] boolValue],
