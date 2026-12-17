@@ -31,7 +31,7 @@ class GlobalThemeContracts(unittest.TestCase):
         app = (ROOT / "Sources/AppDelegate.m").read_text(encoding="utf-8")
         root = "\n".join((p.read_text(encoding="utf-8").split("\n- (BOOL)sessionHasContent;", 1)[0] if p.name.endswith(".h") else p.read_text(encoding="utf-8")) for p in ([ROOT / "Sources" / "RootViewController_Internal.h", *sorted((ROOT / "Sources").glob("RootViewController*.m"))]))
         self.assertIn("HostInstallGlassBackdrop(self.window)", app)
-        self.assertIn("HostStyleGlassCard(cell.contentView,11)", root)
+        self.assertIn("HostStyleGlassCard(cell.contentView,16)", root)
         feed = (ROOT / "Sources/MediaFeedView.m").read_text(encoding="utf-8")
         self.assertIn("HostNeutralSurface()", feed)
         self.assertIn("self.poster.layer.cornerRadius=14", feed)

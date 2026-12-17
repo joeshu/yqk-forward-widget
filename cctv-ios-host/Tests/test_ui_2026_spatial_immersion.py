@@ -89,7 +89,7 @@ class SpatialImmersion2026Tests(unittest.TestCase):
         self.assertIn("self.posterThumbnailView.hidden=NO;", mb)
         self.assertIn("self.heroBlurView.hidden=NO;", mb)
         self.assertIn(
-            "[self.posterThumbnailView.widthAnchor constraintEqualToConstant:72],[self.posterThumbnailView.heightAnchor constraintEqualToConstant:102]",
+            "(self.thumbnailWidth=[self.posterThumbnailView.widthAnchor constraintEqualToConstant:72]),[self.posterThumbnailView.heightAnchor constraintEqualToConstant:108]",
             mb,
         )
         play_idx = mb.index("[self.contentStack addArrangedSubview:self.playButton];")

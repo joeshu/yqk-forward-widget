@@ -866,6 +866,11 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     self.search.searchBar.accessibilityLabel=@"搜索资源服务";
     self.search.searchBar.accessibilityHint=@"输入名称、端口、引擎或协议以筛选服务列表";
     self.navigationItem.searchController = self.search;
+    self.navigationItem.hidesSearchBarWhenScrolling=NO;
+    if(@available(iOS 16.0,*))self.navigationItem.preferredSearchBarPlacement=UINavigationItemSearchBarPlacementStacked;
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000
+    if(@available(iOS 26.0,*))self.navigationItem.searchBarPlacementAllowsToolbarIntegration=NO;
+#endif
     UIView *header=[[UIView alloc] initWithFrame:CGRectMake(0,0,self.view.bounds.size.width,88)];self.runtimeSummary=[[UILabel alloc] initWithFrame:CGRectMake(16,4,MAX(1,header.bounds.size.width-32),28)];self.runtimeSummary.autoresizingMask=UIViewAutoresizingFlexibleWidth;self.runtimeSummary.textColor=HostSecondaryText();self.runtimeSummary.font=HostMonospacedDigitFont(12.5,UIFontWeightMedium,UIFontTextStyleCaption1);self.runtimeSummary.adjustsFontForContentSizeCategory=YES;[header addSubview:self.runtimeSummary];self.statusFilter=[[UISegmentedControl alloc] initWithItems:@[@"全部",@"运行中",@"待处理",@"已停止"]];self.statusFilter.frame=CGRectMake(16,36,MAX(1,header.bounds.size.width-32),44);self.statusFilter.autoresizingMask=UIViewAutoresizingFlexibleWidth;self.statusFilter.selectedSegmentIndex=0;self.statusFilter.selectedSegmentTintColor=HostAccent();self.statusFilter.accessibilityLabel=@"服务状态筛选";self.statusFilter.accessibilityHint=@"选择全部、运行中、待处理或已停止分组";[self.statusFilter setTitleTextAttributes:@{NSForegroundColorAttributeName:HostText(),NSFontAttributeName:[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightMedium]]} forState:UIControlStateNormal];[self.statusFilter setTitleTextAttributes:@{NSForegroundColorAttributeName:HostOnAccent(),NSFontAttributeName:[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]]} forState:UIControlStateSelected];[self.statusFilter addTarget:self action:@selector(statusFilterChanged) forControlEvents:UIControlEventValueChanged];[header addSubview:self.statusFilter];self.table.tableHeaderView=header;
     self.emptyLabel=[UILabel new];self.emptyLabel.text=@"还没有服务\n点右上角 + 添加服务，或从资源页导入脚本";self.emptyLabel.textAlignment=NSTextAlignmentCenter;self.emptyLabel.textColor=HostSecondaryText();self.emptyLabel.numberOfLines=0;self.emptyLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];self.emptyLabel.adjustsFontForContentSizeCategory=YES;self.table.backgroundView=self.emptyLabel;
     [self refresh];
@@ -883,6 +888,24 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     self.emptyLabel.textColor=HostSecondaryText();
     [self.table reloadData];
 }
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    UIView *header=self.table.tableHeaderView;
+    CGFloat width=CGRectGetWidth(self.table.bounds);
+    if(!header||width<=32)return;
+    CGFloat available=width-32;
+    self.runtimeSummary.numberOfLines=0;
+    CGFloat summaryHeight=MAX(28,ceil([self.runtimeSummary sizeThatFits:CGSizeMake(available,CGFLOAT_MAX)].height));
+    CGFloat filterHeight=MAX(44,ceil(self.runtimeSummary.font.lineHeight)+16);
+    CGFloat total=summaryHeight+filterHeight+16;
+    if(fabs(CGRectGetHeight(header.frame)-total)>0.5 || fabs(CGRectGetWidth(header.frame)-width)>0.5){
+        header.frame=CGRectMake(0,0,width,total);
+        self.table.tableHeaderView=header;
+    }
+    self.runtimeSummary.frame=CGRectMake(16,4,available,summaryHeight);
+    self.statusFilter.frame=CGRectMake(16,summaryHeight+8,available,filterHeight);
+}
+
 - (void)pullRefreshServicesList:(UIRefreshControl *)sender { self.displayedRunningID=nil; [self refresh]; [sender endRefreshing]; }
 - (void)statusFilterChanged {self.displayedRunningID=nil;[self refresh];}
 - (void)viewWillAppear:(BOOL)animated {
@@ -975,38 +998,43 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     c.layer.cornerRadius = 14;
     c.layer.cornerCurve = kCACornerCurveContinuous;
     c.clipsToBounds = YES;
-    c.layer.borderWidth = 0.6;
-    HostSetLayerBorderColor(c, HostBorder());
+    c.layer.borderWidth = 0;
+    c.textLabel.numberOfLines=2;
     c.accessoryView=nil;c.accessoryType=UITableViewCellAccessoryNone;c.imageView.image=nil;c.selectionStyle=UITableViewCellSelectionStyleDefault;
     c.textLabel.text = s[@"name"];
     c.textLabel.textColor = HostText();
     c.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
     c.textLabel.adjustsFontForContentSizeCategory=YES;
-    NSString *epgURL=[ServiceStore epgURLForService:s];
-    NSString *liveSummary=epgURL.length?[NSString stringWithFormat:@" · 节目单 %@",epgURL]:@"";
-    c.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@\n%@\nhttp://127.0.0.1:%@（%@）%@",
-                                   ServiceEngineName(s),
-                                   [s[@"builtin"] boolValue] ? @"内置服务" : @"本机脚本",
-                                   [PyHost runtimeStatusDescriptionForServiceIdentifier:s[@"id"]],
-                                   s[@"port"],
-                                   [ServiceStore portRecognitionSummaryForService:s],
-                                   liveSummary];
+    NSString *status=[PyHost runtimeStatusDescriptionForServiceIdentifier:s[@"id"]];
+    NSString *state=status;
+    if([status isEqual:@"该服务的运行会话活跃 · HTTP 健康状态未知"])state=@"运行中 · HTTP 状态未知";
+    if([status isEqual:@"已停止 · HTTP 健康状态未知"])state=@"已停止";
+    if([status hasPrefix:@"启动异常"])state=@"启动异常 · 查看详情";
+    c.detailTextLabel.text=[NSString stringWithFormat:@"%@ · %@\n%@",ServiceEngineName(s),
+                            [s[@"builtin"] boolValue]?@"内置服务":@"本机脚本",state];
     c.detailTextLabel.numberOfLines = 0;
     c.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
     c.detailTextLabel.adjustsFontForContentSizeCategory=YES;
     c.detailTextLabel.textColor = HostSecondaryText();
-    c.imageView.image = [UIImage systemImageNamed:@"terminal.fill"];
-    c.imageView.tintColor = HostAccent();
     UIButton *control=[UIButton buttonWithType:UIButtonTypeSystem];NSString *identifier=s[@"id"]?:@"";
     BOOL busy=[self.changingServiceIDs containsObject:identifier],managed=[PyHost isManagedServiceIdentifier:identifier],starting=[PyHost isStartingServiceIdentifier:identifier],uncertain=[PyHost hasUncertainSessionForServiceIdentifier:identifier];
     BOOL target=[[self.changingServiceTargets objectForKey:identifier] boolValue];
     NSString *controlTitle=busy?(target?@"正在启动…":@"正在停止…"):(starting?@"启动中…":(uncertain?@"停止并清理":(managed?@"停止":@"启动")));
     [control setTitle:controlTitle forState:UIControlStateNormal];
-    control.titleLabel.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]];control.titleLabel.adjustsFontForContentSizeCategory=YES;control.frame=CGRectMake(0,0,108,44);control.enabled=!busy&&!starting;control.backgroundColor=managed?HostNeutralSurface():HostSelectedSurface();control.tintColor=managed?HostText():HostAccent();control.layer.cornerRadius=14;control.layer.cornerCurve=kCACornerCurveContinuous;control.layer.borderWidth=0.6;HostSetLayerBorderColor(control,managed?HostBorder():[HostAccent() colorWithAlphaComponent:0.35]);HostInstallPressFeedback(control);control.accessibilityIdentifier=identifier;control.accessibilityLabel=busy?(target?@"正在启动服务":@"正在停止服务"):(starting?@"服务启动中":(uncertain?@"停止并清理不确定会话":(managed?@"停止服务":@"启动服务")));
+    control.titleLabel.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]];control.titleLabel.adjustsFontForContentSizeCategory=YES;
+    control.titleLabel.numberOfLines=2;
+    control.titleLabel.textAlignment=NSTextAlignmentCenter;
+    CGFloat width=MIN(108,MAX(64,ceil(control.titleLabel.intrinsicContentSize.width)+24));
+    CGFloat height=MAX(44,ceil([control.titleLabel sizeThatFits:CGSizeMake(width-8,CGFLOAT_MAX)].height)+8);
+    control.frame=CGRectMake(0,0,width,height);control.enabled=!busy&&!starting;control.backgroundColor=managed?HostNeutralSurface():HostSelectedSurface();control.tintColor=managed?HostText():HostAccent();control.layer.cornerRadius=14;control.layer.cornerCurve=kCACornerCurveContinuous;control.layer.borderWidth=0;HostSetLayerBorderColor(control,managed?HostBorder():[HostAccent() colorWithAlphaComponent:0.35]);HostInstallPressFeedback(control);control.accessibilityIdentifier=identifier;control.accessibilityLabel=busy?(target?@"正在启动服务":@"正在停止服务"):(starting?@"服务启动中":(uncertain?@"停止并清理不确定会话":(managed?@"停止服务":@"启动服务")));
     control.accessibilityHint=managed?@"停止此资源服务":@"启动此资源服务";
     control.accessibilityTraits=UIAccessibilityTraitButton;
-    control.accessibilityValue=[PyHost isRunningServiceIdentifier:identifier]?@"运行中":@"已停止";
-    if([PyHost isRunningServiceIdentifier:identifier]){c.layer.borderWidth=1.05;HostSetLayerBorderColor(c,HostAccent());}
+    BOOL running=[PyHost isRunningServiceIdentifier:identifier];
+    BOOL pending=busy||starting||uncertain||(managed&&!running)||[status hasPrefix:@"启动异常"];
+    control.accessibilityValue=pending?state:(running?@"运行中":@"已停止");
+    c.imageView.image=[UIImage systemImageNamed:@"circle.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:9]];
+    c.imageView.tintColor=pending?UIColor.systemOrangeColor:(running?UIColor.systemGreenColor:UIColor.systemGrayColor);
+    c.detailTextLabel.accessibilityLabel=[NSString stringWithFormat:@"%@，%@",ServiceEngineName(s),status];
     [control addTarget:self action:@selector(changeService:) forControlEvents:UIControlEventTouchUpInside];c.accessoryView=control;
     c.accessibilityTraits=UIAccessibilityTraitButton;
     if(!c.accessibilityHint.length)c.accessibilityHint=@"点按查看服务详情，长按可复制访问地址";

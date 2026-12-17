@@ -95,6 +95,15 @@ class MediaDetailContracts(unittest.TestCase):
         self.assertIn('没有可复制的片名', copy)
         self.assertIn('[self showTemporaryStatus:@\"片名已复制\"];', copy)
 
+    def test_detail_scroll_handoff_and_inline_title(self):
+        self.assertIn('self.scrollView.delegate=self', self.impl)
+        self.assertIn('self.navigationItem.titleView=titleLabel', self.impl)
+        self.assertIn('top-CGRectGetMaxY(titleRect)', self.impl)
+        self.assertIn('CGFloat reveal=playing?1:', self.impl)
+        self.assertIn('self.heroTitle.isAccessibilityElement=reveal<.5', self.impl)
+        self.assertIn('self.compactDetailTitle.isAccessibilityElement=reveal>=.5', self.impl)
+        self.assertNotIn('hero.heightAnchor constraintLessThanOrEqualToConstant:300', self.impl)
+
     def test_detail_hero_grows_with_large_text(self):
         # 413 是覆盖式 hero，高度按 view 高度算（main 的栈内 hero 按 hero 宽度算）。
         self.assertIn('[hero.heightAnchor constraintEqualToAnchor:self.view.heightAnchor multiplier:0.36]', self.impl)

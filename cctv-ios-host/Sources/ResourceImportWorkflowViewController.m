@@ -243,6 +243,8 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
 @property(nonatomic) NSUInteger editRevision;
 @property(nonatomic,strong) UITextView *address;
 @property(nonatomic,strong) UILabel *addressPlaceholder;
+@property(nonatomic,strong) NSLayoutConstraint *editorHeight;
+@property(nonatomic) CGFloat measuredEditorWidth;
 @property(nonatomic,strong) UIButton *smartClipboardButton;
 @property(nonatomic,copy) NSString *lastAnnouncedStage;
 @property(nonatomic,copy) NSString *detectedClipboardPayload;
@@ -273,6 +275,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
 @property(nonatomic,strong) NSMutableArray<NSNumber *> *batchRetryIndices;
 @property(nonatomic) BOOL batchRetrying;
 @property(nonatomic) BOOL activateAfterSaveRequested;
+- (void)applyImportColors;
 - (void)persistSnapshot;
 - (void)decorateCandidate:(NSMutableDictionary *)row file:(NSURL *)file origin:(NSString *)origin;
 - (void)retryCandidateAtIndex:(NSUInteger)index;
@@ -377,12 +380,13 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
         pill.titleLabel.adjustsFontForContentSizeCategory=YES;
         pill.tintColor=HostText();
         [pill setTitleColor:HostText() forState:UIControlStateNormal];
-        pill.backgroundColor=HostCard();
-        pill.layer.cornerRadius=11;
+        pill.backgroundColor=HostNeutralSurface();
+        pill.layer.cornerRadius=20;
         pill.layer.cornerCurve=kCACornerCurveContinuous;
-        pill.layer.borderWidth=0.6;
+        pill.layer.borderWidth=0;
         HostSetLayerBorderColor(pill,HostBorder());
         pill.contentEdgeInsets=UIEdgeInsetsMake(4,10,4,10);
+        [pill.widthAnchor constraintGreaterThanOrEqualToConstant:76].active=YES;
         [pill.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
         HostInstallPressFeedback(pill);
         [pill addTarget:self action:@selector(quickPresetTapped:) forControlEvents:UIControlEventTouchUpInside];
@@ -421,7 +425,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
 }
 
 - (void)viewDidLoad {
-    [super viewDidLoad];self.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();self.title=@"添加资源";HostConfigureLiquidSheet(self.navigationController?:self,nil,YES);self.tableView.backgroundColor=HostBackground();self.tableView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;self.tableView.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentAutomatic;
+    [super viewDidLoad];self.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();self.title=@"添加资源";self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;HostConfigureLiquidSheet(self.navigationController?:self,nil,YES);self.tableView.backgroundColor=HostBackground();self.tableView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;self.tableView.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentAutomatic;
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"收起" style:UIBarButtonItemStylePlain target:self action:@selector(minimize)];
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"保存" style:UIBarButtonItemStyleDone target:self action:@selector(saveSelected)];
     self.smartClipboardButton=[UIButton buttonWithType:UIButtonTypeSystem];
@@ -449,6 +453,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     self.quickPresetsStack.axis=UILayoutConstraintAxisHorizontal;
     self.quickPresetsStack.spacing=6;
     self.quickPresetsStack.alignment=UIStackViewAlignmentCenter;
+    self.quickPresetsStack.distribution=UIStackViewDistributionFillEqually;
     self.quickPresetsStack.translatesAutoresizingMaskIntoConstraints=NO;
     [self.quickPresetsScroll addSubview:self.quickPresetsStack];
     [NSLayoutConstraint activateConstraints:@[
@@ -464,7 +469,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     self.addressPlaceholder=[UILabel new];self.addressPlaceholder.text=@"粘贴单条或多条影视/WeBox/TVBox/直播链接，或直接粘贴源码";self.addressPlaceholder.font=self.address.font;self.addressPlaceholder.textColor=HostSecondaryText();self.addressPlaceholder.numberOfLines=0;self.addressPlaceholder.lineBreakMode=NSLineBreakByWordWrapping;self.addressPlaceholder.userInteractionEnabled=NO;self.addressPlaceholder.translatesAutoresizingMaskIntoConstraints=NO;[self.address addSubview:self.addressPlaceholder];[NSLayoutConstraint activateConstraints:@[[self.addressPlaceholder.leadingAnchor constraintEqualToAnchor:self.address.frameLayoutGuide.leadingAnchor constant:10],[self.addressPlaceholder.trailingAnchor constraintEqualToAnchor:self.address.frameLayoutGuide.trailingAnchor constant:-10],[self.addressPlaceholder.topAnchor constraintEqualToAnchor:self.address.topAnchor constant:10]]];self.addressPlaceholder.hidden=self.address.text.length>0;
     self.address.layer.cornerCurve=kCACornerCurveContinuous;self.address.layer.borderWidth=0.65;HostSetLayerBorderColor(self.address,HostBorder());
     self.pasteAddressButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.pasteAddressButton setTitle:@"粘贴剪贴板" forState:UIControlStateNormal];self.pasteAddressButton.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];self.pasteAddressButton.tintColor=HostAccent();self.pasteAddressButton.backgroundColor=HostSelectedSurface();self.pasteAddressButton.layer.cornerRadius=10;self.pasteAddressButton.layer.cornerCurve=kCACornerCurveContinuous;self.pasteAddressButton.contentEdgeInsets=UIEdgeInsetsMake(4,10,4,10);HostInstallPressFeedback(self.pasteAddressButton);self.pasteAddressButton.accessibilityIdentifier=@"resource-import-paste";[self.pasteAddressButton addTarget:self action:@selector(pasteClipboardAddress) forControlEvents:UIControlEventTouchUpInside];
-    self.pasteAndRecognizeButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.pasteAndRecognizeButton setTitle:@"粘贴并识别" forState:UIControlStateNormal];self.pasteAndRecognizeButton.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];self.pasteAndRecognizeButton.tintColor=UIColor.whiteColor;self.pasteAndRecognizeButton.backgroundColor=HostAccent();self.pasteAndRecognizeButton.layer.cornerRadius=10;self.pasteAndRecognizeButton.layer.cornerCurve=kCACornerCurveContinuous;self.pasteAndRecognizeButton.contentEdgeInsets=UIEdgeInsetsMake(4,10,4,10);HostInstallPressFeedback(self.pasteAndRecognizeButton);self.pasteAndRecognizeButton.accessibilityIdentifier=@"resource-import-paste-recognize";[self.pasteAndRecognizeButton addTarget:self action:@selector(pasteAndRecognizeAddress) forControlEvents:UIControlEventTouchUpInside];
+    self.pasteAndRecognizeButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.pasteAndRecognizeButton setTitle:@"粘贴并识别" forState:UIControlStateNormal];self.pasteAndRecognizeButton.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];self.pasteAndRecognizeButton.tintColor=HostOnAccent();self.pasteAndRecognizeButton.backgroundColor=HostAccent();self.pasteAndRecognizeButton.layer.cornerRadius=10;self.pasteAndRecognizeButton.layer.cornerCurve=kCACornerCurveContinuous;self.pasteAndRecognizeButton.contentEdgeInsets=UIEdgeInsetsMake(4,10,4,10);HostInstallPressFeedback(self.pasteAndRecognizeButton);self.pasteAndRecognizeButton.accessibilityIdentifier=@"resource-import-paste-recognize";[self.pasteAndRecognizeButton addTarget:self action:@selector(pasteAndRecognizeAddress) forControlEvents:UIControlEventTouchUpInside];
     self.clearAddressButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.clearAddressButton setTitle:@"清空" forState:UIControlStateNormal];self.clearAddressButton.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];self.clearAddressButton.tintColor=HostSecondaryText();self.clearAddressButton.backgroundColor=HostNeutralSurface();self.clearAddressButton.layer.cornerRadius=10;self.clearAddressButton.layer.cornerCurve=kCACornerCurveContinuous;self.clearAddressButton.contentEdgeInsets=UIEdgeInsetsMake(4,10,4,10);HostInstallPressFeedback(self.clearAddressButton);self.clearAddressButton.accessibilityIdentifier=@"resource-import-clear";[self.clearAddressButton addTarget:self action:@selector(clearAddressText) forControlEvents:UIControlEventTouchUpInside];
     for(UIButton *button in @[self.pasteAddressButton,self.pasteAndRecognizeButton,self.clearAddressButton,self.smartClipboardButton]){
         button.titleLabel.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold]];
@@ -477,6 +482,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     }
     self.runtime=[[UISegmentedControl alloc] initWithItems:@[@"自动识别",@"Python",@"Node.js"]];self.runtime.selectedSegmentIndex=MIN(2,MAX(0,self.restoredRuntimeSelection));self.runtime.selectedSegmentTintColor=HostAccent();[self.runtime addTarget:self action:@selector(runtimeChanged:) forControlEvents:UIControlEventValueChanged];
     self.duplicatePolicy=[[UISegmentedControl alloc] initWithItems:@[@"更新已有",@"保存副本"]];self.duplicatePolicy.selectedSegmentIndex=MIN(1,MAX(0,self.restoredDuplicatePolicy));self.duplicatePolicy.selectedSegmentTintColor=HostAccent();
+    [self applyImportColors];
     [self.duplicatePolicy addTarget:self action:@selector(duplicatePolicyChanged:) forControlEvents:UIControlEventValueChanged];
     [self refreshSmartClipboardAndPresets];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applicationDidEnterBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];[self updateView];
@@ -486,6 +492,41 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     [super viewWillAppear:animated];
     [self refreshSmartClipboardAndPresets];
     [self.tableView reloadData];
+}
+
+- (void)applyImportColors {
+    self.pasteAndRecognizeButton.tintColor=HostOnAccent();
+    for(UISegmentedControl *segment in @[self.runtime,self.duplicatePolicy]){
+        [segment setTitleTextAttributes:@{NSForegroundColorAttributeName:HostText()} forState:UIControlStateNormal];
+        [segment setTitleTextAttributes:@{NSForegroundColorAttributeName:HostOnAccent()} forState:UIControlStateSelected];
+    }
+}
+
+- (void)resizeImportEditor {
+    CGFloat width=CGRectGetWidth(self.address.bounds);
+    if(!self.editorHeight || width<1 || !self.address.window)return;
+    self.measuredEditorWidth=width;
+    CGFloat line=self.address.font.lineHeight;
+    CGFloat maximum=ceil(line*7+20);
+    CGFloat height=maximum;
+    if(!self.address.text.length){
+        height=[self.addressPlaceholder sizeThatFits:CGSizeMake(MAX(1,width-20),CGFLOAT_MAX)].height+20;
+    }else if(self.address.text.length<1024){
+        height=[self.address sizeThatFits:CGSizeMake(width,CGFLOAT_MAX)].height;
+    }
+    height=ceil(MIN(maximum,MAX(MAX(88,line*3+20),height)));
+    if(fabs(self.editorHeight.constant-height)<0.5)return;
+    self.editorHeight.constant=height;
+    [UIView performWithoutAnimation:^{[self.tableView beginUpdates];[self.tableView endUpdates];}];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat width=CGRectGetWidth(self.address.bounds);
+    if(width>0 && fabs(self.measuredEditorWidth-width)>0.5){
+        self.measuredEditorWidth=width;
+        dispatch_async(dispatch_get_main_queue(),^{[self resizeImportEditor];});
+    }
 }
 
 - (void)reloadThemeAppearance {
@@ -508,6 +549,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     self.clearAddressButton.backgroundColor=HostNeutralSurface();
     self.runtime.selectedSegmentTintColor=HostAccent();
     self.duplicatePolicy.selectedSegmentTintColor=HostAccent();
+    [self applyImportColors];
     [self rebuildQuickPresetsBar];
     HostRefreshAppearanceLayers(self.view);
     [self.tableView reloadData];
@@ -622,6 +664,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
         NSString *trimmed=[self.restoredAddress stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if([trimmed isEqualToString:self.detectedClipboardPayload]){self.detectedClipboardPayload=nil;self.smartClipboardButton.hidden=YES;}
     }
+    [self resizeImportEditor];
     [self persistSnapshot];
 }
 - (void)runtimeChanged:(UISegmentedControl *)sender {self.editRevision++;self.restoredRuntimeSelection=sender.selectedSegmentIndex;[self persistSnapshot];}
@@ -741,13 +784,16 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
             UIView *editorBox=[UIView new];
             editorBox.translatesAutoresizingMaskIntoConstraints=NO;
             [editorBox addSubview:self.address];
+            self.measuredEditorWidth=0;
+            self.editorHeight=[editorBox.heightAnchor constraintEqualToConstant:MAX(88,self.address.font.lineHeight*3+20)];
+            self.editorHeight.priority=UILayoutPriorityRequired-1;
             self.address.translatesAutoresizingMaskIntoConstraints=NO;
             [NSLayoutConstraint activateConstraints:@[
                 [self.address.topAnchor constraintEqualToAnchor:editorBox.topAnchor],
                 [self.address.bottomAnchor constraintEqualToAnchor:editorBox.bottomAnchor],
                 [self.address.leadingAnchor constraintEqualToAnchor:editorBox.leadingAnchor],
                 [self.address.trailingAnchor constraintEqualToAnchor:editorBox.trailingAnchor],
-                [editorBox.heightAnchor constraintGreaterThanOrEqualToConstant:MAX(112,self.address.font.lineHeight*3+20)]
+                self.editorHeight
             ]];
             NSArray<UIButton *> *actionButtons=@[self.clearAddressButton,self.pasteAddressButton,self.pasteAndRecognizeButton];
             CGFloat requiredWidth=12;
@@ -766,12 +812,12 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
             if(self.quickPresetsScroll)[podViews addObject:self.quickPresetsScroll];
             UIStackView *podStack=[[UIStackView alloc] initWithArrangedSubviews:podViews];
             podStack.axis=UILayoutConstraintAxisVertical;
-            podStack.spacing=6;
+            podStack.spacing=10;
             control=podStack;cell.selectionStyle=UITableViewCellSelectionStyleNone;
         }
         else if(ip.row==1){cell.textLabel.text=[self.taskKind isEqual:@"url"]&&self.restoredAddress.length?@"识别链接 / 文本内容 · 可重试上次地址":@"识别链接 / 文本内容";cell.textLabel.textColor=HostAccent();cell.imageView.image=[UIImage systemImageNamed:@"link.badge.plus"];cell.imageView.tintColor=HostAccent();}
-        else if(ip.row==2){cell.textLabel.text=@"选择文件（多选）";cell.textLabel.textColor=HostAccent();cell.imageView.image=[UIImage systemImageNamed:@"doc.badge.plus"];cell.imageView.tintColor=HostAccent();}
-        else if(ip.row==3){cell.textLabel.text=@"选择文件夹";cell.textLabel.textColor=HostAccent();cell.imageView.image=[UIImage systemImageNamed:@"folder.badge.plus"];cell.imageView.tintColor=HostAccent();}
+        else if(ip.row==2){cell.textLabel.text=@"选择文件（多选）";cell.textLabel.textColor=HostText();cell.imageView.image=[UIImage systemImageNamed:@"doc.badge.plus"];cell.imageView.tintColor=HostAccent();}
+        else if(ip.row==3){cell.textLabel.text=@"选择文件夹";cell.textLabel.textColor=HostText();cell.imageView.image=[UIImage systemImageNamed:@"folder.badge.plus"];cell.imageView.tintColor=HostAccent();}
         else if(ip.row==4){cell.textLabel.text=self.advancedOptionsExpanded?@"收起高级选项":@"高级选项";cell.detailTextLabel.text=@"指定运行环境 · 分类导入入口";cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;cell.textLabel.textColor=HostAccent();cell.imageView.image=[UIImage systemImageNamed:@"slider.horizontal.3"];cell.imageView.tintColor=HostAccent();}
         else if(ip.row==5){if([self.runtime.superview isKindOfClass:UIStackView.class])[(UIStackView *)self.runtime.superview removeArrangedSubview:self.runtime];[self.runtime removeFromSuperview];UILabel *label=[UILabel new];label.text=@"运行环境";label.textColor=HostText();label.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[label,self.runtime]];stack.axis=UILayoutConstraintAxisVertical;stack.spacing=8;control=stack;cell.selectionStyle=UITableViewCellSelectionStyleNone;}
         else {cell.textLabel.text=@"按类型选择导入方式";cell.detailTextLabel.text=@"TVBox、直播、Python、JS、ZIP 与文件夹";cell.textLabel.textColor=HostAccent();cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;cell.imageView.image=[UIImage systemImageNamed:@"square.grid.2x2"];cell.imageView.tintColor=HostAccent();}

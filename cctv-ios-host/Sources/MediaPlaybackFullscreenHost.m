@@ -31,6 +31,8 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
 @property(nonatomic) BOOL closing;
 @property(nonatomic,weak) UIWindowScene *orientationScene;
 @property(nonatomic) UIInterfaceOrientationMask orientationToRestore;
+@property(nonatomic,strong) UIButton *scaleButton;
+@property(nonatomic) BOOL fillVideo;
 @property(nonatomic,weak) UIView *aspectFitRenderView;
 @property(nonatomic) CGFloat aspectFitRenderViewRatio;
 // F2: Gesture feedback pill (sibling Liquid Glass behind UILabel — never inside UILabel)
@@ -72,6 +74,7 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.blackColor;
     self.view.accessibilityViewIsModal = YES;
+    self.view.clipsToBounds = YES;
 
     // F2: Single tap, double tap (±10s), long press (3x), pan (seek/brightness/volume)
     UITapGestureRecognizer *singleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleSingleTap:)];
@@ -144,6 +147,19 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     [self.view addSubview:pip];
     self.pipButton=pip;
 
+    UIButton *scale = [UIButton buttonWithType:UIButtonTypeSystem];
+    scale.translatesAutoresizingMaskIntoConstraints = NO;
+    HostStyleVideoOverlayGlassButton(scale, 22);
+    HostInstallPressFeedback(scale);
+    [scale setImage:[UIImage systemImageNamed:@"aspectratio"] forState:UIControlStateNormal];
+    scale.accessibilityIdentifier = @"media-fullscreen-scale";
+    scale.accessibilityLabel = @"画面比例";
+    scale.accessibilityValue = @"完整原比例";
+    scale.accessibilityHint = @"切换铺满，可能裁切边缘";
+    [scale addTarget:self action:@selector(toggleVideoScale) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:scale];
+    self.scaleButton = scale;
+
     // Fallback play/pause button (hidden when full MediaPlaybackCicadaControls is attached via F1)
     UIButton *playPause=[UIButton buttonWithType:UIButtonTypeSystem];
     playPause.translatesAutoresizingMaskIntoConstraints=NO;
@@ -206,7 +222,11 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
         [lockBtn.widthAnchor constraintEqualToConstant:kHostMinTouchTarget],
         [lockBtn.heightAnchor constraintEqualToConstant:kHostMinTouchTarget],
 
-        [pip.trailingAnchor constraintEqualToAnchor:lockBtn.leadingAnchor constant:-10],
+        [scale.trailingAnchor constraintEqualToAnchor:lockBtn.leadingAnchor constant:-10],
+        [scale.centerYAnchor constraintEqualToAnchor:close.centerYAnchor],
+        [scale.widthAnchor constraintEqualToConstant:44],
+        [scale.heightAnchor constraintEqualToConstant:44],
+        [pip.trailingAnchor constraintEqualToAnchor:scale.leadingAnchor constant:-10],
         [pip.centerYAnchor constraintEqualToAnchor:close.centerYAnchor],
         [pip.widthAnchor constraintEqualToConstant:44],
         [pip.heightAnchor constraintEqualToConstant:44],
@@ -217,7 +237,7 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
         [playPause.heightAnchor constraintEqualToConstant:48],
 
         [self.feedbackLabel.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [self.feedbackLabel.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:16],
+        [self.feedbackLabel.topAnchor constraintEqualToAnchor:close.bottomAnchor constant:10],
         [self.feedbackLabel.heightAnchor constraintGreaterThanOrEqualToConstant:34],
         [self.feedbackGlass.leadingAnchor constraintEqualToAnchor:self.feedbackLabel.leadingAnchor constant:-16],
         [self.feedbackGlass.trailingAnchor constraintEqualToAnchor:self.feedbackLabel.trailingAnchor constant:16],
@@ -226,7 +246,7 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
 
         [self.statsLabel.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:22],
         [self.statsLabel.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:14],
-        [self.statsLabel.trailingAnchor constraintLessThanOrEqualToAnchor:lockBtn.leadingAnchor constant:-18],
+        [self.statsLabel.trailingAnchor constraintLessThanOrEqualToAnchor:pip.leadingAnchor constant:-18],
         [self.statsGlass.leadingAnchor constraintEqualToAnchor:self.statsLabel.leadingAnchor constant:-10],
         [self.statsGlass.trailingAnchor constraintEqualToAnchor:self.statsLabel.trailingAnchor constant:10],
         [self.statsGlass.topAnchor constraintEqualToAnchor:self.statsLabel.topAnchor constant:-5],
@@ -276,7 +296,7 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
 - (void)toggleControlsVisibility {
     if(UIAccessibilityIsVoiceOverRunning())return;
     self.controlsHidden=!self.controlsHidden;
-    NSMutableArray<UIView *> *hud=[NSMutableArray arrayWithObjects:self.closeButton, self.playPauseButton, nil];
+    NSMutableArray<UIView *> *hud=[NSMutableArray arrayWithObjects:self.closeButton, self.scaleButton, self.playPauseButton, nil];
     if(self.pipButton&&!self.pipButton.hidden)[hud addObject:self.pipButton];
     HostAnimateHUDVisibility(hud, self.controlsHidden);
 }
@@ -293,6 +313,7 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
 - (void)applyOverlayVisibility:(BOOL)visible {
     self.controlsHidden = !visible;
     if (self.controlsLocked) {
+        self.scaleButton.alpha = 0.0;
         self.closeButton.alpha = 0.0;
         self.playPauseButton.alpha = 0.0;
         self.pipButton.alpha = 0.0;
@@ -300,7 +321,7 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
         self.lockButton.alpha = visible ? 1.0 : 0.35;
         return;
     }
-    NSMutableArray<UIView *> *targets = [NSMutableArray arrayWithObjects:self.closeButton, self.lockButton, nil];
+    NSMutableArray<UIView *> *targets = [NSMutableArray arrayWithObjects:self.closeButton, self.lockButton, self.scaleButton, nil];
     if (self.pipButton && !self.pipButton.hidden) [targets addObject:self.pipButton];
     if (self.attachedControls) {
         self.attachedControls.view.hidden = !visible;
@@ -321,8 +342,10 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     self.lockButton.accessibilityLabel = self.controlsLocked ? @"解锁全屏手势与控制条" : @"锁定全屏手势与控制条";
     UIColor *tint = self.controlsLocked ? [HostAccent() colorWithAlphaComponent:0.55] : [UIColor colorWithWhite:0.08 alpha:0.42];
     HostStyleVideoOverlayGlassContainerWithTint(self.lockButton, 22.0, tint);
+    self.scaleButton.hidden = self.controlsLocked;
     if (self.onLockChanged) self.onLockChanged(self.controlsLocked);
     if (self.controlsLocked) {
+        self.scaleButton.alpha = 0.0;
         self.closeButton.alpha = 0.0;
         self.attachedControls.view.hidden = YES;
         self.playPauseButton.alpha = 0.0;
@@ -415,7 +438,7 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
         }
         if (self.panMode == FullscreenPanModeSeek) {
             NSTimeInterval duration = self.onQueryDuration ? self.onQueryDuration() : 0;
-            if (!isfinite(duration) || duration <= 0) return;
+            if (!isfinite(duration) || duration <= 0 || !isfinite(self.panStartPosition)) { self.panMode = FullscreenPanModeNone; return; }
             NSTimeInterval maxDelta = MIN(180.0, duration * 0.25);
             NSTimeInterval delta = (trans.x / MAX(120.0, size.width * 0.6)) * maxDelta;
             self.panTargetPosition = MIN(duration, MAX(0, self.panStartPosition + delta));
@@ -550,6 +573,7 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     renderView.translatesAutoresizingMaskIntoConstraints = YES;
     renderView.autoresizingMask = UIViewAutoresizingNone;
     [self.view insertSubview:renderView atIndex:0];
+    if (self.backdrop) [self.view sendSubviewToBack:self.backdrop];
     [self.view setNeedsLayout];
     [self.view layoutIfNeeded];
 }
@@ -564,6 +588,18 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     [self.view setNeedsLayout];
 }
 
+- (void)toggleVideoScale {
+    if (self.controlsLocked || !self.aspectFitRenderView) return;
+    self.fillVideo = !self.fillVideo;
+    [self.scaleButton setImage:[UIImage systemImageNamed:self.fillVideo ? @"aspectratio.fill" : @"aspectratio"] forState:UIControlStateNormal];
+    self.scaleButton.accessibilityValue = self.fillVideo ? @"铺满裁切" : @"完整原比例";
+    self.scaleButton.accessibilityHint = self.fillVideo ? @"恢复完整画面" : @"切换铺满，可能裁切边缘";
+    [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
+    [self showFeedback:self.scaleButton.accessibilityValue];
+    [self.overlayController show];
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     UIView *renderView = self.aspectFitRenderView;
@@ -571,7 +607,7 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     if (!renderView || bounds.size.width <= 1 || bounds.size.height <= 1) return;
     CGFloat ratio = self.aspectFitRenderViewRatio > 0 ? self.aspectFitRenderViewRatio : (16.0 / 9.0);
     CGFloat width = bounds.size.width, height = bounds.size.height;
-    if (width / height > ratio) width = height * ratio;
+    if ((width / height > ratio) != self.fillVideo) width = height * ratio;
     else height = width / ratio;
     CGRect frame = CGRectMake(bounds.origin.x + (bounds.size.width - width) / 2.0, bounds.origin.y + (bounds.size.height - height) / 2.0, width, height);
     CGRect previous = renderView.frame;

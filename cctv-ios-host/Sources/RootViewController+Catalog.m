@@ -424,8 +424,8 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     NSString *cat = self.traitCollection.preferredContentSizeCategory ?: @"";
     if (!self.cachedCatalogTitleFont || ![self.cachedCatalogFontCategory isEqualToString:cat]) {
         self.cachedCatalogFontCategory = cat;
-        self.cachedCatalogTitleFont = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold] compatibleWithTraitCollection:self.traitCollection];
-        self.cachedCatalogSubtitleFont = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption2] scaledFontForFont:[UIFont systemFontOfSize:9] compatibleWithTraitCollection:self.traitCollection];
+        self.cachedCatalogTitleFont = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold] compatibleWithTraitCollection:self.traitCollection];
+        self.cachedCatalogSubtitleFont = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption2] scaledFontForFont:[UIFont systemFontOfSize:11] compatibleWithTraitCollection:self.traitCollection];
     }
     return self.cachedCatalogTitleFont;
 }
@@ -476,17 +476,25 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     NSString *cached=self.epgCache[channel[@"id"]][@"now"];
     NSString *base=[cached isKindOfClass:NSString.class]&&cached.length?cached:([channel[@"group"] isKindOfClass:NSString.class]?channel[@"group"]:@"");
     NSMutableArray<NSString *> *tags=[NSMutableArray array];
-    if(base.length)[tags addObject:base];
+    base=[[base componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];
+    if([base isEqualToString:channel[@"name"]])base=@"";
     NSUInteger sourceCount=[self sourceCountForChannel:channel];
     if(sourceCount>1)[tags addObject:[NSString stringWithFormat:@"%lu源",(unsigned long)sourceCount]];
     if([channel[@"remoteURL"] length] && [self channelSupportsCatchup:channel])[tags insertObject:@"回看" atIndex:0];
     else if(![channel[@"remoteURL"] length] && [self channelSupportsCatchup:channel])[tags insertObject:@"时移回看" atIndex:0];
-    return [tags componentsJoinedByString:@" · "];
+    NSString *meta=[tags componentsJoinedByString:@" · "];
+    if(!base.length)return meta;
+    return meta.length?[NSString stringWithFormat:@"%@\n%@",base,meta]:base;
 }
+
+static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
+    return MAX(ceil(font.lineHeight*2)+36,MIN(92,floor(width*.70)));
+}
+
 - (CGSize)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout sizeForItemAtIndexPath:(NSIndexPath *)ip {
     UICollectionViewFlowLayout *flow=[layout isKindOfClass:UICollectionViewFlowLayout.class]?(id)layout:nil;
     NSInteger preferred=self.gridColumns==3?3:4;
-    CGFloat minimumWidth=MAX(96,[self catalogCardSubtitleFont].pointSize*8);
+    CGFloat minimumWidth=MAX(104,[self catalogCardSubtitleFont].pointSize*9);
     UIEdgeInsets inset=flow?flow.sectionInset:UIEdgeInsetsZero;
     CGFloat spacing=flow?flow.minimumInteritemSpacing:6;
     // T14/U07: 先扣左右 inset，再按可用宽算列数；否则算出的 itemWidth
@@ -500,22 +508,20 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     NSString *cid=[channel[@"id"] isKindOfClass:NSString.class]?channel[@"id"]:@"";
     NSString *name=[channel[@"name"] isKindOfClass:NSString.class]?channel[@"name"]:cid;
     BOOL fav=[self.favorites containsObject:cid];
-    NSString *subtitle=[self catalogSubtitleForChannel:channel];
+    // Two reserved lines keep EPG updates out of the sizing and source lookup path.
     static NSCache<NSString *, NSValue *> *sizeCache=nil;
     static dispatch_once_t sizeCacheOnce;
     dispatch_once(&sizeCacheOnce,^{
         sizeCache=[NSCache new];
         sizeCache.countLimit=4096;
     });
-    NSString *cacheKey=[NSString stringWithFormat:@"%ld|%ld|%.1f|%.1f|%d|%lu:%@|%lu:%@",(long)itemWidth,(long)columns,titleFont.pointSize,subtitleFont.pointSize,fav?1:0,(unsigned long)name.length,name,(unsigned long)subtitle.length,subtitle];
+    NSString *cacheKey=[NSString stringWithFormat:@"%ld|%ld|%.1f|%.1f|%d|%lu:%@",(long)itemWidth,(long)columns,titleFont.pointSize,subtitleFont.pointSize,fav?1:0,(unsigned long)name.length,name];
     NSValue *cached=[sizeCache objectForKey:cacheKey];
     if(cached)return cached.CGSizeValue;
     if(fav)name=[@"♥ " stringByAppendingString:name];
-    CGFloat labelWidth=MAX(1,itemWidth-4);
+    CGFloat labelWidth=MAX(1,itemWidth-16);
     CGFloat titleHeight=[self catalogTextHeight:name font:titleFont width:labelWidth maximumLines:2];
-    CGFloat subtitleHeight=[self catalogTextHeight:subtitle font:subtitleFont width:labelWidth maximumLines:2];
-    CGFloat posterHeight=MIN(78,MAX(44,floor(itemWidth*.68)));
-    CGFloat height=posterHeight+5+titleHeight+1+subtitleHeight+4;
+    CGFloat height=CCTVChannelHeaderHeight(itemWidth,titleFont)+titleHeight+ceil(subtitleFont.lineHeight)*2+18;
     CGSize result=CGSizeMake(itemWidth,height);
     [sizeCache setObject:[NSValue valueWithCGSize:result] forKey:cacheKey];
     return result;
@@ -524,13 +530,13 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     UICollectionViewCell *cell=[collectionView dequeueReusableCellWithReuseIdentifier:@"channel.card" forIndexPath:ip];
     if(ip.item<0||ip.item>=(NSInteger)self.shownChannels.count)return cell;
     NSDictionary *ch=self.shownChannels[ip.item];
-    HostStyleGlassCard(cell.contentView,11);
+    HostStyleGlassCard(cell.contentView,16);
     const NSInteger posterTag=4101,logoTag=4102,brandTag=4103,numberTag=4104,titleTag=4105,subtitleTag=4106,selectedTag=4107,previewTag=4108,telemetryTag=4109;
     UIView *poster=[cell.contentView viewWithTag:posterTag];UIImageView *logo=(UIImageView *)[cell.contentView viewWithTag:logoTag];UILabel *brand=(UILabel *)[cell.contentView viewWithTag:brandTag];UILabel *number=(UILabel *)[cell.contentView viewWithTag:numberTag];UILabel *title=(UILabel *)[cell.contentView viewWithTag:titleTag];UILabel *subtitle=(UILabel *)[cell.contentView viewWithTag:subtitleTag];UIImageView *selectedMark=(UIImageView *)[cell.contentView viewWithTag:selectedTag];UIImageView *previewView=(UIImageView *)[cell.contentView viewWithTag:previewTag];UILabel *telemetryBadge=(UILabel *)[cell.contentView viewWithTag:telemetryTag];
     if(!poster){poster=[[UIView alloc] initWithFrame:CGRectZero];poster.tag=posterTag;poster.autoresizingMask=UIViewAutoresizingFlexibleWidth;poster.backgroundColor=HostCard();poster.layer.cornerRadius=11;poster.layer.cornerCurve=kCACornerCurveContinuous;poster.clipsToBounds=YES;[cell.contentView addSubview:poster];
         previewView=[UIImageView new];previewView.tag=previewTag;previewView.contentMode=UIViewContentModeScaleAspectFill;previewView.clipsToBounds=YES;previewView.alpha=0.40;previewView.hidden=YES;previewView.accessibilityIdentifier=@"channel.card.preview";[poster addSubview:previewView];
         logo=[UIImageView new];logo.tag=logoTag;logo.autoresizingMask=UIViewAutoresizingFlexibleWidth;logo.contentMode=UIViewContentModeScaleAspectFit;[poster addSubview:logo];
-        brand=[UILabel new];brand.tag=brandTag;brand.textAlignment=NSTextAlignmentCenter;brand.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody] scaledFontForFont:[UIFont italicSystemFontOfSize:14]];brand.adjustsFontForContentSizeCategory=YES;brand.textColor=HostText();brand.autoresizingMask=UIViewAutoresizingFlexibleWidth;brand.numberOfLines=2;[poster addSubview:brand];
+        brand=[UILabel new];brand.tag=brandTag;brand.textAlignment=NSTextAlignmentCenter;brand.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody] scaledFontForFont:[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold]];brand.adjustsFontForContentSizeCategory=YES;brand.textColor=HostText();brand.autoresizingMask=UIViewAutoresizingFlexibleWidth;brand.numberOfLines=2;[poster addSubview:brand];
         number=[UILabel new];number.tag=numberTag;number.font=[UIFont monospacedDigitSystemFontOfSize:9 weight:UIFontWeightMedium];number.textColor=HostSecondaryText();[poster addSubview:number];
         telemetryBadge=[UILabel new];telemetryBadge.tag=telemetryTag;telemetryBadge.font=[UIFont monospacedDigitSystemFontOfSize:8.5 weight:UIFontWeightSemibold];telemetryBadge.textAlignment=NSTextAlignmentRight;telemetryBadge.textColor=HostSecondaryText();telemetryBadge.hidden=YES;telemetryBadge.accessibilityIdentifier=@"channel.card.telemetry";[poster addSubview:telemetryBadge];
         title=[UILabel new];title.tag=titleTag;title.autoresizingMask=UIViewAutoresizingFlexibleWidth;title.adjustsFontForContentSizeCategory=YES;title.numberOfLines=2;title.lineBreakMode=NSLineBreakByTruncatingTail;[cell.contentView addSubview:title];
@@ -538,7 +544,7 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
         selectedMark=[UIImageView new];selectedMark.tag=selectedTag;selectedMark.contentMode=UIViewContentModeScaleAspectFit;selectedMark.image=[UIImage systemImageNamed:@"checkmark.circle.fill"];selectedMark.tintColor=HostAccent();selectedMark.backgroundColor=[UIColor colorWithWhite:0 alpha:.42];selectedMark.layer.cornerRadius=9;selectedMark.clipsToBounds=YES;[poster addSubview:selectedMark];}
     title.font=[self catalogCardTitleFont];subtitle.font=[self catalogCardSubtitleFont];
     CGFloat width=cell.contentView.bounds.size.width;
-    CGFloat posterHeight=MIN(78,MAX(44,floor(width*.68)));
+    CGFloat posterHeight=CCTVChannelHeaderHeight(width,title.font);
     NSString *channelID=[ch[@"id"] isKindOfClass:NSString.class]?ch[@"id"]:@"";
     NSString *name=[ch[@"name"] isKindOfClass:NSString.class]?ch[@"name"]:([ch[@"id"] isKindOfClass:NSString.class]?ch[@"id"]:@"");
     BOOL selected=[channelID isEqualToString:self.channelID];
@@ -546,16 +552,75 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     if(xmlSource.length && !self.epgCache[channelID])[self cacheXMLRows:[[XMLTVStore shared] cachedRowsForSource:xmlSource channel:[ProfileStore epgIDForChannel:ch]] channel:channelID];
     NSString *titleText=[NSString stringWithFormat:@"%@%@",[self.favorites containsObject:channelID]?@"♥ ":@"",name];
     NSString *subtitleText=[self catalogSubtitleForChannel:ch];
-    title.text=titleText;subtitle.text=subtitleText;
-    CGFloat labelWidth=MAX(1,width-4),titleHeight=[self catalogTextHeight:titleText font:title.font width:labelWidth maximumLines:2],subtitleHeight=[self catalogTextHeight:subtitleText font:subtitle.font width:labelWidth maximumLines:2];
-    CGFloat titleTop=posterHeight+5,subtitleTop=titleTop+titleHeight+1;
-    poster.frame=CGRectMake(0,0,width,posterHeight);poster.layer.borderWidth=selected?1.8:.5;HostSetLayerBorderColor(poster,selected?HostAccent():HostBorder());
-    CGFloat logoInset=MAX(8,floor(width*.15)),logoHeight=MIN(30,MAX(20,floor(posterHeight*.44)));logo.frame=CGRectMake(logoInset,floor((posterHeight-logoHeight)/2),MAX(1,width-logoInset*2),logoHeight);brand.frame=CGRectMake(5,MAX(4,floor((posterHeight-34)/2)),MAX(1,width-10),34);number.frame=CGRectMake(6,posterHeight-15,62,12);selectedMark.frame=CGRectMake(MAX(2,width-22),5,16,16);selectedMark.hidden=!selected;
-    title.frame=CGRectMake(2,titleTop,labelWidth,titleHeight);subtitle.frame=CGRectMake(2,subtitleTop,labelWidth,subtitleHeight);
-    NSString *logoURL=[ch[@"logo"] isKindOfClass:NSString.class]?ch[@"logo"]:@"";BOOL showChannelLogo=[ProfileStore isChannelLogoEnabledForChannel:ch];logo.hidden=!showChannelLogo;brand.hidden=showChannelLogo;brand.text=name;
-    if(!showChannelLogo){logo.image=nil;logo.backgroundColor=UIColor.clearColor;logo.layer.cornerRadius=0;logo.clipsToBounds=NO;}
-    else if(logoURL.length){logo.image=nil;logo.backgroundColor=UIColor.clearColor;logo.layer.cornerRadius=0;logo.clipsToBounds=NO;[self loadLogo:logoURL into:logo];}
-    else{logo.image=CCTVChannelLogoImage(ch);logo.accessibilityIdentifier=[@"channel-logo:" stringByAppendingString:channelID];BOOL dark=CCTVChannelNeedsDarkLogoBacking(ch,channelID);logo.backgroundColor=dark?[UIColor colorWithWhite:.10 alpha:1]:UIColor.clearColor;logo.layer.cornerRadius=dark?5:0;logo.clipsToBounds=dark;}
+    NSString *logoURL=[ch[@"logo"] isKindOfClass:NSString.class]?ch[@"logo"]:@"";
+    BOOL showChannelLogo=[ProfileStore isChannelLogoEnabledForChannel:ch];
+    // Generated logos contain the channel name. Prefer a single scalable title
+    // when no actual artwork is available.
+    if(showChannelLogo && !logoURL.length){
+        NSString *canonical=[ProfileStore canonicalStationIDForChannel:ch];
+        showChannelLogo=[UIImage imageNamed:[@"ChannelLogo_" stringByAppendingString:channelID]]!=nil ||
+            (canonical.length && [UIImage imageNamed:[@"ChannelLogo_" stringByAppendingString:canonical]]!=nil);
+    }
+    CGFloat labelWidth=MAX(1,width-16);
+    CGFloat titleHeight=[self catalogTextHeight:titleText font:title.font width:labelWidth maximumLines:2];
+    CGFloat headerHeight=showChannelLogo?posterHeight:posterHeight+titleHeight;
+    poster.frame=CGRectMake(4,4,MAX(1,width-8),headerHeight);
+    poster.backgroundColor=selected?HostSelectedSurface():[HostSecondaryText() colorWithAlphaComponent:.06];
+    poster.layer.borderWidth=0;
+    CGFloat inner=CGRectGetWidth(poster.bounds);
+    logo.frame=CGRectMake(10,18,MAX(1,inner-20),headerHeight-36);
+    logo.hidden=!showChannelLogo;
+    brand.hidden=showChannelLogo;
+    brand.text=titleText;
+    brand.font=title.font;
+    brand.textColor=selected?HostAccent():HostText();
+    brand.frame=CGRectMake(4,18,labelWidth,headerHeight-36);
+    number.frame=CGRectMake(6,headerHeight-16,28,12);
+    selectedMark.frame=CGRectMake(MAX(2,inner-20),3,16,16);
+    selectedMark.hidden=!selected;
+    selectedMark.backgroundColor=UIColor.clearColor;
+    selectedMark.tintColor=HostAccent();
+    title.hidden=!showChannelLogo;
+    title.text=titleText;
+    title.frame=CGRectMake(8,posterHeight+7,labelWidth,titleHeight);
+    CGFloat subtitleTop=posterHeight+titleHeight+10;
+    NSArray<NSString *> *lines=[subtitleText componentsSeparatedByString:@"\n"];
+    subtitle.text=lines.firstObject;
+    subtitle.numberOfLines=lines.count>1?1:2;
+    CGFloat lineHeight=ceil(subtitle.font.lineHeight);
+    subtitle.frame=CGRectMake(8,subtitleTop,labelWidth,lineHeight*subtitle.numberOfLines);
+    UILabel *metadata=(UILabel *)[cell.contentView viewWithTag:4110];
+    if(!metadata){
+        metadata=[UILabel new];metadata.tag=4110;
+        [cell.contentView addSubview:metadata];
+    }
+    metadata.hidden=lines.count<2;
+    metadata.text=lines.lastObject;
+    metadata.font=subtitle.font;
+    metadata.textColor=HostSecondaryText();
+    metadata.frame=CGRectMake(8,subtitleTop+lineHeight+1,labelWidth,lineHeight);
+    NSDictionary *schedule=self.epgCache[channelID];
+    double start=[schedule[@"programStart"] isKindOfClass:NSNumber.class]?[schedule[@"programStart"] doubleValue]:0;
+    double end=[schedule[@"programEnd"] isKindOfClass:NSNumber.class]?[schedule[@"programEnd"] doubleValue]:0;
+    double now=NSDate.date.timeIntervalSince1970;
+    UIView *progress=[poster viewWithTag:4111];
+    BOOL timed=start>0 && start<=now && now<end && isfinite(end) && [schedule[@"now"] length];
+    if(timed){
+        if(!progress){progress=[UIView new];progress.tag=4111;progress.layer.cornerRadius=1;[poster addSubview:progress];}
+        progress.backgroundColor=selected?HostAccent():[HostSecondaryText() colorWithAlphaComponent:.55];
+        progress.frame=CGRectMake(8,headerHeight-3,MAX(0,inner-16)*(now-start)/(end-start),2);
+    }
+    progress.hidden=!timed;
+    logo.image=nil;logo.backgroundColor=UIColor.clearColor;logo.layer.cornerRadius=0;logo.clipsToBounds=NO;
+    logo.accessibilityIdentifier=nil;
+    if(showChannelLogo && logoURL.length){[self loadLogo:logoURL into:logo];}
+    else if(showChannelLogo){
+        logo.image=CCTVChannelLogoImage(ch);
+        logo.accessibilityIdentifier=[@"channel-logo:" stringByAppendingString:channelID];
+        BOOL dark=CCTVChannelNeedsDarkLogoBacking(ch,channelID);
+        logo.backgroundColor=dark?[UIColor colorWithWhite:.10 alpha:1]:UIColor.clearColor;
+        logo.layer.cornerRadius=dark?5:0;logo.clipsToBounds=dark;
+    }
     BOOL showPreview=[ProfileStore isChannelPreviewEnabledForChannel:ch];
     UIImage *previewImg=showPreview?[self previewImageForChannel:ch]:nil;
     previewView.hidden=(previewImg==nil);previewView.frame=poster.bounds;
@@ -565,12 +630,14 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     if(showTelemetry){
         UIColor *tColor=nil;NSString *tText=[self telemetryBadgeTextForChannel:ch color:&tColor];
         telemetryBadge.text=tText;telemetryBadge.textColor=tColor?:HostSecondaryText();
-        telemetryBadge.frame=CGRectMake(34,posterHeight-15,MAX(1,width-39),12);
+        telemetryBadge.frame=CGRectMake(34,headerHeight-16,MAX(1,inner-39),12);
         if(!collectionView.isDragging && !collectionView.isDecelerating)[self probeTelemetryForChannel:ch];
     }else{
         telemetryBadge.text=nil;
     }
-    number.text=[NSString stringWithFormat:@"%03lu",(unsigned long)ip.item+1];title.textColor=selected?HostAccent():HostText();cell.contentView.backgroundColor=selected?HostSelectedSurface():UIColor.clearColor;
+    number.text=[NSString stringWithFormat:@"%03lu",(unsigned long)ip.item+1];title.textColor=selected?HostAccent():HostText();cell.contentView.backgroundColor=selected?HostSelectedSurface():HostCard();
+    cell.contentView.layer.borderWidth=selected?1:0;
+    HostSetLayerBorderColor(cell.contentView,[HostAccent() colorWithAlphaComponent:.38]);
     cell.accessibilityIdentifier=[@"channel-card-" stringByAppendingString:channelID];cell.accessibilityLabel=name;cell.accessibilityValue=[self telemetryAccessibilityValueForChannel:ch selected:selected];cell.accessibilityHint=@"轻点播放，长按选择线路与节目单";
     if(!self.epgCache[channelID] && !collectionView.isDragging && !collectionView.isDecelerating){[self loadEPGForChannel:channelID channel:ch section:ip];}return cell;
 }
@@ -681,11 +748,11 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     BOOL playing = [cid isEqualToString:self.channelID];
     NSString *title = [ch[@"name"] isKindOfClass:NSString.class] ? ch[@"name"] : cid;
     if ([self.favorites containsObject:cid]) title = [@"★ " stringByAppendingString:title];
-    cell.textLabel.text = playing ? [NSString stringWithFormat:@"● %@", title] : title;
+    cell.textLabel.text = title;
     cell.textLabel.textColor = playing ? HostAccent() : HostText();
     cell.backgroundColor=playing?HostSelectedSurface():HostCard();
     cell.layer.cornerRadius=13; cell.layer.cornerCurve=kCACornerCurveContinuous; cell.clipsToBounds=YES;
-    cell.layer.borderWidth=playing?1.1:0.6; HostSetLayerBorderColor(cell,playing?HostAccent():HostBorder());
+    cell.layer.borderWidth=playing?.5:0; HostSetLayerBorderColor(cell,[HostAccent() colorWithAlphaComponent:.32]);
     if(playing){UIImageView *check=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark.circle.fill"]];check.tintColor=HostAccent();check.accessibilityLabel=@"正在播放";cell.accessoryView=check;cell.accessoryType=UITableViewCellAccessoryNone;}
     else {cell.accessoryView=nil;cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;}
     cell.accessibilityIdentifier=[@"channel-row-" stringByAppendingString:cid];
@@ -695,6 +762,7 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     NSString *logo = [ch[@"logo"] isKindOfClass:NSString.class] ? ch[@"logo"] : @"";
     BOOL showChannelLogo = [ProfileStore isChannelLogoEnabledForChannel:ch];
     cell.imageView.hidden = !showChannelLogo;
+    if(!showChannelLogo)cell.imageView.accessibilityIdentifier=nil;
     cell.separatorInset = UIEdgeInsetsMake(0, showChannelLogo ? 80 : 16, 0, 0);
     if (!showChannelLogo) {cell.imageView.image=nil;cell.imageView.backgroundColor=UIColor.clearColor;cell.imageView.layer.cornerRadius=0;cell.imageView.clipsToBounds=NO;}
     else if (logo.length) {cell.imageView.image=nil;cell.imageView.backgroundColor=UIColor.clearColor;cell.imageView.layer.cornerRadius=0;cell.imageView.clipsToBounds=NO;[self loadLogo:logo into:cell.imageView];}

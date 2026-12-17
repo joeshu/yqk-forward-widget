@@ -149,6 +149,9 @@
     _editor.delegate = self;
     _editor.backgroundColor = HostCard();
     _editor.textColor = HostText();
+    _editor.textContainerInset = UIEdgeInsetsMake(14,12,14,12);
+    _editor.textContainer.lineFragmentPadding = 0;
+    _editor.tintColor = HostAccent();
     HostApplyContinuousCorners(_editor, kHostRadiusCard);
     _editor.layer.cornerCurve = kCACornerCurveContinuous;
     _editor.layer.borderWidth = 0.6;

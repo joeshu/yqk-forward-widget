@@ -203,7 +203,7 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertIn('CGFloat overlayTop=overlayInsets.top', self.root)
         self.assertIn('CGFloat bottom = overlayInsets.bottom', self.root)
         self.assertNotIn('expandedLive?0:(self.fullscreen?safe.top:0)', self.root)
-        self.assertIn('self.liveResourceCapsule.frame=CGRectMake(safe.left+14,top+4,capsuleWidth,36)', self.root)
+        self.assertIn('self.liveResourceCapsule.frame=CGRectMake(safe.left+14,top+4,capsuleWidth,44)', self.root)
         self.assertIn('@"immersiveTopVersion":@1', self.root)
         self.assertIn('if(oldTopGeometry){gridY-=topInset;listY-=self.table.contentInset.top;}', self.root)
         self.assertIn('[feed.topAnchor constraintEqualToAnchor:self.view.topAnchor]', self.detail)

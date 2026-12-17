@@ -86,7 +86,8 @@ class ResourcePage2026PolishTests(unittest.TestCase):
         self.assertIn('@"square.grid.2x2"', wf)
 
         svc = read_source("ServicesViewController.m")
-        self.assertIn("if([PyHost isRunningServiceIdentifier:identifier]){c.layer.borderWidth=1.05;HostSetLayerBorderColor(c,HostAccent());}", svc)
+        self.assertIn("c.imageView.tintColor=pending?UIColor.systemOrangeColor:(running?UIColor.systemGreenColor:UIColor.systemGrayColor);", svc)
+        self.assertNotIn("c.layer.borderWidth=1.05", svc)
         self.assertIn("control.layer.cornerRadius=14;", svc)
 
     def test_09_player_upper_half_shadow_removed_and_background_auto_advance_enabled(self):

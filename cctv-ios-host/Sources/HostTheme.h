@@ -73,7 +73,9 @@ static inline UIColor *HostGlassTint(void) {
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits){return [HostThemePalette effectivePaletteForDark:traits.userInterfaceStyle==UIUserInterfaceStyleDark].glassTint;}];
 }
 static inline UIColor *HostBorder(void) {
-    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits){return [HostThemePalette effectivePaletteForDark:traits.userInterfaceStyle==UIUserInterfaceStyleDark].border;}];
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits){UIColor *edge=[HostThemePalette effectivePaletteForDark:traits.userInterfaceStyle==UIUserInterfaceStyleDark].border;
+        if(traits.accessibilityContrast==UIAccessibilityContrastHigh || UIAccessibilityIsReduceTransparencyEnabled())return edge;
+        return [edge colorWithAlphaComponent:CGColorGetAlpha(edge.CGColor)*0.72];}];
 }
 static inline UIColor *HostSeparator(void) {
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits){return [HostThemePalette effectivePaletteForDark:traits.userInterfaceStyle==UIUserInterfaceStyleDark].separator;}];
@@ -164,7 +166,7 @@ static inline void HostStyleGlassCard(UIView *view, CGFloat radius) {
     specularRim.frame=CGRectMake(0,0,CGRectGetWidth(view.bounds),MIN(1.0,CGRectGetHeight(view.bounds)));
     view.backgroundColor=UIColor.clearColor;
     HostApplyContinuousCorners(view,radius);
-    view.layer.borderWidth=UIAccessibilityDarkerSystemColorsEnabled()?1.5:.75;
+    view.layer.borderWidth=UIAccessibilityDarkerSystemColorsEnabled()?1.5:.5;
     HostSetLayerBorderColor(view,HostBorder());
     view.clipsToBounds=YES;
 }
@@ -173,7 +175,7 @@ static inline void HostStyleSurfaceCard(UIView *view, CGFloat radius) {
     if(!view)return;
     view.backgroundColor=HostCard();
     HostApplyContinuousCorners(view,radius);
-    view.layer.borderWidth=UIAccessibilityDarkerSystemColorsEnabled()?1.4:.75;
+    view.layer.borderWidth=UIAccessibilityDarkerSystemColorsEnabled()?1.4:.5;
     HostSetLayerBorderColor(view,HostBorder());
     view.clipsToBounds=YES;
 }
@@ -255,11 +257,11 @@ static inline void HostStylePillButton(UIButton *button, BOOL primary) {
     HostInstallPressFeedback(button);
     button.contentEdgeInsets = UIEdgeInsetsMake(10, 16, 10, 16);
     HostApplyContinuousCorners(button, 15.0);
-    button.layer.borderWidth = UIAccessibilityDarkerSystemColorsEnabled() ? 1.2 : (primary ? 0.5 : 0.75);
+    button.layer.borderWidth = UIAccessibilityDarkerSystemColorsEnabled() ? 1.2 : (primary ? 0 : 0.5);
     HostSetLayerBorderColor(button,primary?[HostOnAccent() colorWithAlphaComponent:0.24]:HostBorder());
     button.backgroundColor = primary ? HostAccentFill() : HostNeutralSurface();
     [button setTitleColor:primary?HostOnAccent():HostText() forState:UIControlStateNormal];
-    [button setTitleColor:HostSecondaryText() forState:UIControlStateHighlighted];
+    [button setTitleColor:primary?HostOnAccent():HostSecondaryText() forState:UIControlStateHighlighted];
     button.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
     button.titleLabel.adjustsFontForContentSizeCategory=YES;
     button.titleLabel.layer.shadowColor = UIColor.clearColor.CGColor;

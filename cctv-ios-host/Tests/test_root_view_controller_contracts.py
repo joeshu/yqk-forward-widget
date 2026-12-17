@@ -262,7 +262,7 @@ class RootViewControllerSourceContracts(unittest.TestCase):
         # Step 3：展开直播的唯一判定收敛到 isExpandedLivePlayerVisible。
         self.assertIn('- (BOOL)isExpandedLivePlayerVisible {', TEXT)
         self.assertIn('return !self.fullscreen && [self hasVisibleExpandedLivePlayer]', TEXT)
-        self.assertIn('CGFloat capsuleRowHeight=expandedLive?44:0', layout)
+        self.assertIn('CGFloat capsuleRowHeight=expandedLive?52:0', layout)
         self.assertIn('tabContentInset=MAX(8,height-tabY+8)', layout)
         self.assertIn('MAX(0,contentBottom-pageTop)', layout)
         self.assertNotIn('height-safe.bottom-152', layout)

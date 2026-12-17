@@ -94,7 +94,7 @@ class MediaLibraryRound2Tests(unittest.TestCase):
     def test_feed_status_label_height_follows_dynamic_type(self):
         # feed 海报 cell 的片名/副标题用 preferredFont + adjustsFont，
         # 行高按当前字号的 lineHeight 算，超大字体下不截断。
-        self.assertIn("self.nameLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];self.nameLabel.adjustsFontForContentSizeCategory=YES", FEED)
+        self.assertIn("self.nameLabel.font=HostRoundedFont(16,UIFontWeightSemibold,UIFontTextStyleSubheadline);self.nameLabel.adjustsFontForContentSizeCategory=YES", FEED)
         self.assertIn("self.detailLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];self.detailLabel.adjustsFontForContentSizeCategory=YES", FEED)
         self.assertIn("CGFloat titleHeight=ceil(self.nameLabel.font.lineHeight)*2,detailHeight=ceil(self.detailLabel.font.lineHeight)", FEED)
 

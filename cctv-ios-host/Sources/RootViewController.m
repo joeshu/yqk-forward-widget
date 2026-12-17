@@ -452,7 +452,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
 }
 
 - (UIStatusBarStyle)preferredStatusBarStyle {
-    if(self.fullscreen||[self hasVisibleExpandedLivePlayer])return UIStatusBarStyleLightContent;
+    if(self.fullscreen)return UIStatusBarStyleLightContent; // Inline video starts below the themed status area.
     if(@available(iOS 13.0,*)){
         UIUserInterfaceStyle style=self.navigationController.overrideUserInterfaceStyle;
         if(style==UIUserInterfaceStyleUnspecified)style=self.traitCollection.userInterfaceStyle;
@@ -1051,12 +1051,12 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
 - (void)buildBottomBar {
     self.bottomBarBackdrop=[UIView new];self.bottomBarBackdrop.backgroundColor=UIColor.clearColor;self.bottomBarBackdrop.opaque=NO;self.bottomBarBackdrop.userInteractionEnabled=NO;self.bottomBarBackdrop.layer.cornerRadius=0;self.bottomBarBackdrop.clipsToBounds=NO;
     self.bottomDockFadeGradient=[CAGradientLayer layer];self.bottomDockFadeGradient.colors=@[(id)[HostBackground() colorWithAlphaComponent:0.0].CGColor,(id)[HostBackground() colorWithAlphaComponent:0.78].CGColor,(id)[HostBackground() colorWithAlphaComponent:0.96].CGColor];self.bottomDockFadeGradient.locations=@[@0,@0.42,@1];[self.bottomBarBackdrop.layer addSublayer:self.bottomDockFadeGradient];
-    self.bottomDockGlass=[[UIVisualEffectView alloc] initWithEffect:HostGlassBlur()];HostRegisterGlassEffectView(self.bottomDockGlass);self.bottomDockGlass.userInteractionEnabled=NO;self.bottomDockGlass.layer.cornerRadius=27;self.bottomDockGlass.layer.cornerCurve=kCACornerCurveContinuous;self.bottomDockGlass.clipsToBounds=YES;self.bottomDockGlass.layer.borderWidth=0.85;HostSetLayerBorderColor(self.bottomDockGlass,HostBorder());
+    self.bottomDockGlass=[[UIVisualEffectView alloc] initWithEffect:HostGlassBlur()];HostRegisterGlassEffectView(self.bottomDockGlass);self.bottomDockGlass.userInteractionEnabled=NO;self.bottomDockGlass.layer.cornerRadius=27;self.bottomDockGlass.layer.cornerCurve=kCACornerCurveContinuous;self.bottomDockGlass.clipsToBounds=YES;self.bottomDockGlass.layer.borderWidth=0.5;HostSetLayerBorderColor(self.bottomDockGlass,HostBorder());
     [self.bottomBarBackdrop addSubview:self.bottomDockGlass];
     [self.view addSubview:self.bottomBarBackdrop];
     self.liveMiniPlayerBar=[UIView new];self.liveMiniPlayerBar.hidden=YES;self.liveMiniPlayerBar.accessibilityIdentifier=@"live.mini-player.bar";HostStyleGlassCard(self.liveMiniPlayerBar,20);
     self.liveMiniPlayerLabel=[UILabel new];self.liveMiniPlayerLabel.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]];self.liveMiniPlayerLabel.adjustsFontForContentSizeCategory=YES;self.liveMiniPlayerLabel.textColor=HostText();self.liveMiniPlayerLabel.lineBreakMode=NSLineBreakByTruncatingTail;[self.liveMiniPlayerBar addSubview:self.liveMiniPlayerLabel];
-    self.liveMiniPlayerResumeButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.liveMiniPlayerResumeButton setTitle:@"继续直播" forState:UIControlStateNormal];HostStylePillButton(self.liveMiniPlayerResumeButton,YES);self.liveMiniPlayerResumeButton.layer.cornerRadius=14;self.liveMiniPlayerResumeButton.contentEdgeInsets=UIEdgeInsetsMake(5,12,5,12);self.liveMiniPlayerResumeButton.accessibilityIdentifier=@"live.mini-player.resume";[self.liveMiniPlayerResumeButton addTarget:self action:@selector(resumeSuspendedLiveFromMiniBar) forControlEvents:UIControlEventTouchUpInside];[self.liveMiniPlayerBar addSubview:self.liveMiniPlayerResumeButton];
+    self.liveMiniPlayerResumeButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.liveMiniPlayerResumeButton setTitle:@"继续直播" forState:UIControlStateNormal];HostStylePillButton(self.liveMiniPlayerResumeButton,YES);self.liveMiniPlayerResumeButton.layer.cornerRadius=22;self.liveMiniPlayerResumeButton.titleLabel.adjustsFontSizeToFitWidth=YES;self.liveMiniPlayerResumeButton.titleLabel.minimumScaleFactor=0.35;self.liveMiniPlayerResumeButton.contentEdgeInsets=UIEdgeInsetsMake(4,8,4,8);self.liveMiniPlayerResumeButton.accessibilityIdentifier=@"live.mini-player.resume";[self.liveMiniPlayerResumeButton addTarget:self action:@selector(resumeSuspendedLiveFromMiniBar) forControlEvents:UIControlEventTouchUpInside];[self.liveMiniPlayerBar addSubview:self.liveMiniPlayerResumeButton];
     self.liveMiniPlayerCloseButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.liveMiniPlayerCloseButton setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];self.liveMiniPlayerCloseButton.tintColor=HostSecondaryText();self.liveMiniPlayerCloseButton.accessibilityIdentifier=@"live.mini-player.close";self.liveMiniPlayerCloseButton.accessibilityLabel=@"关闭直播挂起提示";[self.liveMiniPlayerCloseButton addTarget:self action:@selector(dismissSuspendedLiveMiniBar) forControlEvents:UIControlEventTouchUpInside];[self.liveMiniPlayerBar addSubview:self.liveMiniPlayerCloseButton];
     [self.view addSubview:self.liveMiniPlayerBar];
     self.hostTabController=[HostTabBarController new];[self addChildViewController:self.hostTabController];self.bottomBar=self.hostTabController.stackView;__weak typeof(self) weakTabOwner=self;self.hostTabController.onSelect=^(UIButton *button){[weakTabOwner bottomTabTapped:button];};
@@ -1066,8 +1066,8 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     NSArray<NSString *> *identifiers=@[@"tab.live",@"tab.channels",@"tab.vod",@"tab.resources",@"tab.settings"];
     NSArray *icons=@[@"tv.fill",@"play.rectangle.on.rectangle",@"house.fill",@"square.stack.3d.up.fill",@"gearshape.fill"];
     for (NSInteger i=0;i<titles.count;i++) {
-        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem]; b.tag=i;HostInstallPressFeedback(b);
-        UIButtonConfiguration *cfg=[UIButtonConfiguration plainButtonConfiguration]; cfg.title=titles[i]; cfg.image=[UIImage systemImageNamed:icons[i]]; cfg.imagePlacement=NSDirectionalRectEdgeTop; cfg.imagePadding=3; cfg.cornerStyle=UIButtonConfigurationCornerStyleCapsule; cfg.contentInsets=NSDirectionalEdgeInsetsMake(6,3,6,3); cfg.preferredSymbolConfigurationForImage=[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium]; cfg.baseForegroundColor=(i==0?HostAccent():HostSecondaryText()); cfg.background.backgroundColor=i==0?HostSelectedSurface():UIColor.clearColor; cfg.titleTextAttributesTransformer=^(NSDictionary<NSAttributedStringKey,id> *attributes){NSMutableDictionary *result=[attributes mutableCopy];result[NSFontAttributeName]=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption2] scaledFontForFont:[UIFont systemFontOfSize:11 weight:(i==0?UIFontWeightSemibold:UIFontWeightMedium)]];return result;}; b.configuration=cfg;
+        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem]; b.tag=i;
+        UIButtonConfiguration *cfg=[UIButtonConfiguration plainButtonConfiguration]; cfg.title=titles[i]; cfg.image=[UIImage systemImageNamed:icons[i]]; cfg.imagePlacement=NSDirectionalRectEdgeTop; cfg.imagePadding=2; cfg.cornerStyle=UIButtonConfigurationCornerStyleCapsule; cfg.contentInsets=NSDirectionalEdgeInsetsMake(3,1,3,1); cfg.preferredSymbolConfigurationForImage=[UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightMedium]; cfg.baseForegroundColor=(i==0?HostAccent():HostSecondaryText()); cfg.background.backgroundColor=i==0?HostSelectedSurface():UIColor.clearColor; cfg.titleTextAttributesTransformer=^(NSDictionary<NSAttributedStringKey,id> *attributes){NSMutableDictionary *result=[attributes mutableCopy];result[NSFontAttributeName]=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption2] scaledFontForFont:[UIFont systemFontOfSize:11 weight:(i==0?UIFontWeightSemibold:UIFontWeightMedium)]];return result;}; b.configuration=cfg;
         b.accessibilityLabel=accessibilityLabels[i]; b.accessibilityIdentifier=identifiers[i];
         b.accessibilityHint=accessibilityHints[i];
         b.accessibilityTraits=UIAccessibilityTraitButton|(i==0?UIAccessibilityTraitSelected:0);b.accessibilityValue=i==0?@"已选中":@"未选中";
@@ -1138,6 +1138,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
 - (void)dismissSuspendedLiveMiniBar {
     self.livePlaybackSuspendedForNavigation=NO;
     self.liveMiniPlayerBar.hidden=YES;
+    [self.view setNeedsLayout];
 }
 
 - (void)configureLiveSleepTimerMinutes:(NSInteger)minutes {
@@ -1160,8 +1161,10 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
         if(button.tag>=0&&button.tag<titles.count){configuration.title=titles[button.tag];__weak typeof(self) weakSelf=self;configuration.titleTextAttributesTransformer=^NSDictionary<NSAttributedStringKey,id> *(NSDictionary<NSAttributedStringKey,id> *attributes){NSMutableDictionary *result=[attributes mutableCopy];RootViewController *owner=weakSelf;UITraitCollection *traits=owner?owner.traitCollection:UITraitCollection.currentTraitCollection;result[NSFontAttributeName]=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption2] scaledFontForFont:[UIFont systemFontOfSize:11 weight:(selected?UIFontWeightSemibold:UIFontWeightMedium)] compatibleWithTraitCollection:traits];return result;};}
         configuration.baseForegroundColor=selected?HostAccent():HostSecondaryText();
         configuration.background.backgroundColor=selected?HostSelectedSurface():UIColor.clearColor;
-        configuration.background.strokeColor=selected?[HostAccent() colorWithAlphaComponent:0.35]:UIColor.clearColor;
-        configuration.background.strokeWidth=selected?0.5:0;
+        configuration.background.strokeWidth=0;
+        configuration.background.backgroundInsets=NSDirectionalEdgeInsetsMake(3,1,3,1);
+        NSArray *symbols=selected ? @[@"tv.fill",@"play.rectangle.on.rectangle.fill",@"play.rectangle.fill",@"square.stack.3d.up.fill",@"gearshape.fill"] : @[@"tv",@"play.rectangle.on.rectangle",@"play.rectangle",@"square.stack.3d.up",@"gearshape"];
+        configuration.image=[UIImage systemImageNamed:symbols[button.tag]] ?: configuration.image;
         button.configuration=configuration;
         button.accessibilityTraits=UIAccessibilityTraitButton|(selected?UIAccessibilityTraitSelected:0);
         button.accessibilityValue=selected?@"已选中":@"未选中";
@@ -1175,6 +1178,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     if(!self.restoringLastTab&&self.activeTab<2){NSDictionary *state=@{@"query":self.query?:@"",@"group":@(self.groupControl.selectedSegmentIndex),@"gridY":@(self.channelGrid.contentOffset.y),@"listY":@(self.table.contentOffset.y),@"source":self.activeSource?:@"",@"catchup":@(self.catchupOnlyFilter),@"groupTitle":[self.groupControl titleForSegmentAtIndex:MAX(0,self.groupControl.selectedSegmentIndex)]?:@"",@"immersiveTopVersion":@1};self.catalogStates[@(self.activeTab)]=state;[[NSUserDefaults standardUserDefaults] setObject:state forKey:[NSString stringWithFormat:@"cctv.catalogState.%ld",(long)self.activeTab]];}
     if(self.restoringLastTab)[RuntimeDiagnostics.shared recordEvent:@"ui_session_tab_restored" category:@"lifecycle" fields:@{@"tab_index":@(sender.tag),@"automatic_content_load":@NO}];
     self.activeTab=sender.tag;
+    [self setNeedsStatusBarAppearanceUpdate];
     // Unify 2026 Spatial Glass theme across all 5 tabs.
     self.navigationController.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();
     if(sender.tag<2)self.liveMiniPlayerBar.hidden=YES;
@@ -1310,12 +1314,13 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
         self.tabPage.view.hidden=YES;
     } else {
         BOOL catalog=self.activeTab<2;
-        CGFloat capsuleRowHeight=expandedLive?44:0;
+        CGFloat capsuleRowHeight=expandedLive?52:0;
+        BOOL topControls=expandedLive&&catalog&&w-safe.left-safe.right>=300;
         CGFloat playerTop=expandedLive?top+capsuleRowHeight:0;
         CGFloat ph=expandedLive?MIN(w*9.0/16.0,MAX(120,(height-safe.bottom-playerTop)*0.50)):0;
         self.playerBox.frame=CGRectMake(0,playerTop,w,ph);self.playerBox.hidden=!catalog||!expandedLive;
         self.liveResourceCapsule.hidden=!catalog||!expandedLive;
-        if(!self.liveResourceCapsule.hidden){CGFloat maximumWidth=MAX(0,w-safe.left-safe.right-28);CGFloat naturalWidth=[self.liveResourceCapsule sizeThatFits:CGSizeMake(maximumWidth,36)].width;CGFloat capsuleWidth=MIN(maximumWidth,MIN(270,MAX(150,naturalWidth)));self.liveResourceCapsule.frame=CGRectMake(safe.left+14,top+4,capsuleWidth,36);}
+        if(!self.liveResourceCapsule.hidden){CGFloat maximumWidth=MAX(0,w-safe.left-safe.right-28-(topControls?152:0));CGFloat naturalWidth=[self.liveResourceCapsule sizeThatFits:CGSizeMake(maximumWidth,44)].width;CGFloat capsuleWidth=MIN(maximumWidth,MIN(270,MAX(150,naturalWidth)));self.liveResourceCapsule.frame=CGRectMake(safe.left+14,top+4,capsuleWidth,44);}
         CGFloat playerBottom=expandedLive?playerTop+ph:top;
         CGFloat y=playerBottom;
         // 大字体下分段标题行高会超过 32pt 固定高度而被裁：按缩放后行高给高度。
@@ -1323,16 +1328,39 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
         CGFloat segmentHeight=MAX(32,ceil(segmentFont.lineHeight)+14);
         self.groupControl.frame=CGRectMake(12,y+6,w-24,segmentHeight);self.groupControl.hidden=!catalog||expandedLive;self.playerTabs.frame=CGRectMake(12,y+6,w-24,segmentHeight);self.playerTabs.hidden=!catalog||!expandedLive;
         self.versionLabel.hidden=YES;
-        UIFont *tabLabelFont=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption2] scaledFontForFont:[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold] compatibleWithTraitCollection:self.traitCollection];CGFloat tabHeight=MAX(58,ceil(20+3+tabLabelFont.lineHeight+16)),dockWidth=MIN(MAX(0,w-20),540),dockX=MAX(10,(w-dockWidth)/2),tabY=MAX(0,height-safe.bottom-tabHeight),tabContentInset=MAX(8,height-tabY+8);self.bottomBarBackdrop.frame=CGRectMake(0,tabY,w,MAX(tabHeight,height-tabY));self.bottomDockFadeGradient.frame=self.bottomBarBackdrop.bounds;self.bottomDockGlass.frame=CGRectMake(dockX,2,dockWidth,tabHeight-4);self.bottomDockGlass.layer.cornerRadius=(tabHeight-4)/2;self.bottomBar.frame=CGRectMake(dockX+4,tabY+2,MAX(0,dockWidth-8),tabHeight-4);self.bottomBar.layer.cornerRadius=(tabHeight-4)/2;self.bottomBar.hidden=NO;self.bottomBarBackdrop.hidden=NO;
-        BOOL showMiniBar=self.livePlaybackSuspendedForNavigation&&self.channelID.length&&self.activeTab>=2;self.liveMiniPlayerBar.hidden=!showMiniBar;if(showMiniBar){CGFloat miniW=MIN(w-28,520),miniH=48;BOOL axLarge=UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);self.liveMiniPlayerLabel.numberOfLines=axLarge?2:1;self.liveMiniPlayerBar.frame=CGRectMake((w-miniW)/2,MAX(top+8,tabY-miniH-8),miniW,miniH);self.liveMiniPlayerCloseButton.frame=CGRectMake(miniW-46,2,44,44);self.liveMiniPlayerResumeButton.frame=CGRectMake(miniW-142,2,88,44);self.liveMiniPlayerLabel.frame=CGRectMake(14,0,MAX(0,miniW-158),miniH);}
+        UIFont *tabLabelFont=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption2] scaledFontForFont:[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold] compatibleWithTraitCollection:self.traitCollection];CGFloat tabHeight=MAX(58,ceil(20+3+tabLabelFont.lineHeight+16)),dockWidth=MIN(MAX(0,w-safe.left-safe.right-20),540),dockX=safe.left+MAX(10,(w-safe.left-safe.right-dockWidth)/2),tabY=MAX(0,height-safe.bottom-tabHeight),tabContentInset=MAX(8,height-tabY+8);self.bottomBarBackdrop.frame=CGRectMake(0,tabY,w,MAX(tabHeight,height-tabY));self.bottomDockGlass.frame=CGRectMake(dockX,2,dockWidth,tabHeight-4);self.bottomDockGlass.layer.cornerRadius=(tabHeight-4)/2;self.bottomBar.frame=CGRectMake(dockX+4,tabY+2,MAX(0,dockWidth-8),tabHeight-4);self.bottomBar.layer.cornerRadius=(tabHeight-4)/2;self.bottomBar.hidden=NO;self.bottomBarBackdrop.hidden=NO;
+        BOOL showMiniBar=self.livePlaybackSuspendedForNavigation&&self.channelID.length&&self.activeTab>=2;self.liveMiniPlayerBar.hidden=!showMiniBar;
+        CGFloat pageBottomInset=tabContentInset+(showMiniBar?56:0);
+        if(showMiniBar){
+            CGFloat miniW=dockWidth,miniH=48;
+            BOOL axLarge=UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+            self.liveMiniPlayerLabel.numberOfLines=axLarge?2:1;
+            CGFloat lineHeight=self.liveMiniPlayerLabel.font.lineHeight;
+            miniH=MAX(miniH,ceil(lineHeight*self.liveMiniPlayerLabel.numberOfLines)+12);
+            self.liveMiniPlayerBar.frame=CGRectMake(dockX,tabY-miniH-8,miniW,miniH);
+            CGRect closeFrame=CGRectMake(miniW-46,2,44,44);
+            CGRect resumeFrame=CGRectMake(miniW-142,2,88,44);
+            closeFrame.origin.y=resumeFrame.origin.y=floor((miniH-44)/2);
+            self.liveMiniPlayerCloseButton.frame=closeFrame;
+            self.liveMiniPlayerResumeButton.frame=resumeFrame;
+            self.liveMiniPlayerLabel.frame=CGRectMake(14,0,MAX(0,CGRectGetMinX(resumeFrame)-22),miniH);
+            pageBottomInset=MAX(pageBottomInset,height-CGRectGetMinY(self.liveMiniPlayerBar.frame)+8);
+        }
+        // Extend the existing fade behind the suspended channel, without adding a blur layer.
+        CGFloat fadeRise=showMiniBar ? pageBottomInset-tabContentInset+12 : 0;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        self.bottomDockFadeGradient.frame=CGRectMake(0,-fadeRise,w,CGRectGetHeight(self.bottomBarBackdrop.bounds)+fadeRise);
+        [CATransaction commit];
         CGFloat contentY=y+6+segmentHeight+4;CGFloat contentBottom=height;CGFloat catalogBottomInset=tabContentInset+62;
-        CGFloat floatingPillExtra=catalog?18:0;
+        if(topControls)catalogBottomInset=tabContentInset;
+        CGFloat floatingPillExtra=catalog&&!topControls?18:0;
         CGRect frame=CGRectMake(0,0,w,MAX(0,contentBottom));UIEdgeInsets catalogInsets=UIEdgeInsetsMake(contentY,0,catalogBottomInset+floatingPillExtra,0);CCTVApplyImmersiveScrollGeometry(self.table,frame,catalogInsets);CCTVApplyImmersiveScrollGeometry(self.channelGrid,frame,catalogInsets);
         self.table.hidden=!catalog||self.gridMode||self.playbackPanel!=nil;self.channelGrid.hidden=!catalog||!self.gridMode||self.playbackPanel!=nil;self.playbackPanel.view.frame=[self.playbackPanel isKindOfClass:CCTVPlaybackListPanelController.class]?frame:CGRectMake(0,contentY,w,MAX(0,contentBottom-contentY));self.playbackPanel.view.hidden=!catalog;if([self.playbackPanel isKindOfClass:CCTVPlaybackListPanelController.class]){UITableView *panelTable=((CCTVPlaybackListPanelController *)self.playbackPanel).tableView;CCTVApplyImmersiveScrollGeometry(panelTable,panelTable.frame,catalogInsets);}else if([self.playbackPanel isKindOfClass:EPGViewController.class]){UITableView *epgTable=[self.playbackPanel valueForKey:@"table"];if([epgTable isKindOfClass:UITableView.class])epgTable.contentInset=UIEdgeInsetsMake(0,0,catalogBottomInset,0);}
         // Every tab page owns the full root bounds. Child controls use their
         // safe-area guides, while their backgrounds and scroll views can pass
         // behind the status and navigation bars.
-        BOOL resourcePage=[self.tabPage isKindOfClass:ConfigCenterViewController.class];CGFloat pageTop=0;CGFloat pageBottomInset=tabContentInset+(showMiniBar?56:0);self.tabPage.view.frame=CGRectMake(0,pageTop,w,MAX(0,contentBottom-pageTop));if(resourcePage){[(ConfigCenterViewController *)self.tabPage setTopSafeAreaInset:top];[(ConfigCenterViewController *)self.tabPage setBottomOverlayInset:pageBottomInset];}else if([self.tabPage isKindOfClass:MediaBrowserViewController.class]){[(MediaBrowserViewController *)self.tabPage setTopSafeAreaInset:top];[(MediaBrowserViewController *)self.tabPage setBottomOverlayInset:pageBottomInset];}else if([self.tabPage isKindOfClass:SettingsViewController.class])[(SettingsViewController *)self.tabPage setBottomOverlayInset:pageBottomInset];
+        BOOL resourcePage=[self.tabPage isKindOfClass:ConfigCenterViewController.class];CGFloat pageTop=0;self.tabPage.view.frame=CGRectMake(0,pageTop,w,MAX(0,contentBottom-pageTop));if(resourcePage){[(ConfigCenterViewController *)self.tabPage setTopSafeAreaInset:top];[(ConfigCenterViewController *)self.tabPage setBottomOverlayInset:pageBottomInset];}else if([self.tabPage isKindOfClass:MediaBrowserViewController.class]){[(MediaBrowserViewController *)self.tabPage setTopSafeAreaInset:top];[(MediaBrowserViewController *)self.tabPage setBottomOverlayInset:pageBottomInset];}else if([self.tabPage isKindOfClass:SettingsViewController.class])[(SettingsViewController *)self.tabPage setBottomOverlayInset:pageBottomInset];
         self.catalogTopImmersiveScrim.hidden=!catalog||expandedLive;
         self.catalogGroupGlassCard.hidden=!catalog||expandedLive;
         if(!self.catalogTopImmersiveScrim.hidden){
@@ -1344,7 +1372,17 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
         self.playerTopScrim.frame=CGRectMake(0,0,w,MIN(CGRectGetHeight(self.playerBox.bounds),expandedLive?48:top+24));self.playerTopGradient.frame=self.playerTopScrim.bounds;
         [self.view bringSubviewToFront:self.catalogTopImmersiveScrim];[self.view bringSubviewToFront:self.catalogGroupGlassCard];[self.view bringSubviewToFront:self.playerBox];[self.view bringSubviewToFront:self.liveResourceCapsule];[self.view bringSubviewToFront:self.groupControl];[self.view bringSubviewToFront:self.playerTabs];[self.view bringSubviewToFront:self.bottomBarBackdrop];[self.view bringSubviewToFront:self.bottomBar];if(showMiniBar)[self.view bringSubviewToFront:self.liveMiniPlayerBar];
         self.resourceActionsButton.hidden=YES;self.resourceActionsButton.frame=CGRectMake(w-safe.right-18-58,CGRectGetMinY(self.bottomBar.frame)-12-58,58,58);
-        self.catalogFloatingControls.hidden=!catalog;CGFloat controlsWidth=164,controlsHeight=54;self.catalogFloatingControls.frame=CGRectMake(MAX(12,w-safe.right-controlsWidth-14),MAX(top+8,tabY-controlsHeight-12),controlsWidth,controlsHeight);self.catalogLayoutButton.frame=CGRectMake(4,3,48,48);self.catalogFloatingAirPlayPicker.frame=CGRectMake(58,3,48,48);self.catalogMoreButton.frame=CGRectMake(112,3,48,48);[self.view bringSubviewToFront:self.catalogFloatingControls];
+        self.catalogFloatingControls.hidden=!catalog;
+        CGFloat controlsWidth=topControls?144:164, controlsHeight=topControls?44:54;
+        CGFloat buttonSize=topControls?44:48;
+        CGFloat controlsY=topControls?top+4:MAX(top+8,tabY-controlsHeight-12);
+        self.catalogFloatingControls.frame=CGRectMake(MAX(12,w-safe.right-controlsWidth-14),controlsY,controlsWidth,controlsHeight);
+        self.catalogFloatingControls.layer.cornerRadius=controlsHeight/2;
+        CGFloat buttonY=(controlsHeight-buttonSize)/2;
+        self.catalogLayoutButton.frame=CGRectMake(4,buttonY,buttonSize,buttonSize);
+        self.catalogFloatingAirPlayPicker.frame=CGRectMake((controlsWidth-buttonSize)/2,buttonY,buttonSize,buttonSize);
+        self.catalogMoreButton.frame=CGRectMake(controlsWidth-buttonSize-4,buttonY,buttonSize,buttonSize);
+        [self.view bringSubviewToFront:self.catalogFloatingControls];
     }
     UIEdgeInsets overlayInsets=[self playerOverlayInsets];
     CGFloat overlayTop=overlayInsets.top;
@@ -1518,6 +1556,8 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     self.bottomBarBackdrop.backgroundColor=UIColor.clearColor;
     UIColor *resolvedBg=[HostBackground() resolvedColorWithTraitCollection:[UITraitCollection traitCollectionWithUserInterfaceStyle:targetStyle]];
     self.bottomDockFadeGradient.colors=@[(id)[resolvedBg colorWithAlphaComponent:0.0].CGColor,(id)[resolvedBg colorWithAlphaComponent:0.78].CGColor,(id)[resolvedBg colorWithAlphaComponent:0.96].CGColor];
+    self.liveMiniPlayerLabel.textColor=HostText();self.liveMiniPlayerCloseButton.tintColor=HostSecondaryText();
+    self.liveMiniPlayerResumeButton.backgroundColor=HostAccentFill();[self.liveMiniPlayerResumeButton setTitleColor:HostOnAccent() forState:UIControlStateNormal];
     self.bottomDockGlass.effect=HostGlassBlur();
     self.bottomDockGlass.contentView.backgroundColor=UIAccessibilityIsReduceTransparencyEnabled()?HostCard():UIColor.clearColor;
     HostSetLayerBorderColor(self.bottomDockGlass,HostBorder());
@@ -1533,7 +1573,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
         UIButtonConfiguration *cfg=b.configuration;
         cfg.baseForegroundColor=selected?HostAccent():HostSecondaryText();
         cfg.background.backgroundColor=selected?HostSelectedSurface():UIColor.clearColor;
-        cfg.background.strokeColor=selected?[HostAccent() colorWithAlphaComponent:0.35]:UIColor.clearColor;
+        cfg.background.strokeWidth=0;
         b.configuration=cfg;
     }
     HostStyleNavigation(self.navigationController);

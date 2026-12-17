@@ -69,6 +69,7 @@ static const NSUInteger CCTVOfficialEPGMaximumBytes = 2 * 1024 * 1024;
             NSArray *rows = [json isKindOfClass:NSDictionary.class] ? [(NSDictionary *)json objectForKey:@"EPG"] : nil;
             if (![rows isKindOfClass:NSArray.class]) return;
             double now = NSDate.date.timeIntervalSince1970;
+            double programStart=0, programEnd=0;
             NSString *cur = nil, *nxt = nil;
             for (NSDictionary *row in rows) {
                 if (![row isKindOfClass:NSDictionary.class]) continue;
@@ -78,11 +79,11 @@ static const NSUInteger CCTVOfficialEPGMaximumBytes = 2 * 1024 * 1024;
                 if (!isfinite(s0) || !isfinite(e0) || s0 <= 0 || e0 <= s0) continue;
                 if (s0 > 1e11) s0 /= 1000; if (e0 > 1e11) e0 /= 1000;
                 NSString *title=[row[@"title"] isKindOfClass:NSString.class]?row[@"title"]:nil;
-                if (now >= s0 && now < e0) cur = title;
+                if (now >= s0 && now < e0) { cur = title; programStart=s0; programEnd=e0; }
                 else if (s0 > now && !nxt) nxt = title;
             }
             if (cur || nxt) {
-                weakSelf.epgCache[cid] = @{@"now": cur ?: @"", @"next": nxt ?: @"", @"ts": @(now)};
+                weakSelf.epgCache[cid] = @{@"now": cur ?: @"", @"next": nxt ?: @"", @"ts": @(now), @"programStart":@(programStart), @"programEnd":@(programEnd)};
                 [weakSelf saveEPGCache];
                 [weakSelf reloadVisibleCatalogItemForChannelID:cid];
             }
@@ -171,6 +172,7 @@ static const NSUInteger CCTVOfficialEPGMaximumBytes = 2 * 1024 * 1024;
         NSArray *rows = [(NSDictionary *)json objectForKey:@"EPG"];
         if (![rows isKindOfClass:NSArray.class]) return;
         double now = NSDate.date.timeIntervalSince1970;
+        double programStart=0, programEnd=0;
         NSString *cur = nil, *next = nil;
         for (NSDictionary *row in rows) {
             if (![row isKindOfClass:NSDictionary.class]) continue;
@@ -180,14 +182,14 @@ static const NSUInteger CCTVOfficialEPGMaximumBytes = 2 * 1024 * 1024;
             if (!isfinite(s0) || !isfinite(e0) || s0 <= 0 || e0 <= s0) continue;
             if (s0 > 1e11) s0 /= 1000; if (e0 > 1e11) e0 /= 1000;
             NSString *title=[row[@"title"] isKindOfClass:NSString.class]?row[@"title"]:nil;
-            if (now >= s0 && now < e0) cur = title;
+            if (now >= s0 && now < e0) { cur = title; programStart=s0; programEnd=e0; }
             else if (s0 > now && !next) next = title;
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (![weakSelf.epgChannel isEqualToString:cid] || requestGeneration!=weakSelf.officialEPGRequestGeneration || epgGeneration != weakSelf.playbackGeneration ||
                 ![weakSelf.channelID isEqualToString:cid]) return;
             if (cur || next) {
-                weakSelf.epgCache[cid] = @{@"now": cur ?: @"", @"next": next ?: @"", @"ts": @(now)};
+                weakSelf.epgCache[cid] = @{@"now": cur ?: @"", @"next": next ?: @"", @"ts": @(now), @"programStart":@(programStart), @"programEnd":@(programEnd)};
                 [weakSelf trimEPGCache];
                 [weakSelf saveEPGCache];
                 [weakSelf reloadVisibleCatalogItemForChannelID:cid];
@@ -337,8 +339,9 @@ static const NSUInteger CCTVOfficialEPGMaximumBytes = 2 * 1024 * 1024;
     return page;
 }
 - (void)cacheXMLRows:(NSArray *)rows channel:(NSString *)cid {
-    NSTimeInterval now=NSDate.date.timeIntervalSince1970;NSString *current=nil,*next=nil;for(NSDictionary *r in rows){if(![r isKindOfClass:NSDictionary.class])continue;double start=[r[@"start"] doubleValue],end=[r[@"end"] doubleValue];NSString *title=[r[@"title"] isKindOfClass:NSString.class]?r[@"title"]:nil;if(now>=start&&now<end)current=title;else if(start>now&&!next)next=title;}
-    if(current||next){self.epgCache[cid]=@{@"now":current?:@"",@"next":next?:@"",@"ts":@(now)};[self trimEPGCache];}
+    NSTimeInterval now=NSDate.date.timeIntervalSince1970;double programStart=0, programEnd=0;
+    NSString *current=nil,*next=nil;for(NSDictionary *r in rows){if(![r isKindOfClass:NSDictionary.class])continue;double start=[r[@"start"] doubleValue],end=[r[@"end"] doubleValue];NSString *title=[r[@"title"] isKindOfClass:NSString.class]?r[@"title"]:nil;if(now>=start&&now<end){current=title;programStart=start;programEnd=end;}else if(start>now&&!next)next=title;}
+    if(current||next){self.epgCache[cid]=@{@"now":current?:@"",@"next":next?:@"",@"ts":@(now),@"programStart":@(programStart),@"programEnd":@(programEnd)};[self trimEPGCache];}
 }
 - (void)trimEPGCache {
     // EPG 缓存无上限会随频道浏览持续增长；保留最近的 128 条，按 ts 淘汰最旧。

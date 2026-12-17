@@ -316,7 +316,12 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     }
     return iName.length ? iName : dName;
 }
-@interface MediaDetailViewController () <UIGestureRecognizerDelegate>
+@interface MediaDetailViewController () <UIGestureRecognizerDelegate, UIScrollViewDelegate>
+@property(nonatomic,strong) UIView *detailBarBackdrop;
+@property(nonatomic,strong) UILabel *compactDetailTitle;
+@property(nonatomic,strong) NSLayoutConstraint *heroTopClearance;
+@property(nonatomic,strong) NSLayoutConstraint *thumbnailWidth;
+- (void)updateDetailBar;
 @property(nonatomic,weak) id<UIGestureRecognizerDelegate> previousPopDelegate;
 - (void)openAdaptationMonitor;
 - (void)updateRouteAndEpisodeViews;
@@ -350,7 +355,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     UINavigationBar *bar=self.navigationController.navigationBar;
     if(!bar)return;
     NSDictionary *titleAttributes=@{NSForegroundColorAttributeName:HostText(),NSFontAttributeName:[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold]};
-    UINavigationBarAppearance *scrolled=[UINavigationBarAppearance new];[scrolled configureWithDefaultBackground];scrolled.backgroundEffect=nil;scrolled.backgroundColor=UIAccessibilityIsReduceTransparencyEnabled()?HostCard():UIColor.clearColor;scrolled.titleTextAttributes=titleAttributes;scrolled.largeTitleTextAttributes=titleAttributes;scrolled.shadowColor=UIColor.clearColor;
+    UINavigationBarAppearance *scrolled=[UINavigationBarAppearance new];[scrolled configureWithTransparentBackground];scrolled.titleTextAttributes=titleAttributes;scrolled.largeTitleTextAttributes=titleAttributes;scrolled.shadowColor=UIColor.clearColor;
     UINavigationBarAppearance *edge=[UINavigationBarAppearance new];[edge configureWithTransparentBackground];edge.titleTextAttributes=titleAttributes;edge.largeTitleTextAttributes=titleAttributes;edge.backgroundColor=UIColor.clearColor;edge.shadowColor=UIColor.clearColor;
     self.navigationItem.standardAppearance=scrolled;self.navigationItem.scrollEdgeAppearance=edge;self.navigationItem.compactAppearance=scrolled;self.navigationItem.compactScrollEdgeAppearance=edge;self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;bar.translucent=YES;bar.tintColor=HostAccent();
 }
@@ -488,7 +493,22 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     [button.heightAnchor constraintGreaterThanOrEqualToConstant:42].active=YES;[button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];return button;
 }
 - (void)buildDetailLayout {
-    self.scrollView=[UIScrollView new];self.scrollView.translatesAutoresizingMaskIntoConstraints=NO;self.scrollView.alwaysBounceVertical=YES;self.scrollView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;self.scrollView.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.scrollView.accessibilityIdentifier=@"media-detail-scroll";UIRefreshControl *detailRefresh=[UIRefreshControl new];detailRefresh.tintColor=HostAccent();detailRefresh.accessibilityIdentifier=@"media.detail.refresh";[detailRefresh addTarget:self action:@selector(reloadDetail) forControlEvents:UIControlEventValueChanged];self.scrollView.refreshControl=detailRefresh;[self.view addSubview:self.scrollView];
+    self.scrollView=[UIScrollView new];self.scrollView.delegate=self;self.scrollView.translatesAutoresizingMaskIntoConstraints=NO;self.scrollView.alwaysBounceVertical=YES;self.scrollView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;self.scrollView.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.scrollView.accessibilityIdentifier=@"media-detail-scroll";UIRefreshControl *detailRefresh=[UIRefreshControl new];detailRefresh.tintColor=HostAccent();detailRefresh.accessibilityIdentifier=@"media.detail.refresh";[detailRefresh addTarget:self action:@selector(reloadDetail) forControlEvents:UIControlEventValueChanged];self.scrollView.refreshControl=detailRefresh;[self.view addSubview:self.scrollView];
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000
+    if(@available(iOS 26.0,*))self.scrollView.topEdgeEffect.hidden=YES;
+#endif
+    UILabel *titleLabel=[UILabel new];titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    titleLabel.adjustsFontForContentSizeCategory=YES;titleLabel.textColor=HostText();titleLabel.alpha=0;
+    titleLabel.accessibilityTraits=UIAccessibilityTraitHeader;titleLabel.accessibilityIdentifier=@"media-detail-compact-title";
+    self.compactDetailTitle=titleLabel;self.navigationItem.titleView=titleLabel;
+    UIView *backdrop=[UIView new];backdrop.userInteractionEnabled=NO;backdrop.alpha=0;
+    if(UIAccessibilityIsReduceTransparencyEnabled())backdrop.backgroundColor=HostCard();
+    else {
+        UIVisualEffectView *blur=[[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+        blur.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        [backdrop addSubview:blur];
+    }
+    [self.view addSubview:backdrop];self.detailBarBackdrop=backdrop;
     self.contentStack=[UIStackView new];self.contentStack.translatesAutoresizingMaskIntoConstraints=NO;self.contentStack.axis=UILayoutConstraintAxisVertical;self.contentStack.spacing=9;
     self.contentStack.layoutMargins=UIEdgeInsetsMake(0,14,20,14);self.contentStack.layoutMarginsRelativeArrangement=YES;[self.scrollView addSubview:self.contentStack];
     self.detailScrollTopConstraint=[self.scrollView.topAnchor constraintEqualToAnchor:self.view.topAnchor];
@@ -497,11 +517,11 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
         [self.contentStack.leadingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.leadingAnchor],
         [self.contentStack.trailingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.trailingAnchor],[self.contentStack.topAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.topAnchor],
         [self.contentStack.bottomAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.bottomAnchor],[self.contentStack.widthAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor]]];
-    self.status=[UILabel new];self.status.translatesAutoresizingMaskIntoConstraints=NO;self.status.textColor=HostSecondaryText();self.status.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];self.status.adjustsFontForContentSizeCategory=YES;
+    self.status=[UILabel new];self.status.translatesAutoresizingMaskIntoConstraints=NO;self.status.textColor=UIColor.whiteColor;self.status.backgroundColor=[UIColor colorWithWhite:0 alpha:.52];self.status.layer.cornerRadius=6;self.status.clipsToBounds=YES;self.status.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];self.status.adjustsFontForContentSizeCategory=YES;
     self.status.numberOfLines=0;self.status.textAlignment=NSTextAlignmentCenter;self.status.hidden=YES;
     UIView *hero=[UIView new];self.heroView=hero;hero.translatesAutoresizingMaskIntoConstraints=NO;hero.backgroundColor=UIColor.blackColor;hero.layer.cornerRadius=0;hero.clipsToBounds=YES;hero.accessibilityIdentifier=@"media-detail-backdrop";
-    self.posterPlaceholder=[UIView new];self.posterPlaceholder.translatesAutoresizingMaskIntoConstraints=NO;self.posterPlaceholder.backgroundColor=HostNeutralSurface();[hero addSubview:self.posterPlaceholder];
-    UIImageView *placeholderIcon=[UIImageView new];placeholderIcon.translatesAutoresizingMaskIntoConstraints=NO;placeholderIcon.image=[UIImage systemImageNamed:@"film"];placeholderIcon.contentMode=UIViewContentModeScaleAspectFit;placeholderIcon.tintColor=[UIColor.secondaryLabelColor colorWithAlphaComponent:0.7];[self.posterPlaceholder addSubview:placeholderIcon];
+    self.posterPlaceholder=[UIView new];self.posterPlaceholder.translatesAutoresizingMaskIntoConstraints=NO;self.posterPlaceholder.backgroundColor=[HostAccent() colorWithAlphaComponent:.34];[hero addSubview:self.posterPlaceholder];
+    UIImageView *placeholderIcon=[UIImageView new];placeholderIcon.translatesAutoresizingMaskIntoConstraints=NO;placeholderIcon.image=[UIImage systemImageNamed:@"film"];placeholderIcon.contentMode=UIViewContentModeScaleAspectFit;placeholderIcon.tintColor=[UIColor.whiteColor colorWithAlphaComponent:.55];[self.posterPlaceholder addSubview:placeholderIcon];
     HostGlassBackdropView *cinema=[[HostCinemaBackdropView alloc] initWithFrame:self.view.bounds];
     cinema.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     [self.view insertSubview:cinema atIndex:0];
@@ -511,7 +531,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     self.heroBlurView=[[UIVisualEffectView alloc] initWithEffect:UIAccessibilityIsReduceTransparencyEnabled()?nil:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark]];self.heroBlurView.translatesAutoresizingMaskIntoConstraints=NO;self.heroBlurView.userInteractionEnabled=NO;self.posterView.alpha=0.88;self.heroBlurView.alpha=0.22;self.heroBlurView.hidden=NO;[hero addSubview:self.heroBlurView];
     UIView *shade=[UIView new];shade.translatesAutoresizingMaskIntoConstraints=NO;shade.backgroundColor=UIColor.clearColor;shade.userInteractionEnabled=NO;[hero addSubview:shade];
     // Keep the title readable over bright posters with embedded promotional text.
-    self.heroGradient=[CAGradientLayer layer];self.heroGradient.opacity=1.0f;self.heroGradient.colors=@[(id)[UIColor colorWithWhite:0 alpha:0.78].CGColor,(id)[UIColor colorWithWhite:0 alpha:0.12].CGColor,(id)[UIColor colorWithWhite:0 alpha:0.02].CGColor,(id)[UIColor colorWithWhite:0 alpha:0.48].CGColor,(id)[UIColor colorWithWhite:0 alpha:0.88].CGColor];self.heroGradient.locations=@[@0.0,@0.18,@0.46,@0.66,@1.0];self.heroGradient.startPoint=CGPointMake(0.5,0);self.heroGradient.endPoint=CGPointMake(0.5,1);[hero.layer addSublayer:self.heroGradient];
+    self.heroGradient=[CAGradientLayer layer];self.heroGradient.opacity=1.0f;self.heroGradient.colors=@[(id)[UIColor colorWithWhite:0 alpha:0.78].CGColor,(id)[UIColor colorWithWhite:0 alpha:0.40].CGColor,(id)[UIColor colorWithWhite:0 alpha:0.08].CGColor,(id)[UIColor colorWithWhite:0 alpha:0.48].CGColor,(id)[UIColor colorWithWhite:0 alpha:0.88].CGColor];self.heroGradient.locations=@[@0.0,@0.31,@0.46,@0.62,@1.0];self.heroGradient.startPoint=CGPointMake(0.5,0);self.heroGradient.endPoint=CGPointMake(0.5,1);[hero.layer addSublayer:self.heroGradient];
     self.posterThumbnailView=[UIImageView new];self.posterThumbnailView.translatesAutoresizingMaskIntoConstraints=NO;self.posterThumbnailView.contentMode=UIViewContentModeScaleAspectFill;self.posterThumbnailView.clipsToBounds=YES;self.posterThumbnailView.layer.cornerRadius=12;self.posterThumbnailView.layer.cornerCurve=kCACornerCurveContinuous;self.posterThumbnailView.layer.borderWidth=0.8;self.posterThumbnailView.layer.borderColor=[UIColor colorWithWhite:1 alpha:0.22].CGColor;self.posterThumbnailView.backgroundColor=HostNeutralSurface();self.posterThumbnailView.hidden=NO;self.posterThumbnailView.isAccessibilityElement=NO;[hero addSubview:self.posterThumbnailView];
     self.heroTitle=[UILabel new];self.heroTitle.translatesAutoresizingMaskIntoConstraints=NO;self.heroTitle.font=HostRoundedFont(21,UIFontWeightBold,UIFontTextStyleTitle2);self.heroTitle.adjustsFontForContentSizeCategory=YES;self.heroTitle.textColor=UIColor.whiteColor;self.heroTitle.numberOfLines=2;self.heroTitle.layer.shadowColor=UIColor.blackColor.CGColor;self.heroTitle.layer.shadowOpacity=0.58;self.heroTitle.layer.shadowRadius=5.0;self.heroTitle.layer.shadowOffset=CGSizeMake(0,1.5);
     self.heroMetadata=[UILabel new];self.heroMetadata.translatesAutoresizingMaskIntoConstraints=NO;self.heroMetadata.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];self.heroMetadata.adjustsFontForContentSizeCategory=YES;self.heroMetadata.textColor=[UIColor.whiteColor colorWithAlphaComponent:0.88];self.heroMetadata.numberOfLines=1;self.heroMetadata.lineBreakMode=NSLineBreakByTruncatingTail;self.heroMetadata.layer.shadowColor=UIColor.blackColor.CGColor;self.heroMetadata.layer.shadowOpacity=0.45;self.heroMetadata.layer.shadowRadius=3.0;self.heroMetadata.layer.shadowOffset=CGSizeMake(0,1);
@@ -530,20 +550,28 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     [self.detailRetryButton addTarget:self action:@selector(reloadDetail) forControlEvents:UIControlEventTouchUpInside];
     [self.contentStack addArrangedSubview:self.detailRetryButton];
     NSLayoutConstraint *heroPreferredHeight=[hero.heightAnchor constraintEqualToAnchor:self.view.heightAnchor multiplier:0.36];
+    // Keep the baseline proportional on small screens and add breathing room above the artwork.
+    heroPreferredHeight.constant=32;
+    self.heroTopClearance=[self.posterThumbnailView.topAnchor constraintGreaterThanOrEqualToAnchor:hero.topAnchor constant:112];
+    [self.heroTitle setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
+    [self.heroMetadata setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
     heroPreferredHeight.priority=UILayoutPriorityDefaultHigh;
     NSLayoutConstraint *spacerPreferredHeight=[self.heroSpacer.heightAnchor constraintEqualToAnchor:self.view.heightAnchor multiplier:0.36];
+    spacerPreferredHeight.constant=32;
     spacerPreferredHeight.priority=UILayoutPriorityDefaultHigh;
-    [NSLayoutConstraint activateConstraints:@[[hero.leadingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.leadingAnchor],[hero.trailingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.trailingAnchor],[hero.topAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.topAnchor],[hero.bottomAnchor constraintEqualToAnchor:self.heroSpacer.bottomAnchor],heroPreferredHeight,[hero.heightAnchor constraintLessThanOrEqualToConstant:300],spacerPreferredHeight,[self.heroSpacer.heightAnchor constraintLessThanOrEqualToConstant:300],
+    [NSLayoutConstraint activateConstraints:@[[hero.leadingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.leadingAnchor],[hero.trailingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.trailingAnchor],[hero.topAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.topAnchor],[hero.bottomAnchor constraintEqualToAnchor:self.heroSpacer.bottomAnchor],heroPreferredHeight,spacerPreferredHeight,self.heroTopClearance,
+        [hero.heightAnchor constraintGreaterThanOrEqualToConstant:240],
+        [self.heroTitle.topAnchor constraintGreaterThanOrEqualToAnchor:hero.topAnchor constant:120],
         [self.posterPlaceholder.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor],[self.posterPlaceholder.trailingAnchor constraintEqualToAnchor:hero.trailingAnchor],[self.posterPlaceholder.topAnchor constraintEqualToAnchor:hero.topAnchor],[self.posterPlaceholder.bottomAnchor constraintEqualToAnchor:hero.bottomAnchor],
         [placeholderIcon.centerXAnchor constraintEqualToAnchor:self.posterPlaceholder.centerXAnchor],[placeholderIcon.centerYAnchor constraintEqualToAnchor:self.posterPlaceholder.centerYAnchor],[placeholderIcon.widthAnchor constraintEqualToConstant:42],[placeholderIcon.heightAnchor constraintEqualToConstant:42],
         [self.posterView.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor],[self.posterView.trailingAnchor constraintEqualToAnchor:hero.trailingAnchor],[self.posterView.topAnchor constraintEqualToAnchor:hero.topAnchor],[self.posterView.bottomAnchor constraintEqualToAnchor:hero.bottomAnchor],
         [self.heroBlurView.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor],[self.heroBlurView.trailingAnchor constraintEqualToAnchor:hero.trailingAnchor],[self.heroBlurView.topAnchor constraintEqualToAnchor:hero.topAnchor],[self.heroBlurView.bottomAnchor constraintEqualToAnchor:hero.bottomAnchor],
         [shade.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor],[shade.trailingAnchor constraintEqualToAnchor:hero.trailingAnchor],[shade.topAnchor constraintEqualToAnchor:hero.topAnchor],[shade.bottomAnchor constraintEqualToAnchor:hero.bottomAnchor],
     [self.status.centerXAnchor constraintEqualToAnchor:hero.centerXAnchor],[self.status.centerYAnchor constraintEqualToAnchor:hero.centerYAnchor],[self.status.leadingAnchor constraintGreaterThanOrEqualToAnchor:hero.leadingAnchor constant:24],[self.status.trailingAnchor constraintLessThanOrEqualToAnchor:hero.trailingAnchor constant:-24],[self.status.widthAnchor constraintLessThanOrEqualToAnchor:hero.widthAnchor constant:-48],
-        [self.posterThumbnailView.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor constant:18],[self.posterThumbnailView.bottomAnchor constraintEqualToAnchor:hero.bottomAnchor constant:-20],[self.posterThumbnailView.widthAnchor constraintEqualToConstant:72],[self.posterThumbnailView.heightAnchor constraintEqualToConstant:102],
-        [self.heroTitle.leadingAnchor constraintEqualToAnchor:self.posterThumbnailView.trailingAnchor constant:14],[self.heroTitle.trailingAnchor constraintEqualToAnchor:hero.trailingAnchor constant:-18],[self.heroTitle.bottomAnchor constraintEqualToAnchor:hero.bottomAnchor constant:-53],
+        [self.posterThumbnailView.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor constant:18],[self.posterThumbnailView.bottomAnchor constraintEqualToAnchor:hero.bottomAnchor constant:-20],(self.thumbnailWidth=[self.posterThumbnailView.widthAnchor constraintEqualToConstant:72]),[self.posterThumbnailView.heightAnchor constraintEqualToConstant:108],
+        [self.heroTitle.leadingAnchor constraintEqualToAnchor:self.posterThumbnailView.trailingAnchor constant:14],[self.heroTitle.trailingAnchor constraintEqualToAnchor:hero.trailingAnchor constant:-18],[self.heroTitle.bottomAnchor constraintLessThanOrEqualToAnchor:hero.bottomAnchor constant:-35],
         [self.heroMetadata.leadingAnchor constraintEqualToAnchor:self.heroTitle.leadingAnchor],[self.heroMetadata.trailingAnchor constraintEqualToAnchor:self.heroTitle.trailingAnchor],
-        [self.heroMetadata.topAnchor constraintEqualToAnchor:self.heroTitle.bottomAnchor constant:7],[self.heroMetadata.bottomAnchor constraintLessThanOrEqualToAnchor:hero.bottomAnchor constant:-20]]];
+        [self.heroMetadata.topAnchor constraintEqualToAnchor:self.heroTitle.bottomAnchor constant:7],[self.heroMetadata.bottomAnchor constraintEqualToAnchor:hero.bottomAnchor constant:-26]]];
     UIView *infoCard=[UIView new];infoCard.translatesAutoresizingMaskIntoConstraints=NO;HostStyleGlassCard(infoCard,17);
     UIStackView *infoStack=[UIStackView new];infoStack.translatesAutoresizingMaskIntoConstraints=NO;infoStack.axis=UILayoutConstraintAxisVertical;infoStack.spacing=6;infoStack.layoutMargins=UIEdgeInsetsMake(12,14,12,14);infoStack.layoutMarginsRelativeArrangement=YES;[infoCard addSubview:infoStack];
     [NSLayoutConstraint activateConstraints:@[[infoStack.leadingAnchor constraintEqualToAnchor:infoCard.leadingAnchor],[infoStack.trailingAnchor constraintEqualToAnchor:infoCard.trailingAnchor],[infoStack.topAnchor constraintEqualToAnchor:infoCard.topAnchor],[infoStack.bottomAnchor constraintEqualToAnchor:infoCard.bottomAnchor]]];
@@ -552,10 +580,10 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     self.descriptionToggle=[UIButton buttonWithType:UIButtonTypeSystem];self.descriptionToggle.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;[self.descriptionToggle setTitle:@"展开简介" forState:UIControlStateNormal];[self.descriptionToggle setTitleColor:HostAccent() forState:UIControlStateNormal];self.descriptionToggle.titleLabel.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]];self.descriptionToggle.titleLabel.adjustsFontForContentSizeCategory=YES;[self.descriptionToggle addTarget:self action:@selector(toggleDescription) forControlEvents:UIControlEventTouchUpInside];HostInstallPressFeedback(self.descriptionToggle);self.descriptionToggle.hidden=YES;[self.descriptionToggle.heightAnchor constraintGreaterThanOrEqualToConstant:36].active=YES;[infoStack addArrangedSubview:self.descriptionToggle];
     self.playButton=[self actionButton:@"▶︎  播放" identifier:@"media-detail-play" action:@selector(playCurrentEpisode)];self.playButton.accessibilityHint=@"播放当前线路和分集；上次播放过时会继续上次进度";[self.playButton.heightAnchor constraintGreaterThanOrEqualToConstant:52].active=YES;
     [self.contentStack addArrangedSubview:self.playButton];
-    [self.contentStack addArrangedSubview:infoCard];
     UIStackView *actions=[UIStackView new];actions.axis=UILayoutConstraintAxisHorizontal;actions.alignment=UIStackViewAlignmentFill;actions.distribution=UIStackViewDistributionFillEqually;actions.spacing=8;actions.layoutMargins=UIEdgeInsetsMake(0,2,0,2);actions.layoutMarginsRelativeArrangement=YES;
     UIButton *copyButton=[self detailActionButton:@"复制" symbol:@"doc.on.doc" label:@"复制片名" identifier:@"media-detail-copy-title" action:@selector(copyTitle)];UIButton *shareButton=[self detailActionButton:@"分享" symbol:@"square.and.arrow.up" label:@"分享影片信息" identifier:@"media-detail-share" action:@selector(shareTitle)];self.favoriteButton=[self detailActionButton:@"收藏" symbol:@"heart" label:@"收藏影片" identifier:@"media-detail-favorite" action:@selector(toggleFavorite)];UIButton *episodesButton=[self detailActionButton:@"选集" symbol:@"list.number" label:@"查看选集" identifier:@"media-detail-jump-episodes" action:@selector(scrollToEpisodes)];
     UIButton *verticalButton=[self detailActionButton:@"竖屏" symbol:@"rectangle.portrait.on.rectangle.portrait" label:@"短剧竖屏沉浸模式" identifier:@"media-detail-vertical-feed" action:@selector(openShortDramaVerticalFeed)];[actions addArrangedSubview:verticalButton];[actions addArrangedSubview:copyButton];[actions addArrangedSubview:shareButton];[actions addArrangedSubview:self.favoriteButton];[actions addArrangedSubview:episodesButton];[self.contentStack addArrangedSubview:actions];
+    [self.contentStack addArrangedSubview:infoCard];
     UIView *sourceCard=[UIView new];sourceCard.translatesAutoresizingMaskIntoConstraints=NO;HostStyleGlassCard(sourceCard,17);
     UIStackView *sourceStack=[UIStackView new];sourceStack.translatesAutoresizingMaskIntoConstraints=NO;sourceStack.axis=UILayoutConstraintAxisVertical;sourceStack.spacing=9;sourceStack.layoutMargins=UIEdgeInsetsMake(14,14,14,14);sourceStack.layoutMarginsRelativeArrangement=YES;[sourceCard addSubview:sourceStack];
     [NSLayoutConstraint activateConstraints:@[[sourceStack.leadingAnchor constraintEqualToAnchor:sourceCard.leadingAnchor],[sourceStack.trailingAnchor constraintEqualToAnchor:sourceCard.trailingAnchor],[sourceStack.topAnchor constraintEqualToAnchor:sourceCard.topAnchor],[sourceStack.bottomAnchor constraintEqualToAnchor:sourceCard.bottomAnchor]]];
@@ -570,9 +598,9 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     UIView *parserSpacer=[UIView new];[parserSpacer setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];[parserSpacer setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];[self.parserRow addArrangedSubview:parserSpacer];
     self.parserButton=[UIButton buttonWithType:UIButtonTypeSystem];self.parserButton.accessibilityIdentifier=@"media-detail-parser-selector";self.parserButton.accessibilityLabel=@"选择解析接口";self.parserButton.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];self.parserButton.titleLabel.adjustsFontForContentSizeCategory=YES;HostStylePillButton(self.parserButton,NO);HostInstallPressFeedback(self.parserButton);self.parserButton.contentEdgeInsets=UIEdgeInsetsMake(8,13,8,13);[self.parserButton addTarget:self action:@selector(selectParser) forControlEvents:UIControlEventTouchUpInside];[self.parserRow addArrangedSubview:self.parserButton];[sourceStack addArrangedSubview:self.parserRow];
     self.episodeTitle=[self sectionLabel:@"选集"];[sourceStack addArrangedSubview:self.episodeTitle];
-    UIStackView *paging=[UIStackView new];paging.axis=UILayoutConstraintAxisHorizontal;paging.alignment=UIStackViewAlignmentCenter;paging.spacing=6;self.pageLabel=[UILabel new];self.pageLabel.font=HostMonospacedDigitFont(12,UIFontWeightMedium,UIFontTextStyleCaption1);self.pageLabel.adjustsFontForContentSizeCategory=YES;self.pageLabel.adjustsFontSizeToFitWidth=YES;self.pageLabel.minimumScaleFactor=0.78;self.pageLabel.textColor=HostSecondaryText();self.pageLabel.lineBreakMode=NSLineBreakByTruncatingTail;self.pageLabel.accessibilityIdentifier=@"media-detail-page-status";[self.pageLabel setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];[self.pageLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];[paging addArrangedSubview:self.pageLabel];
+    UIStackView *paging=[UIStackView new];paging.axis=UILayoutConstraintAxisHorizontal;paging.alignment=UIStackViewAlignmentCenter;paging.spacing=6;self.pageLabel=[UILabel new];self.pageLabel.font=HostMonospacedDigitFont(12,UIFontWeightMedium,UIFontTextStyleCaption1);self.pageLabel.adjustsFontForContentSizeCategory=YES;self.pageLabel.adjustsFontSizeToFitWidth=YES;self.pageLabel.minimumScaleFactor=0.78;self.pageLabel.textColor=HostSecondaryText();self.pageLabel.lineBreakMode=NSLineBreakByTruncatingTail;self.pageLabel.accessibilityIdentifier=@"media-detail-page-status";[self.pageLabel setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];[self.pageLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];self.pageLabel.numberOfLines=0;[sourceStack addArrangedSubview:self.pageLabel];paging.distribution=UIStackViewDistributionFillEqually;
     self.previousPageButton=[UIButton buttonWithType:UIButtonTypeSystem];self.nextPageButton=[UIButton buttonWithType:UIButtonTypeSystem];self.episodeReverseButton=[UIButton buttonWithType:UIButtonTypeSystem];
-    UIImageSymbolConfiguration *pageSymCfg=[UIImageSymbolConfiguration configurationWithPointSize:12.5 weight:UIImageSymbolWeightBold];[self.previousPageButton setImage:[UIImage systemImageNamed:@"chevron.left" withConfiguration:pageSymCfg]?:[UIImage systemImageNamed:@"chevron.left"] forState:UIControlStateNormal];[self.nextPageButton setImage:[UIImage systemImageNamed:@"chevron.right" withConfiguration:pageSymCfg]?:[UIImage systemImageNamed:@"chevron.right"] forState:UIControlStateNormal];self.previousPageButton.accessibilityLabel=@"上一页";self.nextPageButton.accessibilityLabel=@"下一页";self.previousPageButton.accessibilityHint=@"查看上一组分集";self.nextPageButton.accessibilityHint=@"查看下一组分集";HostStylePillButton(self.previousPageButton,NO);HostStylePillButton(self.nextPageButton,NO);HostInstallPressFeedback(self.previousPageButton);HostInstallPressFeedback(self.nextPageButton);self.previousPageButton.contentEdgeInsets=UIEdgeInsetsMake(6,11,6,11);self.nextPageButton.contentEdgeInsets=UIEdgeInsetsMake(6,11,6,11);self.previousPageButton.tintColor=HostText();self.nextPageButton.tintColor=HostText();[self.previousPageButton.widthAnchor constraintGreaterThanOrEqualToConstant:38].active=YES;[self.nextPageButton.widthAnchor constraintGreaterThanOrEqualToConstant:38].active=YES;
+    UIImageSymbolConfiguration *pageSymCfg=[UIImageSymbolConfiguration configurationWithPointSize:12.5 weight:UIImageSymbolWeightBold];[self.previousPageButton setImage:[UIImage systemImageNamed:@"chevron.left" withConfiguration:pageSymCfg]?:[UIImage systemImageNamed:@"chevron.left"] forState:UIControlStateNormal];[self.nextPageButton setImage:[UIImage systemImageNamed:@"chevron.right" withConfiguration:pageSymCfg]?:[UIImage systemImageNamed:@"chevron.right"] forState:UIControlStateNormal];self.previousPageButton.accessibilityLabel=@"上一页";self.nextPageButton.accessibilityLabel=@"下一页";self.previousPageButton.accessibilityHint=@"查看上一组分集";self.nextPageButton.accessibilityHint=@"查看下一组分集";HostStylePillButton(self.previousPageButton,NO);HostStylePillButton(self.nextPageButton,NO);HostInstallPressFeedback(self.previousPageButton);HostInstallPressFeedback(self.nextPageButton);self.previousPageButton.contentEdgeInsets=UIEdgeInsetsMake(6,11,6,11);self.nextPageButton.contentEdgeInsets=UIEdgeInsetsMake(6,11,6,11);self.previousPageButton.tintColor=HostText();self.nextPageButton.tintColor=HostText();
     [self.previousPageButton addTarget:self action:@selector(previousEpisodePage) forControlEvents:UIControlEventTouchUpInside];[self.nextPageButton addTarget:self action:@selector(nextEpisodePage) forControlEvents:UIControlEventTouchUpInside];
     self.episodeStyleButton=[UIButton buttonWithType:UIButtonTypeSystem];
     self.episodeStyleButton.accessibilityIdentifier=@"media-detail-episode-style";
@@ -582,10 +610,10 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     self.episodeStyleButton.contentEdgeInsets=UIEdgeInsetsMake(6,10,6,10);
     self.episodeStyleButton.showsMenuAsPrimaryAction=YES;
     [self.episodeStyleButton addTarget:self action:@selector(cycleEpisodeLayoutStyle) forControlEvents:UIControlEventTouchUpInside];
-    [self.episodeStyleButton.heightAnchor constraintGreaterThanOrEqualToConstant:36].active=YES;
+    [self.episodeStyleButton.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
     [paging addArrangedSubview:self.episodeStyleButton];
     self.episodeReverseButton.accessibilityLabel=@"切换选集正序或倒序";[self.episodeReverseButton setTitle:@"正序" forState:UIControlStateNormal];self.episodeReverseButton.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];HostStylePillButton(self.episodeReverseButton,NO);HostInstallPressFeedback(self.episodeReverseButton);self.episodeReverseButton.contentEdgeInsets=UIEdgeInsetsMake(6,12,6,12);[self.episodeReverseButton addTarget:self action:@selector(toggleEpisodeOrder) forControlEvents:UIControlEventTouchUpInside];[paging addArrangedSubview:self.episodeReverseButton];
-    [paging addArrangedSubview:self.previousPageButton];[paging addArrangedSubview:self.nextPageButton];self.previousPageButton.hidden=YES;self.nextPageButton.hidden=YES;[self.previousPageButton.heightAnchor constraintGreaterThanOrEqualToConstant:36].active=YES;[self.nextPageButton.heightAnchor constraintGreaterThanOrEqualToConstant:36].active=YES;[self.episodeReverseButton.heightAnchor constraintGreaterThanOrEqualToConstant:36].active=YES;[sourceStack addArrangedSubview:paging];
+    [paging addArrangedSubview:self.previousPageButton];[paging addArrangedSubview:self.nextPageButton];self.previousPageButton.hidden=YES;self.nextPageButton.hidden=YES;[self.previousPageButton.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;[self.nextPageButton.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;[self.episodeReverseButton.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;[sourceStack addArrangedSubview:paging];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleEpisodeLayoutStyleDidChange) name:CCTVMediaEpisodeLayoutStyleDidChangeNotification object:nil];
     self.episodeGrid=[UIStackView new];self.episodeGrid.axis=UILayoutConstraintAxisVertical;self.episodeGrid.spacing=5;self.episodeGrid.distribution=UIStackViewDistributionFillEqually;self.episodeGrid.accessibilityIdentifier=@"media-detail-episode-grid";[sourceStack addArrangedSubview:self.episodeGrid];
     [self.contentStack addArrangedSubview:sourceCard];
@@ -990,10 +1018,10 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     return parts.count?[parts componentsJoinedByString:@" · "]:@"";
 }
 - (void)refreshDetailHeader {
-    NSString *poster=[self posterURL];self.posterView.image=nil;self.posterThumbnailView.image=nil;self.posterView.accessibilityLabel=poster.length?@"影片背景海报":@"暂无海报，显示影片占位图";self.posterThumbnailView.accessibilityLabel=poster.length?@"影片海报":@"暂无海报";self.posterPlaceholder.hidden=poster.length>0;if(poster.length){MediaLoadPosterWithRetry(poster,self.posterView,1);MediaLoadPosterWithRetry(poster,self.posterThumbnailView,1);}else{self.posterView.accessibilityIdentifier=nil;self.posterThumbnailView.accessibilityIdentifier=nil;}
-    NSString *detailName=[self safeDetailString:self.detail[@"name"]];NSString *itemName=[self safeDetailString:self.item[@"name"]];NSString *preferredName=MediaDetailPreferredTitle(detailName,itemName,[self safeDetailString:self.item[@"id"]],[self safeDetailString:self.detail[@"description"]]);NSString *name=preferredName.length?preferredName:@"影片详情";self.title=name;self.heroTitle.text=name;self.heroMetadata.text=[self metadataSummary];
+    NSString *poster=[self posterURL];self.posterView.image=nil;self.posterThumbnailView.image=nil;self.posterView.accessibilityLabel=poster.length?@"影片背景海报":@"暂无海报，显示影片占位图";self.posterThumbnailView.accessibilityLabel=poster.length?@"影片海报":@"暂无海报";self.posterPlaceholder.hidden=poster.length>0;self.posterThumbnailView.hidden=!poster.length;self.thumbnailWidth.constant=poster.length?72:0;if(poster.length){MediaLoadPosterWithRetry(poster,self.posterView,1);MediaLoadPosterWithRetry(poster,self.posterThumbnailView,1);}else{self.posterView.accessibilityIdentifier=nil;self.posterThumbnailView.accessibilityIdentifier=nil;}
+    NSString *detailName=[self safeDetailString:self.detail[@"name"]];NSString *itemName=[self safeDetailString:self.item[@"name"]];NSString *preferredName=MediaDetailPreferredTitle(detailName,itemName,[self safeDetailString:self.item[@"id"]],[self safeDetailString:self.detail[@"description"]]);NSString *name=preferredName.length?preferredName:@"影片详情";self.title=name;self.compactDetailTitle.text=name;[self.compactDetailTitle sizeToFit];self.heroTitle.text=name;self.heroTitle.accessibilityTraits=UIAccessibilityTraitHeader;self.heroMetadata.text=[self metadataSummary];
     NSString *synopsis=[[self safeDetailString:self.detail[@"description"]] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSMutableArray *info=[NSMutableArray array];NSString *metadata=[self metadataSummary];if(metadata.length)[info addObject:metadata];
+    NSMutableArray *info=[NSMutableArray array];if(self.inlinePlaybackController&&self.heroMetadata.text.length)[info addObject:self.heroMetadata.text];
     NSString *director=[self.detail[@"director"] isKindOfClass:NSString.class]?[[self safeDetailString:self.detail[@"director"]] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]:@"";
     if(director.length&&![@[@"url",@"null",@"未知",@"[object object]",@"[object array]"] containsObject:director.lowercaseString]&&![director.lowercaseString containsString:@"[object "])[info addObject:[NSString stringWithFormat:@"导演：%@",director]];
     NSString *actor=[self.detail[@"actor"] isKindOfClass:NSString.class]?[[self safeDetailString:self.detail[@"actor"]] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]:@"";
@@ -1128,6 +1156,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     NSArray *episodes=self.selectedLineIndex<self.lines.count&&[self.lines[self.selectedLineIndex][@"episodes"] isKindOfClass:NSArray.class]?self.lines[self.selectedLineIndex][@"episodes"]:@[];self.selectedEpisodeIndex=episodes.count?MIN(MAX(0,self.selectedEpisodeIndex),(NSInteger)episodes.count-1):0;self.episodeTitle.text=[NSString stringWithFormat:@"选集 · %lu 集",(unsigned long)episodes.count];
     NSUInteger pageCount=MAX(1,(episodes.count+CCTVEpisodesPerGroup-1)/CCTVEpisodesPerGroup);self.episodePage=MIN(self.episodePage,(NSInteger)pageCount-1);NSUInteger start=(NSUInteger)self.episodePage*CCTVEpisodesPerGroup,end=MIN(start+CCTVEpisodesPerGroup,episodes.count);
     NSUInteger firstSource=end>start?CCTVEpisodeSourceIndex(start,episodes.count,self.episodeOrderReversed):0,lastSource=end>start?CCTVEpisodeSourceIndex(end-1,episodes.count,self.episodeOrderReversed):0;
+    self.pageLabel.hidden=episodes.count>0&&pageCount<=1;
     self.pageLabel.text=episodes.count?[NSString stringWithFormat:@"第 %ld/%lu 组 · 第 %lu–%lu 集 · %@",(long)self.episodePage+1,(unsigned long)pageCount,(unsigned long)firstSource+1,(unsigned long)lastSource+1,self.episodeOrderReversed?@"倒序":@"正序"]:@"此线路没有可选分集";
     [self.episodeReverseButton setTitle:self.episodeOrderReversed?@"正序":@"倒序" forState:UIControlStateNormal];self.episodeReverseButton.accessibilityLabel=self.episodeOrderReversed?@"按正序排列分集，当前为倒序":@"按倒序排列分集，当前为正序";self.episodeReverseButton.hidden=episodes.count<2;
     self.previousPageButton.hidden=pageCount<=1;self.nextPageButton.hidden=pageCount<=1;self.previousPageButton.enabled=self.episodePage>0;self.nextPageButton.enabled=self.episodePage+1<pageCount;self.playButton.hidden=(self.inlinePlaybackController!=nil);self.playButton.enabled=episodes.count>0;self.playButton.alpha=episodes.count?1.0:0.55;
@@ -1156,7 +1185,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
             row.spacing=6;
             row.distribution=UIStackViewDistributionFillEqually;
             [self.episodeGrid addArrangedSubview:row];
-            [row.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
+            NSLayoutConstraint *minimum=[row.heightAnchor constraintGreaterThanOrEqualToConstant:44];minimum.priority=999;minimum.active=YES;
         }
         row.hidden=NO;
         NSArray<UIView *> *rowChildren=row.arrangedSubviews.copy;
@@ -1390,7 +1419,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     }
     [self.client call:@"play" arguments:args correlationID:self.diagnosticTraceID completion:finishPlay];
 }
-- (void)reloadThemeAppearance {self.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();if(!self.isViewLoaded)return;self.view.backgroundColor=HostBackground();self.view.tintColor=HostAccent();self.metadataLabel.textColor=HostText();self.descriptionLabel.textColor=HostSecondaryText();[self.descriptionToggle setTitleColor:HostAccent() forState:UIControlStateNormal];self.status.textColor=HostSecondaryText();self.episodeTitle.textColor=HostText();self.pageLabel.textColor=HostSecondaryText();HostStylePillButton(self.playButton,YES);MediaBrowserApplyScaledPillFont(self.playButton);[self updateFavoriteButton];[self updateParserSelectionButton];[self updateRouteAndEpisodeViews];if(self.inlinePlaybackController)[self.inlinePlaybackController reloadThemeAppearance];}
+- (void)reloadThemeAppearance {self.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();if(!self.isViewLoaded)return;self.view.backgroundColor=HostBackground();self.view.tintColor=HostAccent();self.metadataLabel.textColor=HostText();self.descriptionLabel.textColor=HostSecondaryText();[self.descriptionToggle setTitleColor:HostAccent() forState:UIControlStateNormal];self.compactDetailTitle.textColor=HostText();self.status.textColor=UIColor.whiteColor;self.episodeTitle.textColor=HostText();self.pageLabel.textColor=HostSecondaryText();HostStylePillButton(self.playButton,YES);MediaBrowserApplyScaledPillFont(self.playButton);[self updateFavoriteButton];[self updateParserSelectionButton];[self updateRouteAndEpisodeViews];if(self.inlinePlaybackController)[self.inlinePlaybackController reloadThemeAppearance];}
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {[super traitCollectionDidChange:previousTraitCollection];if([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection])[self reloadThemeAppearance];}
 - (void)viewSafeAreaInsetsDidChange {
     [super viewSafeAreaInsetsDidChange];
@@ -1398,7 +1427,34 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
         self.inlinePlaybackDockTopConstraint.constant=4.0+(self.activeNavigationSafeTop-self.view.safeAreaInsets.top);
     }
 }
-- (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews];if(!self.isMovingFromParentViewController&&self.view.safeAreaInsets.top>0)self.activeNavigationSafeTop=self.view.safeAreaInsets.top;[CATransaction begin];[CATransaction setDisableActions:YES];self.heroGradient.frame=self.heroView.bounds;[CATransaction commit];UIEdgeInsets inset=UIEdgeInsetsMake(0,0,MAX(24,self.view.safeAreaInsets.bottom+20),0);self.scrollView.contentInset=inset;self.scrollView.scrollIndicatorInsets=inset;[self updateInlinePlaybackDockLayout]; }
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    if(scrollView==self.scrollView)[self updateDetailBar];
+}
+- (void)updateDetailBar {
+    if(!self.heroView||self.isMovingFromParentViewController)return;
+    CGFloat top=self.view.safeAreaInsets.top;
+    CGRect titleRect=[self.heroTitle convertRect:self.heroTitle.bounds toView:self.view];
+    BOOL playing=self.inlinePlaybackController!=nil;
+    CGFloat distance=top-CGRectGetMaxY(titleRect);
+    CGFloat progress=playing?1:MIN(1,MAX(0,(distance+64)/64));
+    CGFloat reveal=playing?1:MIN(1,MAX(0,(distance+12)/12));
+    if(CGRectIsEmpty(titleRect)&&!playing)progress=reveal=0;
+    BOOL changeStyle=(self.detailBarBackdrop.alpha<.5)!=(progress<.5);
+    self.detailBarBackdrop.alpha=progress;
+    if(changeStyle)[self setNeedsStatusBarAppearanceUpdate];
+    self.compactDetailTitle.alpha=reveal;
+    self.heroTitle.isAccessibilityElement=reveal<.5;
+    self.compactDetailTitle.isAccessibilityElement=reveal>=.5;
+}
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    return self.detailBarBackdrop.alpha<.5?UIStatusBarStyleLightContent:UIStatusBarStyleDefault;
+}
+- (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews];
+    CGFloat top=self.view.safeAreaInsets.top;
+    self.detailBarBackdrop.frame=CGRectMake(0,0,self.view.bounds.size.width,top);
+    if(self.heroSpacer)self.heroTopClearance.constant=MAX(72,top+12);
+    [self updateDetailBar];
+    if(!self.isMovingFromParentViewController&&self.view.safeAreaInsets.top>0)self.activeNavigationSafeTop=self.view.safeAreaInsets.top;[CATransaction begin];[CATransaction setDisableActions:YES];self.heroGradient.frame=self.heroView.bounds;[CATransaction commit];UIEdgeInsets inset=UIEdgeInsetsMake(0,0,MAX(24,self.view.safeAreaInsets.bottom+20),0);self.scrollView.contentInset=inset;self.scrollView.scrollIndicatorInsets=inset;[self updateInlinePlaybackDockLayout]; }
 @end
 @interface MediaEntryListCell : UITableViewCell
 @end

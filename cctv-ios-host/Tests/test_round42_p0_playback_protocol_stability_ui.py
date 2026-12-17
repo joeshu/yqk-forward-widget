@@ -183,7 +183,7 @@ class Round42P0FixesTests(unittest.TestCase):
         self.assertIn('if(showMiniBar)[self.view bringSubviewToFront:self.liveMiniPlayerBar];', root_vc)
 
         browser = (ROOT / 'Sources/MediaBrowserViewController.m').read_text(encoding='utf-8')
-        self.assertIn('@interface MediaDetailViewController () <UIGestureRecognizerDelegate>', browser)
+        self.assertIn('@interface MediaDetailViewController () <UIGestureRecognizerDelegate, UIScrollViewDelegate>', browser)
         self.assertIn('self.navigationController.interactivePopGestureRecognizer', browser)
 
         episode = (ROOT / 'Sources/MediaEpisodeSelectionViewController.m').read_text(encoding='utf-8')

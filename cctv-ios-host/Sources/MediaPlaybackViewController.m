@@ -1,3 +1,4 @@
+#import "MediaPlaybackBackdrop.h"
 #import "ForADMSource.h"
 #import "MediaPlaybackWaveView.h"
 #import "HostGlassBackdropView.h"
@@ -2230,6 +2231,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     host.onClose=^{[weakSelf restoreVideoFromCicadaFullscreen];};
     host.onTogglePlayPause=^{[weakSelf toggleCicadaPlayback];};host.onTogglePiP=^{[weakSelf togglePictureInPicture];};host.onSeekBy=^(NSTimeInterval d){[weakSelf seekCicadaBy:d];};host.onSeekTo=^(NSTimeInterval t){MediaPlaybackViewController *o=weakSelf;if(o)[o seekActiveEngineToTime:t completion:^(__unused BOOL ok){[o refreshCicadaControls];}];};host.onSetTemporaryRate=^(double r){[weakSelf.cicadaAdapter setRate:(float)r];};host.onRestoreRate=^{double s=[NSUserDefaults.standardUserDefaults objectForKey:@"cctv.mediaPlaybackRate"]?[NSUserDefaults.standardUserDefaults doubleForKey:@"cctv.mediaPlaybackRate"]:1.0;[weakSelf.cicadaAdapter setRate:(float)s];};host.onQueryDuration=^NSTimeInterval{return weakSelf.cicadaAdapter.duration;};host.onQueryPosition=^NSTimeInterval{return weakSelf.cicadaAdapter.currentPosition;};host.onRequestStatsSnapshot=^NSDictionary *{return [weakSelf.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class]?[(MediaPlaybackMPVAdapter *)weakSelf.cicadaAdapter playbackStatsSnapshot]:@{};};
     [host loadViewIfNeeded];
+    host.backdrop=MediaInstallPlaybackBackdrop(host.view,[HostPictureInPictureCoordinator posterURLFromContext:self.context]);
     [self refreshCicadaControls];
     [RuntimeDiagnostics.shared recordEvent:@"playback_fullscreen_enter_requested" category:@"playback" fields:diagnosticFields];
     [self presentViewController:host animated:NO completion:^{
@@ -2243,12 +2245,8 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
             [owner restoreVideoFromCicadaFullscreen];
             return;
         }
-        if([owner.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class]){
-            [host attachAspectFitRenderView:renderView aspectRatio:owner.videoAspectRatio discardingConstraints:owner.cicadaRenderConstraints];
-            owner.cicadaRenderConstraints=@[];
-        }else{
-            [owner mountCicadaRenderView:renderView inHost:host.view];
-        }
+        [host attachAspectFitRenderView:renderView aspectRatio:owner.videoAspectRatio discardingConstraints:owner.cicadaRenderConstraints];
+        owner.cicadaRenderConstraints=@[];
         [host attachControls:owner.cicadaControlsBuilder];[RuntimeDiagnostics.shared recordEvent:@"playback_fullscreen_attached" category:@"playback" fields:diagnosticFields];
         UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification,host.closeButton);
         if(owner.videoAspectRatio>=1.0)[host requestLandscapeIfPortrait];
@@ -2571,7 +2569,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     // 与直连路径 onVideoSizeChanged: 同款换算：旋转 90/270 时宽高对调。
     CGFloat ratio=size.width/size.height;
     if(rotation==90||rotation==270)ratio=1.0/ratio;
-    if(isfinite(ratio)&&ratio>0.1&&ratio<10){self.videoAspectRatio=ratio;if([self.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class])[self.cicadaFullscreenHost updateAspectFitRenderViewAspectRatio:ratio];[self updatePlaybackLayoutForSize:self.view.bounds.size];if(self.onVideoAspectRatioChanged)self.onVideoAspectRatioChanged(ratio);if([self.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class]){MediaPlaybackMPVAdapter *mpv=(MediaPlaybackMPVAdapter *)self.cicadaAdapter;[mpv syncRenderSurfaceGeometry];NSMutableDictionary *gf=[[mpv diagnosticVideoGeometrySnapshot] mutableCopy];gf[@"playback_attempt_id"]=self.playbackAttemptID?:@"";gf[@"correlation_id"]=self.diagnosticTraceID?:@"";[RuntimeDiagnostics.shared recordEvent:@"mpv_video_geometry_updated" category:@"playback" fields:gf];}}
+    if(isfinite(ratio)&&ratio>0.1&&ratio<10){self.videoAspectRatio=ratio;[self.cicadaFullscreenHost updateAspectFitRenderViewAspectRatio:ratio];[self updatePlaybackLayoutForSize:self.view.bounds.size];if(self.onVideoAspectRatioChanged)self.onVideoAspectRatioChanged(ratio);if([self.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class]){MediaPlaybackMPVAdapter *mpv=(MediaPlaybackMPVAdapter *)self.cicadaAdapter;[mpv syncRenderSurfaceGeometry];NSMutableDictionary *gf=[[mpv diagnosticVideoGeometrySnapshot] mutableCopy];gf[@"playback_attempt_id"]=self.playbackAttemptID?:@"";gf[@"correlation_id"]=self.diagnosticTraceID?:@"";[RuntimeDiagnostics.shared recordEvent:@"mpv_video_geometry_updated" category:@"playback" fields:gf];}}
 }
 - (void)cicadaAdapter:(id)adapter didUpdateLoading:(BOOL)loading progress:(float)progress {
     if(adapter!=self.cicadaAdapter)return;

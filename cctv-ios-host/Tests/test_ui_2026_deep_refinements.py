@@ -15,7 +15,7 @@ class UI2026DeepRefinementsTests(unittest.TestCase):
     def test_ref2_root_channel_list_cell_card_rounding_and_border(self):
         root = "\n".join((p.read_text(encoding="utf-8").split("\n- (BOOL)sessionHasContent;", 1)[0] if p.name.endswith(".h") else p.read_text(encoding="utf-8")) for p in ([SOURCES / "RootViewController_Internal.h", *sorted(SOURCES.glob("RootViewController*.m"))]))
         self.assertIn("cell.layer.cornerRadius=13; cell.layer.cornerCurve=kCACornerCurveContinuous;", root)
-        self.assertIn("HostSetLayerBorderColor(cell,playing?HostAccent():HostBorder());", root)
+        self.assertIn("cell.layer.borderWidth=playing?.5:0; HostSetLayerBorderColor(cell,[HostAccent() colorWithAlphaComponent:.32]);", root)
 
     def test_ref3_epg_guide_cell_card_rounding_and_active_border(self):
         epg = (SOURCES / "EPGViewController.m").read_text(encoding="utf-8")

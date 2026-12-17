@@ -1,4 +1,4 @@
-#import "HostImageLoader.h"
+#import "MediaPlaybackBackdrop.h"
 #import "ShortDramaVerticalFeedController.h"
 #import "PyHost.h"
 #import "HostGlassActionSheetViewController.h"
@@ -44,9 +44,11 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 @implementation ShortDramaPlayerSlot
 @end
 
-@interface ShortDramaFeedCell : UICollectionViewCell
+@interface ShortDramaFeedCell : UICollectionViewCell <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UIView *videoHost;
-@property (nonatomic, strong) UIImageView *backdropPoster;
+@property (nonatomic, strong) UIPanGestureRecognizer *seekPan;
+@property (nonatomic, copy) NSString *(^previewTime)(float ratio);
+@property (nonatomic) float progressBeforeDrag;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *episodeBadge;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
@@ -78,26 +80,13 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 @implementation ShortDramaFeedCell
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
-        self.backgroundColor = UIColor.blackColor;
+        self.backgroundColor = UIColor.clearColor;
         self.contentView.clipsToBounds = YES;
         _videoHost = [UIView new];
         _videoHost.translatesAutoresizingMaskIntoConstraints = NO;
-        _videoHost.backgroundColor = UIColor.blackColor;
+        _videoHost.backgroundColor = UIColor.clearColor;
         _videoHost.clipsToBounds = YES;
         [self.contentView addSubview:_videoHost];
-        if(!UIAccessibilityIsReduceTransparencyEnabled()){
-            _backdropPoster=[[UIImageView alloc] initWithFrame:_videoHost.bounds];
-            _backdropPoster.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-            _backdropPoster.contentMode=UIViewContentModeScaleAspectFill;
-            _backdropPoster.clipsToBounds=YES;
-            _backdropPoster.alpha=.55;
-            [_videoHost addSubview:_backdropPoster];
-            UIVisualEffectView *veil=[[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterialDark]];
-            veil.frame=_videoHost.bounds;
-            veil.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-            veil.userInteractionEnabled=NO;
-            [_videoHost addSubview:veil];
-        }
         _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
         _spinner.translatesAutoresizingMaskIntoConstraints = NO;
         _spinner.color = UIColor.whiteColor;
@@ -126,9 +115,13 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         _seekHitArea.backgroundColor = UIColor.clearColor;
         _seekHitArea.accessibilityIdentifier = @"media-drama-seek-bar";
         _seekHitArea.accessibilityLabel = @"短剧播放进度条";
-        _seekHitArea.accessibilityHint = @"点按进度条跳转到对应位置";
+        _seekHitArea.accessibilityHint = @"点按跳转，左右拖动预览，松手播放";
         UITapGestureRecognizer *seekTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleSeekBarTap:)];
         [_seekHitArea addGestureRecognizer:seekTap];
+        _seekPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragProgress:)];
+        _seekPan.maximumNumberOfTouches = 1;
+        _seekPan.delegate = self;
+        [_seekHitArea addGestureRecognizer:_seekPan];
         [self.contentView addSubview:_seekHitArea];
 
         _bufferProgressView = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
@@ -340,6 +333,32 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     return self;
 }
 
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+    if (gesture != self.seekPan) return [super gestureRecognizerShouldBegin:gesture];
+    CGPoint velocity = [self.seekPan velocityInView:self.seekHitArea];
+    return fabs(velocity.x) > fabs(velocity.y) && self.previewTime && self.previewTime(0).length > 0;
+}
+
+- (void)dragProgress:(UIPanGestureRecognizer *)pan {
+    if (pan.state == UIGestureRecognizerStateBegan) self.progressBeforeDrag = self.playedProgressView.progress;
+    CGFloat width = MAX(1, CGRectGetWidth(self.seekHitArea.bounds));
+    float ratio = MIN(1, MAX(0, [pan locationInView:self.seekHitArea].x / width));
+    NSString *time = self.previewTime ? self.previewTime(ratio) : nil;
+    if (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged) {
+        if (!time.length) return;
+        self.timeHideGeneration++;
+        self.timeLabel.text = time;
+        self.timeLabel.hidden = self.timePillGlass.hidden = NO;
+        self.timeLabel.alpha = self.timePillGlass.alpha = 1;
+        self.playedProgressView.progress = ratio;
+        return;
+    }
+    self.timeLabel.hidden = self.timePillGlass.hidden = YES;
+    BOOL commit = pan.state == UIGestureRecognizerStateEnded && time.length && self.onTapSeekRatio;
+    self.playedProgressView.progress = commit ? ratio : self.progressBeforeDrag;
+    if (commit) self.onTapSeekRatio(ratio);
+}
+
 - (void)handleSeekBarTap:(UITapGestureRecognizer *)tap {
     CGFloat w = CGRectGetWidth(self.seekHitArea.bounds);
     if (w <= 1) return;
@@ -348,6 +367,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 }
 
 - (void)updateProgress:(float)played buffered:(float)buffered elapsedText:(NSString *)elapsed durationText:(NSString *)duration showTimeBriefly:(BOOL)showTime {
+    if (self.seekPan.state == UIGestureRecognizerStateBegan || self.seekPan.state == UIGestureRecognizerStateChanged) return;
     [self.playedProgressView setProgress:isfinite(played) ? MIN(1.0f, MAX(0.0f, played)) : 0.0f animated:NO];
     [self.bufferProgressView setProgress:isfinite(buffered) ? MIN(1.0f, MAX(0.0f, buffered)) : 0.0f animated:NO];
     if (showTime && elapsed.length && duration.length) {
@@ -431,8 +451,12 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     [self showCompletedCard:NO];
     self.timeLabel.hidden = YES;
     self.timePillGlass.hidden = YES;
+    self.seekPan.enabled = NO;
+    self.seekPan.enabled = YES;
+    self.timeHideGeneration++;
     [self.playedProgressView setProgress:0 animated:NO];
     [self.bufferProgressView setProgress:0 animated:NO];
+    self.previewTime = nil;
     self.onTapSeekRatio = nil;
 }
 @end
@@ -550,6 +574,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.blackColor;
+    MediaInstallPlaybackBackdrop(self.view, [HostPictureInPictureCoordinator posterURLFromContext:self.historyContext]);
 
     UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
     layout.scrollDirection = UICollectionViewScrollDirectionVertical;
@@ -558,7 +583,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
     self.collectionView = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:layout];
     self.collectionView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.collectionView.backgroundColor = UIColor.blackColor;
+    self.collectionView.backgroundColor = UIColor.clearColor;
     self.collectionView.pagingEnabled = YES;
     self.collectionView.showsVerticalScrollIndicator = NO;
     self.collectionView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
@@ -748,12 +773,14 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     rightRail.translatesAutoresizingMaskIntoConstraints = NO;
     rightRail.axis = UILayoutConstraintAxisVertical;
     rightRail.alignment = UIStackViewAlignmentCenter;
-    rightRail.spacing = 10;
+    rightRail.spacing = 5;
     [self.view addSubview:rightRail];
 
     for (UIButton *b in @[closeBtn, gravityBtn, lockBtn, rateBtn, favBtn, shareBtn, subBtn, pipBtn, drawerBtn, railToggleBtn]) {
         [b.widthAnchor constraintEqualToConstant:kHostMinTouchTarget].active = YES;
-        [b.heightAnchor constraintEqualToConstant:kHostMinTouchTarget].active = YES;
+        NSLayoutConstraint *height = [b.heightAnchor constraintEqualToConstant:kHostMinTouchTarget];
+        height.priority = 999; // Hidden stack items collapse to zero.
+        height.active = YES;
     }
     [self applyRightRailExpanded:NO animated:NO];
 
@@ -1070,7 +1097,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         } else {
             self.subtitleButton.hidden = YES;
         }
-        [self.rightRailToggleButton setImage:[UIImage systemImageNamed:(showItems ? @"xmark" : @"ellipsis")] forState:UIControlStateNormal];
+        [self.rightRailToggleButton setImage:[UIImage systemImageNamed:(showItems ? @"chevron.down" : @"ellipsis")] forState:UIControlStateNormal];
         self.rightRailToggleButton.accessibilityLabel = showItems ? @"收起操作栏" : @"展开操作栏";
         self.rightRailToggleButton.accessibilityValue = showItems ? @"已展开" : @"已收起";
     };
@@ -1826,13 +1853,6 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     NSString *epName = [ep[@"name"] isKindOfClass:NSString.class] ? ep[@"name"] : [NSString stringWithFormat:@"第 %ld 集", (long)(indexPath.item + 1)];
     cell.episodeBadge.text = [NSString stringWithFormat:@"  %@  ", epName];
     cell.titleLabel.text = self.dramaTitle;
-    NSString *artwork=[HostPictureInPictureCoordinator posterURLFromContext:self.historyContext];
-    if(cell.backdropPoster && artwork.length){
-        [HostImageLoader.shared loadPosterURL:artwork intoImageView:cell.backdropPoster];
-    }else{
-        cell.backdropPoster.accessibilityIdentifier=nil;
-        cell.backdropPoster.image=nil;
-    }
     cell.failureRetryButton.tag = indexPath.item;
     cell.failureStandardButton.tag = indexPath.item;
     [cell.failureRetryButton removeTarget:nil action:NULL forControlEvents:UIControlEventTouchUpInside];
@@ -1849,6 +1869,16 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     // D1: Tap-to-seek callback
     __weak typeof(self) weakSelf = self;
     NSInteger itemIndex = indexPath.item;
+    [collectionView.panGestureRecognizer requireGestureRecognizerToFail:cell.seekPan];
+    cell.previewTime = ^NSString *(float ratio) {
+        ShortDramaVerticalFeedController *owner = weakSelf;
+        if (!owner.feedActive || owner.screenLocked || itemIndex != owner.activeIndex) return nil;
+        AVPlayerItem *item = owner.playerPool[@(itemIndex)].player.currentItem;
+        if (!item) return nil;
+        NSTimeInterval duration = CMTimeGetSeconds(item.duration);
+        if (!isfinite(duration) || duration <= 0) return nil;
+        return [NSString stringWithFormat:@"%@ / %@", [owner formatShortTime:duration * ratio], [owner formatShortTime:duration]];
+    };
     cell.onTapSeekRatio = ^(float ratio) {
         ShortDramaVerticalFeedController *owner = weakSelf;
         if (!owner || !owner.feedActive || owner.screenLocked || itemIndex != owner.activeIndex) return;

@@ -290,6 +290,8 @@
     column.axis = UILayoutConstraintAxisVertical;
     column.spacing = 8;
     NSUInteger chunk = 4;
+    if(UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory))chunk=2;
+    else if(CGRectGetWidth(self.view.bounds)<375)chunk=3;
     for (NSUInteger start = 0; start < actions.count; start += chunk) {
         NSUInteger end = MIN(actions.count, start + chunk);
         UIStackView *row = [UIStackView new];
@@ -305,12 +307,15 @@
             btn.titleLabel.font = HostMonospacedDigitFont(12.5, UIFontWeightSemibold, UIFontTextStyleCaption1);
             btn.titleLabel.adjustsFontForContentSizeCategory = YES;
             btn.titleLabel.adjustsFontSizeToFitWidth = YES;
-            btn.titleLabel.minimumScaleFactor = 0.8;
+            btn.titleLabel.minimumScaleFactor = 0.85;
+            btn.titleLabel.numberOfLines = 2;
+            btn.titleLabel.textAlignment = NSTextAlignmentCenter;
+            btn.contentEdgeInsets = UIEdgeInsetsMake(8,4,8,4);
             btn.backgroundColor = action.selected ? tint : HostCard();
             [btn setTitleColor:(action.selected ? HostOnAccent() : (action.destructive ? UIColor.systemRedColor : HostText())) forState:UIControlStateNormal];
             btn.layer.cornerRadius = 12;
             btn.layer.cornerCurve = kCACornerCurveContinuous;
-            btn.layer.borderWidth = 0.65;
+            btn.layer.borderWidth = UIAccessibilityDarkerSystemColorsEnabled()?1:(action.selected?0:0.5);
             HostSetLayerBorderColor(btn, action.selected ? tint : HostBorder());
             [btn.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
             btn.accessibilityTraits = UIAccessibilityTraitButton | (action.selected ? UIAccessibilityTraitSelected : 0);
@@ -331,9 +336,9 @@
     UIView *card = [UIView new];
     card.translatesAutoresizingMaskIntoConstraints = NO;
     card.backgroundColor = HostCard();
-    card.layer.cornerRadius = 18;
+    card.layer.cornerRadius = 20;
     card.layer.cornerCurve = kCACornerCurveContinuous;
-    card.layer.borderWidth = 0.6;
+    card.layer.borderWidth = UIAccessibilityDarkerSystemColorsEnabled()?1:0.5;
     card.clipsToBounds = YES;
     HostSetLayerBorderColor(card, HostBorder());
 

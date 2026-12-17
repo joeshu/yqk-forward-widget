@@ -596,8 +596,8 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         NSUInteger count=[self totalRowCountForCategory:catID];
         [pill setTitle:[NSString stringWithFormat:@" %@ · %lu",cat[@"title"],(unsigned long)count] forState:UIControlStateNormal];
         pill.titleLabel.font=HostRoundedFont(12.5,selected?UIFontWeightBold:UIFontWeightMedium,UIFontTextStyleCaption1);
-        pill.tintColor=selected?HostOnAccent():HostSecondaryText();
-        [pill setTitleColor:selected?HostOnAccent():HostText() forState:UIControlStateNormal];
+        pill.tintColor=selected?HostAccent():HostSecondaryText();
+        [pill setTitleColor:selected?HostAccent():HostText() forState:UIControlStateNormal];
         pill.backgroundColor=selected?HostAccent():HostCard();
         HostSetLayerBorderColor(pill,selected?HostAccent():HostBorder());
     }
@@ -777,13 +777,13 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     searchField.accessibilityLabel=@"搜索设置项";
     searchField.accessibilityHint=@"输入关键词筛选设置项，如画中画、台标、跳过片头或缓存";
     searchField.placeholder=@"搜索设置项";
-    searchField.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    searchField.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
     searchField.adjustsFontForContentSizeCategory=YES;
     searchField.textColor=HostText();
     searchField.tintColor=HostAccent();
     searchField.backgroundColor=[HostText() colorWithAlphaComponent:0.06];
     HostApplyContinuousCorners(searchField, kHostRadiusChip);
-    searchField.layer.borderWidth=0.6;
+    searchField.layer.borderWidth=UIAccessibilityDarkerSystemColorsEnabled()?1:0.5;
     HostSetLayerBorderColor(searchField,HostBorder());
     searchField.clearButtonMode=UITextFieldViewModeWhileEditing;
     searchField.returnKeyType=UIReturnKeySearch;
@@ -844,8 +844,13 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         pill.titleLabel.font=HostRoundedFont(12.5,selected?UIFontWeightBold:UIFontWeightMedium,UIFontTextStyleCaption1);
         pill.tintColor=selected?HostOnAccent():HostSecondaryText();
         [pill setTitleColor:selected?HostOnAccent():HostText() forState:UIControlStateNormal];
-        if(selected){pill.backgroundColor=HostAccent();HostApplyContinuousCorners(pill,17.0);pill.layer.borderWidth=0.6;HostSetLayerBorderColor(pill,HostAccent());}else{HostStyleGlassCard(pill,17.0);}
-        HostInstallPressFeedback(pill);
+        if(selected){
+            pill.backgroundColor=HostSelectedSurface();
+            HostApplyContinuousCorners(pill,21);
+            pill.layer.borderWidth=UIAccessibilityDarkerSystemColorsEnabled()?1:0.5;
+            HostSetLayerBorderColor(pill,[HostAccent() colorWithAlphaComponent:0.24]);
+            pill.accessibilityTraits|=UIAccessibilityTraitSelected;
+        }else{HostStyleSurfaceCard(pill,21);}
         pill.contentEdgeInsets=UIEdgeInsetsMake(7,12,7,12);
         [pill.heightAnchor constraintGreaterThanOrEqualToConstant:kHostMinTouchTarget].active=YES;
         HostInstallPressFeedback(pill);

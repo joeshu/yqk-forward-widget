@@ -300,7 +300,8 @@ class AndroidJARProgressiveSupportTests(unittest.TestCase):
 
         mb_code = (SOURCES / 'MediaBrowserViewController.m').read_text(encoding='utf-8')
         self.assertIn('multiplier:0.36', mb_code)
-        self.assertIn('constraintLessThanOrEqualToConstant:300', mb_code)
+        self.assertIn('heroPreferredHeight.constant=32;', mb_code)
+        self.assertIn('self.heroTopClearance.constant=MAX(72,top+12)', mb_code)
         self.assertIn('self.posterView.alpha=0.88;self.heroBlurView.alpha=0.22;', mb_code)
 
 

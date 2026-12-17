@@ -8,6 +8,7 @@ FOUNDATION_EXPORT NSString * const MediaPlaybackStatsHUDPreferenceKey;
 FOUNDATION_EXPORT NSString * const MediaPlaybackStatsHUDPreferenceDidChangeNotification;
 
 @interface MediaPlaybackFullscreenHost : UIViewController
+@property(nonatomic,weak,nullable) UIView *backdrop;
 @property(nonatomic,copy,nullable) dispatch_block_t onClose;
 @property(nonatomic,copy,nullable) dispatch_block_t onTogglePlayPause;
 /// F2: Fullscreen gesture callbacks wired to the owning MediaPlaybackViewController.

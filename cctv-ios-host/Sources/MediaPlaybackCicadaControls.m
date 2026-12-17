@@ -1,6 +1,34 @@
 #import "MediaPlaybackCicadaControls.h"
 #import "HostTheme.h"
 
+// Keep UIControl tracking and cancellation semantics, including starts off the thumb.
+@interface CCTVMediaTimelineSlider : UISlider
+@end
+
+@implementation CCTVMediaTimelineSlider
+- (void)previewTouch:(UITouch *)touch {
+    CGRect track = [self trackRectForBounds:self.bounds];
+    CGFloat left = CGRectGetMidX([self thumbRectForBounds:self.bounds trackRect:track value:self.minimumValue]);
+    CGFloat right = CGRectGetMidX([self thumbRectForBounds:self.bounds trackRect:track value:self.maximumValue]);
+    if (fabs(right - left) < 1) return;
+    CGFloat fraction = ([touch locationInView:self].x - left) / (right - left);
+    self.value = self.minimumValue + MIN(1, MAX(0, fraction)) * (self.maximumValue - self.minimumValue);
+    [self sendActionsForControlEvents:UIControlEventValueChanged];
+}
+- (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    if (!self.enabled) return NO;
+    [self previewTouch:touch];
+    return YES;
+}
+- (BOOL)continueTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    [self previewTouch:touch];
+    return YES;
+}
+- (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    if (touch) [self previewTouch:touch];
+}
+@end
+
 @interface CCTVMediaMenuButton : UIButton
 @property(nonatomic,assign,readonly) BOOL menuPresented;
 @property(nonatomic,copy,nullable) void (^onMenuStateChanged)(BOOL presented);
@@ -113,7 +141,7 @@
         _bufferProgressView.accessibilityIdentifier=@"media-cicada-buffer-progress";
         [sliderWrap addSubview:_bufferProgressView];
 
-        _seekSlider=[UISlider new];
+        _seekSlider=[CCTVMediaTimelineSlider new];
         _seekSlider.translatesAutoresizingMaskIntoConstraints=NO;
         _seekSlider.minimumValue=0;
         _seekSlider.maximumValue=1;

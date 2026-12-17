@@ -127,7 +127,7 @@ class Round7RuntimeForensicsAndAuditFixesTests(unittest.TestCase):
         self.assertIn("- (void)syncPlayPauseButtonIcon {", rvc_m)
         self.assertIn('@"重试":@"arrow.clockwise"', rvc_m)
         self.assertIn('@"重连中":@"arrow.triangle.2.circlepath"', rvc_m)
-        self.assertIn("CGFloat floatingPillExtra=catalog?18:0;", rvc_m)
+        self.assertIn("CGFloat floatingPillExtra=catalog&&!topControls?18:0;", rvc_m)
         self.assertIn("[self.channelPreviewSnapshots removeAllObjects];", rvc_m.split("- (void)onBackground {", 1)[1].split("\n- (void)onForeground", 1)[0])
 
         metrics_m = (SOURCES / "RootViewController+StreamMetrics.m").read_text(encoding="utf-8")

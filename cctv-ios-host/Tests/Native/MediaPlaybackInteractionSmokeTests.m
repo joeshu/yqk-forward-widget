@@ -15,6 +15,29 @@
 @end
 
 @implementation MediaPlaybackInteractionSmokeTests
+- (void)testFullscreenPreservesAspectUntilExplicitFill {
+    MediaPlaybackFullscreenHost *host = [MediaPlaybackFullscreenHost new];
+    host.view.frame = CGRectMake(0, 0, 384, 800);
+    UIView *surface = [UIView new];
+    [host attachAspectFitRenderView:surface aspectRatio:16.0 / 9.0];
+    [host viewDidLayoutSubviews];
+    XCTAssertEqualWithAccuracy(surface.frame.size.height, 216, 0.5);
+    XCTAssertEqualWithAccuracy(CGRectGetMidY(surface.frame), 400, 0.5);
+    UIButton *scale = [host valueForKey:@"scaleButton"];
+    XCTAssertNotNil(scale);
+    [scale sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [host viewDidLayoutSubviews];
+    XCTAssertEqualWithAccuracy(surface.frame.size.height, 800, 0.5);
+    XCTAssertEqualWithAccuracy(surface.frame.size.width, 800 * 16.0 / 9.0, 0.5);
+    XCTAssertEqualWithAccuracy(CGRectGetMidX(surface.frame), 192, 0.5);
+    [scale sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [host viewDidLayoutSubviews];
+    XCTAssertEqualWithAccuracy(surface.frame.size.height, 216, 0.5);
+    [host updateAspectFitRenderViewAspectRatio:9.0 / 16.0];
+    [host viewDidLayoutSubviews];
+    XCTAssertEqualWithAccuracy(surface.frame.size.height, 384 * 16.0 / 9.0, 0.5);
+}
+
 - (void)ignoreControlAction {}
 - (MediaPlaybackCicadaControls *)controlsInView:(UIView *)view {
     return [[MediaPlaybackCicadaControls alloc] initWithVideoView:view target:self

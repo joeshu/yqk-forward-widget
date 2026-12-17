@@ -1,9 +1,9 @@
+#import "CCTVLiveToolbar.h"
 #import "CCTVLiveControlSheetViewController.h"
 #import "HostGlassActionSheetViewController.h"
 #import "RootViewController_Internal.h"
 #import "HostMemoryBudgetCoordinator.h"
 #import "HostPictureInPictureCoordinator.h"
-
 @implementation RootViewController (Playback)
 
 #pragma mark - SDK
@@ -444,6 +444,7 @@
 }
 
 - (void)attachVideoView {
+    CCTVStyleLiveToolbar(self.controlBar);
     id view = [self guardedValueForKey:@"view" ofObject:self.currentPlayer];
     if (![view isKindOfClass:UIView.class]) {
         if (self.directNativeRouteActive && self.currentPlayer && !self.nativeVideoViewNilLogged) {

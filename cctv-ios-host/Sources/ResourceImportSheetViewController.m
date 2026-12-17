@@ -62,13 +62,13 @@
     [NSLayoutConstraint activateConstraints:@[
         [_iconBackground.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:18],
         [_iconBackground.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
-        [_iconBackground.widthAnchor constraintEqualToConstant:52],
-        [_iconBackground.heightAnchor constraintEqualToConstant:52],
+        [_iconBackground.widthAnchor constraintEqualToConstant:44],
+        [_iconBackground.heightAnchor constraintEqualToConstant:44],
         [_iconView.centerXAnchor constraintEqualToAnchor:_iconBackground.centerXAnchor],
         [_iconView.centerYAnchor constraintEqualToAnchor:_iconBackground.centerYAnchor],
         [_iconView.widthAnchor constraintEqualToConstant:24],
         [_iconView.heightAnchor constraintEqualToConstant:24],
-        [labels.leadingAnchor constraintEqualToAnchor:_iconBackground.trailingAnchor constant:16],
+        [labels.leadingAnchor constraintEqualToAnchor:_iconBackground.trailingAnchor constant:12],
         [labels.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:14],
         [labels.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-14],
         [labels.trailingAnchor constraintLessThanOrEqualToAnchor:chevron.leadingAnchor constant:-12],
@@ -99,7 +99,8 @@
     _titleLabel.text=title;
     _detailLabel.text=detail;
     _iconView.image=[UIImage systemImageNamed:icon];
-    _iconBackground.backgroundColor=color;
+    _iconBackground.backgroundColor=[color colorWithAlphaComponent:0.13];
+    _iconView.tintColor=UIAccessibilityDarkerSystemColorsEnabled()?HostText():color;
 }
 - (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated {
     [super setHighlighted:highlighted animated:animated];

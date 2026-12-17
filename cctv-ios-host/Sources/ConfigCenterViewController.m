@@ -365,8 +365,8 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 
     self.resourceTitleLabel=[UILabel new];self.resourceTitleLabel.translatesAutoresizingMaskIntoConstraints=NO;self.resourceTitleLabel.text=@"资源";self.resourceTitleLabel.textColor=HostText();self.resourceTitleLabel.font=HostRoundedFont(34,UIFontWeightBold,UIFontTextStyleLargeTitle);self.resourceTitleLabel.adjustsFontForContentSizeCategory=YES;[self.resourceHeader addSubview:self.resourceTitleLabel];
     self.resourceSearchField=[UITextField new];self.resourceSearchField.translatesAutoresizingMaskIntoConstraints=NO;self.resourceSearchField.accessibilityIdentifier=@"resource-search-field";self.resourceSearchField.accessibilityLabel=@"搜索资源";self.resourceSearchField.placeholder=@"搜索资源";self.resourceSearchField.clearButtonMode=UITextFieldViewModeAlways;self.resourceSearchField.autocorrectionType=UITextAutocorrectionTypeNo;self.resourceSearchField.autocapitalizationType=UITextAutocapitalizationTypeNone;self.resourceSearchField.returnKeyType=UIReturnKeySearch;self.resourceSearchField.delegate=self;self.resourceSearchField.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];self.resourceSearchField.adjustsFontForContentSizeCategory=YES;self.resourceSearchField.textColor=HostText();self.resourceSearchField.tintColor=HostAccent();self.resourceSearchField.backgroundColor=HostRaisedSurface();self.resourceSearchField.layer.cornerRadius=12;self.resourceSearchField.layer.cornerCurve=kCACornerCurveContinuous;self.resourceSearchField.layer.borderWidth=0.65;HostSetLayerBorderColor(self.resourceSearchField,HostBorder());self.resourceSearchField.leftViewMode=UITextFieldViewModeAlways;UIView *searchIconContainer=[[UIView alloc] initWithFrame:CGRectMake(0,0,38,44)];UIImageView *searchIcon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];searchIcon.tintColor=HostMutedText();searchIcon.frame=CGRectMake(12,13,18,18);searchIconContainer.userInteractionEnabled=NO;[searchIconContainer addSubview:searchIcon];self.resourceSearchField.leftView=searchIconContainer;
-    self.sortFilterButton=[UIButton buttonWithType:UIButtonTypeSystem];self.sortFilterButton.accessibilityIdentifier=@"resource-sort-pill";self.sortFilterButton.titleLabel.font=HostMonospacedDigitFont(13.0,UIFontWeightSemibold,UIFontTextStyleFootnote);[self.sortFilterButton setImage:[UIImage systemImageNamed:@"arrow.up.arrow.down" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];self.sortFilterButton.layer.cornerRadius=8.0;self.sortFilterButton.layer.cornerCurve=kCACornerCurveContinuous;self.sortFilterButton.layer.borderWidth=0.5;HostSetLayerBorderColor(self.sortFilterButton,HostBorder());self.sortFilterButton.tintColor=HostSecondaryText();self.sortFilterButton.contentEdgeInsets=UIEdgeInsetsMake(4,8,4,8);self.sortFilterButton.imageEdgeInsets=UIEdgeInsetsMake(0,-3,0,3);self.sortFilterButton.showsMenuAsPrimaryAction=YES;HostInstallPressFeedback(self.sortFilterButton);
-    UIView *sortRightContainer=[[UIView alloc] initWithFrame:CGRectMake(0,0,86,44)];self.sortFilterButton.frame=CGRectMake(0,5,78,34);[sortRightContainer addSubview:self.sortFilterButton];self.resourceSearchField.rightView=sortRightContainer;self.resourceSearchField.rightViewMode=UITextFieldViewModeAlways;
+    self.sortFilterButton=[UIButton buttonWithType:UIButtonTypeSystem];self.sortFilterButton.accessibilityIdentifier=@"resource-sort-pill";self.sortFilterButton.titleLabel.font=HostMonospacedDigitFont(13.0,UIFontWeightSemibold,UIFontTextStyleFootnote);[self.sortFilterButton setImage:[UIImage systemImageNamed:@"arrow.up.arrow.down" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];self.sortFilterButton.layer.cornerRadius=8.0;self.sortFilterButton.layer.cornerCurve=kCACornerCurveContinuous;self.sortFilterButton.layer.borderWidth=0;HostSetLayerBorderColor(self.sortFilterButton,HostBorder());self.sortFilterButton.tintColor=HostSecondaryText();self.sortFilterButton.contentEdgeInsets=UIEdgeInsetsMake(4,8,4,8);self.sortFilterButton.imageEdgeInsets=UIEdgeInsetsMake(0,-3,0,3);self.sortFilterButton.showsMenuAsPrimaryAction=YES;HostInstallPressFeedback(self.sortFilterButton);
+    UIView *sortRightContainer=[[UIView alloc] initWithFrame:CGRectMake(0,0,86,44)];self.sortFilterButton.frame=CGRectMake(0,0,78,44);[sortRightContainer addSubview:self.sortFilterButton];self.resourceSearchField.rightView=sortRightContainer;self.resourceSearchField.rightViewMode=UITextFieldViewModeAlways;
     [self updateSortPillButton];
     [self.resourceSearchField addTarget:self action:@selector(searchTextChanged) forControlEvents:UIControlEventEditingChanged];[self.resourceHeader addSubview:self.resourceSearchField];
 
@@ -725,6 +725,9 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         }
         HostStylePillButton(button,selected);
         HostRefineChoice(button,selected,NO);
+        button.backgroundColor=selected?HostSelectedSurface():HostNeutralSurface();
+        button.layer.borderWidth=0;
+        UIColor *selectedText=UIAccessibilityDarkerSystemColorsEnabled()?HostText():HostAccent();
         UIFont *pillFont=HostRoundedFont(15,UIFontWeightSemibold,UIFontTextStyleSubheadline);
         button.titleLabel.font=pillFont;
         button.titleLabel.adjustsFontForContentSizeCategory=YES;
@@ -736,9 +739,9 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         NSString *name=definition[@"name"];
         NSString *title=[NSString stringWithFormat:@"%@  %lu",name,(unsigned long)count];
         NSMutableAttributedString *caption=[[NSMutableAttributedString alloc] initWithString:title
-            attributes:@{NSFontAttributeName:pillFont,NSForegroundColorAttributeName:selected?HostOnAccent():HostText()}];
+            attributes:@{NSFontAttributeName:pillFont,NSForegroundColorAttributeName:selected?selectedText:HostText()}];
         [caption addAttributes:@{NSFontAttributeName:HostMonospacedDigitFont(13,UIFontWeightSemibold,UIFontTextStyleCaption1),
-                                 NSForegroundColorAttributeName:selected?HostOnAccent():HostSecondaryText(),
+                                 NSForegroundColorAttributeName:selected?selectedText:HostSecondaryText(),
                                  NSBaselineOffsetAttributeName:@0.5}
                          range:NSMakeRange(name.length+2,title.length-name.length-2)];
         [button setAttributedTitle:caption forState:UIControlStateNormal];
@@ -771,9 +774,9 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.dashboardCard=[UIView new];
     self.dashboardCard.translatesAutoresizingMaskIntoConstraints=NO;
     self.dashboardCard.backgroundColor=HostCard();
-    self.dashboardCard.layer.cornerRadius=16;
+    self.dashboardCard.layer.cornerRadius=20;
     self.dashboardCard.layer.cornerCurve=kCACornerCurveContinuous;
-    self.dashboardCard.layer.borderWidth=0.65;
+    self.dashboardCard.layer.borderWidth=0.35;
     self.dashboardCard.layer.shadowColor=UIColor.blackColor.CGColor;
     self.dashboardCard.layer.shadowOpacity=0.04;
     self.dashboardCard.layer.shadowRadius=8.0;
@@ -911,7 +914,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         qBtn.tintColor=HostText();
         qBtn.backgroundColor=HostRaisedSurface();
         HostApplyContinuousCorners(qBtn, 12.0);
-        qBtn.layer.borderWidth=0.55;
+        qBtn.layer.borderWidth=0;
         HostSetLayerBorderColor(qBtn,HostBorder());
         qBtn.accessibilityIdentifier=[@"resource-quick." stringByAppendingString:qSpec[@"id"]];
         HostInstallPressFeedback(qBtn);
@@ -1074,6 +1077,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         HostSetLayerBorderColor(tile,active?[HostAccent() colorWithAlphaComponent:0.45]:HostBorder());
         self.dashboardMetricValueLabels[i].textColor=active?HostAccent():(i==3&&attention>0?UIColor.systemOrangeColor:HostText());
     }
+    self.dashboardActionsStack.axis=UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)?UILayoutConstraintAxisVertical:UILayoutConstraintAxisHorizontal;
     if(self.dashboardQuickActionButtons.count>0){
         UIButton *probeBtn=self.dashboardQuickActionButtons.lastObject;
         [probeBtn setTitle:self.probingResources?@"测速中…":@"一键测速" forState:UIControlStateNormal];
@@ -1137,7 +1141,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     NSString *shortTitle=shortLabels[self.sortMode]?:@"手动";
     BOOL customSort=![self.sortMode isEqual:@"manual"];
     [self.sortFilterButton setTitle:shortTitle forState:UIControlStateNormal];
-    self.sortFilterButton.backgroundColor=customSort?HostSelectedSurface():HostNeutralSurface();
+    self.sortFilterButton.backgroundColor=customSort?HostSelectedSurface():UIColor.clearColor;
     self.sortFilterButton.tintColor=customSort?HostAccent():HostSecondaryText();
     HostSetLayerBorderColor(self.sortFilterButton,customSort?[HostAccent() colorWithAlphaComponent:0.35]:HostBorder());
     self.sortFilterButton.accessibilityLabel=[NSString stringWithFormat:@"资源排序：%@",shortTitle];
@@ -1831,11 +1835,27 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         BOOL isCurrent=[p[@"current"] boolValue];
         c.leadingAccentBar.backgroundColor=isCurrent?[HostSecondaryText() colorWithAlphaComponent:0.55]:([p[@"enabled"] boolValue]?[(iconTint?:HostAccent()) colorWithAlphaComponent:0.82]:[HostMutedText() colorWithAlphaComponent:0.38]);
         c.topSpecularLine.backgroundColor=[UIColor colorWithWhite:1.0 alpha:isCurrent?0.18:0.08];if(isCurrent){c.layer.cornerRadius=12;c.layer.borderWidth=0.5;HostSetLayerBorderColor(c,[HostAccent() colorWithAlphaComponent:0.24]);c.iconBadgeContainer.backgroundColor=[HostAccent() colorWithAlphaComponent:0.22];}
-        c.protocolBadge.backgroundColor=HostSelectedSurface();c.protocolBadge.textColor=HostAccent();HostSetLayerBorderColor(c.protocolBadge,[HostAccent() colorWithAlphaComponent:0.32]);
+        c.textLabel.adjustsFontSizeToFitWidth=YES;
+        c.textLabel.minimumScaleFactor=0.9;
+        if(isCurrent){
+            c.backgroundColor=HostSelectedSurface();
+            c.leadingAccentBar.backgroundColor=HostAccent();
+            c.statusBadge.attributedText=CCTVResourceSymbolBadgeText(nil,@"当前",HostAccent(),c.statusBadge.font);
+            c.statusBadge.backgroundColor=UIColor.clearColor;
+        }
+        c.statusBadge.layer.borderWidth=0;
         NSString *rawRuntime=[p[@"runtime"] isKindOfClass:NSString.class]?p[@"runtime"]:@"";
         NSString *rtLower=rawRuntime.lowercaseString;
         NSString *shortRuntime=[rtLower isEqualToString:@"javascript"]?@"JS":([rtLower isEqualToString:@"python"]?@"PY":([rtLower isEqualToString:@"node"]?@"Node":(rawRuntime.length>4?[[rawRuntime substringToIndex:3] uppercaseString]:(rawRuntime.length?rawRuntime:@"插件"))));
         NSString *protoTag=plugin?shortRuntime:(tvbox?([p[@"catalogKind"] isEqual:@"maccms"]?@"MacCMS":@"合集"):@"M3U");c.protocolBadge.text=[NSString stringWithFormat:@" %@ ",protoTag];
+        UIColor *typeColor=HostAccent();
+        if([protoTag isEqual:@"JS"]||[protoTag isEqual:@"Node"])typeColor=UIColor.systemIndigoColor;
+        else if([protoTag isEqual:@"PY"])typeColor=UIColor.systemBlueColor;
+        else if([protoTag.uppercaseString isEqual:@"JAR"])typeColor=UIColor.systemPurpleColor;
+        else if(!plugin&&!tvbox)typeColor=UIColor.systemTealColor;
+        c.protocolBadge.backgroundColor=[typeColor colorWithAlphaComponent:0.11];
+        c.protocolBadge.textColor=UIAccessibilityDarkerSystemColorsEnabled()?HostText():typeColor;
+        c.protocolBadge.layer.borderWidth=0;
         BOOL showStatusInline=isCurrent||[self profile:p matchesKind:@"attention"]||[statusText isEqualToString:@"运行中"];
         if(statusTextColor && !isCurrent)c.leadingAccentBar.backgroundColor=statusTextColor;
         c.statusBadge.hidden=!showStatusInline;
@@ -1928,7 +1948,8 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
             c.moreButton.menu=[UIMenu menuWithChildren:menuSections];
             c.moreButton.accessibilityIdentifier=[NSString stringWithFormat:@"resource-more-%ld",(long)ip.row];
             c.moreButton.tintColor=HostSecondaryText();
-            c.moreButton.backgroundColor=HostNeutralSurface();
+            c.moreButton.backgroundColor=UIColor.clearColor;
+            c.moreButton.layer.borderWidth=0;
             HostSetLayerBorderColor(c.moreButton,HostBorder());
             if(plugin){
                 BOOL runningState=[p[@"enabled"] boolValue];

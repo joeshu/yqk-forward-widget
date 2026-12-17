@@ -75,6 +75,10 @@
                                    (id)[UIColor colorWithRed:.115 green:.105 blue:.19 alpha:1].CGColor,
                                    (id)resolved(HostBackground()).CGColor];
     }
+    // Keep the stronger artwork tint on media pages only.
+    float intensity=UIAccessibilityDarkerSystemColorsEnabled()?0:(cinema?1:(dark?0.72:0.60));
+    self.roseGradient.opacity=intensity;
+    self.blueGradient.opacity=intensity;
     UIColor *roseTint=cinema?[(self.artTint ?: accent) colorWithAlphaComponent:dark?.31:.095]:[accent colorWithAlphaComponent:dark?0.16:0.06];
     UIColor *blueTint=cinema?[(self.artTint?accent:selected) colorWithAlphaComponent:dark?0.17:0.065]:[selected colorWithAlphaComponent:dark?0.22:0.08];
     self.roseGradient.colors=@[(id)resolved(roseTint).CGColor,(id)UIColor.clearColor.CGColor];

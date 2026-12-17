@@ -263,7 +263,7 @@ class ResourceServicesVoiceOverContracts(unittest.TestCase):
 
     def test_service_list_control_and_rows_have_voiceover_metadata(self):
         self.assertIn('control.accessibilityHint=managed?@"停止此资源服务":@"启动此资源服务";', SERVICES_SOURCE)
-        self.assertIn('control.accessibilityValue=[PyHost isRunningServiceIdentifier:identifier]?@"运行中":@"已停止";', SERVICES_SOURCE)
+        self.assertIn('control.accessibilityValue=pending?state:(running?@"运行中":@"已停止");', SERVICES_SOURCE)
         self.assertIn('c.accessibilityHint=@"点按查看服务详情，长按可复制访问地址";', SERVICES_SOURCE)
 
 
