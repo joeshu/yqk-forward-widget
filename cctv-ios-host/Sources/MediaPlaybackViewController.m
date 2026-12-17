@@ -956,18 +956,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
     self.awaitingWebPlaybackReturn=NO;self.pendingEpisodeResult=nil;self.pendingEpisodeGeneration=0;
     [HostPictureInPictureCoordinator stopAuxiliaryPictureInPictureForOwner:self];[HostPictureInPictureCoordinator clearPendingPiPAfterSwitchForOwner:self];[self.spinner stopAnimating];[self clearCurrentPlayerItem];
     [self.prefetchedAsset cancelLoading];self.prefetchedAsset=nil;self.prefetchedAssetHeaders=nil;
-    // A dismissed controller may remain retained by navigation or a transition.
-    // Detach the player only after clearCurrentPlayerItem removed item/time observers.
-    if(self.observingPlayer){
-        MediaPlaybackGuardedTeardown(@"timeControlStatus",self.player,self,@"timeControlStatus",CCTVPlayerTimeControlContext,nil);
-        self.observingPlayer=NO;
-    }
-    self.player=nil;
-    for(MediaKeyRequest *request in self.keyRequests.allValues)[request cancel];
-    [self.keyRequests removeAllObjects];
-    self.prefetchClient=nil;self.prefetchedEpisodeResult=nil;self.hedgedEpisodeResult=nil;
-    self.prefetchedEpisodeIdentity=@"";self.prefetchRequestedIdentity=@"";
-    self.prefetchedAssetIdentity=nil;self.prefetchedAssetAt=0;self.prefetchedAt=0;self.hedgedAt=0;
+    if(self.observingPlayer){MediaPlaybackGuardedTeardown(@"timeControlStatus",self.player,self,@"timeControlStatus",CCTVPlayerTimeControlContext,nil);self.observingPlayer=NO;} self.player=nil;for(MediaKeyRequest *request in self.keyRequests.allValues)[request cancel];[self.keyRequests removeAllObjects];self.prefetchClient=nil;self.prefetchedEpisodeResult=nil;self.hedgedEpisodeResult=nil;self.prefetchedEpisodeIdentity=@"";self.prefetchRequestedIdentity=@"";self.prefetchedAssetIdentity=nil;self.prefetchedAssetAt=0;self.prefetchedAt=0;self.hedgedAt=0;
     [RuntimeDiagnostics.shared recordEvent:@"playback_screen_requests_cancelled" category:@"playback" fields:@{@"correlation_id":self.diagnosticTraceID?:@"",@"playback_attempt_id":self.playbackAttemptID?:@"",@"request_generation":@(self.generation),@"player_generation":@(self.playerGeneration)}];
     if(self.playbackAttemptID.length){
         [RuntimeDiagnostics.shared recordEvent:@"playback_screen_closed" category:@"playback" fields:@{@"playback_attempt_id":self.playbackAttemptID, @"line_index":@(self.lineIndex), @"episode_index":@(self.episodeIndex), @"correlation_id":self.diagnosticTraceID?:@""}];
@@ -2066,24 +2055,11 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     }
     MediaPlaybackCicadaAdapter *adapter=(MediaPlaybackCicadaAdapter *)engine;
     adapter.delegate=self;self.cicadaAdapter=adapter;self.cicadaPosition=0;self.cicadaDuration=0;
-    if([engine isKindOfClass:MediaPlaybackMPVAdapter.class] && ![result[@"isLive"] boolValue] &&
-       [@[@"https",@"http"] containsObject:effectiveURL.scheme.lowercaseString] &&
-       ([effectiveURL.pathExtension.lowercaseString isEqual:@"m3u8"] || [result[@"format"] isEqual:@"hls"])){
-        __weak typeof(self) weakPage=self;
-        __weak MediaPlaybackMPVAdapter *weakEngine=(MediaPlaybackMPVAdapter *)engine;
-        MediaPlaybackMPVAdapter *mpv=(MediaPlaybackMPVAdapter *)engine;
-        mpv.onSlowStartup=^{
-            MediaPlaybackViewController *page=weakPage;
-            if(!page || !weakEngine || (id)page.cicadaAdapter!=weakEngine || page.resolving ||
-               page.videoFrameReady || ![page sessionWantsPlayback] || page.pendingPlaybackSeekTime ||
-               page.pendingQualitySeekTime || page.pictureInPictureActive) return;
-            [RuntimeDiagnostics.shared recordEvent:@"mpv_slow_startup" category:@"playback"
-                fields:@{@"playback_attempt_id":page.playbackAttemptID?:@"",@"line_index":@(page.lineIndex),
-                         @"line_count":@(page.lines.count),@"threshold_ms":@7000}];
-            if(page.automaticFallbackTriedLineIndexes.count<=1 && !page.automaticFallbackTriedAlternateIndexes.count)
-                [page tryNextLineForAutomaticFallback:@"hls_no_cache_7s"];
-        };
-    }
+    if([engine isKindOfClass:MediaPlaybackMPVAdapter.class] && ![result[@"isLive"] boolValue] && [@[@"https",@"http"] containsObject:effectiveURL.scheme.lowercaseString] && ([effectiveURL.pathExtension.lowercaseString isEqual:@"m3u8"] || [result[@"format"] isEqual:@"hls"])) { __weak typeof(self) weakPage=self; __weak MediaPlaybackMPVAdapter *weakEngine=(MediaPlaybackMPVAdapter *)engine; ((MediaPlaybackMPVAdapter *)engine).onSlowStartup=^{
+        MediaPlaybackViewController *page=weakPage; if(!page||!weakEngine||(id)page.cicadaAdapter!=weakEngine||page.resolving||page.videoFrameReady||![page sessionWantsPlayback]||page.pendingPlaybackSeekTime||page.pendingQualitySeekTime||page.pictureInPictureActive)return;
+        [RuntimeDiagnostics.shared recordEvent:@"mpv_slow_startup" category:@"playback" fields:@{@"playback_attempt_id":page.playbackAttemptID?:@"",@"line_index":@(page.lineIndex),@"line_count":@(page.lines.count),@"threshold_ms":@7000}];
+        if(page.automaticFallbackTriedLineIndexes.count<=1&&!page.automaticFallbackTriedAlternateIndexes.count)[page tryNextLineForAutomaticFallback:@"hls_no_cache_7s"];
+    }; }
     [self mountCicadaRenderView:adapter.playerView inHost:self.videoView];
     [self.playerController.view setHidden:YES];
     [self refreshCicadaControls];
