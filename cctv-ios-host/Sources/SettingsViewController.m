@@ -584,6 +584,22 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
     return YES;
 }
 
+static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
+    pill.titleLabel.font=HostRoundedFont(12.5,selected?UIFontWeightBold:UIFontWeightMedium,UIFontTextStyleCaption1);
+    pill.tintColor=selected?HostAccent():HostSecondaryText();
+    [pill setTitleColor:HostText() forState:UIControlStateNormal];
+    if(selected){
+        pill.backgroundColor=HostSelectedSurface();
+        HostApplyContinuousCorners(pill,21);
+        pill.layer.borderWidth=UIAccessibilityDarkerSystemColorsEnabled()?1:0.5;
+        HostSetLayerBorderColor(pill,[HostAccent() colorWithAlphaComponent:0.24]);
+        pill.accessibilityTraits|=UIAccessibilityTraitSelected;
+    }else{
+        HostStyleSurfaceCard(pill,21);
+        pill.accessibilityTraits&=~UIAccessibilityTraitSelected;
+    }
+}
+
 - (void)refreshCategoryPillAppearance {
     NSArray<NSDictionary *> *categories=[self categoryFilterDefinitions];
     NSArray<UIView *> *pills=self.categoryFilterStack.arrangedSubviews;
@@ -595,11 +611,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         BOOL selected=[catID isEqualToString:(self.selectedCategoryKey?:@"all")];
         NSUInteger count=[self totalRowCountForCategory:catID];
         [pill setTitle:[NSString stringWithFormat:@" %@ · %lu",cat[@"title"],(unsigned long)count] forState:UIControlStateNormal];
-        pill.titleLabel.font=HostRoundedFont(12.5,selected?UIFontWeightBold:UIFontWeightMedium,UIFontTextStyleCaption1);
-        pill.tintColor=selected?HostAccent():HostSecondaryText();
-        [pill setTitleColor:selected?HostAccent():HostText() forState:UIControlStateNormal];
-        pill.backgroundColor=selected?HostAccent():HostCard();
-        HostSetLayerBorderColor(pill,selected?HostAccent():HostBorder());
+        SettingsStyleCategoryPill(pill,selected);
     }
 }
 
@@ -841,16 +853,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         UIImage *icon=[UIImage systemImageNamed:cat[@"icon"] withConfiguration:symCfg];
         [pill setImage:icon forState:UIControlStateNormal];
         [pill setTitle:[NSString stringWithFormat:@" %@ · %lu",cat[@"title"],(unsigned long)count] forState:UIControlStateNormal];
-        pill.titleLabel.font=HostRoundedFont(12.5,selected?UIFontWeightBold:UIFontWeightMedium,UIFontTextStyleCaption1);
-        pill.tintColor=selected?HostOnAccent():HostSecondaryText();
-        [pill setTitleColor:selected?HostOnAccent():HostText() forState:UIControlStateNormal];
-        if(selected){
-            pill.backgroundColor=HostSelectedSurface();
-            HostApplyContinuousCorners(pill,21);
-            pill.layer.borderWidth=UIAccessibilityDarkerSystemColorsEnabled()?1:0.5;
-            HostSetLayerBorderColor(pill,[HostAccent() colorWithAlphaComponent:0.24]);
-            pill.accessibilityTraits|=UIAccessibilityTraitSelected;
-        }else{HostStyleSurfaceCard(pill,21);}
+        SettingsStyleCategoryPill(pill,selected);
         pill.contentEdgeInsets=UIEdgeInsetsMake(7,12,7,12);
         [pill.heightAnchor constraintGreaterThanOrEqualToConstant:kHostMinTouchTarget].active=YES;
         HostInstallPressFeedback(pill);
