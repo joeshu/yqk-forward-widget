@@ -960,6 +960,8 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 - (void)updateDashboardCard {
     if(!self.dashboardCard)return;
     NSUInteger total=self.allProfiles.count,enabledSubs=0,totalServices=0,runningServices=0,catalogs=0,attention=0,probeable=0,probed=0,unprobed=0,failed=0;
+    double totalLatency=0;
+    NSUInteger latencySamples=0;
     NSTimeInterval latestCheck=0;
     for(NSDictionary *p in self.allProfiles){
         if([self profile:p matchesKind:@"attention"])attention++;
@@ -972,6 +974,11 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
                 unprobed++;
             }else{
                 probed++;
+                NSNumber *ms=result[@"milliseconds"];
+                if([result[@"ok"] boolValue] && [ms isKindOfClass:NSNumber.class] && ms.doubleValue>=0){
+                    totalLatency+=ms.doubleValue;
+                    latencySamples++;
+                }
                 if(![result[@"probing"] boolValue] && ![result[@"notProbeable"] boolValue] && ![result[@"ok"] boolValue])failed++;
             }
         }
@@ -991,6 +998,9 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         coverageLine=[NSString stringWithFormat:@"最近检测 %@ · 已检测 %lu/%lu",[formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:latestCheck]],(unsigned long)probed,(unsigned long)probeable];
     }else if(probeable>0){
         coverageLine=[NSString stringWithFormat:@"已检测 %lu/%lu",(unsigned long)probed,(unsigned long)probeable];
+    }
+    if(latencySamples){
+        coverageLine=[coverageLine stringByAppendingFormat:@"\n连接均值 %.0f ms · %lu 项成功",totalLatency/latencySamples,(unsigned long)latencySamples];
     }
     NSMutableParagraphStyle *summaryPara=[NSMutableParagraphStyle new];
     summaryPara.lineSpacing=4.0;
@@ -1820,7 +1830,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         c.capabilityBadge.text=[self capabilityTagForProfile:p];c.capabilityBadge.hidden=!c.capabilityBadge.text.length;c.capabilityBadge.textColor=HostSecondaryText();c.capabilityBadge.backgroundColor=HostRaisedSurface();HostSetLayerBorderColor(c.capabilityBadge,HostBorder());
         BOOL isCurrent=[p[@"current"] boolValue];
         c.leadingAccentBar.backgroundColor=isCurrent?[HostSecondaryText() colorWithAlphaComponent:0.55]:([p[@"enabled"] boolValue]?[(iconTint?:HostAccent()) colorWithAlphaComponent:0.82]:[HostMutedText() colorWithAlphaComponent:0.38]);
-        c.topSpecularLine.backgroundColor=[UIColor colorWithWhite:1.0 alpha:isCurrent?0.18:0.08];if(isCurrent){c.layer.cornerRadius=12;c.layer.borderWidth=1.15;HostSetLayerBorderColor(c,HostAccent());c.iconBadgeContainer.backgroundColor=[HostAccent() colorWithAlphaComponent:0.22];}
+        c.topSpecularLine.backgroundColor=[UIColor colorWithWhite:1.0 alpha:isCurrent?0.18:0.08];if(isCurrent){c.layer.cornerRadius=12;c.layer.borderWidth=0.5;HostSetLayerBorderColor(c,[HostAccent() colorWithAlphaComponent:0.24]);c.iconBadgeContainer.backgroundColor=[HostAccent() colorWithAlphaComponent:0.22];}
         c.protocolBadge.backgroundColor=HostSelectedSurface();c.protocolBadge.textColor=HostAccent();HostSetLayerBorderColor(c.protocolBadge,[HostAccent() colorWithAlphaComponent:0.32]);
         NSString *rawRuntime=[p[@"runtime"] isKindOfClass:NSString.class]?p[@"runtime"]:@"";
         NSString *rtLower=rawRuntime.lowercaseString;

@@ -1,3 +1,4 @@
+#import "ForADMSource.h"
 #import "MediaPackageDownloader.h"
 #import "MediaPackageImporter.h"
 #import "ServiceStore.h"
@@ -395,7 +396,8 @@ static BOOL PackageSameCredentialScope(NSURL *origin,NSURL *target) {
     [fm removeItemAtPath:directory error:NULL];
     if(self.finished){if(service)[ServiceStore remove:service[@"id"]];return;}
     if(service){[self progress:@"识别完成 · 保存到本机资源库"];NSMutableDictionary *saved=[service mutableCopy];saved[@"url"]=self.originalURL.absoluteString;if(self.requestHeaders.count)saved[@"importHeaders"]=self.requestHeaders;
-        if(PackageIsForADMYqkSourceURL(self.effectiveURL?:self.originalURL)){NSMutableDictionary *manifest=[saved[@"manifest"] mutableCopy]?:[NSMutableDictionary dictionary];NSMutableDictionary *options=[manifest[@"options"] mutableCopy]?:[NSMutableDictionary dictionary];options[@"playTimeoutMs"]=@60000;manifest[@"options"]=options;saved[@"manifest"]=manifest;}
+        if(CCTVADMDataYQK(self.originalURL.absoluteString)){NSMutableDictionary *manifest=[saved[@"manifest"] mutableCopy]?:[NSMutableDictionary dictionary];NSMutableDictionary *options=[manifest[@"options"] mutableCopy]?:[NSMutableDictionary dictionary];if(!options[@"playTimeoutMs"])options[@"playTimeoutMs"]=@35000;manifest[@"options"]=options;saved[@"manifest"]=manifest;}
+        else if(PackageIsForADMYqkSourceURL(self.effectiveURL?:self.originalURL)){NSMutableDictionary *manifest=[saved[@"manifest"] mutableCopy]?:[NSMutableDictionary dictionary];NSMutableDictionary *options=[manifest[@"options"] mutableCopy]?:[NSMutableDictionary dictionary];options[@"playTimeoutMs"]=@60000;manifest[@"options"]=options;saved[@"manifest"]=manifest;}
         if([@[@"index",@"main"] containsObject:[service[@"name"] lowercaseString]])saved[@"name"]=[NSString stringWithFormat:@"%@ · %@",self.originalURL.host,[service[@"protocol"] isEqual:@"catpaw-http"]?@"猫源":service[@"name"]];saved[@"downloadChecksum"]=self.checksum?:@"";saved[@"configDownloadChecksum"]=self.configChecksum?:@"";saved[@"configContentChecksum"]=self.configContentChecksum?:@"";saved[@"configurationState"]=self.configurationState;service=saved;}
     [self finish:service error:error];
 }

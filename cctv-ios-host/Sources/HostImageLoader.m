@@ -105,6 +105,10 @@ static NSUInteger HostImageBitmapCost(UIImage *image);
         _decodeQueue=[NSOperationQueue new];_decodeQueue.name=@"cctvhost.images.decode";_decodeQueue.maxConcurrentOperationCount=ImageDecodeConcurrentLimit;
         _diskQueue=dispatch_queue_create("cctvhost.images.disk", DISPATCH_QUEUE_SERIAL);
         _cache=[NSCache new];_cache.countLimit=360;_cache.totalCostLimit=32*1024*1024;_cache.delegate=self;
+        if(NSProcessInfo.processInfo.physicalMemory<=3ULL*1024*1024*1024){
+            _cache.countLimit=180;
+            _cache.totalCostLimit=16*1024*1024;
+        }
         _failures=[NSCache new];_failures.countLimit=200;
         _domainFailures=[NSCache new];_domainFailures.countLimit=64;
         _requests=[NSMutableDictionary dictionary];_tasks=[NSMutableDictionary dictionary];_pending=[NSMutableArray array];
@@ -244,11 +248,17 @@ static NSUInteger HostImageBitmapCost(UIImage *image);
             }
             if(self.requests.count>=ImageQueueLimit){dispatch_async(dispatch_get_main_queue(),^{UIImageView *current=view;if(current&&[current.accessibilityIdentifier isEqualToString:url]&&completion)completion(NO,30);});return;}
             request=[HostImageRequest new];request.url=url;request.cacheKey=cacheKey;request.maximumPixelSize=maximumPixelSize;request.generation=generation;
-            request.views=[NSHashTable weakObjectsHashTable];request.observers=[NSMutableArray array];self.requests[cacheKey]=request;[self.pending addObject:request];
+            request.views=[NSHashTable weakObjectsHashTable];request.observers=[NSMutableArray array];self.requests[cacheKey]=request;NSUInteger slot=0;
+            while(slot<self.pending.count&&!self.pending[slot].prefetch)slot++;
+            [self.pending insertObject:request atIndex:slot];
         } else if(!request.task && self.pending.count>1 && [self.pending containsObject:request]){
             request.prefetch=NO;
             [self.pending removeObject:request];
             [self.pending insertObject:request atIndex:0];
+        }
+        if(request.prefetch){
+            request.prefetch=NO;
+            request.task.priority=NSURLSessionTaskPriorityHigh;
         }
         [request.views addObject:view];if(completion){HostImageObserver *observer=[HostImageObserver new];observer.view=view;observer.completion=completion;[request.observers addObject:observer];}[self startPending];
 }

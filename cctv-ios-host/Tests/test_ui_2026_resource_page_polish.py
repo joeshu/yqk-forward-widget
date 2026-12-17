@@ -29,7 +29,7 @@ class ResourcePage2026PolishTests(unittest.TestCase):
         cc = read_source("ConfigCenterViewController.m")
         self.assertIn("- (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated", cc)
         self.assertIn("CGAffineTransformMakeScale(0.985,0.985)", cc)
-        self.assertIn("if(isCurrent){c.layer.cornerRadius=12;c.layer.borderWidth=1.15;HostSetLayerBorderColor(c,HostAccent());", cc)
+        self.assertIn("if(isCurrent){c.layer.cornerRadius=12;c.layer.borderWidth=0.5;HostSetLayerBorderColor(c,[HostAccent() colorWithAlphaComponent:0.24]);", cc)
 
     def test_03_inline_search_quick_sort_pill_and_specular_border(self):
         cc = read_source("ConfigCenterViewController.m")

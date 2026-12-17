@@ -25,9 +25,12 @@ static NSURLComponents *TVBoxURLComponents(NSString *value) {
     return encoded.length?[NSURLComponents componentsWithString:encoded]:nil;
 }
 
-static BOOL TVBoxWebURL(NSString *value) {
-    NSURLComponents *parts=TVBoxURLComponents(value ?: @"");
+static BOOL TVBoxWebParts(NSURLComponents *parts, NSString *value) {
     return parts&&[@[@"http",@"https"] containsObject:parts.scheme.lowercaseString] && parts.host.length && !parts.user.length && !parts.password.length && value.length<=8192;
+}
+
+static BOOL TVBoxWebURL(NSString *value) {
+    return TVBoxWebParts(TVBoxURLComponents(value ?: @""),value);
 }
 
 static NSString *TVBoxCatalogStorageDirectory(void) {
@@ -960,13 +963,13 @@ static void TVBoxNotifyAdaptationMonitorCatalog(NSString *name, NSString *source
             NSString *decodedExt=TVBoxDecodeQiaojiExt(ext);
             if (decodedExt.length) qiaojiDecodedCount++;
         }
-        apiParts=TVBoxURLComponents(api?:@"");
+        BOOL webAPI=TVBoxWebParts(apiParts,api);
         NSString *path=apiParts.path.lowercaseString;
         if ([path hasSuffix:@".md5"]) path=[path stringByDeletingPathExtension];
         NSString *siteType=TVBoxString(value[@"type"],32)?:@"";BOOL scriptFile=[@[@"js",@"hjs",@"mjs",@"cjs",@"py",@"zip"] containsObject:path.pathExtension.lowercaseString];BOOL idjFile=[path.pathExtension.lowercaseString isEqual:@"idjplugin"];BOOL iPlayrFile=[path.pathExtension.lowercaseString isEqual:@"json"]&&[siteType.lowercaseString isEqual:@"json"];BOOL jarFile=[path.pathExtension.lowercaseString isEqual:@"jar"];BOOL jarSpiderClass=MediaJARClass(api).length>0;BOOL apiKindDouban=[siteType isEqual:@"3"]&&[api.lowercaseString isEqual:@"csp_doudou"];if([siteType isEqual:@"3"]&&[api.lowercaseString isEqual:@"csp_douban"])apiKindDouban=YES;BOOL apiKindJARBridge=[siteType isEqual:@"3"]&&!apiKindDouban&&(TVBoxSupportedJARClass(api)||[MediaJARClass(api) hasPrefix:@"com.github.catvod.spider."]);
-        BOOL apiKindMacCMS=!scriptFile&&!idjFile&&!iPlayrFile&&!jarFile&&TVBoxWebURL(api)&&[@[@"0",@"vod",@"xml"] containsObject:siteType.lowercaseString];
-        BOOL apiKindTVBox=!scriptFile&&!jarFile&&TVBoxWebURL(api)&&([siteType isEqual:@"1"]||[siteType isEqual:@"4"]);
-        BOOL direct=TVBoxWebURL(api)&&scriptFile;
+        BOOL apiKindMacCMS=!scriptFile&&!idjFile&&!iPlayrFile&&!jarFile&&webAPI&&[@[@"0",@"vod",@"xml"] containsObject:siteType.lowercaseString];
+        BOOL apiKindTVBox=!scriptFile&&!jarFile&&webAPI&&([siteType isEqual:@"1"]||[siteType isEqual:@"4"]);
+        BOOL direct=webAPI&&scriptFile;
         BOOL supported=direct||idjFile||iPlayrFile||apiKindTVBox||apiKindMacCMS||apiKindDouban||apiKindJARBridge;
         NSString *reason=@"站点地址无效；保留在合集中";
         if(apiKindDouban)reason=@"豆瓣影视索引 · iOS 原生适配 · 影片需跨点播源搜索播放";

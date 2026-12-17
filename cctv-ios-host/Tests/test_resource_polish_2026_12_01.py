@@ -122,7 +122,7 @@ class ResourcePagePolish20261201Tests(unittest.TestCase):
             "c.leadingAccentBar.backgroundColor=isCurrent?[HostSecondaryText() colorWithAlphaComponent:0.55]:",
             self.cc,
         )
-        self.assertIn("if(isCurrent){c.layer.cornerRadius=12;c.layer.borderWidth=1.15;HostSetLayerBorderColor(c,HostAccent());", self.cc)
+        self.assertIn("if(isCurrent){c.layer.cornerRadius=12;c.layer.borderWidth=0.5;HostSetLayerBorderColor(c,[HostAccent() colorWithAlphaComponent:0.24]);", self.cc)
         # 1.103 P1: compact 2-line row with dragHandleView removed from trailingControlsStack (long-press drag preserved)
         self.assertIn(
             "[self.trailingControlsStack.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor]",

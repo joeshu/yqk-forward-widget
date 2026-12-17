@@ -230,8 +230,8 @@ static NSString *FeedItemKey(NSDictionary *section,NSDictionary *item) {
 @implementation MediaFeedHeroCell
 - (instancetype)initWithFrame:(CGRect)frame {if((self=[super initWithFrame:frame])){
     self.clipsToBounds=YES;self.contentView.backgroundColor=HostBackground();self.poster=[HostCinemaArtworkView new];self.poster.clipsToBounds=YES;self.poster.contentMode=UIViewContentModeScaleAspectFill;[self.contentView addSubview:self.poster];
-    self.fade=[CAGradientLayer layer];self.fade.colors=@[(id)UIColor.clearColor.CGColor,(id)[UIColor colorWithWhite:0 alpha:.55].CGColor,(id)[UIColor colorWithWhite:0 alpha:.9].CGColor];self.fade.locations=@[@0,@.46,@1];[self.contentView.layer addSublayer:self.fade];
-    self.heroBadgeLabel=[UILabel new];self.heroBadgeLabel.font=HostRoundedFont(12,UIFontWeightBold,UIFontTextStyleCaption2);self.heroBadgeLabel.adjustsFontForContentSizeCategory=YES;self.heroBadgeLabel.textColor=HostOnAccent();self.heroBadgeLabel.backgroundColor=[HostAccent() colorWithAlphaComponent:0.88];self.heroBadgeLabel.textAlignment=NSTextAlignmentCenter;self.heroBadgeLabel.layer.cornerRadius=10;self.heroBadgeLabel.layer.cornerCurve=kCACornerCurveContinuous;self.heroBadgeLabel.clipsToBounds=YES;self.heroBadgeLabel.accessibilityIdentifier=@"media-hero-badge";[self.contentView addSubview:self.heroBadgeLabel];
+    self.fade=[CAGradientLayer layer];self.fade.colors=@[(id)UIColor.clearColor.CGColor,(id)[UIColor colorWithWhite:0 alpha:.55].CGColor,(id)[UIColor colorWithWhite:0 alpha:.9].CGColor];self.fade.locations=@[@0,@.54,@1];[self.contentView.layer addSublayer:self.fade];
+    self.heroBadgeLabel=[UILabel new];self.heroBadgeLabel.font=HostRoundedFont(12,UIFontWeightBold,UIFontTextStyleCaption2);self.heroBadgeLabel.adjustsFontForContentSizeCategory=YES;self.heroBadgeLabel.textColor=HostOnAccent();self.heroBadgeLabel.backgroundColor=[HostAccent() colorWithAlphaComponent:0.94];self.heroBadgeLabel.textAlignment=NSTextAlignmentCenter;self.heroBadgeLabel.layer.cornerRadius=10;self.heroBadgeLabel.layer.cornerCurve=kCACornerCurveContinuous;self.heroBadgeLabel.clipsToBounds=YES;self.heroBadgeLabel.accessibilityIdentifier=@"media-hero-badge";[self.contentView addSubview:self.heroBadgeLabel];
     self.playHintPillGlass=HostMakeLiquidGlassView(YES,NO,[UIColor colorWithWhite:0.06 alpha:0.52],14.0);self.playHintPillGlass.userInteractionEnabled=NO;self.playHintPillGlass.layer.borderWidth=UIAccessibilityDarkerSystemColorsEnabled()?1.25:0.65;self.playHintPillGlass.layer.borderColor=[UIColor colorWithWhite:1.0 alpha:UIAccessibilityDarkerSystemColorsEnabled()?0.42:0.22].CGColor;[self.contentView addSubview:self.playHintPillGlass];self.playHintPill=[UILabel new];self.playHintPill.text=@"查看详情";self.playHintPill.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];self.playHintPill.textColor=UIColor.whiteColor;self.playHintPill.backgroundColor=UIColor.clearColor;self.playHintPill.textAlignment=NSTextAlignmentCenter;self.playHintPill.accessibilityIdentifier=@"media-hero-play-pill";[self.contentView addSubview:self.playHintPill];
     self.nameLabel=[UILabel new];self.nameLabel.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle1] scaledFontForFont:[UIFont systemFontOfSize:27 weight:UIFontWeightBold]];self.nameLabel.adjustsFontForContentSizeCategory=YES;self.nameLabel.textColor=UIColor.whiteColor;self.nameLabel.numberOfLines=2;self.nameLabel.layer.shadowColor=UIColor.blackColor.CGColor;self.nameLabel.layer.shadowOpacity=0.58;self.nameLabel.layer.shadowRadius=6.0;self.nameLabel.layer.shadowOffset=CGSizeMake(0,2);[self.contentView addSubview:self.nameLabel];
     self.detailLabel=[UILabel new];self.detailLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];self.detailLabel.adjustsFontForContentSizeCategory=YES;self.detailLabel.textColor=[UIColor.whiteColor colorWithAlphaComponent:.86];self.detailLabel.numberOfLines=1;self.detailLabel.lineBreakMode=NSLineBreakByTruncatingTail;self.detailLabel.layer.shadowColor=UIColor.blackColor.CGColor;self.detailLabel.layer.shadowOpacity=0.48;self.detailLabel.layer.shadowRadius=4.0;self.detailLabel.layer.shadowOffset=CGSizeMake(0,1);[self.contentView addSubview:self.detailLabel];
@@ -271,7 +271,7 @@ static NSString *FeedItemKey(NSDictionary *section,NSDictionary *item) {
     self.contentView.backgroundColor=HostBackground();
     self.fade.colors=@[(id)UIColor.clearColor.CGColor,(id)[UIColor colorWithWhite:0 alpha:.55].CGColor,(id)[UIColor colorWithWhite:0 alpha:.9].CGColor];
     self.heroBadgeLabel.textColor=HostOnAccent();
-    self.heroBadgeLabel.backgroundColor=[HostAccent() colorWithAlphaComponent:0.88];
+    self.heroBadgeLabel.backgroundColor=[HostAccent() colorWithAlphaComponent:0.94];
     self.pages.currentPageIndicatorTintColor=HostAccent();
     if(!self.items.count)return;NSDictionary *item=self.items[self.page];NSString *poster=MediaFeedString(item[@"banner"]);if(!poster.length)poster=MediaFeedString(item[@"poster"]);
     if(!poster.length||![self.poster.accessibilityIdentifier isEqualToString:poster]||!self.poster.image){
@@ -285,6 +285,9 @@ static NSString *FeedItemKey(NSDictionary *section,NSDictionary *item) {
     [super layoutSubviews];
     CGFloat width=CGRectGetWidth(self.bounds),height=CGRectGetHeight(self.bounds);
     CGFloat available=MAX(0,width-36);
+    self.contentView.layer.cornerCurve=kCACornerCurveContinuous;
+    self.contentView.layer.cornerRadius=MIN(24,width*.055);
+    self.contentView.clipsToBounds=YES;
     self.poster.frame=self.contentView.bounds;
     CGFloat bottom=self.items.count>1?48:22;
     self.pages.frame=CGRectMake(14,height-44,MAX(0,width-28),44);
