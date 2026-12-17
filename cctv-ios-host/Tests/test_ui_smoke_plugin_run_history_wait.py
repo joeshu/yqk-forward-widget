@@ -13,17 +13,18 @@ class PluginRunHistorySmokeWaitTests(unittest.TestCase):
         return DRIVER[start:end]
 
     def test_wait_uses_generous_timeout(self):
-        m = re.search(r"dateWithTimeIntervalSinceNow:(\d+)\];NSDate \*nextRefresh", self.block())
+        m = re.search(r'@"timeout":@(\d+)', self.block())
         self.assertIsNotNone(m)
         self.assertGreaterEqual(int(m.group(1)), 30)
 
     def test_wait_requires_table_rows_and_retriggers_refresh(self):
         body = self.block()
-        loop = body[body.index("while(deadline.timeIntervalSinceNow>0)"):body.index("check(historyRows==2")]
+        loop = body[body.index('@"until":^BOOL'):body.index("check(historyRows==2")]
         self.assertIn("[history.tableView numberOfRowsInSection:0]==2", loop)
         self.assertIn("numberOfRowsInSection:0];", loop)
         self.assertIn("@selector(refreshRuns)", loop, "refreshRuns coalesces in-flight calls; loop must re-request so the latest state is fetched")
-        self.assertNotIn("count]<2&&deadline", body)
+        self.assertNotIn("runUntilDate:", body)
+        self.assertIn("pluginLogExportURL!=nil", loop)
 
     def test_selection_happens_only_after_row_check(self):
         body = self.block()
