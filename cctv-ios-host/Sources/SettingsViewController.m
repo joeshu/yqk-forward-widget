@@ -571,6 +571,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
 }
 
 - (void)settingsSearchChanged:(UITextField *)sender {
+    if(sender.markedTextRange)return;
     NSString *trimmed=[sender.text?:@"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if([trimmed isEqualToString:(self.searchKeyword?:@"")])return;
     self.searchKeyword=trimmed;
@@ -755,11 +756,8 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
     HostStyleNavigation(self.navigationController);
     [self setupHeroHeaderView];
     [self.table reloadData];
-    UIWindow *window=self.view.window;
-    if(window){
-        HostApplyThemeToWindow(window);
-        HostRefreshAppearanceLayers(window);
-    }
+    // Refresh just this page. Window appearance is applied by the preference action.
+    HostRefreshAppearanceLayers(self.view);
 }
 
 - (void)setupHeroHeaderView {
@@ -1952,7 +1950,6 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
             UIWindow *window=owner.view.window;
             if(window){HostApplyThemeToWindow(window);HostStyleNavigation(owner.navigationController);dispatch_async(dispatch_get_main_queue(),^{[window layoutIfNeeded];HostRefreshAppearanceLayers(window);});}
             [owner reloadThemeAppearance];
-            [owner.table reloadData];
             if(owner.onPreferenceChanged)owner.onPreferenceChanged(HostThemePaletteIdentifierPreferenceKey,theme.dark);
             [[NSNotificationCenter defaultCenter] postNotificationName:@"HostThemeDidChangeNotification" object:nil];
             UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,[NSString stringWithFormat:@"主题已切换为%@",theme.displayName]);
@@ -1993,7 +1990,6 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
         UIWindow *window=self.view.window;
         if(window){HostApplyThemeToWindow(window);HostStyleNavigation(self.navigationController);HostRefreshAppearanceLayers(window);}
         [self reloadThemeAppearance];
-        [self.table reloadData];
         if(self.onPreferenceChanged)self.onPreferenceChanged(@"resetDefaultPreferences",YES);
         [NSNotificationCenter.defaultCenter postNotificationName:@"HostThemeDidChangeNotification" object:nil];
         [NSNotificationCenter.defaultCenter postNotificationName:@"MediaDisplayConfigurationDidChangeNotification" object:nil];
@@ -2124,10 +2120,9 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
     if(window){
         HostApplyThemeToWindow(window);
         HostStyleNavigation(self.navigationController);
-        dispatch_async(dispatch_get_main_queue(),^{[window layoutIfNeeded];HostRefreshAppearanceLayers(window);[self.table reloadData];});
+        dispatch_async(dispatch_get_main_queue(),^{[window layoutIfNeeded];HostRefreshAppearanceLayers(window);});
     }
     [self reloadThemeAppearance];
-    [self.table reloadData];
     if(self.onPreferenceChanged)self.onPreferenceChanged(HostThemeModePreferenceKey,HostIsDarkThemeSelected());
     [[NSNotificationCenter defaultCenter] postNotificationName:@"HostThemeDidChangeNotification" object:nil];
 }

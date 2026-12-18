@@ -1501,7 +1501,7 @@ static const NSUInteger MediaAdaptationProbeByteLimit = 4096;
 }
 
 - (void)reloadMonitorData {
-    NSString *q = self.searchBar.text ?: @"";
+    NSString *q = [self.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
     NSString *kind = self.filterFailedOnly ? @"failed" : @"all";
     self.displayedRecords = [MediaAdaptationMonitor.shared recordsFilteredByKind:kind searchQuery:q];
     self.displayedSites = [MediaAdaptationMonitor.shared siteHealthSummaries];
@@ -1511,6 +1511,7 @@ static const NSUInteger MediaAdaptationProbeByteLimit = 4096;
 }
 
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+    if(searchBar.searchTextField.markedTextRange)return;
     [self reloadMonitorData];
 }
 

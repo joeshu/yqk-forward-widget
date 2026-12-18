@@ -380,6 +380,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
     if(self.isMovingFromParentViewController||self.isBeingDismissed){[self cancelJobsAndAdvanceGeneration];self.searching=NO;}
 }
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+    if(searchBar.searchTextField.markedTextRange)return;
     NSString *query=[searchText stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if([query isEqual:self.keyword]){[self updateProgress];return;}
     if(self.searching)[self cancelSearch];else [self cancelJobsAndAdvanceGeneration];

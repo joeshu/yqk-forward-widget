@@ -484,7 +484,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     if(!previousTraitCollection||!self.isViewLoaded)return;
     if([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]){
         [self.rowHeightCache removeAllObjects];
-        HostRefreshAppearanceLayers(self.view.window);
+        HostRefreshAppearanceLayers(self.view);
         [self reloadThemeAppearance];
     }
     if(![previousTraitCollection.preferredContentSizeCategory isEqualToString:self.traitCollection.preferredContentSizeCategory]){

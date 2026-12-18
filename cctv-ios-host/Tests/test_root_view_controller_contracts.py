@@ -696,7 +696,8 @@ class RootViewControllerSourceContracts(unittest.TestCase):
         epg = (SOURCE.parent / "EPGViewController.m").read_text(encoding="utf-8")
         self.assertIn('UISearchController', epg)
         self.assertIn('updateSearchResultsForSearchController:', epg)
-        self.assertIn('self.searchQuery=searchController.searchBar.text', epg)
+        self.assertIn('self.searchQuery=query', epg)
+        self.assertIn('searchController.searchBar.searchTextField.markedTextRange', epg)
         self.assertIn('搜索本页节目', epg)
 
     def test_epg_jump_to_live_program_scrolls_to_current_row(self):

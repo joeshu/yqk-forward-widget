@@ -230,6 +230,7 @@
 }
 
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+    if(searchBar.searchTextField.markedTextRange)return;
     [self applyEventCategoryFilter];
 }
 

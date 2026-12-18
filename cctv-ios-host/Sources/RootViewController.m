@@ -416,6 +416,18 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     self.restoringLastTab=NO;
 }
 
+- (void)refreshDockColors {
+    if(!self.bottomDockFadeGradient)return;
+    // CGColor snapshots do not follow system appearance changes.
+    UIColor *background=[HostBackground() resolvedColorWithTraitCollection:self.view.traitCollection];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.bottomDockFadeGradient.colors=@[(id)[background colorWithAlphaComponent:0].CGColor,
+                                         (id)[background colorWithAlphaComponent:0.78].CGColor,
+                                         (id)[background colorWithAlphaComponent:0.96].CGColor];
+    [CATransaction commit];
+}
+
 - (BOOL)shouldHideNavigationBarForVisibleController:(UIViewController *)visibleController {
     if([visibleController isKindOfClass:NSClassFromString(@"MediaEpisodeSelectionViewController")])return YES;
     if(visibleController!=self)return NO;
@@ -1052,7 +1064,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
 
 - (void)buildBottomBar {
     self.bottomBarBackdrop=[UIView new];self.bottomBarBackdrop.backgroundColor=UIColor.clearColor;self.bottomBarBackdrop.opaque=NO;self.bottomBarBackdrop.userInteractionEnabled=NO;self.bottomBarBackdrop.layer.cornerRadius=0;self.bottomBarBackdrop.clipsToBounds=NO;
-    self.bottomDockFadeGradient=[CAGradientLayer layer];self.bottomDockFadeGradient.colors=@[(id)[HostBackground() colorWithAlphaComponent:0.0].CGColor,(id)[HostBackground() colorWithAlphaComponent:0.78].CGColor,(id)[HostBackground() colorWithAlphaComponent:0.96].CGColor];self.bottomDockFadeGradient.locations=@[@0,@0.42,@1];[self.bottomBarBackdrop.layer addSublayer:self.bottomDockFadeGradient];
+    self.bottomDockFadeGradient=[CAGradientLayer layer];[self refreshDockColors];self.bottomDockFadeGradient.locations=@[@0,@0.42,@1];[self.bottomBarBackdrop.layer addSublayer:self.bottomDockFadeGradient];
     self.bottomDockGlass=[[UIVisualEffectView alloc] initWithEffect:HostGlassBlur()];HostRegisterGlassEffectView(self.bottomDockGlass);self.bottomDockGlass.userInteractionEnabled=NO;self.bottomDockGlass.layer.cornerRadius=27;self.bottomDockGlass.layer.cornerCurve=kCACornerCurveContinuous;self.bottomDockGlass.clipsToBounds=YES;self.bottomDockGlass.layer.borderWidth=0.5;HostSetLayerBorderColor(self.bottomDockGlass,HostBorder());
     [self.bottomBarBackdrop addSubview:self.bottomDockGlass];
     [self.view addSubview:self.bottomBarBackdrop];
@@ -1408,6 +1420,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     if(previousTraitCollection && [self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]){
+        [self refreshDockColors];
         HostStyleNavigation(self.navigationController);
         HostRefreshAppearanceLayers(self.view.window);
     }
@@ -1556,8 +1569,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     self.view.tintColor=HostAccent();
     self.bottomBar.tintColor=HostAccent();
     self.bottomBarBackdrop.backgroundColor=UIColor.clearColor;
-    UIColor *resolvedBg=[HostBackground() resolvedColorWithTraitCollection:[UITraitCollection traitCollectionWithUserInterfaceStyle:targetStyle]];
-    self.bottomDockFadeGradient.colors=@[(id)[resolvedBg colorWithAlphaComponent:0.0].CGColor,(id)[resolvedBg colorWithAlphaComponent:0.78].CGColor,(id)[resolvedBg colorWithAlphaComponent:0.96].CGColor];
+    [self refreshDockColors];
     self.liveMiniPlayerLabel.textColor=HostText();self.liveMiniPlayerCloseButton.tintColor=HostSecondaryText();
     self.liveMiniPlayerResumeButton.backgroundColor=HostAccentFill();[self.liveMiniPlayerResumeButton setTitleColor:HostOnAccent() forState:UIControlStateNormal];
     self.bottomDockGlass.effect=HostGlassBlur();
@@ -1591,7 +1603,8 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
         }
     }
     for(UIViewController *page in self.tabPages.allValues){
-        if((page.parentViewController==self || page.isViewLoaded) && [page respondsToSelector:@selector(reloadThemeAppearance)]){
+        // Attached pages were refreshed in the child controller loop above.
+        if(page.parentViewController!=self && page.isViewLoaded && [page respondsToSelector:@selector(reloadThemeAppearance)]){
             ((void (*)(id, SEL))[page methodForSelector:@selector(reloadThemeAppearance)])(page, @selector(reloadThemeAppearance));
         }
     }
@@ -1623,10 +1636,9 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     };
     page.onPreferenceChanged=^(NSString *key, BOOL value){
         if([key isEqualToString:HostDarkThemePreferenceKey]||[key isEqualToString:HostThemeModePreferenceKey]||[key isEqualToString:HostThemePaletteIdentifierPreferenceKey]){
-            UIWindow *window=weakSelf.view.window;
-            HostApplyThemeToWindow(window);
-            [weakSelf reloadThemeAppearance];
-            dispatch_async(dispatch_get_main_queue(),^{[window layoutIfNeeded];HostStyleNavigation(weakSelf.navigationController);HostRefreshAppearanceLayers(window);});
+            // Settings applies the window style and posts HostThemeDidChangeNotification.
+            // Reapplying here would force another light/dark transition.
+            return;
         }
         if ([key isEqualToString:@"runtimeDiagnosticsEnabled"]) [RuntimeDiagnostics.shared setEnabled:value];
         if ([key isEqualToString:@"nativeSDKVerboseLogs"]) [weakSelf configureSDKLogging];

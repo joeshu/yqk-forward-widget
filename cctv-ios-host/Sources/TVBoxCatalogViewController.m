@@ -93,7 +93,7 @@ static BOOL TVBoxCatalogSiteIsNativeAPI(NSDictionary *row) {
 }
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
     if(searchController.searchBar.searchTextField.markedTextRange)return;
-    NSString *next=searchController.searchBar.text?:@"";
+    NSString *next=[searchController.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]?:@"";
     if([next isEqualToString:self.searchText?:@""])return;
     self.searchText=next;[self.tableView reloadData];[self updateEmptyState];
 }

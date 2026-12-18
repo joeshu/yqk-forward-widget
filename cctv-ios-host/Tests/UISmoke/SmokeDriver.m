@@ -733,7 +733,10 @@ static void next(NSArray *steps, NSUInteger index) {
             ResourceImportWorkflowViewController *sheet=[importNavigation isKindOfClass:UINavigationController.class]?(id)importNavigation.topViewController:nil;
             check([sheet isKindOfClass:ResourceImportWorkflowViewController.class],@"resource add opens the unified import workflow");
             UITableView *options=sheet.tableView;UITableViewCell *advanced=[options.dataSource tableView:options cellForRowAtIndexPath:[NSIndexPath indexPathForRow:4 inSection:0]];check([options numberOfSections]==3&&[options numberOfRowsInSection:0]==5&&[advanced.textLabel.text isEqual:@"高级选项"],@"unified import keeps runtime and category overrides out of the primary input flow");
-            capture(self.window,@"03b-add-resource");[options.delegate tableView:options didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:4 inSection:0]];UISegmentedControl *runtimeOverride=[sheet valueForKey:@"runtime"];UITableViewCell *category=[options.dataSource tableView:options cellForRowAtIndexPath:[NSIndexPath indexPathForRow:6 inSection:0]];check([options numberOfRowsInSection:0]==7&&runtimeOverride.selectedSegmentIndex==0&&[category.textLabel.text isEqual:@"按类型选择导入方式"],@"runtime override and the categorized import entry are both inside advanced options");[options.delegate tableView:options didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:4 inSection:0]];[importNavigation dismissViewControllerAnimated:NO completion:nil];ConfigCenterViewController *currentResource=(id)[root valueForKey:@"tabPages"][@3];[currentResource.view layoutIfNeeded];resourceScrollOffset=currentResource.tableView.contentOffset.y;
+            capture(self.window,@"03b-add-resource");[options.delegate tableView:options didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:4 inSection:0]];UISegmentedControl *runtimeOverride=[sheet valueForKey:@"runtime"];UITableViewCell *category=[options.dataSource tableView:options cellForRowAtIndexPath:[NSIndexPath indexPathForRow:6 inSection:0]];check([options numberOfRowsInSection:0]==7&&runtimeOverride.selectedSegmentIndex==0&&[category.textLabel.text isEqual:@"按类型选择导入方式"],@"runtime override and the categorized import entry are both inside advanced options");[options.delegate tableView:options didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:4 inSection:0]];[importNavigation dismissViewControllerAnimated:NO completion:nil];
+          },
+          ^{
+            ConfigCenterViewController *currentResource=(id)[root valueForKey:@"tabPages"][@3];[currentResource.view layoutIfNeeded];resourceScrollOffset=currentResource.tableView.contentOffset.y;
             [root openServicesPage];
           },
           ^{
@@ -743,6 +746,7 @@ static void next(NSArray *steps, NSUInteger index) {
             CGPoint capturedOffset=[[resourcePage valueForKey:@"navigationReturnContentOffset"] CGPointValue];
             check([[resourcePage valueForKey:@"hasNavigationReturnPosition"] boolValue]&&fabs(capturedOffset.y-resourceScrollOffset)<1.5,
                   @"resource source action snapshots its scroll position before navigation changes the layout");
+            check(!nav.navigationBarHidden && nav.navigationBar.window==self.window, @"service navigation remains visible after resource import dismissal");
             capture(self.window, @"04-services");
             ServicesViewController *v = (id)nav.topViewController;
             NSArray<UIBarButtonItem *> *serviceTools=v.navigationItem.rightBarButtonItems;
@@ -1638,6 +1642,11 @@ static void next(NSArray *steps, NSUInteger index) {
             UIColor *lightBackground=[HostBackground() resolvedColorWithTraitCollection:self.window.traitCollection];
             CGFloat lr=0,lg=0,lb=0,la=0;[lightBackground getRed:&lr green:&lg blue:&lb alpha:&la];
             check(lr>0.8&&lg>0.8&&lb>0.8, @"light theme resolves a light global page background");
+            {
+                CAGradientLayer *fade=[root valueForKey:@"bottomDockFadeGradient"];
+                UIColor *expected=[lightBackground colorWithAlphaComponent:0.96];
+                check(fade.colors.count==3 && CGColorEqualToColor((__bridge CGColorRef)fade.colors.lastObject,expected.CGColor),@"light tab bar fade follows resolved page color");
+            }
             capture(self.window,@"22-global-light-theme");
             if(theme){theme.selectedSegmentIndex=0;[theme sendActionsForControlEvents:UIControlEventValueChanged];}
             check([HostThemeMode() isEqual:@"system"]&&self.window.overrideUserInterfaceStyle==UIUserInterfaceStyleUnspecified, @"system appearance is persisted and leaves appearance control to iOS");
@@ -1647,6 +1656,11 @@ static void next(NSArray *steps, NSUInteger index) {
             UIColor *darkBackground=[HostBackground() resolvedColorWithTraitCollection:self.window.traitCollection];
             CGFloat dr=0,dg=0,db=0,da=0;[darkBackground getRed:&dr green:&dg blue:&db alpha:&da];
             check(dr<0.1&&dg<0.1&&db<0.1, @"dark theme resolves a dark global page background");
+            {
+                CAGradientLayer *fade=[root valueForKey:@"bottomDockFadeGradient"];
+                UIColor *expected=[darkBackground colorWithAlphaComponent:0.96];
+                check(fade.colors.count==3 && CGColorEqualToColor((__bridge CGColorRef)fade.colors.lastObject,expected.CGColor),@"dark tab bar fade follows resolved page color");
+            }
             capture(self.window,@"23-global-dark-theme");
           }},
           ^{

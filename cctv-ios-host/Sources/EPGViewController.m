@@ -490,7 +490,13 @@
     NSTimeInterval now=NSDate.date.timeIntervalSince1970;for(NSUInteger i=0;i<self.rows.count;i++){NSDictionary *row=self.rows[i];if(now>=[row[@"start"] doubleValue]&&now<[row[@"end"] doubleValue]){[self.table scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:i inSection:0] atScrollPosition:UITableViewScrollPositionMiddle animated:animated];break;}}
 }
 - (void)scrollToLiveProgram {[self scrollToCurrentProgramAnimated:YES];}
-- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {self.searchQuery=searchController.searchBar.text;[self filterDate];}
+- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
+    if(searchController.searchBar.searchTextField.markedTextRange)return;
+    NSString *query=[searchController.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]?:@"";
+    if([query isEqualToString:self.searchQuery?:@""])return;
+    self.searchQuery=query;
+    [self filterDate];
+}
 - (NSString *)reminderKeyForProgram:(NSDictionary *)program {
     // 提醒以“频道 | 开播时间戳”为键，同一节目只会有一条提醒。
     return [NSString stringWithFormat:@"%@|%lld",[self effectiveChannelIdentifier],(long long)[program[@"start"] doubleValue]];

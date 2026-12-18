@@ -953,7 +953,7 @@ static UIImage *ServiceListBadge(NSDictionary *service, UIColor *dot) {
 - (void)runtimeStateDidChange {if(!NSThread.isMainThread){__weak typeof(self) weakSelf=self;dispatch_async(dispatch_get_main_queue(),^{[weakSelf runtimeStateDidChange];});return;}if(!self.isViewLoaded)return;if(!self.changingServiceIDs.count)[self refresh];}
 - (void)refresh {
     NSArray *all = [ServiceStore services];
-    NSString *q = self.search.searchBar.text.lowercaseString;
+    NSString *q = [self.search.searchBar.text.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]?:@"";
     NSArray *filtered =
         q.length ? [all filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *s,
                                                                                           NSDictionary *b) {
@@ -971,7 +971,7 @@ static UIImage *ServiceListBadge(NSDictionary *service, UIColor *dot) {
     NSString *runningID=[runningIDs componentsJoinedByString:@","];
     NSMutableArray *statuses=[NSMutableArray array];for(NSDictionary *service in filtered)[statuses addObject:[PyHost runtimeStatusDescriptionForServiceIdentifier:service[@"id"]]];
     NSString *runtimeStatus=[statuses componentsJoinedByString:@" · "];
-    if([self.services isEqualToArray:filtered] && [self.displayedRunningID isEqualToString:runningID] && [self.displayedRuntimeStatus isEqualToString:runtimeStatus])return;
+    if(filtered.count && [self.services isEqualToArray:filtered] && [self.displayedRunningID isEqualToString:runningID] && [self.displayedRuntimeStatus isEqualToString:runtimeStatus])return;
     self.services=filtered;self.displayedRunningID=runningID;self.displayedRuntimeStatus=runtimeStatus;
     NSMutableArray *running=[NSMutableArray array], *pending=[NSMutableArray array], *stopped=[NSMutableArray array];
     for(NSDictionary *service in filtered){NSString *identifier=service[@"id"];NSMutableArray *target=([PyHost isStartingServiceIdentifier:identifier]||[PyHost hasUncertainSessionForServiceIdentifier:identifier])?pending:([PyHost isRunningServiceIdentifier:identifier]?running:([PyHost isManagedServiceIdentifier:identifier]?pending:stopped));[target addObject:service];}
@@ -997,6 +997,7 @@ static UIImage *ServiceListBadge(NSDictionary *service, UIColor *dot) {
     if(preserve){[self.table layoutIfNeeded];offset.y=MAX(0,MIN(offset.y,self.table.contentSize.height-self.table.bounds.size.height));self.table.contentOffset=offset;}
 }
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
+    if(searchController.searchBar.searchTextField.markedTextRange)return;
     [self refresh];
 }
 - (void)add {

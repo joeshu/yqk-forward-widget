@@ -63,9 +63,12 @@ class SettingsRound2(unittest.TestCase):
     def test_theme_change_refreshes_rows_even_without_window(self):
         # view.window 为 nil 时主题仍已写入偏好：色板副标题不能一直显示旧主题。
         picker = method_body(self.settings, '- (void)presentThemePicker:')
-        self.assertIn('[owner.table reloadData];', picker)
+        self.assertIn('[owner reloadThemeAppearance];', picker)
         appearance = method_body(self.settings, '- (void)appearanceChanged:')
-        self.assertIn('[self.table reloadData]', appearance)
+        self.assertIn('[self reloadThemeAppearance];', appearance)
+        refresh = method_body(self.settings, '- (void)reloadThemeAppearance')
+        self.assertNotIn('if(window)', refresh)
+        self.assertEqual(refresh.count('[self.table reloadData]'), 1)
 
 
 class ConfigCenterRound2(unittest.TestCase):

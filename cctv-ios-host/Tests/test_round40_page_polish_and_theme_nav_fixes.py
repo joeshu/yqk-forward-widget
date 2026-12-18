@@ -47,7 +47,10 @@ class Round40PagePolishAndThemeNavFixesTests(unittest.TestCase):
         )[0]
         self.assertIn("self.navigationController.overrideUserInterfaceStyle=targetStyle;", reload_body)
         self.assertIn("self.navigationController.navigationBar.overrideUserInterfaceStyle=targetStyle;", reload_body)
-        self.assertIn("resolvedColorWithTraitCollection:[UITraitCollection traitCollectionWithUserInterfaceStyle:targetStyle]", reload_body)
+        self.assertIn("[self refreshDockColors];", reload_body)
+        self.assertIn("resolvedColorWithTraitCollection:self.view.traitCollection", root_m)
+        self.assertGreaterEqual(root_m.count("[self refreshDockColors];"), 3)
+        self.assertIn("page.parentViewController!=self && page.isViewLoaded", root_m)
         self.assertIn("[self setNeedsStatusBarAppearanceUpdate];", reload_body)
         self.assertIn("HostSetLayerBorderColor(catalogControls,HostBorder());", root_m)
 

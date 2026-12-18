@@ -1223,7 +1223,8 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
 
 - (void)updateSearchResultsForSearchController:(UISearchController *)sc {
     if(self.activeTab>=2)return;
-    self.query = sc.searchBar.text;
+    if(sc.searchBar.searchTextField.markedTextRange)return;
+    self.query = [sc.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     NSUInteger generation=++self.catalogSearchGeneration;
     if(!self.query.length){[self applyFilter];return;}
     __weak typeof(self) weakSelf=self;
