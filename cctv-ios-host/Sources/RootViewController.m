@@ -774,6 +774,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     self.fullscreenBtn=[self barButton:@"全屏" action:@selector(toggleFullscreen)];self.fullscreenBtn.accessibilityIdentifier=@"player.control.fullscreen";
     for (UIButton *b in @[self.playPauseBtn, self.muteBtn, self.playbackQualityBadgeBtn, self.fullscreenBtn, self.moreBtn]) {
         [self.controlBar addArrangedSubview:b];
+        [b addTarget:self action:@selector(noteLiveToolbarInteraction) forControlEvents:UIControlEventTouchUpInside];
     }
     [self updatePlaybackControlAccessibility];
     self.hiddenRoutePicker = [[AVRoutePickerView alloc] initWithFrame:CGRectMake(-100, -100, 1, 1)];
@@ -878,12 +879,13 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     self.controlBar.hidden=hidden;self.playerBottomScrim.hidden=hidden;self.playerTopScrim.hidden=hidden;self.titleLabel.hidden=hidden;self.infoLabel.hidden=hidden;
 }
 - (PlaybackOverlayController *)liveOverlayPolicy {
-    if(!self.liveControlsOverlay){self.liveControlsOverlay=[PlaybackOverlayController new];__weak typeof(self) weakSelf=self;
+    if(!self.liveControlsOverlay){self.liveControlsOverlay=[PlaybackOverlayController new];self.liveControlsOverlay.autoHideInterval=15.0;__weak typeof(self) weakSelf=self;
         self.liveControlsOverlay.onVisibilityChanged=^(BOOL visible){[weakSelf setLiveOverlayHidden:!visible];};
         self.liveControlsOverlay.canAutoHide=^BOOL{RootViewController *owner=weakSelf;return owner&&owner.firstRender&&[owner sessionIsPlaying]&&!owner.livePanActive&&!owner.nativeTimeShiftActive&&!owner.remoteCatchupActive&&!owner.nativePlaybackFailed&&!owner.remotePlaybackFailed;};
         if(self.controlBar.hidden)[self.liveControlsOverlay hide];else[self.liveControlsOverlay show];
     }return self.liveControlsOverlay;
 }
+- (void)noteLiveToolbarInteraction { [self.liveControlsOverlay rearmAutoHide]; }
 - (void)toggleOverlay {[[self liveOverlayPolicy] toggle];}
 
 #pragma mark - 列表

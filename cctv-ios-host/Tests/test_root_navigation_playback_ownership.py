@@ -350,7 +350,7 @@ class RootNavigationContracts(unittest.TestCase):
 
     def test_overlay_stays_visible_while_voiceover_runs(self):
         self.assertIn("UIAccessibilityVoiceOverStatusDidChangeNotification", OVERLAY_SOURCE)
-        self.assertIn("[self isVoiceOverRunning]?0.0:3.0", OVERLAY_SOURCE)
+        self.assertIn("if(!self.visible||[self isVoiceOverRunning])return;", OVERLAY_SOURCE)
 
 
 if __name__ == "__main__":

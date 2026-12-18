@@ -873,7 +873,7 @@
         if(obj!=self.avLayer||!self.avLayer.readyForDisplay||self.firstRender)return;
         NSURL *playingURL=[NSURL URLWithString:self.currentRemoteURL];NSDictionary *service=[self localServiceForURL:playingURL];
         if(service && [PyHost isRunningServiceIdentifier:service[@"id"]])self.readyLocalOrigins[[self originForURL:playingURL]]=@(CACurrentMediaTime());
-        self.firstRender=YES;self.remotePlaybackFailed=NO;
+        self.firstRender=YES;self.remotePlaybackFailed=NO;[[self liveOverlayPolicy] show];
         // Round 41 starts AVPlayer with automaticallyWaitsToMinimizeStalling=NO for a fast first frame; restore it once the frame is on screen so later stalls rebuffer instead of stalling the session.
         self.avPlayer.automaticallyWaitsToMinimizeStalling=YES;if(self.remotePlaybackWanted&&self.avPlayer.rate==0)[self.avPlayer playImmediatelyAtRate:1.0];[self.playPauseBtn setTitle:@"暂停" forState:UIControlStateNormal];self.playPauseBtn.enabled=YES;[self endPlaybackPriority];self.firstFrameSeconds=CACurrentMediaTime()-self.playStartedAt;[self recordStartupStage:@"frame"];
         NSMutableDictionary *frameFields=[@{@"player":@"AVPlayer", @"elapsed_ms":@((NSInteger)(self.firstFrameSeconds*1000)), @"playback_generation":@(self.playbackGeneration), @"playback_attempt_id":self.currentRemotePlaybackAttemptID?:@"", @"correlation_id":self.currentPlaybackTraceID?:@""} mutableCopy];[frameFields addEntriesFromDictionary:MediaPlaybackDiagnosticHeaderFields(self.currentRemoteHeaders)];[frameFields addEntriesFromDictionary:CCTVDiagnosticURLFields([NSURL URLWithString:self.currentRemoteURL])];CCTVAddAVPlayerFailureFields(frameFields,self.avPlayer.currentItem,self.avPlayer,nil);[RuntimeDiagnostics.shared recordEvent:@"playback_first_frame" category:@"playback" fields:frameFields];if(service)[self logPluginLine:[NSString stringWithFormat:@"视频首帧已渲染 · %.2f 秒 · %@",self.firstFrameSeconds,self.startupTrace.summary] identifier:service[@"id"] name:service[@"name"]];
@@ -1134,7 +1134,7 @@
             return;
         }
         self.firstFrameSeconds = CACurrentMediaTime() - self.playStartedAt;
-        self.firstRender = YES;self.nativePlaybackFailed=NO;self.nativeSafeStartupActive=NO;self.nativeRouteFallbackNotice=nil;
+        self.firstRender = YES;self.nativePlaybackFailed=NO;[[self liveOverlayPolicy] show];self.nativeSafeStartupActive=NO;self.nativeRouteFallbackNotice=nil;
         [self.watchdog invalidate];self.watchdog=nil;
         if(!self.nativeTimeShiftActive)[self.timeshiftController noteReturnedToLive];
         if([self.nativeStartupTuner restore])[self log:@"首帧后已恢复 SDK 稳态缓冲"];

@@ -15,6 +15,24 @@
 @end
 
 @implementation MediaPlaybackInteractionSmokeTests
+- (void)testLiveOverlayTimeoutTapAndRearm {
+    PlaybackOverlayController *policy = [PlaybackOverlayController new];
+    policy.voiceOverRunningProvider = ^BOOL{return NO;};
+    XCTAssertEqualWithAccuracy(policy.autoHideInterval, 3, 0.01);
+    policy.autoHideInterval = 15;
+    [policy show];
+    NSTimer *initial = [policy valueForKey:@"timer"];
+    XCTAssertEqualWithAccuracy(initial.fireDate.timeIntervalSinceNow, 15, 1);
+    [policy rearmAutoHide];
+    XCTAssertFalse(initial.valid);
+    [[policy valueForKey:@"timer"] fire];
+    XCTAssertFalse(policy.visible);
+    [policy toggle];
+    XCTAssertTrue(policy.visible);
+    NSTimer *again = [policy valueForKey:@"timer"];
+    XCTAssertEqualWithAccuracy(again.fireDate.timeIntervalSinceNow, 15, 1);
+    [policy invalidate];
+}
 - (void)testFullscreenPreservesAspectUntilExplicitFill {
     MediaPlaybackFullscreenHost *host = [MediaPlaybackFullscreenHost new];
     host.view.frame = CGRectMake(0, 0, 384, 800);

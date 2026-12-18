@@ -496,7 +496,6 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 @property (nonatomic, strong, nullable) UIButton *pipButton;
 @property (nonatomic, strong) UIButton *rightRailToggleButton;
 @property (nonatomic, assign) BOOL rightRailExpanded;
-@property (nonatomic, strong, nullable) NSTimer *rightRailAutoCollapseTimer;
 - (void)applyRightRailExpanded:(BOOL)expanded animated:(BOOL)animated;
 @property (nonatomic, strong, nullable) AVPictureInPictureController *pipController;
 @property (nonatomic, assign) BOOL pictureInPictureActive;
@@ -767,7 +766,6 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     railToggleBtn.accessibilityHint = @"展开或收起右侧播放控制按钮";
     [railToggleBtn addTarget:self action:@selector(toggleRightRailExpanded) forControlEvents:UIControlEventTouchUpInside];
     self.rightRailToggleButton = railToggleBtn;
-    self.rightRailExpanded = NO;
 
     UIStackView *rightRail = [[UIStackView alloc] initWithArrangedSubviews:@[lockBtn, rateBtn, favBtn, shareBtn, subBtn, pipBtn, drawerBtn, railToggleBtn]];
     rightRail.translatesAutoresizingMaskIntoConstraints = NO;
@@ -782,7 +780,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         height.priority = 999; // Hidden stack items collapse to zero.
         height.active = YES;
     }
-    [self applyRightRailExpanded:NO animated:NO];
+    [self applyRightRailExpanded:YES animated:NO];
 
     [NSLayoutConstraint activateConstraints:@[
         [closeBtn.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:ShortDramaControlInset],
@@ -913,10 +911,6 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         [self showFeedback:@"画面已锁定 · 点按右侧锁图标解锁"];
         return;
     }
-    if (self.rightRailExpanded) {
-        [self applyRightRailExpanded:NO animated:YES];
-        return;
-    }
     ShortDramaPlayerSlot *slot = self.playerPool[@(self.activeIndex)];
     if (!slot || slot.state != ShortDramaSlotStateReady) return;
     ShortDramaFeedCell *cell = (ShortDramaFeedCell *)[self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:self.activeIndex inSection:0]];
@@ -1045,8 +1039,6 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     self.closeButton.hidden = self.screenLocked;
     self.gravityButton.hidden = self.screenLocked;
     if (self.screenLocked) {
-        [self.rightRailAutoCollapseTimer invalidate];
-        self.rightRailAutoCollapseTimer = nil;
         self.rightRailExpanded = NO;
         self.rightRailToggleButton.hidden = YES;
         self.lockButton.hidden = NO;
@@ -1055,7 +1047,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         }
     } else {
         self.rightRailToggleButton.hidden = NO;
-        [self applyRightRailExpanded:NO animated:NO];
+        [self applyRightRailExpanded:YES animated:NO];
     }
     [self showFeedback:self.screenLocked ? @"已锁定画面与滑动" : @"已解锁"];
 }
@@ -1066,22 +1058,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     [self applyRightRailExpanded:!self.rightRailExpanded animated:YES];
 }
 
-- (void)scheduleRightRailAutoCollapse {
-    [self.rightRailAutoCollapseTimer invalidate];
-    self.rightRailAutoCollapseTimer = nil;
-    if (!self.rightRailExpanded || UIAccessibilityIsVoiceOverRunning()) return;
-    __weak typeof(self) weakSelf = self;
-    self.rightRailAutoCollapseTimer = [NSTimer scheduledTimerWithTimeInterval:4.0 repeats:NO block:^(__unused NSTimer *timer) {
-        ShortDramaVerticalFeedController *owner = weakSelf;
-        if (owner && owner.rightRailExpanded && !owner.screenLocked) {
-            [owner applyRightRailExpanded:NO animated:YES];
-        }
-    }];
-}
-
 - (void)applyRightRailExpanded:(BOOL)expanded animated:(BOOL)animated {
-    [self.rightRailAutoCollapseTimer invalidate];
-    self.rightRailAutoCollapseTimer = nil;
     self.rightRailExpanded = expanded && !self.screenLocked;
     BOOL showItems = self.rightRailExpanded;
     BOOL showPip = showItems && AVPictureInPictureController.isPictureInPictureSupported;
@@ -1109,7 +1086,6 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     } else {
         applyBlock();
     }
-    if (showItems) [self scheduleRightRailAutoCollapse];
 }
 
 - (void)refreshSubtitleButtonVisibilityForSlot:(ShortDramaPlayerSlot *)slot {
@@ -1390,8 +1366,6 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 }
 
 - (void)teardownFeed {
-    [self.rightRailAutoCollapseTimer invalidate];
-    self.rightRailAutoCollapseTimer = nil;
     if (!self.feedActive) return;
     ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
     [self persistSlotProgress:current completed:NO];
@@ -1602,13 +1576,9 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 #pragma mark - Sliding Pool & Resolution
 
 - (void)updateSlidingPoolAroundIndex:(NSInteger)centerIndex {
-    NSInteger previousIndex = self.activeIndex;
     ShortDramaPlayerSlot *outgoing = self.playerPool[@(self.activeIndex)];
     if (outgoing && outgoing.episodeIndex != centerIndex) [self persistSlotProgress:outgoing completed:NO];
     self.activeIndex = centerIndex;
-    if (previousIndex != centerIndex && self.rightRailExpanded && !self.screenLocked) {
-        [self applyRightRailExpanded:NO animated:YES];
-    }
     NSSet<NSNumber *> *keepKeys = [NSSet setWithObjects:@(centerIndex - 1), @(centerIndex), @(centerIndex + 1), nil];
     for (NSNumber *key in self.playerPool.allKeys.copy) {
         if (![keepKeys containsObject:key]) {

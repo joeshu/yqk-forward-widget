@@ -232,9 +232,20 @@ class PlaybackOwnershipAndMediaUIContracts(unittest.TestCase):
     def test_live_overlay_respects_voiceover_and_rearms_after_scrubbing(self):
         overlay = (SOURCES / "PlaybackOverlayController.m").read_text(encoding="utf-8")
         self.assertIn("UIAccessibilityVoiceOverStatusDidChangeNotification", overlay)
-        self.assertIn("if(self.visible)[self scheduleAutoHideAfter:3.0]", overlay)
+        self.assertIn("if(self.visible)[self scheduleAutoHideAfter:self.autoHideInterval]", overlay)
         self.assertIn("else[owner scheduleAutoHideAfter:0.5]", overlay)
         self.assertIn("[self.controlsOverlay rearmAutoHide]", PLAYBACK_SOURCE)
+
+    def test_live_first_frame_starts_fifteen_second_timer(self):
+        root = (SOURCES / "RootViewController.m").read_text()
+        native = (SOURCES / "RootViewController+Playback.m").read_text()
+        engine = (SOURCES / "RootViewController+LiveEngine.m").read_text()
+        self.assertIn("self.liveControlsOverlay.autoHideInterval=15.0", root)
+        self.assertIn("[[self liveOverlayPolicy] toggle]", root)
+        self.assertIn("[self.liveControlsOverlay rearmAutoHide]", root)
+        for code in (native, engine):
+            self.assertIn("self.remotePlaybackFailed=NO;[[self liveOverlayPolicy] show]", code)
+        self.assertIn("self.nativePlaybackFailed=NO;[[self liveOverlayPolicy] show]", native)
 
     def test_live_player_fullscreen_control_has_dynamic_accessibility_state(self):
         self.assertIn('accessibilityIdentifier=@"player.control.fullscreen"', ROOT_SOURCE)

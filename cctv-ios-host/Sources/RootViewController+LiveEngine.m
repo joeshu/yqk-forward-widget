@@ -3,7 +3,7 @@
 @implementation RootViewController (LiveEngine)
 
 - (void)cicadaAdapterDidShowFirstFrame:(id)adapter {
-    if(adapter!=self.remoteAdapter)return;self.firstRender=YES;self.remotePlaybackFailed=NO;self.firstFrameSeconds=CACurrentMediaTime()-self.playStartedAt;
+    if(adapter!=self.remoteAdapter)return;self.firstRender=YES;self.remotePlaybackFailed=NO;[[self liveOverlayPolicy] show];self.firstFrameSeconds=CACurrentMediaTime()-self.playStartedAt;
     [RuntimeDiagnostics.shared recordEvent:@"playback_first_frame_ready" category:@"playback" fields:@{@"player":([adapter isKindOfClass:MediaPlaybackMPVAdapter.class]?@"MPV":@"CicadaPlayer"),@"playback_attempt_id":self.currentRemotePlaybackAttemptID?:@"",@"correlation_id":self.currentPlaybackTraceID?:@"",@"elapsed_ms":@(MAX(0,self.firstFrameSeconds*1000))}];
     if([adapter isKindOfClass:MediaPlaybackMPVAdapter.class] && self.channelID.length){
         if(!self.channelTelemetryStore)self.channelTelemetryStore=[NSMutableDictionary dictionary];

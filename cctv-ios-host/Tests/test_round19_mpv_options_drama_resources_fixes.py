@@ -74,7 +74,7 @@ class Round19MPVOptionsDramaResourcesTests(unittest.TestCase):
         self.assertIn('[fresh removeObjectForKey:@"playbackEngine"];', vc_m)
         self.assertIn("[self playResult:fresh.copy];", vc_m)
 
-    def test_03_short_drama_right_rail_collapsed_to_single_toggle_preserving_gestures_and_pip(self):
+    def test_03_short_drama_right_rail_defaults_open_preserving_gestures_and_pip(self):
         sd_m = _read("ShortDramaVerticalFeedController.m")
 
         for token in (
@@ -82,12 +82,14 @@ class Round19MPVOptionsDramaResourcesTests(unittest.TestCase):
             "self.rightRailExpanded = NO;",
             "- (void)toggleRightRailExpanded",
             "- (void)applyRightRailExpanded:(BOOL)expanded animated:(BOOL)animated",
-            "- (void)scheduleRightRailAutoCollapse",
-            "if (self.rightRailExpanded) {\n        [self applyRightRailExpanded:NO animated:YES];\n        return;\n    }",
-            "if (previousIndex != centerIndex && self.rightRailExpanded && !self.screenLocked)",
+            "[self applyRightRailExpanded:YES animated:NO];",
+            "[self applyRightRailExpanded:!self.rightRailExpanded animated:YES];",
             "AVPictureInPictureController.isPictureInPictureSupported",
         ):
             self.assertIn(token, sd_m)
+
+        self.assertNotIn("rightRailAutoCollapseTimer", sd_m)
+        self.assertNotIn("applyRightRailExpanded:NO animated:YES", sd_m)
 
     def test_04_resource_row_symmetric_16pt_layout_without_accessory_view_clipping(self):
         cc_m = _read("ConfigCenterViewController.m")

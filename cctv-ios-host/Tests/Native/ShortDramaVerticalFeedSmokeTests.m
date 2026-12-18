@@ -61,6 +61,13 @@
             UIButton *close = [feed valueForKey:@"closeButton"];
             UIButton *gravity = [feed valueForKey:@"gravityButton"];
             UIButton *more = [feed valueForKey:@"rightRailToggleButton"];
+            XCTAssertFalse(more.hidden);
+            for (NSString *key in @[@"lockButton", @"rateButton", @"favoriteButton", @"shareButton", @"drawerButton"]) {
+                UIButton *action = [feed valueForKey:key];
+                XCTAssertNotNil(action);
+                XCTAssertFalse(action.hidden);
+                XCTAssertTrue(CGRectIntersectsRect(feed.view.bounds, [action convertRect:action.bounds toView:feed.view]));
+            }
             CGRect video = [cell.videoHost convertRect:cell.videoHost.bounds toView:feed.view];
             CGRect moreFrame = [more convertRect:more.bounds toView:feed.view];
             XCTAssertLessThanOrEqual(CGRectGetMaxY(close.frame), CGRectGetMinY(video));
