@@ -6,6 +6,7 @@
 #import "PyHost.h"
 #import "RootViewController.h"
 #import "ConfigCenterViewController.h"
+#import "ResourceActionsController.h"
 #import "ServiceEditorViewController.h"
 #import "ServiceStore.h"
 #import "ProfileStore.h"
@@ -666,6 +667,38 @@ static void next(NSArray *steps, NSUInteger index) {
             UIStackView *resourceFilters=[[root valueForKey:@"tabPage"] valueForKey:@"kindStack"];
             check(resourceFilters.arrangedSubviews.count==5, @"resource page shows five content filters and moves source domains into the filter menu");
             capture(self.window, @"03-configuration");
+            NSMutableArray *toggles=[NSMutableArray array];
+            for(NSString *label in @[@"列表与播放器台标",@"右上角台标",@"频道实时预览",@"频道速率与延迟"]){
+                [toggles addObject:[UIAction actionWithTitle:label image:[UIImage systemImageNamed:@"tv"] identifier:label handler:^(UIAction *a){
+                    check([a.sender isKindOfClass:UISwitch.class],@"resource switch supplies its live state");
+                }]];
+            }
+            UIMenu *display=[UIMenu menuWithTitle:@"显示设置" children:toggles];
+            UIAction *detail=[UIAction actionWithTitle:@"资源详情" image:[UIImage systemImageNamed:@"slider.horizontal.3"] identifier:nil handler:^(__unused UIAction *a){}];
+            [ResourceActionsController presentFrom:nav name:@"测试直播资源" groups:@[[UIMenu menuWithChildren:@[detail,display]]]];
+          },
+          ^{
+            UINavigationController *panel=(id)nav.presentedViewController;
+            ResourceActionsController *page=(id)panel.topViewController;
+            check([page.tableView.accessibilityIdentifier isEqual:@"resource.actions.sheet"],@"resource action sheet opens");
+            capture(self.window,@"03c-resource-actions");
+            [page.tableView.delegate tableView:page.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:0]];
+          },
+          ^{
+            UINavigationController *panel=(id)nav.presentedViewController;
+            ResourceActionsController *page=(id)panel.topViewController;
+            UITableView *table=page.tableView;
+            check([table.accessibilityIdentifier isEqual:@"resource.display.switches"]&&[table numberOfRowsInSection:0]==4,@"four resource display switches");
+            NSIndexPath *path=[NSIndexPath indexPathForRow:0 inSection:0];
+            UISwitch *toggle=(id)[table cellForRowAtIndexPath:path].accessoryView;
+            [table.delegate tableView:table didSelectRowAtIndexPath:path];
+            check(toggle.on&&nav.presentedViewController==panel,@"toggle keeps sheet open");
+            [table.delegate tableView:table didSelectRowAtIndexPath:path];
+            check(!toggle.on,@"repeat toggle works");
+            capture(self.window,@"03d-resource-switches");
+            [nav dismissViewControllerAnimated:NO completion:nil];
+          },
+          ^{
             ConfigCenterViewController *resourcePage=(id)[root valueForKey:@"tabPage"];
             resourceProfilesProvider=resourcePage.profilesProvider;
             NSArray<NSDictionary *> *(^originalProvider)(void)=resourceProfilesProvider;

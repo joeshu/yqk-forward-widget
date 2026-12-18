@@ -1,3 +1,4 @@
+#import "ResourceActionsController.h"
 #import "HostGlassBackdropView.h"
 #import "HostSelectionStrip.h"
 #import "ConfigCenterViewController.h"
@@ -112,7 +113,7 @@ static NSAttributedString *CCTVResourceSymbolBadgeText(NSString *symbolName, NSS
         UITapGestureRecognizer *latencyTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleLatencyBadgeTap)];[self.latencyBadge addGestureRecognizer:latencyTap];
         self.statusBadge=[UILabel new];self.statusBadge.translatesAutoresizingMaskIntoConstraints=NO;self.statusBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2);self.statusBadge.textAlignment=NSTextAlignmentCenter;self.statusBadge.layer.cornerRadius=8.0;self.statusBadge.layer.cornerCurve=kCACornerCurveContinuous;self.statusBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.statusBadge,HostBorder());self.statusBadge.clipsToBounds=YES;self.statusBadge.backgroundColor=HostNeutralSurface();self.statusBadge.textColor=HostSecondaryText();self.statusBadge.accessibilityIdentifier=@"resource.status.badge";
         self.capabilityBadge=[UILabel new];self.capabilityBadge.translatesAutoresizingMaskIntoConstraints=NO;self.capabilityBadge.font=HostMonospacedDigitFont(10.5,UIFontWeightSemibold,UIFontTextStyleCaption2);self.capabilityBadge.textAlignment=NSTextAlignmentCenter;self.capabilityBadge.layer.cornerRadius=8.0;self.capabilityBadge.layer.cornerCurve=kCACornerCurveContinuous;self.capabilityBadge.layer.borderWidth=0.5;HostSetLayerBorderColor(self.capabilityBadge,HostBorder());self.capabilityBadge.clipsToBounds=YES;self.capabilityBadge.backgroundColor=HostRaisedSurface();self.capabilityBadge.textColor=HostSecondaryText();self.capabilityBadge.accessibilityIdentifier=@"resource.capability.badge";
-        self.moreButton=[UIButton buttonWithType:UIButtonTypeSystem];self.moreButton.translatesAutoresizingMaskIntoConstraints=NO;[self.moreButton setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];self.moreButton.showsMenuAsPrimaryAction=YES;self.moreButton.accessibilityLabel=@"更多资源操作";self.moreButton.tintColor=HostSecondaryText();self.moreButton.backgroundColor=HostNeutralSurface();self.moreButton.layer.cornerRadius=12;self.moreButton.layer.cornerCurve=kCACornerCurveContinuous;self.moreButton.layer.borderWidth=0.6;HostSetLayerBorderColor(self.moreButton,HostBorder());HostInstallPressFeedback(self.moreButton);
+        self.moreButton=[UIButton buttonWithType:UIButtonTypeSystem];self.moreButton.translatesAutoresizingMaskIntoConstraints=NO;[self.moreButton setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];self.moreButton.showsMenuAsPrimaryAction=NO;self.moreButton.accessibilityLabel=@"更多资源操作";self.moreButton.tintColor=HostSecondaryText();self.moreButton.backgroundColor=HostNeutralSurface();self.moreButton.layer.cornerRadius=12;self.moreButton.layer.cornerCurve=kCACornerCurveContinuous;self.moreButton.layer.borderWidth=0.6;HostSetLayerBorderColor(self.moreButton,HostBorder());HostInstallPressFeedback(self.moreButton);
         self.latencyBadge.hidden=YES;
         self.capabilityBadge.hidden=YES;
         self.inlineBadgeStack=[[UIStackView alloc] initWithArrangedSubviews:@[self.statusBadge,self.protocolBadge]];self.inlineBadgeStack.translatesAutoresizingMaskIntoConstraints=NO;self.inlineBadgeStack.axis=UILayoutConstraintAxisHorizontal;self.inlineBadgeStack.alignment=UIStackViewAlignmentCenter;self.inlineBadgeStack.spacing=4;
@@ -140,12 +141,12 @@ static NSAttributedString *CCTVResourceSymbolBadgeText(NSString *symbolName, NSS
             [self.topSpecularLine.heightAnchor constraintEqualToConstant:0.5],
             [self.iconBadgeContainer.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:12],
             [self.iconBadgeContainer.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
-            [self.iconBadgeContainer.widthAnchor constraintEqualToConstant:30],
-            [self.iconBadgeContainer.heightAnchor constraintEqualToConstant:30],
+            [self.iconBadgeContainer.widthAnchor constraintEqualToConstant:36],
+            [self.iconBadgeContainer.heightAnchor constraintEqualToConstant:36],
             [self.profileIconView.centerXAnchor constraintEqualToAnchor:self.iconBadgeContainer.centerXAnchor],
             [self.profileIconView.centerYAnchor constraintEqualToAnchor:self.iconBadgeContainer.centerYAnchor],
-            [self.profileIconView.widthAnchor constraintEqualToConstant:17],
-            [self.profileIconView.heightAnchor constraintEqualToConstant:17],
+            [self.profileIconView.widthAnchor constraintEqualToConstant:19],
+            [self.profileIconView.heightAnchor constraintEqualToConstant:19],
             [self.leadingAccentBar.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
             [self.leadingAccentBar.centerYAnchor constraintEqualToAnchor:self.iconBadgeContainer.bottomAnchor constant:-1],
             [self.leadingAccentBar.widthAnchor constraintEqualToConstant:8],
@@ -1014,7 +1015,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     BOOL compact=self.dashboardMetricsStack.hidden;
     NSMutableAttributedString *summaryAttr;
     if(compact){
-        NSString *summary=probeable?[NSString stringWithFormat:@"已检测 %lu/%lu",(unsigned long)probed,(unsigned long)probeable]:@"资源概览";
+        NSString *summary=probeable&&!probed?[NSString stringWithFormat:@"%lu 个资源",(unsigned long)total]:probeable?[NSString stringWithFormat:@"已检测 %lu/%lu",(unsigned long)probed,(unsigned long)probeable]:@"资源概览";
         summaryAttr=[[NSMutableAttributedString alloc] initWithString:summary attributes:@{NSFontAttributeName:titleFont,NSForegroundColorAttributeName:HostText()}];
     }else{
         summaryAttr=[[NSMutableAttributedString alloc] initWithString:@"资源概览\n" attributes:@{NSFontAttributeName:titleFont,NSForegroundColorAttributeName:HostText(),NSParagraphStyleAttributeName:summaryPara}];
@@ -1041,7 +1042,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         self.dashboardHealthBadge.backgroundColor=[c colorWithAlphaComponent:0.14];
         HostSetLayerBorderColor(self.dashboardHealthBadge,[c colorWithAlphaComponent:0.35]);
     }else if(unprobed || !probeable){
-        NSString *status=probeable?@"待检测":@"暂无可测资源";
+        NSString *status=probeable?[NSString stringWithFormat:@"待检测 %lu 项",(unsigned long)unprobed]:@"暂无可测资源";
         self.dashboardHealthBadge.attributedText=CCTVResourceSymbolBadgeText(@"clock",status,HostSecondaryText(),healthFont);
         self.dashboardHealthBadge.accessibilityLabel=status;
         self.dashboardHealthBadge.backgroundColor=HostNeutralSurface();
@@ -1802,7 +1803,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     c.accessoryType = UITableViewCellAccessoryNone;
     [c setTrailingRowSwitch:nil];
     c.moreButton.hidden = YES;
-    c.moreButton.menu = nil;
+    [c.moreButton removeActionForIdentifier:@"resource.actions.open" forControlEvents:UIControlEventTouchUpInside];
     {
         NSDictionary *p = self.profiles[ip.row];
         if(![p isKindOfClass:NSDictionary.class])return c;
@@ -1877,28 +1878,28 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
             NSMutableArray<UIAction *> *dangerActions=[NSMutableArray array];
             if(plugin||tvbox)[primaryActions addObject:manage];
             else if([p[@"native"] boolValue]||source.length){
-                [primaryActions addObject:[UIAction actionWithTitle:@"资源详情与台标设置" image:[UIImage systemImageNamed:@"slider.horizontal.3"] identifier:nil handler:^(UIAction *a){if(weakSelf.onOpenSubscription)weakSelf.onOpenSubscription(source);}]];
+                [primaryActions addObject:[UIAction actionWithTitle:@"资源详情" image:[UIImage systemImageNamed:@"slider.horizontal.3"] identifier:nil handler:^(UIAction *a){if(weakSelf.onOpenSubscription)weakSelf.onOpenSubscription(source);}]];
             }
             if(plugin&&self.onUseResource){NSString *resourceKind=p[@"resourceKind"];if([resourceKind isEqual:@"live"]||[resourceKind isEqual:@"both"])[primaryActions addObject:[UIAction actionWithTitle:@"添加直播频道" image:[UIImage systemImageNamed:@"dot.radiowaves.left.and.right"] identifier:nil handler:^(UIAction *a){if(weakSelf.onUseResource)weakSelf.onUseResource(source,@"live");}]];if([resourceKind isEqual:@"vod"]||[resourceKind isEqual:@"both"])[primaryActions addObject:[UIAction actionWithTitle:@"进入影视" image:[UIImage systemImageNamed:@"film"] identifier:nil handler:^(UIAction *a){if(weakSelf.onUseResource)weakSelf.onUseResource(source,@"vod");}]];}
             if([self isLiveCapableProfile:p]){
                 BOOL chLogoOn=p[@"showChannelLogo"]?[p[@"showChannelLogo"] boolValue]:[ProfileStore isChannelLogoEnabledForSource:source];
                 BOOL cornerLogoOn=p[@"showPlayerCornerLogo"]?[p[@"showPlayerCornerLogo"] boolValue]:[ProfileStore isPlayerCornerLogoEnabledForSource:source];
-                UIAction *toggleListLogo=[UIAction actionWithTitle:chLogoOn?@"列表与播放器台标：已开启":@"列表与播放器台标：已关闭" image:[UIImage systemImageNamed:chLogoOn?@"photo.fill":@"photo"] identifier:nil handler:^(UIAction *a){[weakSelf toggleChannelLogoForSource:source enabled:!chLogoOn];}];
+                UIAction *toggleListLogo=[UIAction actionWithTitle:@"列表与播放器台标" image:[UIImage systemImageNamed:chLogoOn?@"photo.fill":@"photo"] identifier:@"resource.display.logo" handler:^(UIAction *a){[weakSelf toggleChannelLogoForSource:source enabled:[(UISwitch *)a.sender isOn]];}];
                 if(chLogoOn)toggleListLogo.state=UIMenuElementStateOn;
                 BOOL previewOn=p[@"showChannelPreview"]?[p[@"showChannelPreview"] boolValue]:[ProfileStore isChannelPreviewEnabledForSource:source];
                 BOOL telemetryOn=p[@"showChannelTelemetry"]?[p[@"showChannelTelemetry"] boolValue]:[ProfileStore isChannelTelemetryEnabledForSource:source];
-                UIAction *toggleCornerLogo=[UIAction actionWithTitle:cornerLogoOn?@"播放器右上角台标：已开启":@"播放器右上角台标：已关闭" image:[UIImage systemImageNamed:cornerLogoOn?@"tv.inset.filled":@"tv"] identifier:nil handler:^(UIAction *a){[weakSelf togglePlayerCornerLogoForSource:source enabled:!cornerLogoOn];}];
+                UIAction *toggleCornerLogo=[UIAction actionWithTitle:@"右上角台标" image:[UIImage systemImageNamed:cornerLogoOn?@"tv.inset.filled":@"tv"] identifier:@"resource.display.corner" handler:^(UIAction *a){[weakSelf togglePlayerCornerLogoForSource:source enabled:[(UISwitch *)a.sender isOn]];}];
                 if(cornerLogoOn)toggleCornerLogo.state=UIMenuElementStateOn;
-                UIAction *togglePreview=[UIAction actionWithTitle:previewOn?@"频道实时预览图：已开启":@"频道实时预览图：已关闭" image:[UIImage systemImageNamed:previewOn?@"photo.on.rectangle.angled":@"rectangle.slash"] identifier:nil handler:^(UIAction *a){[weakSelf toggleChannelPreviewForSource:source enabled:!previewOn];}];
+                UIAction *togglePreview=[UIAction actionWithTitle:@"频道实时预览" image:[UIImage systemImageNamed:previewOn?@"photo.on.rectangle.angled":@"rectangle.slash"] identifier:@"resource.display.preview" handler:^(UIAction *a){[weakSelf toggleChannelPreviewForSource:source enabled:[(UISwitch *)a.sender isOn]];}];
                 if(previewOn)togglePreview.state=UIMenuElementStateOn;
-                UIAction *toggleTelemetry=[UIAction actionWithTitle:telemetryOn?@"频道速率与延迟：已开启":@"频道速率与延迟：已关闭" image:[UIImage systemImageNamed:@"speedometer"] identifier:nil handler:^(UIAction *a){[weakSelf toggleChannelTelemetryForSource:source enabled:!telemetryOn];}];
+                UIAction *toggleTelemetry=[UIAction actionWithTitle:@"频道速率与延迟" image:[UIImage systemImageNamed:@"speedometer"] identifier:@"resource.display.telemetry" handler:^(UIAction *a){[weakSelf toggleChannelTelemetryForSource:source enabled:[(UISwitch *)a.sender isOn]];}];
                 if(telemetryOn)toggleTelemetry.state=UIMenuElementStateOn;
                 [displayActions addObject:toggleListLogo];
                 [displayActions addObject:toggleCornerLogo];
                 [displayActions addObject:togglePreview];
                 [displayActions addObject:toggleTelemetry];
                 if(!tvbox&&weakSelf.onMatchStationLogos){
-                    [displayActions addObject:[UIAction actionWithTitle:@"智能匹配官方台标与节目单" image:[UIImage systemImageNamed:@"sparkles.tv"] identifier:nil handler:^(UIAction *a){if(weakSelf.onMatchStationLogos)weakSelf.onMatchStationLogos(source);}]];
+                    [primaryActions addObject:[UIAction actionWithTitle:@"智能匹配官方台标与节目单" image:[UIImage systemImageNamed:@"sparkles.tv"] identifier:nil handler:^(UIAction *a){if(weakSelf.onMatchStationLogos)weakSelf.onMatchStationLogos(source);}]];
                 }
             }
             if(plugin){
@@ -1914,7 +1915,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
                 if(catalogURLObject&&[@[@"http",@"https"] containsObject:catalogURLObject.scheme.lowercaseString])[maintActions addObject:[UIAction actionWithTitle:@"刷新合集" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(UIAction *a){if(weakSelf.onRefreshCatalogProfile)weakSelf.onRefreshCatalogProfile(source);}]];
             }
             if([self probeURLForProfile:p]){
-                [maintActions addObject:[UIAction actionWithTitle:@"单条测速连接" image:[UIImage systemImageNamed:@"network"] identifier:nil handler:^(UIAction *a){[weakSelf probeSingleProfile:source];}]];
+                [maintActions addObject:[UIAction actionWithTitle:@"测试连接" image:[UIImage systemImageNamed:@"network"] identifier:nil handler:^(UIAction *a){[weakSelf probeSingleProfile:source];}]];
             }
             if(tvbox){
                 [maintActions addObject:[UIAction actionWithTitle:@"导出完整 JSON" image:[UIImage systemImageNamed:@"doc.text"] identifier:nil handler:^(UIAction *a){if(weakSelf.onExportResource)weakSelf.onExportResource(source,@"catalog-json");}]];
@@ -1927,25 +1928,43 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
                 [maintActions addObject:[UIAction actionWithTitle:@"复制资源地址" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=[HostLogRedactor redactText:copyableURL];[weakSelf showResourceToast:@"资源地址已复制"];}]];
             }
             NSInteger rowIndex=ip.row;
+            NSString *rowKey=CCTVResourceUnifiedKeyForProfile(p);
+            void (^moveBy)(NSInteger)=^(NSInteger offset){
+                ConfigCenterViewController *owner=weakSelf;
+                if(!owner || !rowKey.length)return;
+                NSUInteger current=[owner.profiles indexOfObjectPassingTest:^BOOL(NSDictionary *item,NSUInteger idx,BOOL *stop){
+                    return [CCTVResourceUnifiedKeyForProfile(item) isEqual:rowKey];
+                }];
+                if(current==NSNotFound)return;
+                NSInteger target=(NSInteger)current+offset;
+                if(target<0||target>=(NSInteger)owner.profiles.count)return;
+                [owner moveProfileFromIndexPath:[NSIndexPath indexPathForRow:current inSection:0] toIndexPath:[NSIndexPath indexPathForRow:target inSection:0] updateTableView:NO];
+            };
             if(rowIndex>0){
-                [orderActions addObject:[UIAction actionWithTitle:@"上移一行" image:[UIImage systemImageNamed:@"arrow.up"] identifier:nil handler:^(UIAction *a){[weakSelf moveProfileFromIndexPath:[NSIndexPath indexPathForRow:rowIndex inSection:0] toIndexPath:[NSIndexPath indexPathForRow:rowIndex-1 inSection:0] updateTableView:NO];}]];
+                [orderActions addObject:[UIAction actionWithTitle:@"上移一行" image:[UIImage systemImageNamed:@"arrow.up"] identifier:nil handler:^(UIAction *a){moveBy(-1);}]];
             }
             if(rowIndex+1<(NSInteger)self.profiles.count){
-                [orderActions addObject:[UIAction actionWithTitle:@"下移一行" image:[UIImage systemImageNamed:@"arrow.down"] identifier:nil handler:^(UIAction *a){[weakSelf moveProfileFromIndexPath:[NSIndexPath indexPathForRow:rowIndex inSection:0] toIndexPath:[NSIndexPath indexPathForRow:rowIndex+1 inSection:0] updateTableView:NO];}]];
+                [orderActions addObject:[UIAction actionWithTitle:@"下移一行" image:[UIImage systemImageNamed:@"arrow.down"] identifier:nil handler:^(UIAction *a){moveBy(+1);}]];
             }
             if(source.length){
                 UIAction *remove=[UIAction actionWithTitle:tvbox?(macCMS?@"移除影视接口":@"移除资源合集"): @"移除资源" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(UIAction *a){[weakSelf confirmRemoveProfile:source];}];
                 remove.attributes=UIMenuElementAttributesDestructive;
                 [dangerActions addObject:remove];
             }
-            NSMutableArray<UIMenuElement *> *menuSections=[NSMutableArray array];
+            NSMutableArray<UIMenu *> *menuSections=[NSMutableArray array];
             if(primaryActions.count)[menuSections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"resource.row.menu.primary" options:UIMenuOptionsDisplayInline children:primaryActions]];
-            if(displayActions.count)[menuSections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"resource.row.menu.display" options:UIMenuOptionsDisplayInline children:displayActions]];
-            if(maintActions.count)[menuSections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"resource.row.menu.maintenance" options:UIMenuOptionsDisplayInline children:maintActions]];
-            if(orderActions.count)[menuSections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"resource.row.menu.order" options:UIMenuOptionsDisplayInline children:orderActions]];
+            if(displayActions.count){
+                UIMenu *display=[UIMenu menuWithTitle:@"显示设置" image:[UIImage systemImageNamed:@"switch.2"] identifier:@"resource.row.menu.display" options:0 children:displayActions];
+                [menuSections addObject:[UIMenu menuWithChildren:@[display]]];
+            }
+            if(maintActions.count)[menuSections addObject:[UIMenu menuWithTitle:@"资源管理" image:nil identifier:@"resource.row.menu.maintenance" options:UIMenuOptionsDisplayInline children:maintActions]];
+            if(orderActions.count)[menuSections addObject:[UIMenu menuWithTitle:@"调整排序" image:nil identifier:@"resource.row.menu.order" options:UIMenuOptionsDisplayInline children:orderActions]];
             if(dangerActions.count)[menuSections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"resource.row.menu.danger" options:UIMenuOptionsDisplayInline children:dangerActions]];
             c.moreButton.hidden=NO;
-            c.moreButton.menu=[UIMenu menuWithChildren:menuSections];
+            c.moreButton.accessibilityLabel=[NSString stringWithFormat:@"%@，更多操作",profileName];
+            [c.moreButton addAction:[UIAction actionWithTitle:@"资源操作" image:nil identifier:@"resource.actions.open" handler:^(__unused UIAction *a){
+                [ResourceActionsController presentFrom:weakSelf name:profileName groups:menuSections];
+            }] forControlEvents:UIControlEventTouchUpInside];
             c.moreButton.accessibilityIdentifier=[NSString stringWithFormat:@"resource-more-%ld",(long)ip.row];
             c.moreButton.tintColor=HostSecondaryText();
             c.moreButton.backgroundColor=UIColor.clearColor;
@@ -2082,7 +2101,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         if(tvbox){
             NSMutableArray *actions=[NSMutableArray array];
             if(catalogRefreshable)[actions addObject:[UIAction actionWithTitle:@"刷新合集" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(UIAction *a){if(w.onRefreshCatalogProfile)w.onRefreshCatalogProfile(source);}]];
-            if(canProbe)[actions addObject:[UIAction actionWithTitle:@"单条测速连接" image:[UIImage systemImageNamed:@"network"] identifier:nil handler:^(UIAction *a){[w probeSingleProfile:source];}]];
+            if(canProbe)[actions addObject:[UIAction actionWithTitle:@"测试连接" image:[UIImage systemImageNamed:@"network"] identifier:nil handler:^(UIAction *a){[w probeSingleProfile:source];}]];
             if(copyableURL.length)[actions addObject:[UIAction actionWithTitle:@"复制资源地址" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=[HostLogRedactor redactText:copyableURL];[w showResourceToast:@"资源地址已复制"];}]];
             [actions addObject:[UIAction actionWithTitle:@"复制资源名称" image:[UIImage systemImageNamed:@"textformat"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=profileName;[w showResourceToast:@"资源名称已复制"];}]];
             if(currentRow>0)[actions addObject:[UIAction actionWithTitle:@"上移" image:[UIImage systemImageNamed:@"arrow.up"] identifier:nil handler:^(UIAction *a){[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:currentRow inSection:0] toIndexPath:[NSIndexPath indexPathForRow:currentRow-1 inSection:0] updateTableView:NO];}]];
@@ -2108,7 +2127,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
             if(w.onMatchStationLogos)[actions addObject:[UIAction actionWithTitle:@"智能匹配官方台标与节目单" image:[UIImage systemImageNamed:@"sparkles.tv"] identifier:nil handler:^(UIAction *a){if(w.onMatchStationLogos)w.onMatchStationLogos(source);}]];
         }
         [actions addObject:[UIAction actionWithTitle:@"导出单项资源文件" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *a){if(w.onExportResource)w.onExportResource(source,@"single");}]];
-        if(canProbe)[actions addObject:[UIAction actionWithTitle:@"单条测速连接" image:[UIImage systemImageNamed:@"network"] identifier:nil handler:^(UIAction *a){[w probeSingleProfile:source];}]];
+        if(canProbe)[actions addObject:[UIAction actionWithTitle:@"测试连接" image:[UIImage systemImageNamed:@"network"] identifier:nil handler:^(UIAction *a){[w probeSingleProfile:source];}]];
         if(copyableURL.length)[actions addObject:[UIAction actionWithTitle:@"复制资源地址" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=[HostLogRedactor redactText:copyableURL];[w showResourceToast:@"资源地址已复制"];}]];
         [actions addObject:[UIAction actionWithTitle:@"复制资源名称" image:[UIImage systemImageNamed:@"textformat"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=profileName;[w showResourceToast:@"资源名称已复制"];}]];
         if(!source.length)return [UIMenu menuWithTitle:@"资源操作" children:actions];

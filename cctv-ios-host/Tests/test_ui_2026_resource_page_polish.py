@@ -86,9 +86,9 @@ class ResourcePage2026PolishTests(unittest.TestCase):
         self.assertIn('@"square.grid.2x2"', wf)
 
         svc = read_source("ServicesViewController.m")
-        self.assertIn("c.imageView.tintColor=pending?UIColor.systemOrangeColor:(running?UIColor.systemGreenColor:UIColor.systemGrayColor);", svc)
+        self.assertIn("c.imageView.image=ServiceListBadge(s,pending?UIColor.systemOrangeColor:(running?UIColor.systemGreenColor:UIColor.systemGrayColor));", svc)
         self.assertNotIn("c.layer.borderWidth=1.05", svc)
-        self.assertIn("control.layer.cornerRadius=14;", svc)
+        self.assertIn("control.layer.cornerRadius=MIN(22,height/2);", svc)
 
     def test_09_player_upper_half_shadow_removed_and_background_auto_advance_enabled(self):
         mp = read_source("MediaPlaybackViewController.m")
@@ -165,8 +165,8 @@ class ResourcePage2026PolishTests(unittest.TestCase):
         self.assertIn("onMatchStationLogos", cc_h)
         self.assertIn("- (void)toggleChannelLogoForSource:(NSString *)source enabled:(BOOL)enabled", cc_m)
         self.assertIn("- (void)togglePlayerCornerLogoForSource:(NSString *)source enabled:(BOOL)enabled", cc_m)
-        self.assertIn('@"列表与播放器台标：已开启"', cc_m)
-        self.assertIn('@"播放器右上角台标：已开启"', cc_m)
+        self.assertIn('@"列表与播放器台标"', cc_m)
+        self.assertIn('@"右上角台标"', cc_m)
         self.assertIn('@"智能匹配官方台标与节目单"', cc_m)
 
         # SubscriptionResourceViewController switches & station matching row
@@ -233,8 +233,8 @@ class ResourcePage2026PolishTests(unittest.TestCase):
         self.assertIn("onToggleChannelTelemetry", cc_h)
         self.assertIn("- (void)toggleChannelPreviewForSource:(NSString *)source enabled:(BOOL)enabled", cc_m)
         self.assertIn("- (void)toggleChannelTelemetryForSource:(NSString *)source enabled:(BOOL)enabled", cc_m)
-        self.assertIn('@"频道实时预览图：已开启"', cc_m)
-        self.assertIn('@"频道速率与延迟：已开启"', cc_m)
+        self.assertIn('@"频道实时预览"', cc_m)
+        self.assertIn('@"频道速率与延迟"', cc_m)
 
         self.assertIn('@"subscription.preview.switch"', sub_m)
         self.assertIn('@"subscription.telemetry.switch"', sub_m)

@@ -149,7 +149,6 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     BOOL running=[self running];
     if(running){card.layer.borderWidth=1.0;HostSetLayerBorderColor(card,[HostAccent() colorWithAlphaComponent:0.45]);}
     [header addSubview:card];
-
     UIView *iconBox=[[UIView alloc] initWithFrame:CGRectZero];
     iconBox.translatesAutoresizingMaskIntoConstraints=NO;
     iconBox.backgroundColor=[HostAccent() colorWithAlphaComponent:0.14];
@@ -158,7 +157,6 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     iconBox.layer.borderWidth=0.7;
     HostSetLayerBorderColor(iconBox,[HostAccent() colorWithAlphaComponent:0.32]);
     [card addSubview:iconBox];
-
     NSString *sym=[self opensMedia]?@"play.tv.fill":([ServiceStore isLiveMediaService:self.service]?@"dot.radiowaves.left.and.right":@"terminal.fill");
     UIImageView *iconView=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:sym withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightSemibold]]];
     iconView.translatesAutoresizingMaskIntoConstraints=NO;
@@ -809,12 +807,29 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
 }
 @end
 
+static UIImage *ServiceListBadge(NSDictionary *service, UIColor *dot) {
+    NSString *engine=service[@"engine"]?:@"python";
+    NSString *title=@{@"node":@"Node",@"javascript":@"JS",@"jar":@"JAR"}[engine]?:@"PY";
+    UIColor *ink=@{@"node":UIColor.systemGreenColor,@"javascript":UIColor.systemOrangeColor,@"jar":UIColor.systemPurpleColor}[engine]?:UIColor.systemBlueColor;
+    UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(40,40)];
+    return [[renderer imageWithActions:^(UIGraphicsImageRendererContext *context){
+        [[ink colorWithAlphaComponent:0.14] setFill];
+        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0,0,36,36) cornerRadius:12] fill];
+        NSDictionary *attrs=@{NSFontAttributeName:[UIFont boldSystemFontOfSize:title.length>2?12:14],NSForegroundColorAttributeName:[HostText() colorWithAlphaComponent:0.88]};
+        CGSize size=[title sizeWithAttributes:attrs];
+        [title drawAtPoint:CGPointMake(round(18-size.width/2),round(18-size.height/2)) withAttributes:attrs];
+        [HostCard() setFill];[[UIBezierPath bezierPathWithOvalInRect:CGRectMake(26,26,14,14)] fill];
+        [dot setFill];[[UIBezierPath bezierPathWithOvalInRect:CGRectMake(28,28,10,10)] fill];
+    }] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+}
 @interface ServicesViewController () <UITableViewDataSource, UITableViewDelegate, UISearchResultsUpdating>
 @property(nonatomic,strong) NSMutableSet<NSString *> *changingServiceIDs;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSNumber *> *changingServiceTargets;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSNumber *> *changingServiceGenerations;
 @property(nonatomic,strong) UISegmentedControl *statusFilter;
 @property(nonatomic,strong) UILabel *runtimeSummary;
+- (NSArray *)rows:(NSInteger)section;
+@property(nonatomic,copy) NSArray<NSNumber *> *filterCounts;
 @property(nonatomic, strong) UITableView *table;
 @property(nonatomic, strong) NSArray<NSDictionary *> *services;
 @property(nonatomic, strong) UISearchController *search;
@@ -836,12 +851,10 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     self.table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
     self.table.translatesAutoresizingMaskIntoConstraints = NO;
     self.table.backgroundColor = HostBackground();
-    // The table is already constrained inside the safe area. Disable UIKit's
-    // automatic scroll-view inset as well, otherwise the navigation/status
-    // inset may be applied a second time and leave a blank band above services.
+    // Safe-area constraints already account for navigation insets.
     self.table.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
     self.table.rowHeight = UITableViewAutomaticDimension;
-    self.table.estimatedRowHeight=88;
+    self.table.estimatedRowHeight=70;
     self.table.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     UIRefreshControl *listRC = [UIRefreshControl new];
     listRC.tintColor = HostAccent();
@@ -871,7 +884,7 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000
     if(@available(iOS 26.0,*))self.navigationItem.searchBarPlacementAllowsToolbarIntegration=NO;
 #endif
-    UIView *header=[[UIView alloc] initWithFrame:CGRectMake(0,0,self.view.bounds.size.width,88)];self.runtimeSummary=[[UILabel alloc] initWithFrame:CGRectMake(16,4,MAX(1,header.bounds.size.width-32),28)];self.runtimeSummary.autoresizingMask=UIViewAutoresizingFlexibleWidth;self.runtimeSummary.textColor=HostSecondaryText();self.runtimeSummary.font=HostMonospacedDigitFont(12.5,UIFontWeightMedium,UIFontTextStyleCaption1);self.runtimeSummary.adjustsFontForContentSizeCategory=YES;[header addSubview:self.runtimeSummary];self.statusFilter=[[UISegmentedControl alloc] initWithItems:@[@"全部",@"运行中",@"待处理",@"已停止"]];self.statusFilter.frame=CGRectMake(16,36,MAX(1,header.bounds.size.width-32),44);self.statusFilter.autoresizingMask=UIViewAutoresizingFlexibleWidth;self.statusFilter.selectedSegmentIndex=0;self.statusFilter.selectedSegmentTintColor=HostAccent();self.statusFilter.accessibilityLabel=@"服务状态筛选";self.statusFilter.accessibilityHint=@"选择全部、运行中、待处理或已停止分组";[self.statusFilter setTitleTextAttributes:@{NSForegroundColorAttributeName:HostText(),NSFontAttributeName:[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightMedium]]} forState:UIControlStateNormal];[self.statusFilter setTitleTextAttributes:@{NSForegroundColorAttributeName:HostOnAccent(),NSFontAttributeName:[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]]} forState:UIControlStateSelected];[self.statusFilter addTarget:self action:@selector(statusFilterChanged) forControlEvents:UIControlEventValueChanged];[header addSubview:self.statusFilter];self.table.tableHeaderView=header;
+    UIView *header=[[UIView alloc] initWithFrame:CGRectMake(0,0,self.view.bounds.size.width,88)];self.runtimeSummary=[[UILabel alloc] initWithFrame:CGRectMake(16,4,MAX(1,header.bounds.size.width-32),28)];self.runtimeSummary.autoresizingMask=UIViewAutoresizingFlexibleWidth;self.runtimeSummary.textColor=HostSecondaryText();self.runtimeSummary.font=HostMonospacedDigitFont(12.5,UIFontWeightMedium,UIFontTextStyleCaption1);self.runtimeSummary.adjustsFontForContentSizeCategory=YES;[header addSubview:self.runtimeSummary];self.statusFilter=[[UISegmentedControl alloc] initWithItems:@[@"全部",@"运行中",@"待处理",@"已停止"]];self.statusFilter.frame=CGRectMake(16,36,MAX(1,header.bounds.size.width-32),44);self.statusFilter.autoresizingMask=UIViewAutoresizingFlexibleWidth;self.statusFilter.selectedSegmentIndex=0;self.statusFilter.selectedSegmentTintColor=HostAccent();self.statusFilter.accessibilityLabel=@"服务状态筛选";self.statusFilter.accessibilityHint=@"选择全部、运行中、待处理或已停止分组";[self.statusFilter setTitleTextAttributes:@{NSForegroundColorAttributeName:HostText(),NSFontAttributeName:[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightMedium] maximumPointSize:18]} forState:UIControlStateNormal];[self.statusFilter setTitleTextAttributes:@{NSForegroundColorAttributeName:HostOnAccent(),NSFontAttributeName:[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold] maximumPointSize:18]} forState:UIControlStateSelected];[self.statusFilter addTarget:self action:@selector(statusFilterChanged) forControlEvents:UIControlEventValueChanged];[header addSubview:self.statusFilter];self.table.tableHeaderView=header;
     self.emptyLabel=[UILabel new];self.emptyLabel.text=@"还没有服务\n点右上角 + 添加服务，或从资源页导入脚本";self.emptyLabel.textAlignment=NSTextAlignmentCenter;self.emptyLabel.textColor=HostSecondaryText();self.emptyLabel.numberOfLines=0;self.emptyLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];self.emptyLabel.adjustsFontForContentSizeCategory=YES;self.table.backgroundView=self.emptyLabel;
     [self refresh];
 }
@@ -883,8 +896,8 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     self.table.backgroundColor=HostBackground();
     self.runtimeSummary.textColor=HostSecondaryText();
     self.statusFilter.selectedSegmentTintColor=HostAccent();
-    [self.statusFilter setTitleTextAttributes:@{NSForegroundColorAttributeName:HostText(),NSFontAttributeName:[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightMedium]]} forState:UIControlStateNormal];
-    [self.statusFilter setTitleTextAttributes:@{NSForegroundColorAttributeName:HostOnAccent(),NSFontAttributeName:[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]]} forState:UIControlStateSelected];
+    [self.statusFilter setTitleTextAttributes:@{NSForegroundColorAttributeName:HostText(),NSFontAttributeName:[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightMedium] maximumPointSize:18]} forState:UIControlStateNormal];
+    [self.statusFilter setTitleTextAttributes:@{NSForegroundColorAttributeName:HostOnAccent(),NSFontAttributeName:[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold] maximumPointSize:18]} forState:UIControlStateSelected];
     self.emptyLabel.textColor=HostSecondaryText();
     [self.table reloadData];
 }
@@ -894,8 +907,20 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     CGFloat width=CGRectGetWidth(self.table.bounds);
     if(!header||width<=32)return;
     CGFloat available=width-32;
-    self.runtimeSummary.numberOfLines=0;
-    CGFloat summaryHeight=MAX(28,ceil([self.runtimeSummary sizeThatFits:CGSizeMake(available,CGFLOAT_MAX)].height));
+    NSArray *labels=@[@"全部",@"运行",@"待处理",@"停止"];
+    UIFont *font=[self.statusFilter titleTextAttributesForState:UIControlStateSelected][NSFontAttributeName]?:self.runtimeSummary.font;
+    NSMutableArray *items=[NSMutableArray array];BOOL fits=self.filterCounts.count==4;
+    for(NSUInteger i=0;i<self.filterCounts.count;i++){
+        NSString *item=[NSString stringWithFormat:@"%@ %@",labels[i],self.filterCounts[i]];
+        if([item sizeWithAttributes:@{NSFontAttributeName:font}].width+16>available/4)fits=NO;
+        [items addObject:item];
+    }
+    for(NSUInteger i=0;i<labels.count;i++){
+        NSString *title=fits?items[i]:labels[i];
+        if(![[self.statusFilter titleForSegmentAtIndex:i] isEqual:title])[self.statusFilter setTitle:title forSegmentAtIndex:i];
+    }
+    self.runtimeSummary.hidden=fits;self.runtimeSummary.numberOfLines=0;
+    CGFloat summaryHeight=fits?0:MAX(28,ceil([self.runtimeSummary sizeThatFits:CGSizeMake(available,CGFLOAT_MAX)].height));
     CGFloat filterHeight=MAX(44,ceil(self.runtimeSummary.font.lineHeight)+16);
     CGFloat total=summaryHeight+filterHeight+16;
     if(fabs(CGRectGetHeight(header.frame)-total)>0.5 || fabs(CGRectGetWidth(header.frame)-width)>0.5){
@@ -905,7 +930,13 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     self.runtimeSummary.frame=CGRectMake(16,4,available,summaryHeight);
     self.statusFilter.frame=CGRectMake(16,summaryHeight+8,available,filterHeight);
 }
-
+- (void)reloadServiceRow:(NSString *)identifier {
+    for(NSIndexPath *ip in self.table.indexPathsForVisibleRows){
+        if([[[self rows:ip.section][ip.row] objectForKey:@"id"] isEqual:identifier]){
+            [self.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];break;
+        }
+    }
+}
 - (void)pullRefreshServicesList:(UIRefreshControl *)sender { self.displayedRunningID=nil; [self refresh]; [sender endRefreshing]; }
 - (void)statusFilterChanged {self.displayedRunningID=nil;[self refresh];}
 - (void)viewWillAppear:(BOOL)animated {
@@ -945,14 +976,25 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     NSMutableArray *running=[NSMutableArray array], *pending=[NSMutableArray array], *stopped=[NSMutableArray array];
     for(NSDictionary *service in filtered){NSString *identifier=service[@"id"];NSMutableArray *target=([PyHost isStartingServiceIdentifier:identifier]||[PyHost hasUncertainSessionForServiceIdentifier:identifier])?pending:([PyHost isRunningServiceIdentifier:identifier]?running:([PyHost isManagedServiceIdentifier:identifier]?pending:stopped));[target addObject:service];}
     NSMutableArray *visibleSections=[NSMutableArray array];NSMutableArray *titles=[NSMutableArray array];
-    if(running.count){[visibleSections addObject:running];[titles addObject:@"运行时活跃 · HTTP 状态单独检测"];}
-    if(pending.count){[visibleSections addObject:pending];[titles addObject:@"启停结果待确认 · 可关闭后清理"];}
+    if(running.count){[visibleSections addObject:running];[titles addObject:@"运行中"];}
+    if(pending.count){[visibleSections addObject:pending];[titles addObject:@"启停结果待确认"];}
     if(stopped.count){[visibleSections addObject:stopped];[titles addObject:@"已停止"];}
+    self.filterCounts=@[@(filtered.count),@(running.count),@(pending.count),@(stopped.count)];[self.view setNeedsLayout];
     self.runtimeSummary.text=[NSString stringWithFormat:@"运行 %lu · 待处理 %lu · 已停止 %lu",(unsigned long)running.count,(unsigned long)pending.count,(unsigned long)stopped.count];
-    NSInteger scope=self.statusFilter.selectedSegmentIndex;if(scope>0){NSArray *chosen=@[running,pending,stopped][scope-1];visibleSections=[NSMutableArray array];titles=[NSMutableArray array];if(chosen.count){[visibleSections addObject:chosen];[titles addObject:@[@"运行时活跃 · HTTP 状态单独检测",@"启停结果待确认",@"已停止"][scope-1]];}}
+    NSInteger scope=self.statusFilter.selectedSegmentIndex;if(scope>0){NSArray *chosen=@[running,pending,stopped][scope-1];visibleSections=[NSMutableArray array];titles=[NSMutableArray array];if(chosen.count){[visibleSections addObject:chosen];[titles addObject:@[@"运行中",@"启停结果待确认",@"已停止"][scope-1]];}}
+    BOOL sameGroups=[self.sections isEqualToArray:visibleSections]&&[self.sectionTitles isEqualToArray:titles];
+    CGPoint offset=self.table.contentOffset;
+    BOOL preserve=[self.sections count]>0&&!self.table.dragging&&!self.table.decelerating&&!self.table.refreshControl.refreshing;
     self.sections=visibleSections;self.sectionTitles=titles;
     self.emptyLabel.hidden=visibleSections.count>0;
+    self.emptyLabel.text=q.length?@"没有匹配的服务":(scope>0?@"当前分组暂无服务":@"还没有服务\n点右上角 + 添加服务，或从资源页导入脚本");
+    if(sameGroups){
+        NSArray *visible=self.table.indexPathsForVisibleRows;
+        if(visible.count)[self.table reloadRowsAtIndexPaths:visible withRowAnimation:UITableViewRowAnimationNone];
+        return;
+    }
     [self.table reloadData];
+    if(preserve){[self.table layoutIfNeeded];offset.y=MAX(0,MIN(offset.y,self.table.contentSize.height-self.table.bounds.size.height));self.table.contentOffset=offset;}
 }
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
     [self refresh];
@@ -987,7 +1029,7 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
 }
 - (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section { HostStyleSectionHeaderView(view); }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return section<self.sectionTitles.count?self.sectionTitles[section]:nil;
+    return section<self.sectionTitles.count?[NSString stringWithFormat:@"%@ · %lu",self.sectionTitles[section],(unsigned long)[self rows:section].count]:nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)ip {
     NSDictionary *s = [self rows:ip.section][ip.row];
@@ -995,13 +1037,15 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     if(!c)c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"service.session"];
     // 运行中只代表进程/会话活跃，不代表接口健康或能播：不用绿色底暗示“健康”。
     c.backgroundColor = HostCard();
-    c.layer.cornerRadius = 14;
-    c.layer.cornerCurve = kCACornerCurveContinuous;
+    c.layer.cornerRadius = 14;c.layer.cornerCurve = kCACornerCurveContinuous;
     c.clipsToBounds = YES;
     c.layer.borderWidth = 0;
     c.textLabel.numberOfLines=2;
     c.accessoryView=nil;c.accessoryType=UITableViewCellAccessoryNone;c.imageView.image=nil;c.selectionStyle=UITableViewCellSelectionStyleDefault;
-    c.textLabel.text = s[@"name"];
+    NSString *name=s[@"name"]?:@"";
+    NSString *suffix=[s[@"engine"] isEqual:@"javascript"]?@" JS 版":([s[@"engine"] isEqual:@"python"]?@" Python 版":nil);
+    c.textLabel.text=suffix&&name.length>suffix.length&&[name hasSuffix:suffix]?[name substringToIndex:name.length-suffix.length]:name;
+    c.textLabel.accessibilityLabel=name;
     c.textLabel.textColor = HostText();
     c.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
     c.textLabel.adjustsFontForContentSizeCategory=YES;
@@ -1010,10 +1054,9 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     if([status isEqual:@"该服务的运行会话活跃 · HTTP 健康状态未知"])state=@"运行中 · HTTP 状态未知";
     if([status isEqual:@"已停止 · HTTP 健康状态未知"])state=@"已停止";
     if([status hasPrefix:@"启动异常"])state=@"启动异常 · 查看详情";
-    c.detailTextLabel.text=[NSString stringWithFormat:@"%@ · %@\n%@",ServiceEngineName(s),
-                            [s[@"builtin"] boolValue]?@"内置服务":@"本机脚本",state];
-    c.detailTextLabel.numberOfLines = 0;
-    c.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
+    NSString *source=[s[@"builtin"] boolValue]?@"内置服务":@"本地脚本";
+    c.detailTextLabel.text=[state isEqual:@"已停止"]?source:[NSString stringWithFormat:@"%@ · %@",source,state];
+    c.detailTextLabel.numberOfLines = 0;c.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
     c.detailTextLabel.adjustsFontForContentSizeCategory=YES;
     c.detailTextLabel.textColor = HostSecondaryText();
     UIButton *control=[UIButton buttonWithType:UIButtonTypeSystem];NSString *identifier=s[@"id"]?:@"";
@@ -1024,17 +1067,20 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     control.titleLabel.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]];control.titleLabel.adjustsFontForContentSizeCategory=YES;
     control.titleLabel.numberOfLines=2;
     control.titleLabel.textAlignment=NSTextAlignmentCenter;
-    CGFloat width=MIN(108,MAX(64,ceil(control.titleLabel.intrinsicContentSize.width)+24));
+    CGFloat width=MIN(108,MAX(58,ceil(control.titleLabel.intrinsicContentSize.width)+24));
     CGFloat height=MAX(44,ceil([control.titleLabel sizeThatFits:CGSizeMake(width-8,CGFLOAT_MAX)].height)+8);
-    control.frame=CGRectMake(0,0,width,height);control.enabled=!busy&&!starting;control.backgroundColor=managed?HostNeutralSurface():HostSelectedSurface();control.tintColor=managed?HostText():HostAccent();control.layer.cornerRadius=14;control.layer.cornerCurve=kCACornerCurveContinuous;control.layer.borderWidth=0;HostSetLayerBorderColor(control,managed?HostBorder():[HostAccent() colorWithAlphaComponent:0.35]);HostInstallPressFeedback(control);control.accessibilityIdentifier=identifier;control.accessibilityLabel=busy?(target?@"正在启动服务":@"正在停止服务"):(starting?@"服务启动中":(uncertain?@"停止并清理不确定会话":(managed?@"停止服务":@"启动服务")));
+    control.frame=CGRectMake(0,0,width,height);control.enabled=!busy&&!starting;control.backgroundColor=managed?HostNeutralSurface():HostSelectedSurface();control.tintColor=managed?HostText():HostAccent();control.layer.cornerRadius=MIN(22,height/2);control.layer.cornerCurve=kCACornerCurveContinuous;control.layer.borderWidth=0;HostSetLayerBorderColor(control,managed?HostBorder():[HostAccent() colorWithAlphaComponent:0.35]);HostInstallPressFeedback(control);control.accessibilityIdentifier=identifier;control.accessibilityLabel=busy?(target?@"正在启动服务":@"正在停止服务"):(starting?@"服务启动中":(uncertain?@"停止并清理不确定会话":(managed?@"停止服务":@"启动服务")));
     control.accessibilityHint=managed?@"停止此资源服务":@"启动此资源服务";
     control.accessibilityTraits=UIAccessibilityTraitButton;
     BOOL running=[PyHost isRunningServiceIdentifier:identifier];
     BOOL pending=busy||starting||uncertain||(managed&&!running)||[status hasPrefix:@"启动异常"];
     control.accessibilityValue=pending?state:(running?@"运行中":@"已停止");
-    c.imageView.image=[UIImage systemImageNamed:@"circle.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:9]];
-    c.imageView.tintColor=pending?UIColor.systemOrangeColor:(running?UIColor.systemGreenColor:UIColor.systemGrayColor);
-    c.detailTextLabel.accessibilityLabel=[NSString stringWithFormat:@"%@，%@",ServiceEngineName(s),status];
+    c.imageView.image=ServiceListBadge(s,pending?UIColor.systemOrangeColor:(running?UIColor.systemGreenColor:UIColor.systemGrayColor));
+    if(busy||starting){
+        UIActivityIndicatorView *spinner=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        spinner.center=CGPointMake(width/2,height/2);[control addSubview:spinner];[spinner startAnimating];[control setTitle:@"" forState:UIControlStateDisabled];
+    }
+    c.detailTextLabel.accessibilityLabel=[NSString stringWithFormat:@"%@，%@，%@",ServiceEngineName(s),source,status];
     [control addTarget:self action:@selector(changeService:) forControlEvents:UIControlEventTouchUpInside];c.accessoryView=control;
     c.accessibilityTraits=UIAccessibilityTraitButton;
     if(!c.accessibilityHint.length)c.accessibilityHint=@"点按查看服务详情，长按可复制访问地址";
@@ -1062,7 +1108,7 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
                 if([owner.changingServiceIDs containsObject:identifier])return;
                 NSUInteger opGen=[owner.changingServiceGenerations[identifier] unsignedIntegerValue]+1;
                 owner.changingServiceGenerations[identifier]=@(opGen);
-                [owner.changingServiceIDs addObject:identifier];owner.changingServiceTargets[identifier]=@YES;[owner.table reloadData];
+                [owner.changingServiceIDs addObject:identifier];owner.changingServiceTargets[identifier]=@YES;[owner reloadServiceRow:identifier];
                 owner.onRestartService(service,^(NSError *error){
                     dispatch_async(dispatch_get_main_queue(),^{
                         ServicesViewController *cb=weakSelf;if(!cb||[cb.changingServiceGenerations[identifier] unsignedIntegerValue]!=opGen)return;
@@ -1104,7 +1150,8 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     if(!self.onChangeService){if(self.onToggleService)self.onToggleService(service,enabled);return;}
     if(!self.changingServiceIDs)self.changingServiceIDs=[NSMutableSet set];if(!self.changingServiceTargets)self.changingServiceTargets=[NSMutableDictionary dictionary];if(!self.changingServiceGenerations)self.changingServiceGenerations=[NSMutableDictionary dictionary];if([self.changingServiceIDs containsObject:identifier])return;
     NSUInteger opGen=[self.changingServiceGenerations[identifier] unsignedIntegerValue]+1;self.changingServiceGenerations[identifier]=@(opGen);
-    [self.changingServiceIDs addObject:identifier];self.changingServiceTargets[identifier]=@(enabled);[self.table reloadData];__weak typeof(self) weakSelf=self;
+    [self.changingServiceIDs addObject:identifier];self.changingServiceTargets[identifier]=@(enabled);[self reloadServiceRow:identifier];
+    __weak typeof(self) weakSelf=self;
     self.onChangeService(service,enabled,^(NSError *error){dispatch_async(dispatch_get_main_queue(),^{ServicesViewController *owner=weakSelf;if(!owner||[owner.changingServiceGenerations[identifier] unsignedIntegerValue]!=opGen)return;[owner.changingServiceIDs removeObject:identifier];[owner.changingServiceTargets removeObjectForKey:identifier];owner.displayedRunningID=nil;[owner refresh];
         if(error){UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"服务操作失败" message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:@"重试" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[owner performServiceChange:service enabled:enabled];}]];
@@ -1143,7 +1190,7 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
-    if(previousTraitCollection&&[self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]){
+    if(previousTraitCollection&&([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]||![previousTraitCollection.preferredContentSizeCategory isEqual:self.traitCollection.preferredContentSizeCategory])){
         HostRefreshAppearanceLayers(self.view.window);
         [self reloadThemeAppearance];
     }

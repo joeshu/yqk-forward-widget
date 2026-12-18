@@ -235,7 +235,7 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertIn('if(pending.count){[visibleSections addObject:pending]', services)
         self.assertIn('if(stopped.count){[visibleSections addObject:stopped]', services)
         self.assertIn('return self.sections.count;', services)
-        self.assertIn('return section<self.sectionTitles.count?self.sectionTitles[section]:nil;', services)
+        self.assertIn('return section<self.sectionTitles.count?[NSString stringWithFormat:@"%@ · %lu",self.sectionTitles[section],(unsigned long)[self rows:section].count]:nil;', services)
 
     def test_import_sheet_uses_native_material_with_accessibility_fallback(self):
         sheet = (ROOT / 'Sources/ResourceImportSheetViewController.m').read_text()
@@ -1784,7 +1784,7 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertIn('[self resourceDetailForProfile:profile]', self.catalog)
         self.assertIn('- (void)probeSingleProfile:(NSString *)source', self.catalog)
         self.assertIn('- (void)copyResourceDiagnosticSummary', self.catalog)
-        self.assertIn('@"单条测速连接"', self.catalog)
+        self.assertIn('@"测试连接"', self.catalog)
         self.assertIn('@"复制资源概览摘要"', self.catalog)
         self.assertIn('@"仅已启用资源"', self.catalog)
 

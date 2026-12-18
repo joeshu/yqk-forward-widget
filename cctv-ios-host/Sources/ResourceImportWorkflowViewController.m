@@ -2,6 +2,7 @@
 #import "ResourceImportFetcher.h"
 #import "ResourceImportWorkflowViewController.h"
 #import "HostTheme.h"
+#import "ResourceImportWorkbench.h"
 #import "HostGlassActionSheetViewController.h"
 #import "MediaPackageDownloader.h"
 #import "MediaPackageImporter.h"
@@ -275,6 +276,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
 @property(nonatomic,strong) NSMutableArray<NSNumber *> *batchRetryIndices;
 @property(nonatomic) BOOL batchRetrying;
 @property(nonatomic) BOOL activateAfterSaveRequested;
+- (void)showFailure:(NSString *)message;
 - (void)applyImportColors;
 - (void)persistSnapshot;
 - (void)decorateCandidate:(NSMutableDictionary *)row file:(NSURL *)file origin:(NSString *)origin;
@@ -375,6 +377,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
         NSDictionary *preset=presets[idx];
         UIButton *pill=[UIButton buttonWithType:UIButtonTypeSystem];
         pill.tag=(NSInteger)idx;
+        pill.enabled=!self.busy;
         [pill setTitle:preset[@"title"] forState:UIControlStateNormal];
         pill.titleLabel.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold]];
         pill.titleLabel.adjustsFontForContentSizeCategory=YES;
@@ -426,6 +429,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
 
 - (void)viewDidLoad {
     [super viewDidLoad];self.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();self.title=@"添加资源";self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;HostConfigureLiquidSheet(self.navigationController?:self,nil,YES);self.tableView.backgroundColor=HostBackground();self.tableView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;self.tableView.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentAutomatic;
+    if(@available(iOS 15.0,*))self.tableView.sectionHeaderTopPadding=0;
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"收起" style:UIBarButtonItemStylePlain target:self action:@selector(minimize)];
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"保存" style:UIBarButtonItemStyleDone target:self action:@selector(saveSelected)];
     self.smartClipboardButton=[UIButton buttonWithType:UIButtonTypeSystem];
@@ -453,7 +457,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     self.quickPresetsStack.axis=UILayoutConstraintAxisHorizontal;
     self.quickPresetsStack.spacing=6;
     self.quickPresetsStack.alignment=UIStackViewAlignmentCenter;
-    self.quickPresetsStack.distribution=UIStackViewDistributionFillEqually;
+    self.quickPresetsStack.distribution=UIStackViewDistributionFill;
     self.quickPresetsStack.translatesAutoresizingMaskIntoConstraints=NO;
     [self.quickPresetsScroll addSubview:self.quickPresetsStack];
     [NSLayoutConstraint activateConstraints:@[
@@ -466,13 +470,14 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     ]];
 
     self.address=[UITextView new];self.address.delegate=self;self.address.text=self.restoredAddress?:@"";self.address.backgroundColor=HostRaisedSurface();self.address.textColor=HostText();self.address.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];self.address.adjustsFontForContentSizeCategory=YES;self.address.autocapitalizationType=UITextAutocapitalizationTypeNone;self.address.autocorrectionType=UITextAutocorrectionTypeNo;self.address.smartQuotesType=UITextSmartQuotesTypeNo;self.address.smartDashesType=UITextSmartDashesTypeNo;self.address.smartInsertDeleteType=UITextSmartInsertDeleteTypeNo;self.address.keyboardType=UIKeyboardTypeURL;self.address.layer.cornerRadius=14;self.address.textContainerInset=UIEdgeInsetsMake(10,6,10,6);self.address.accessibilityLabel=@"资源链接";self.address.accessibilityHint=@"影视、直播或资源合集链接";self.address.accessibilityIdentifier=@"resource-import-url";
-    self.addressPlaceholder=[UILabel new];self.addressPlaceholder.text=@"粘贴单条或多条影视/WeBox/TVBox/直播链接，或直接粘贴源码";self.addressPlaceholder.font=self.address.font;self.addressPlaceholder.textColor=HostSecondaryText();self.addressPlaceholder.numberOfLines=0;self.addressPlaceholder.lineBreakMode=NSLineBreakByWordWrapping;self.addressPlaceholder.userInteractionEnabled=NO;self.addressPlaceholder.translatesAutoresizingMaskIntoConstraints=NO;[self.address addSubview:self.addressPlaceholder];[NSLayoutConstraint activateConstraints:@[[self.addressPlaceholder.leadingAnchor constraintEqualToAnchor:self.address.frameLayoutGuide.leadingAnchor constant:10],[self.addressPlaceholder.trailingAnchor constraintEqualToAnchor:self.address.frameLayoutGuide.trailingAnchor constant:-10],[self.addressPlaceholder.topAnchor constraintEqualToAnchor:self.address.topAnchor constant:10]]];self.addressPlaceholder.hidden=self.address.text.length>0;
+    self.addressPlaceholder=[UILabel new];self.addressPlaceholder.text=@"粘贴订阅地址、链接或源码";self.addressPlaceholder.font=self.address.font;self.addressPlaceholder.adjustsFontForContentSizeCategory=YES;self.addressPlaceholder.textColor=HostSecondaryText();self.addressPlaceholder.numberOfLines=0;self.addressPlaceholder.lineBreakMode=NSLineBreakByWordWrapping;self.addressPlaceholder.userInteractionEnabled=NO;self.addressPlaceholder.translatesAutoresizingMaskIntoConstraints=NO;[self.address addSubview:self.addressPlaceholder];[NSLayoutConstraint activateConstraints:@[[self.addressPlaceholder.leadingAnchor constraintEqualToAnchor:self.address.frameLayoutGuide.leadingAnchor constant:10],[self.addressPlaceholder.trailingAnchor constraintEqualToAnchor:self.address.frameLayoutGuide.trailingAnchor constant:-10],[self.addressPlaceholder.topAnchor constraintEqualToAnchor:self.address.topAnchor constant:10]]];self.addressPlaceholder.hidden=self.address.text.length>0;
     self.address.layer.cornerCurve=kCACornerCurveContinuous;self.address.layer.borderWidth=0.65;HostSetLayerBorderColor(self.address,HostBorder());
-    self.pasteAddressButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.pasteAddressButton setTitle:@"粘贴剪贴板" forState:UIControlStateNormal];self.pasteAddressButton.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];self.pasteAddressButton.tintColor=HostAccent();self.pasteAddressButton.backgroundColor=HostSelectedSurface();self.pasteAddressButton.layer.cornerRadius=10;self.pasteAddressButton.layer.cornerCurve=kCACornerCurveContinuous;self.pasteAddressButton.contentEdgeInsets=UIEdgeInsetsMake(4,10,4,10);HostInstallPressFeedback(self.pasteAddressButton);self.pasteAddressButton.accessibilityIdentifier=@"resource-import-paste";[self.pasteAddressButton addTarget:self action:@selector(pasteClipboardAddress) forControlEvents:UIControlEventTouchUpInside];
+    self.pasteAddressButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.pasteAddressButton setTitle:@"粘贴" forState:UIControlStateNormal];self.pasteAddressButton.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];self.pasteAddressButton.tintColor=HostAccent();self.pasteAddressButton.backgroundColor=HostSelectedSurface();self.pasteAddressButton.layer.cornerRadius=10;self.pasteAddressButton.layer.cornerCurve=kCACornerCurveContinuous;self.pasteAddressButton.contentEdgeInsets=UIEdgeInsetsMake(4,10,4,10);HostInstallPressFeedback(self.pasteAddressButton);self.pasteAddressButton.accessibilityIdentifier=@"resource-import-paste";[self.pasteAddressButton addTarget:self action:@selector(pasteClipboardAddress) forControlEvents:UIControlEventTouchUpInside];
     self.pasteAndRecognizeButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.pasteAndRecognizeButton setTitle:@"粘贴并识别" forState:UIControlStateNormal];self.pasteAndRecognizeButton.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];self.pasteAndRecognizeButton.tintColor=HostOnAccent();self.pasteAndRecognizeButton.backgroundColor=HostAccent();self.pasteAndRecognizeButton.layer.cornerRadius=10;self.pasteAndRecognizeButton.layer.cornerCurve=kCACornerCurveContinuous;self.pasteAndRecognizeButton.contentEdgeInsets=UIEdgeInsetsMake(4,10,4,10);HostInstallPressFeedback(self.pasteAndRecognizeButton);self.pasteAndRecognizeButton.accessibilityIdentifier=@"resource-import-paste-recognize";[self.pasteAndRecognizeButton addTarget:self action:@selector(pasteAndRecognizeAddress) forControlEvents:UIControlEventTouchUpInside];
     self.clearAddressButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.clearAddressButton setTitle:@"清空" forState:UIControlStateNormal];self.clearAddressButton.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];self.clearAddressButton.tintColor=HostSecondaryText();self.clearAddressButton.backgroundColor=HostNeutralSurface();self.clearAddressButton.layer.cornerRadius=10;self.clearAddressButton.layer.cornerCurve=kCACornerCurveContinuous;self.clearAddressButton.contentEdgeInsets=UIEdgeInsetsMake(4,10,4,10);HostInstallPressFeedback(self.clearAddressButton);self.clearAddressButton.accessibilityIdentifier=@"resource-import-clear";[self.clearAddressButton addTarget:self action:@selector(clearAddressText) forControlEvents:UIControlEventTouchUpInside];
     for(UIButton *button in @[self.pasteAddressButton,self.pasteAndRecognizeButton,self.clearAddressButton,self.smartClipboardButton]){
-        button.titleLabel.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold]];
+        button.layer.cornerRadius=14;
+        button.titleLabel.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold]];
         button.titleLabel.adjustsFontForContentSizeCategory=YES;
         button.titleLabel.numberOfLines=0;
         button.titleLabel.textAlignment=NSTextAlignmentCenter;
@@ -514,7 +519,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     }else if(self.address.text.length<1024){
         height=[self.address sizeThatFits:CGSizeMake(width,CGFLOAT_MAX)].height;
     }
-    height=ceil(MIN(maximum,MAX(MAX(88,line*3+20),height)));
+    height=ceil(MIN(maximum,MAX(MAX(104,line*3+20),height)));
     if(fabs(self.editorHeight.constant-height)<0.5)return;
     self.editorHeight.constant=height;
     [UIView performWithoutAnimation:^{[self.tableView beginUpdates];[self.tableView endUpdates];}];
@@ -579,14 +584,24 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     self.address.text=clip;
     [self textViewDidChange:self.address];
 }
+- (void)refreshRecognitionTitle {
+    NSString *raw=[self.address.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *title=raw.length?@"开始识别":@"粘贴并识别";
+    if(raw.length<=8192&&[raw.lowercaseString hasPrefix:@"http"]){
+        NSUInteger count=ResourceImportExtractURLStrings(raw).count;
+        if(count)title=[NSString stringWithFormat:@"识别 %lu 条",(unsigned long)MIN(count,(NSUInteger)32)];
+    }
+    [self.pasteAndRecognizeButton setTitle:title forState:UIControlStateNormal];
+}
 - (void)pasteAndRecognizeAddress {
     if(self.busy)return;
+    if([self.address.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length){[self recognizeURL];return;}
     NSString *clip=[UIPasteboard.generalPasteboard.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if(clip.length){
         self.address.text=clip;
         [self textViewDidChange:self.address];
     }
-    if(self.address.text.length)[self recognizeURL];
+    if(clip.length)[self recognizeURL];else [self showFailure:@"剪贴板没有可识别的文字"];
 }
 - (void)clearAddressText {
     if(self.busy)return;
@@ -628,6 +643,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     if(self.navigationController){self.navigationController.modalInPresentation=modal;self.navigationController.presentationController.delegate=self;}
 }
 - (void)updateView {
+    [self refreshRecognitionTitle];
     for(NSMutableDictionary *row in self.candidates)if([row[@"needsDecoration"] boolValue])[self decorateCandidate:row file:nil origin:row[@"origin"]];
     NSUInteger readyCount=[self selectedUnsavedCandidateCount];
     self.navigationItem.rightBarButtonItem.enabled=!self.busy&&!self.finished&&readyCount>0;
@@ -664,10 +680,13 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
         NSString *trimmed=[self.restoredAddress stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if([trimmed isEqualToString:self.detectedClipboardPayload]){self.detectedClipboardPayload=nil;self.smartClipboardButton.hidden=YES;}
     }
+    [self refreshRecognitionTitle];
     [self resizeImportEditor];
     [self persistSnapshot];
 }
-- (void)runtimeChanged:(UISegmentedControl *)sender {self.editRevision++;self.restoredRuntimeSelection=sender.selectedSegmentIndex;[self persistSnapshot];}
+- (void)runtimeChanged:(UISegmentedControl *)sender {self.editRevision++;self.restoredRuntimeSelection=sender.selectedSegmentIndex;[self persistSnapshot];
+    UITableViewCell *advanced=[self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:4 inSection:0]];
+    advanced.detailTextLabel.text=[NSString stringWithFormat:@"运行环境 · %@  /  按类型导入",[sender titleForSegmentAtIndex:sender.selectedSegmentIndex]];}
 - (void)duplicatePolicyChanged:(UISegmentedControl *)sender {self.editRevision++;self.finished=NO;[self updateView];}
 - (BOOL)hasUnsavedImportWork {
     if(self.finished)return NO;
@@ -702,6 +721,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     if(section==1)return 1+self.candidates.count;
     NSUInteger failed=[self failedCandidateCount];
     NSUInteger ready=[self selectedUnsavedCandidateCount];
+    if(!self.busy&&!self.candidates.count&&!self.taskKind.length&&!self.finished)return 0;
     return 1+(failed>0?1:0)+(ready>0?2:0);
 }
 - (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section { HostStyleSectionHeaderView(view); }
@@ -737,10 +757,15 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     }];
 }
 - (void)tableView:(UITableView *)tableView willDisplayFooterView:(UIView *)view forSection:(NSInteger)section { HostStyleSectionFooterView(view); }
-- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {return @[@"选择导入方式",self.stage?:@"识别预览",@"任务操作"][section];}
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if(section==0)return nil;
+    if(section==1)return [self.stage isEqual:@"粘贴地址，或选择本地文件"]?@"重复资源处理":self.stage;
+    return [self tableView:tableView numberOfRowsInSection:section]?@"任务操作":nil;
+}
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if(section==0)return @"支持单条或多条 TVBox / WeBox JSON、直播列表、PY / JS / .webox.js 和 ZIP 批量识别，也支持直接粘贴源码文本。默认自动识别；识别阶段不会执行脚本。";
-    if(section==1)return @"合集仅保存一份索引，内部站点按需加载；含子脚本的 WeBox 合集可展开独立挑选。点按右侧按钮可在保存前改名。";
+    if(section==0)return nil;
+    if(section==1)return self.candidates.count?@"点按右侧按钮可改名，含子脚本的合集可展开挑选。":nil;
+    if(![self tableView:tableView numberOfRowsInSection:section])return nil;
     return @"失败项可逐条重试，或只重试失败项；支持「保存并立即启用」一键激活并收起面板。";
 }
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {return UITableViewAutomaticDimension;}
@@ -777,7 +802,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     UIView *control=nil;
     if(ip.section==0){
         if(ip.row==0){
-            for(UIView *sharedView in @[self.address,self.pasteAndRecognizeButton,self.pasteAddressButton,self.clearAddressButton,self.smartClipboardButton,self.quickPresetsScroll]){
+            for(UIView *sharedView in @[self.address,self.pasteAndRecognizeButton,self.pasteAddressButton,self.clearAddressButton,self.smartClipboardButton]){
                 if([sharedView.superview isKindOfClass:UIStackView.class])[(UIStackView *)sharedView.superview removeArrangedSubview:sharedView];
                 [sharedView removeFromSuperview];
             }
@@ -785,7 +810,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
             editorBox.translatesAutoresizingMaskIntoConstraints=NO;
             [editorBox addSubview:self.address];
             self.measuredEditorWidth=0;
-            self.editorHeight=[editorBox.heightAnchor constraintEqualToConstant:MAX(88,self.address.font.lineHeight*3+20)];
+            self.editorHeight=[editorBox.heightAnchor constraintEqualToConstant:MAX(104,self.address.font.lineHeight*3+20)];
             self.editorHeight.priority=UILayoutPriorityRequired-1;
             self.address.translatesAutoresizingMaskIntoConstraints=NO;
             [NSLayoutConstraint activateConstraints:@[
@@ -796,9 +821,8 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
                 self.editorHeight
             ]];
             NSArray<UIButton *> *actionButtons=@[self.clearAddressButton,self.pasteAddressButton,self.pasteAndRecognizeButton];
-            CGFloat requiredWidth=12;
-            for(UIButton *button in actionButtons)if(!button.hidden)requiredWidth+=button.intrinsicContentSize.width;
-            CGFloat availableWidth=CGRectGetWidth(tableView.bounds)>0?CGRectGetWidth(tableView.bounds)-48:342;
+            CGFloat requiredWidth=12+3*MAX(90,self.pasteAndRecognizeButton.titleLabel.font.pointSize*4.5+20);
+            CGFloat availableWidth=CGRectGetWidth(tableView.bounds)>0?CGRectGetWidth(tableView.bounds)-64:342;
             BOOL vertical=UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)||requiredWidth>availableWidth;
             UIStackView *actions=[[UIStackView alloc] initWithArrangedSubviews:actionButtons];
             actions.axis=vertical?UILayoutConstraintAxisVertical:UILayoutConstraintAxisHorizontal;
@@ -809,16 +833,35 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
             if(self.smartClipboardButton&&!self.smartClipboardButton.hidden)[podViews addObject:self.smartClipboardButton];
             [podViews addObject:editorBox];
             [podViews addObject:actions];
-            if(self.quickPresetsScroll)[podViews addObject:self.quickPresetsScroll];
+
             UIStackView *podStack=[[UIStackView alloc] initWithArrangedSubviews:podViews];
             podStack.axis=UILayoutConstraintAxisVertical;
             podStack.spacing=10;
             control=podStack;cell.selectionStyle=UITableViewCellSelectionStyleNone;
         }
-        else if(ip.row==1){cell.textLabel.text=[self.taskKind isEqual:@"url"]&&self.restoredAddress.length?@"识别链接 / 文本内容 · 可重试上次地址":@"识别链接 / 文本内容";cell.textLabel.textColor=HostAccent();cell.imageView.image=[UIImage systemImageNamed:@"link.badge.plus"];cell.imageView.tintColor=HostAccent();}
-        else if(ip.row==2){cell.textLabel.text=@"选择文件（多选）";cell.textLabel.textColor=HostText();cell.imageView.image=[UIImage systemImageNamed:@"doc.badge.plus"];cell.imageView.tintColor=HostAccent();}
-        else if(ip.row==3){cell.textLabel.text=@"选择文件夹";cell.textLabel.textColor=HostText();cell.imageView.image=[UIImage systemImageNamed:@"folder.badge.plus"];cell.imageView.tintColor=HostAccent();}
-        else if(ip.row==4){cell.textLabel.text=self.advancedOptionsExpanded?@"收起高级选项":@"高级选项";cell.detailTextLabel.text=@"指定运行环境 · 分类导入入口";cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;cell.textLabel.textColor=HostAccent();cell.imageView.image=[UIImage systemImageNamed:@"slider.horizontal.3"];cell.imageView.tintColor=HostAccent();}
+        else if(ip.row==1){
+            [self.quickPresetsScroll removeFromSuperview];
+            UIButton *all=ResourceImportAction(@"全部 ›",nil,self,@selector(showAllImportPresets));
+            UIStackView *heading=[[UIStackView alloc] initWithArrangedSubviews:@[ResourceImportCaption(@"快捷订阅"),all]];
+            all.enabled=!self.busy;
+            [all setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+            control=ResourceImportColumn(@[heading,self.quickPresetsScroll]);
+            cell.selectionStyle=UITableViewCellSelectionStyleNone;
+        }else if(ip.row==2){
+            UIButton *files=ResourceImportAction(@" 选择文件",@"doc.badge.plus",self,@selector(importLocalFiles));
+            UIButton *folder=ResourceImportAction(@" 文件夹",@"folder.badge.plus",self,@selector(importLocalFolder));
+            files.accessibilityLabel=@"选择文件（多选）";folder.accessibilityLabel=@"选择文件夹";
+            files.backgroundColor=folder.backgroundColor=HostNeutralSurface();
+            files.enabled=folder.enabled=!self.busy;
+            UIStackView *pair=[[UIStackView alloc] initWithArrangedSubviews:@[files,folder]];
+            pair.distribution=UIStackViewDistributionFillEqually;pair.spacing=8;
+            if(UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)||2*MAX(files.intrinsicContentSize.width,folder.intrinsicContentSize.width)+8>CGRectGetWidth(tableView.bounds)-64)pair.axis=UILayoutConstraintAxisVertical;
+            control=pair;cell.selectionStyle=UITableViewCellSelectionStyleNone;
+        }else if(ip.row==3){
+            cell.textLabel.text=@"支持的格式";cell.imageView.image=[UIImage systemImageNamed:@"questionmark.circle"];
+            cell.imageView.tintColor=HostSecondaryText();cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
+        }
+        else if(ip.row==4){cell.textLabel.text=self.advancedOptionsExpanded?@"收起高级选项":@"高级选项";cell.detailTextLabel.text=[NSString stringWithFormat:@"运行环境 · %@  /  按类型导入",[self.runtime titleForSegmentAtIndex:self.runtime.selectedSegmentIndex]];cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;cell.textLabel.textColor=HostAccent();cell.imageView.image=[UIImage systemImageNamed:@"slider.horizontal.3"];cell.imageView.tintColor=HostAccent();}
         else if(ip.row==5){if([self.runtime.superview isKindOfClass:UIStackView.class])[(UIStackView *)self.runtime.superview removeArrangedSubview:self.runtime];[self.runtime removeFromSuperview];UILabel *label=[UILabel new];label.text=@"运行环境";label.textColor=HostText();label.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[label,self.runtime]];stack.axis=UILayoutConstraintAxisVertical;stack.spacing=8;control=stack;cell.selectionStyle=UITableViewCellSelectionStyleNone;}
         else {cell.textLabel.text=@"按类型选择导入方式";cell.detailTextLabel.text=@"TVBox、直播、Python、JS、ZIP 与文件夹";cell.textLabel.textColor=HostAccent();cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;cell.imageView.image=[UIImage systemImageNamed:@"square.grid.2x2"];cell.imageView.tintColor=HostAccent();}
     }
@@ -833,11 +876,22 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
             [toggleAll addTarget:self action:@selector(toggleSelectAllCandidates) forControlEvents:UIControlEventTouchUpInside];
             [toggleAll.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
             UIStackView *policyRow=[[UIStackView alloc] initWithArrangedSubviews:@[self.duplicatePolicy,toggleAll]];
-            policyRow.axis=UILayoutConstraintAxisHorizontal;
+            policyRow.axis=CGRectGetWidth(tableView.bounds)<380||UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)?UILayoutConstraintAxisVertical:UILayoutConstraintAxisHorizontal;
             policyRow.spacing=10;
             control=policyRow;
         }else{
             control=self.duplicatePolicy;
+        }
+        if(self.candidates.count){
+            NSCountedSet *counts=[NSCountedSet set];
+            NSMutableOrderedSet *types=[NSMutableOrderedSet orderedSet];
+            for(NSDictionary *item in self.candidates){
+                NSString *type=[self protocolBadgePrefixForCandidate:item];
+                [types addObject:type];[counts addObject:type];
+            }
+            NSMutableArray *parts=[NSMutableArray array];
+            for(NSString *type in types)[parts addObject:[NSString stringWithFormat:@"%@ %lu",type,(unsigned long)[counts countForObject:type]]];
+            control=ResourceImportColumn(@[ResourceImportCaption([parts componentsJoinedByString:@"  "]),ResourceImportCaption(@"重复资源处理"),control]);
         }
         cell.selectionStyle=UITableViewCellSelectionStyleNone;
     }else{
@@ -982,7 +1036,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     [tableView deselectRowAtIndexPath:ip animated:YES];
     if(ip.section==2&&ip.row==0){if(self.busy)[self cancelWork];else[self reset];return;}
     if(self.busy)return;
-    if(ip.section==0){if(ip.row==1)[self recognizeURL];else if(ip.row==2||ip.row==3)[self pickFiles:ip.row==3];else if(ip.row==4){self.advancedOptionsExpanded=!self.advancedOptionsExpanded;[tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationAutomatic];}else if(ip.row==6)[self showCategorizedImportOptions];}
+    if(ip.section==0){if(ip.row==3)ResourceImportShowFormats(self);else if(ip.row==4){self.advancedOptionsExpanded=!self.advancedOptionsExpanded;[tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationAutomatic];}else if(ip.row==6)[self showCategorizedImportOptions];}
     else if(ip.section==1&&ip.row>0){NSMutableDictionary *row=self.candidates[ip.row-1];if([row[@"kind"] isEqual:@"page"]){[self expandSubScriptsForCandidateAtIndex:(NSUInteger)(ip.row-1)];return;}if([row[@"unsupportedOnly"] boolValue]){self.navigationItem.prompt=@"已识别清单，但其中没有 iOS 支持的可导入频道";return;}if(row[@"error"])[self retryCandidateAtIndex:(NSUInteger)(ip.row-1)];else if([row[@"matchTargets"] count]>1&&![row[@"saved"] boolValue])[self chooseExistingResourceForCandidate:row];else if(!row[@"saved"]){self.editRevision++;row[@"selected"]=@(![row[@"selected"] boolValue]);self.finished=NO;}[self updateView];}
     else if(ip.section==2){
         NSUInteger failed=[self failedCandidateCount];
@@ -991,6 +1045,23 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
         if(ready>0&&ip.row==(failed>0?2:1)){[self saveAndActivateSelected];return;}
         if(ready>0){[self saveSelected];return;}
     }
+}
+- (void)importLocalFiles {if(!self.busy)[self pickFiles:NO];}
+- (void)importLocalFolder {if(!self.busy)[self pickFiles:YES];}
+- (void)showAllImportPresets {
+    if(self.busy)return;
+    __weak typeof(self) weakSelf=self;
+    NSMutableArray *actions=[NSMutableArray array];
+    for(NSDictionary *preset in [self quickPresetDefinitions]){
+        [actions addObject:[HostGlassSheetAction actionWithTitle:preset[@"title"] subtitle:nil value:nil icon:@"link.badge.plus" tint:HostAccent() destructive:NO selected:NO handler:^{
+            ResourceImportWorkflowViewController *owner=weakSelf;
+            if(!owner||owner.busy)return;
+            owner.address.text=preset[@"url"];
+            [owner textViewDidChange:owner.address];
+            [owner recognizeURL];
+        }]];
+    }
+    [HostGlassActionSheetViewController presentOn:self title:@"快捷订阅" subtitle:@"选择后自动识别" badgeText:nil badgeColor:nil sections:@[[HostGlassSheetSection sectionWithTitle:nil actions:actions]] sourceView:self.quickPresetsScroll];
 }
 - (void)showCategorizedImportOptions {
     [self discardUncommittedCandidatesForFreshRecognition];
@@ -1067,7 +1138,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     self.navigationItem.prompt=category;[self.address becomeFirstResponder];
 }
 - (void)reset {
-    self.generation++;[self.fetcher cancel];[self.downloader cancel];self.batchRetrying=NO;self.activateAfterSaveRequested=NO;[self.batchRetryIndices removeAllObjects];for(NSDictionary *row in self.candidates)if(row[@"service"]&&![row[@"saved"] boolValue])[ServiceStore remove:row[@"service"][@"id"]];[self.candidates removeAllObjects];self.finished=NO;self.taskKind=@"";self.selectedImportCategory=-1;self.restoredAddress=@"";self.address.text=@"";self.addressPlaceholder.hidden=NO;self.addressPlaceholder.text=@"粘贴单条或多条影视/WeBox/TVBox/直播链接，或直接粘贴源码";self.stage=@"粘贴地址，或选择本地文件";[self updateView];
+    self.generation++;[self.fetcher cancel];[self.downloader cancel];self.batchRetrying=NO;self.activateAfterSaveRequested=NO;[self.batchRetryIndices removeAllObjects];for(NSDictionary *row in self.candidates)if(row[@"service"]&&![row[@"saved"] boolValue])[ServiceStore remove:row[@"service"][@"id"]];[self.candidates removeAllObjects];self.finished=NO;self.taskKind=@"";self.selectedImportCategory=-1;self.restoredAddress=@"";self.address.text=@"";self.addressPlaceholder.hidden=NO;self.addressPlaceholder.text=@"粘贴订阅地址、链接或源码";self.stage=@"粘贴地址，或选择本地文件";[self updateView];
 }
 - (void)cancelWork {self.generation++;[self.fetcher cancel];[self.downloader cancel];self.batchRetrying=NO;self.activateAfterSaveRequested=NO;[self.batchRetryIndices removeAllObjects];self.retryCandidateIndex=NSNotFound;self.busy=NO;self.stage=@"任务已取消 · 已保存项目保留，可重试未保存项";[self updateView];}
 - (NSString *)runtimeHint {return self.runtime.selectedSegmentIndex==1?@"python":(self.runtime.selectedSegmentIndex==2?@"node":nil);}
