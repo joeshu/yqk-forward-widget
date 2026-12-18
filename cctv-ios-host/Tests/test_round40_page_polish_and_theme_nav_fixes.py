@@ -92,6 +92,7 @@ class Round40PagePolishAndThemeNavFixesTests(unittest.TestCase):
         services = read_source("ServicesViewController.m")
         root_services = read_source("RootViewController+Services.m")
 
+        playback += read_source("MediaPlaybackAVSession.h")
         self.assertIn("static float MediaPlaybackDefaultRate(AVPlayer *player)", playback)
         self.assertIn("static void MediaPlaybackSetDefaultRate(AVPlayer *player, float rate)", playback)
         # Only the helper itself should access .defaultRate directly (inside @available(iOS 16.0, *)).

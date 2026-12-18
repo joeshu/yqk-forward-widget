@@ -1,4 +1,14 @@
 #import <XCTest/XCTest.h>
+#import "MediaPlaybackAVSession.h"
+
+@interface ResumeBufferFixture : NSObject
+@property(nonatomic) CMTime currentTime;
+@property(nonatomic) BOOL playbackBufferEmpty;
+@property(nonatomic,copy) NSArray<NSValue *> *loadedTimeRanges;
+@end
+@implementation ResumeBufferFixture
+- (BOOL)isPlaybackBufferEmpty {return self.playbackBufferEmpty;}
+@end
 #import "MediaPlaybackCicadaControls.h"
 #import "MediaPlaybackFullscreenHost.h"
 #import "PlaybackOverlayController.h"
@@ -15,6 +25,25 @@
 @end
 
 @implementation MediaPlaybackInteractionSmokeTests
+- (void)testResumeNeedsContinuousBufferAtSelectedRate {
+    ResumeBufferFixture *fixture=[ResumeBufferFixture new];
+    AVPlayerItem *item=(id)fixture;
+    fixture.currentTime=CMTimeMake(10,1);
+    fixture.loadedTimeRanges=@[
+        [NSValue valueWithCMTimeRange:CMTimeRangeMake(CMTimeMake(9,1),CMTimeMake(3,1))],
+        [NSValue valueWithCMTimeRange:CMTimeRangeMake(CMTimeMake(13,1),CMTimeMake(30,1))]
+    ];
+    XCTAssertTrue(MediaPlaybackHasWarmBuffer(item,1));
+    XCTAssertFalse(MediaPlaybackHasWarmBuffer(item,2));
+    fixture.currentTime=CMTimeMake(25,2);
+    XCTAssertFalse(MediaPlaybackHasWarmBuffer(item,1));
+    fixture.currentTime=CMTimeMake(13,1);
+    XCTAssertTrue(MediaPlaybackHasWarmBuffer(item,2));
+    fixture.playbackBufferEmpty=YES;
+    XCTAssertFalse(MediaPlaybackHasWarmBuffer(item,1));
+    XCTAssertEqualWithAccuracy(CMTimeGetSeconds(MediaPlaybackHistoryTolerance()),0.35,0.001);
+}
+
 - (void)testLiveOverlayTimeoutTapAndRearm {
     PlaybackOverlayController *policy = [PlaybackOverlayController new];
     policy.voiceOverRunningProvider = ^BOOL{return NO;};

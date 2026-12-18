@@ -80,7 +80,7 @@ class Round6PrincipalArchitectAuditFixesTests(unittest.TestCase):
         mp_m = (SOURCES / "MediaPlaybackViewController.m").read_text(encoding="utf-8")
         stop_obs = mp_m.split("- (void)stopObservingCurrentPlayback {", 1)[1].split("\n- (void)observePlayerItem:", 1)[0]
         self.assertIn('MediaPlaybackGuardedTeardown(@"controllerReadyForDisplay",self.playerController,self,@"readyForDisplay",CCTVPlayerControllerReadyContext,nil);', stop_obs)
-        self.assertIn('else if (observer && keyPath.length) [(NSObject *)target removeObserver:observer forKeyPath:keyPath context:context];', mp_m)
+        self.assertIn('else if (observer && keyPath.length) [(NSObject *)target removeObserver:observer forKeyPath:keyPath context:context];', (SOURCES / 'MediaPlaybackAVSession.h').read_text(encoding='utf-8'))
 
         root_m = (SOURCES / "RootViewController.m").read_text(encoding="utf-8")
         dealloc_body = root_m.split("- (void)dealloc {", 1)[1].split("\n- (void)didReceiveMemoryWarning", 1)[0]

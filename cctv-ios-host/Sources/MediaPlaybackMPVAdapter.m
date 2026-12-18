@@ -372,7 +372,9 @@ enum {
 @property (nonatomic) NSInteger lastVideoRotation;
 @property (nonatomic, strong, nullable) NSTimer *firstFrameWatchdog;
 @property (nonatomic, copy, nullable) void (^pendingSeekCompletion)(BOOL finished);
-@property (nonatomic) NSUInteger pendingSeekID;
+// The command queue reads this token, while only the main thread advances it.
+@property (atomic) NSUInteger pendingSeekID;
+@property (atomic) BOOL handlePublished;
 @property (nonatomic) NSTimeInterval pendingSeekTarget;
 @property (nonatomic, strong, nullable) NSTimer *seekTimeoutTimer;
 @property (nonatomic, strong, nullable) NSThread *eventThread;
@@ -937,6 +939,7 @@ enum {
         return;
     }
     self.mpvHandle = ctx;
+    self.handlePublished = YES;
 
     // Spawn dedicated background event-loop thread using weakSelf so NSThread never retains self.
     __weak typeof(self) weakSelf = self;
@@ -1073,10 +1076,8 @@ enum {
     // T20：状态转移仍在调用方同步做（旧语义：句柄未发布时不置 Playing，
     // 交给 FILE_LOADED 后的 start 再置）；set_property 进命令队列，
     // 锁内取句柄、锁内调用（与 destroy 的认领互斥，见旧代码纪律）。
-    BOOL handleLive = NO;
-    [self.mpvLock lock];
-    handleLive = (self.mpvHandle != NULL);
-    [self.mpvLock unlock];
+    // UI state only. Never wait for an in-flight decoder command on the caller.
+    BOOL handleLive = self.handlePublished;
     if (handleLive && (self.state == MediaPlaybackCicadaAdapterStatePaused || self.preparedNotified)) {
         self.state = MediaPlaybackCicadaAdapterStatePlaying;
     }
@@ -1105,10 +1106,8 @@ enum {
         [self cancelFirstFrameWatchdog];
     }
     if (!host_mpv_lifecycle_command_allowed(_lifecycle)) return;
-    BOOL handleLive = NO;
-    [self.mpvLock lock];
-    handleLive = (self.mpvHandle != NULL);
-    [self.mpvLock unlock];
+    // UI state only. Never wait for an in-flight decoder command on the caller.
+    BOOL handleLive = self.handlePublished;
     if (handleLive && self.state == MediaPlaybackCicadaAdapterStatePlaying) {
         self.state = MediaPlaybackCicadaAdapterStatePaused;
     }
@@ -1173,6 +1172,7 @@ enum {
     self.cachedTracks = nil;
     mpv_handle *ctx = self.mpvHandle;
     const CCTVMPVSymbolTable *syms = self.syms;
+    self.handlePublished = NO;
     self.mpvHandle = NULL;
     self.eventThread = nil;
     UIView *retainedMetalView = self.metalView;
@@ -1277,6 +1277,11 @@ enum {
             return;
         }
         [strongSelf.mpvLock lock];
+        // A newer drag may have superseded this seek while the queue was busy.
+        if (strongSelf.pendingSeekID != seekID) {
+            [strongSelf.mpvLock unlock];
+            return;
+        }
         mpv_handle *ctx = strongSelf.mpvHandle;
         const CCTVMPVSymbolTable *syms = strongSelf.syms;
         int err = -1;
