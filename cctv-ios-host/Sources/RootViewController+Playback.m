@@ -712,8 +712,9 @@
         id<CCTVPlaybackEngine> engine=[HostLivePlayerCoordinator engineForRoute:liveFirst url:remoteTargetURL headers:@{} networkTimeout:8 liveStreamHint:YES];
         [self stopPlayback];
         if(engine){
-            if([(id)engine isKindOfClass:MediaPlaybackMPVAdapter.class])
-                ((MediaPlaybackMPVAdapter *)engine).transportRetry=self.remoteRetryCount;
+            if([(id)engine isKindOfClass:MediaPlaybackMPVAdapter.class]){
+                MediaPlaybackMPVAdapter *mpv=(MediaPlaybackMPVAdapter *)engine;
+                mpv.transportRetry=self.remoteRetryCount;mpv.hlsHint=HostHLSHint(descriptor);}
             self.remoteAdapter=engine;
             self.remotePlaybackWanted=YES;
             engine.delegate=self;

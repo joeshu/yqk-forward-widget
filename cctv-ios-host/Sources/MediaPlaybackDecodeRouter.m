@@ -98,6 +98,14 @@ static NSString *MediaPlaybackDecodeResultFormat(NSDictionary *result) {
     return MediaPlaybackDecodeLowerString(result[@"format"] ?: result[@"mediaType"] ?: result[@"playbackType"]);
 }
 
+BOOL HostHLSHint(NSDictionary *result) {
+    NSString *format=MediaPlaybackDecodeResultFormat(result);
+    if([@[@"hls",@"m3u8"] containsObject:format?:@""])return YES;
+    if([format containsString:@"mpegurl"])return YES;
+    NSString *mime=MediaPlaybackDecodeResultMIME(result);
+    return [mime containsString:@"mpegurl"] || [@[@"m3u8",@"m3u"] containsObject:MediaPlaybackDecodeResultExtension(result)];
+}
+
 static BOOL MediaPlaybackMPVUniversalAvailable(void);
 
 BOOL MediaPlaybackMPVRouteEnabled(void) {

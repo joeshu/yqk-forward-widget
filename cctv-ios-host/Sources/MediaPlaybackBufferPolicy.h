@@ -25,6 +25,17 @@ static inline NSTimeInterval MediaPlaybackSmoothForwardBuffer(BOOL firstFrame, B
 static inline BOOL MediaPlaybackCanGrowForwardBuffer(double observed, double ahead, double target, BOOL playing) {
     return playing&&isfinite(observed)&&observed>=5.0&&isfinite(ahead)&&isfinite(target)&&target>0&&ahead>=target;
 }
+// Require a healthy fraction of the existing buffer before asking AVPlayer
+// for more. Waiting for the new target can leave the old cap in place forever.
+static inline double MediaPlaybackGrowthThreshold(double current,double target) {
+    if(!isfinite(current)||current<=0)return target;
+    return MIN(target,MAX(1.5,current*0.8));
+}
+static inline BOOL MediaPlaybackHasPrefetchReserve(double ahead,double rate,NSUInteger stalls,BOOL tail) {
+    if(!isfinite(ahead)||!isfinite(rate)||rate<=0)return NO;
+    double reserve=(tail?2.0:3.0)+MIN(stalls,(NSUInteger)2);
+    return ahead>=reserve*MAX(1.0,rate);
+}
 static inline BOOL MediaPlaybackShouldPrefetch(double position,double duration,double bufferedAhead,BOOL waiting,BOOL constrained) {
     if(waiting||constrained||!isfinite(position)||!isfinite(duration)||!isfinite(bufferedAhead)||position<2||duration<=0||position>=duration||bufferedAhead<2)return NO;
     return duration-position<=MIN(90.0,duration*0.25);

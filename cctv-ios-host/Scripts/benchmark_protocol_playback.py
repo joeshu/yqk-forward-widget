@@ -230,7 +230,34 @@ def smb(stack, feed, root):
     return gateway.register_smb_file(connect,'video.ts')
 
 
-def run(kind, root, pause):
+def wait_udp_receiver(proc, port):
+    # Check ownership too, so a port race cannot silently send to another app.
+    fd = Path(f'/proc/{proc.pid}/fd')
+    deadline = clock()+4
+    while clock()<deadline and proc.poll() is None:
+        sockets = set()
+        for entry in fd.iterdir():
+            with contextlib.suppress(FileNotFoundError):
+                sockets.add(os.readlink(entry))
+        for line in Path('/proc/net/udp').read_text().splitlines()[1:]:
+            fields = line.split()
+            if int(fields[1].split(':')[1],16)==port and f'socket:[{fields[9]}]' in sockets:
+                return clock()
+        time.sleep(.005)
+    raise RuntimeError('UDP receiver did not bind')
+
+
+def queue_stats(frames, reserve=0):
+    start = end = frames[0]+reserve
+    intervals = []
+    for t in frames:
+        if t-end > .25:
+            intervals.append(t-end)
+        end = max(end,t)+.04
+    return len(intervals),round(sum(intervals)/(end-start),4)
+
+
+def run(kind, root, pause, parallel=False, deep=False):
     feed = Feed(pause)
     data = (root/'video.ts').read_bytes()
     with contextlib.ExitStack() as stack:
@@ -248,8 +275,9 @@ def run(kind, root, pause):
                 dest = temp.getsockname()
             sock = stack.enter_context(socket.socket(type=socket.SOCK_DGRAM))
             url = f'udp://{HOST}:{dest[1]}?timeout=4000000&overrun_nonfatal=1'
+            if deep:
+                args = ['-probesize','32768','-analyzeduration','150000']
             def send_udp():
-                feed.done.wait(.20)
                 feed.send(data,lambda b:sock.sendto(b,dest))
         elif kind == 'smb':
             args = ['-seekable','0','-f','mpegts']
@@ -257,7 +285,7 @@ def run(kind, root, pause):
                 raise RuntimeError('use an isolated test environment without a control token')
             url = smb(stack,feed,root)
         else:
-            args = ['-f','hls','-allowed_extensions','ALL']
+            args = ['-http_multiple',str(int(parallel)),'-http_persistent','1','-f','hls','-allowed_extensions','ALL']
             url = http_origin(stack,feed,root)
         frames, packet = [], None
         start = clock()
@@ -267,9 +295,10 @@ def run(kind, root, pause):
                               stderr=subprocess.PIPE,stdout=subprocess.DEVNULL) as proc:
             watchdog = threading.Timer(14,proc.kill)
             watchdog.start()
-            if kind=='udp':
-                worker(send_udp)
             try:
+                if kind=='udp':
+                    bound = wait_udp_receiver(proc,dest[1])
+                    worker(send_udp)
                 for line in proc.stderr:
                     if b'demuxer ->' in line and b'type:video' in line and packet is None:
                         packet = clock()
@@ -283,20 +312,21 @@ def run(kind, root, pause):
             raise RuntimeError(f'{kind}: playback incomplete, exit={status}, frames={len(frames)}')
         # A burst of decoded HLS frames feeds a 25 fps presentation queue.
         # Count only actual underruns after consuming the queue.
-        end = frames[0]
-        intervals = []
-        for t in frames:
-            if t-end > .25:
-                intervals.append(t-end)
-            end = max(end,t)+.04
+        count,ratio = queue_stats(frames)
         resumed = next(t for t in frames if t>=feed.restored)
         def elapsed(t):
             return round(1000*(t-start),2) if t else None
         result = dict(protocol=kind,connection_ms=elapsed(feed.connected),first_packet_ms=elapsed(packet),
-                      first_frame_ms=elapsed(frames[0]),frames=len(frames),stall_count=len(intervals),
-                      stall_ratio=round(sum(intervals)/(end-frames[0]),4),
+                      first_frame_ms=elapsed(frames[0]),frames=len(frames),stall_count=count,
+                      stall_ratio=ratio,
                       fault_ms=round(pause*1000),recovery_ms=round((resumed-feed.restored)*1000,2) if pause else None)
+        if kind=='udp':
+            result['udp_probe_bytes']=32768 if deep else 8192
+            result['bind_ms']=elapsed(bound)
+            result['bind_to_frame_ms']=round((frames[0]-bound)*1000,2)
         if kind=='hls':
+            result['parallel_hls']=parallel
+            result['modeled_500ms_stall_ratio']=queue_stats(frames,.5)[1]
             result['first_segment_gets']=feed.segment_requests.count('/live0.ts')
             if result['first_segment_gets']!=1:
                 raise RuntimeError('HLS first segment not reused')
@@ -312,6 +342,8 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('protocols',nargs='*',default=['hls','udp','rtsp','rtsp-udp','srt','smb'])
     parser.add_argument('--pause',type=float,default=.8)
+    parser.add_argument('--parallel-hls',action='store_true')
+    parser.add_argument('--deep-udp',action='store_true')
     opts=parser.parse_args()
     if not 0<=opts.pause<=3:
         parser.error('pause must be 0–3 seconds')
@@ -328,7 +360,7 @@ def main():
                 if kind not in ('hls','udp','rtsp','rtsp-udp','srt','smb'):
                     raise ValueError('unknown protocol')
                 with contextlib.redirect_stdout(sys.stderr):
-                    row = run(kind,root,opts.pause)
+                    row = run(kind,root,opts.pause,opts.parallel_hls,opts.deep_udp)
                 print(json.dumps(row),flush=True)
             except Exception as e:
                 print(kind,type(e).__name__,str(e) if isinstance(e,RuntimeError) else '',file=sys.stderr)

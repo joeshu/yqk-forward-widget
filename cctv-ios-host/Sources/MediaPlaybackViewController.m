@@ -1255,7 +1255,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
     float currentRate=MediaPlaybackDefaultRate(self.player);
     NSTimeInterval steadyTarget=MediaPlaybackForwardBuffer(self.videoFrameReady,fast,currentRate,self.diagnosticStallCount,[self playbackBufferConstrained]);
     NSTimeInterval target=self->_progressEvidence.observed>=15.0?steadyTarget:MediaPlaybackSmoothForwardBuffer(self.videoFrameReady,fast,self->_progressEvidence.observed,currentRate,self.diagnosticStallCount,[self playbackBufferConstrained]);
-    BOOL earlySmoothRamp=(target<=4.0&&self->_progressEvidence.observed>=2.0&&[self bufferedAheadForItem:item]>=1.5&&self.player.timeControlStatus==AVPlayerTimeControlStatusPlaying);if(target>item.preferredForwardBufferDuration&&!earlySmoothRamp&&!MediaPlaybackCanGrowForwardBuffer(self->_progressEvidence.observed,[self bufferedAheadForItem:item],target,self.player.timeControlStatus==AVPlayerTimeControlStatusPlaying))return;
+    BOOL earlySmoothRamp=(target<=4.0&&self->_progressEvidence.observed>=2.0&&[self bufferedAheadForItem:item]>=1.5&&self.player.timeControlStatus==AVPlayerTimeControlStatusPlaying);if(target>item.preferredForwardBufferDuration&&!earlySmoothRamp&&!MediaPlaybackCanGrowForwardBuffer(self->_progressEvidence.observed,[self bufferedAheadForItem:item],MediaPlaybackGrowthThreshold(item.preferredForwardBufferDuration,target),self.player.timeControlStatus==AVPlayerTimeControlStatusPlaying))return;
     if(fabs(item.preferredForwardBufferDuration-target)>0.1){
         NSTimeInterval previous=item.preferredForwardBufferDuration;item.preferredForwardBufferDuration=target;
         [RuntimeDiagnostics.shared recordEvent:@"playback_buffer_target_changed" category:@"playback" fields:@{@"playback_attempt_id":self.playbackAttemptID?:@"",@"correlation_id":self.diagnosticTraceID?:@"",@"from_seconds":@(previous),@"to_seconds":@(target),@"observed_playing_seconds":@(self->_progressEvidence.observed),@"buffered_ahead_seconds":@([self bufferedAheadForItem:item])}];
@@ -2037,6 +2037,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
         if(!hasUA){NSMutableDictionary *mut=[requestHeaders mutableCopy]?:[NSMutableDictionary dictionary];mut[@"User-Agent"]=@"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";requestHeaders=mut.copy;}
     }
     id<CCTVPlaybackEngine> engine=[HostLivePlayerCoordinator engineForRoute:route url:effectiveURL headers:requestHeaders networkTimeout:timeout liveStreamHint:[result[@"isLive"] boolValue]];
+    if([(id)engine isKindOfClass:MediaPlaybackMPVAdapter.class])((MediaPlaybackMPVAdapter *)engine).hlsHint=HostHLSHint(result);
     if(!engine){
         if(useMPV){
             NSString *reason=[self diagnoseMPVUnavailableReason];
@@ -3011,6 +3012,8 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     BOOL inTailPrefetchWindow=MediaPlaybackShouldPrefetch([self activeEngineCurrentPosition],[self activeEngineDuration],buffered,waiting,[self playbackBufferConstrained]);
     BOOL steadyPreResolve=HostCurrentStreamMode()!=HostStreamStable&&!waiting&&![self playbackBufferConstrained]&&buffered>=2.0&&self->_progressEvidence.observed>=5.0;
     if(!inTailPrefetchWindow&&!steadyPreResolve)return;
+    double rate=self.cicadaAdapter?self.cicadaAdapter.rate:self.player.rate;
+    if(!MediaPlaybackHasPrefetchReserve(buffered,rate,self.diagnosticStallCount,inTailPrefetchWindow))return;
     if(self.prefetchLastAttemptAt>0&&CACurrentMediaTime()-self.prefetchLastAttemptAt<30)return;
     NSArray *lines=self.lines,*episodes=self.episodes;
     NSInteger nextEpIndex=self.episodeIndex+1;

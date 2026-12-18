@@ -39,3 +39,12 @@ class ProtocolLabTests(unittest.TestCase):
     def test_no_unbounded_range_or_gap(self):
         for tag in ('#EXT-X-BYTERANGE:72@128\n','#EXT-X-GAP\n'):
             self.assertIsNone(self.selection(tag)[2])
+
+    def test_queue_preserves_raw_underrun(self):
+        import runpy
+        stats = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                   'Scripts/benchmark_protocol_playback.py'))['queue_stats']
+        frames = [0, .04, .5, .54]
+        self.assertEqual(stats(frames)[0], 1)
+        self.assertEqual(stats(frames, .5), (0, 0))
+        self.assertEqual(stats([0, .04, .9], .5)[0], 1)

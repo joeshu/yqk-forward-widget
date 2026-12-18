@@ -1031,24 +1031,31 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     }
     HostStreamMode mode=HostCurrentStreamMode();
     BOOL stable=mode==HostStreamStable||(mode==HostStreamAdaptive && self.transportRetry>0);
-    if (self.prepareLiveHintSnapshot || [@[@"rtsp",@"rtsps",@"srt",@"udp",@"rtp"] containsObject:scheme]) {
-        if(!stable)[self mpvSetOptionString:ctx name:"profile" value:"low-latency"];
-        [self mpvSetOptionString:ctx name:"cache-pause-initial" value:(stable?"yes":"no")];
-        [self mpvSetOptionString:ctx name:"cache-pause-wait" value:(stable?"1.5":(mode==HostStreamFast?"0.25":"0.5"))];
+    BOOL live=self.prepareLiveHintSnapshot || [@[@"rtsp",@"rtsps",@"srt",@"udp",@"rtp"] containsObject:scheme];
+    BOOL hls=[@[@"http",@"https"] containsObject:scheme] &&
+        (self.hlsHint || [@[@"m3u8",@"m3u"] containsObject:self.url.pathExtension.lowercaseString?:@""]);
+    if(live && !stable)[self mpvSetOptionString:ctx name:"profile" value:"low-latency"];
+    if([scheme isEqual:@"udp"] && !stable && !self.transportRetry){
+        // Bound initial stream analysis. Retry with full probing for sparse tables.
+        [self mpvSetOptionString:ctx name:"demuxer-lavf-probesize" value:"8192"];
+        [self mpvSetOptionString:ctx name:"demuxer-lavf-analyzeduration" value:"0.1"];
+    }
+    if(hls){
+        // Parallel segment fetches compete for the initial bandwidth budget.
+        [self mpvSetOptionString:ctx name:"demuxer-lavf-o" value:"http_persistent=1,http_multiple=0"];
+        [self mpvSetOptionString:ctx name:"cache" value:"yes"];
+        [self mpvSetOptionString:ctx name:"cache-pause" value:"yes"];
+    }
+    if(live||hls||mode!=HostStreamAdaptive){
+        BOOL initial=stable||(hls&&mode==HostStreamAdaptive);
+        const char *wait=stable?(live?"1.5":"2.0"):(mode==HostStreamFast?(live?"0.25":"0.3"):"0.5");
+        [self mpvSetOptionString:ctx name:"cache-pause-initial" value:(initial?"yes":"no")];
+        [self mpvSetOptionString:ctx name:"cache-pause-wait" value:wait];
+    }
+    if(live){
         [self mpvSetOptionString:ctx name:"demuxer-max-bytes" value:"16MiB"];
         [self mpvSetOptionString:ctx name:"demuxer-readahead-secs" value:"12"];
     } else {
-        if ([@[@"http",@"https"] containsObject:scheme] &&
-            [self.url.pathExtension.lowercaseString isEqual:@"m3u8"]) {
-            // Let the HLS demuxer reuse the playlist connection and open the
-            // next segment while the current segment is being read.
-            [self mpvSetOptionString:ctx name:"demuxer-lavf-o" value:"http_persistent=1,http_multiple=1"];
-            [self mpvSetOptionString:ctx name:"cache-pause-initial" value:(stable?"yes":"no")];
-        }
-        if(mode!=HostStreamAdaptive){
-            [self mpvSetOptionString:ctx name:"cache-pause-initial" value:(stable?"yes":"no")];
-            [self mpvSetOptionString:ctx name:"cache-pause-wait" value:(stable?"2.0":"0.3")];
-        }
         [self mpvSetOptionString:ctx name:"demuxer-max-bytes" value:"64MiB"];
         [self mpvSetOptionString:ctx name:"demuxer-readahead-secs" value:"45"];
     }

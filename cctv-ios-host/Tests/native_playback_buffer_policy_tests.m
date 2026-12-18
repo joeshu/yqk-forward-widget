@@ -13,6 +13,13 @@ int main(void){@autoreleasepool {
     Check(!MediaPlaybackCanGrowForwardBuffer(5,12,12,NO));
     Check(!MediaPlaybackCanGrowForwardBuffer(5,NAN,12,YES));
     Check(MediaPlaybackCanGrowForwardBuffer(5,12,12,YES));
+    Check(MediaPlaybackCanGrowForwardBuffer(6,3.5,MediaPlaybackGrowthThreshold(4,8),YES));
+    Check(!MediaPlaybackCanGrowForwardBuffer(6,1,MediaPlaybackGrowthThreshold(4,8),YES));
+    Check(MediaPlaybackHasPrefetchReserve(3,1,0,NO));
+    Check(!MediaPlaybackHasPrefetchReserve(3,2,0,NO));
+    Check(!MediaPlaybackHasPrefetchReserve(3,1,1,NO));
+    Check(MediaPlaybackHasPrefetchReserve(4,2,0,YES));
+    Check(!MediaPlaybackHasPrefetchReserve(4,0,0,YES));
     Check(!MediaPlaybackShouldPrefetch(10,1800,10,NO,NO));
     Check(MediaPlaybackShouldPrefetch(1750,1800,10,NO,NO));
     Check(!MediaPlaybackShouldPrefetch(1750,1800,0.5,NO,NO));
