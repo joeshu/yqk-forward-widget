@@ -66,7 +66,7 @@
                 UIButton *action = [feed valueForKey:key];
                 XCTAssertNotNil(action);
                 XCTAssertFalse(action.hidden);
-                XCTAssertTrue(CGRectIntersectsRect(feed.view.bounds, [action convertRect:action.bounds toView:feed.view]));
+                XCTAssertTrue(CGRectIntersectsRect(feed.view.bounds, [action convertRect:action.bounds toView:feed.view]), @"%@ index=%@ bounds=%@ frame=%@ rail=%@", key, index, NSStringFromCGRect(feed.view.bounds), NSStringFromCGRect([action convertRect:action.bounds toView:feed.view]), NSStringFromCGRect(action.superview.frame));
             }
             CGRect video = [cell.videoHost convertRect:cell.videoHost.bounds toView:feed.view];
             CGRect moreFrame = [more convertRect:more.bounds toView:feed.view];

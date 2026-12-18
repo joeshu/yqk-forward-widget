@@ -791,8 +791,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         [self.collectionView.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor],
         [self.collectionView.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor],
         [self.collectionView.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
-        [rightRail.trailingAnchor constraintEqualToAnchor:self.collectionView.frameLayoutGuide.trailingAnchor constant:-ShortDramaControlInset],
-        [rightRail.bottomAnchor constraintEqualToAnchor:self.collectionView.frameLayoutGuide.bottomAnchor
+        [rightRail.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-ShortDramaControlInset],
+        [rightRail.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor
                                                  constant:-(ShortDramaProgressBottomInset + kHostMinTouchTarget + ShortDramaFooterSpacing)],
 
         [self.pauseBadgeGlass.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
