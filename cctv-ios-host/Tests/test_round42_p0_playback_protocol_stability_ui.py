@@ -25,7 +25,7 @@ class Round42P0FixesTests(unittest.TestCase):
     def test_p0_1_cicada_adapter_vod_not_misclassified_as_live(self):
         header = (ROOT / 'Sources/MediaPlaybackCicadaAdapter.h').read_text(encoding='utf-8')
         impl = (ROOT / 'Sources/MediaPlaybackCicadaAdapter.m').read_text(encoding='utf-8')
-        live_caller = (ROOT / 'Sources/RootViewController+Playback.m').read_text(encoding='utf-8')
+        live_caller = (ROOT / 'Sources/RootViewController+LiveEngine.m').read_text(encoding='utf-8')
         vod_caller = (ROOT / 'Sources/MediaPlaybackViewController.m').read_text(encoding='utf-8')
 
         self.assertIn('@property (nonatomic) BOOL liveStreamHint;', header)

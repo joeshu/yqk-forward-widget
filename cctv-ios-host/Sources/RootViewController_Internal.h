@@ -516,6 +516,10 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 @property (nonatomic, copy) NSString *liveVideoCodec;
 @property (nonatomic, copy) NSString *liveAudioCodec;
 @property (nonatomic, assign) NSInteger liveStallCount;
+@property (nonatomic) CFTimeInterval liveBufferBegan;
+@property (nonatomic) NSTimeInterval liveBufferTotal;
+@property (nonatomic) CFTimeInterval liveRecoveryBegan;
+@property (nonatomic, copy) NSString *liveRecoveryTrace;
 @property (nonatomic, strong) UIButton *playbackQualityBadgeBtn;
 @property (nonatomic, strong) NSTimer *liveQualityBadgeTimer;
 @property (nonatomic, assign) BOOL nativeStartupRecoveryUsed;
@@ -842,6 +846,7 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 - (void)startRemoteChannel:(NSDictionary *)ch;
 - (void)continueRemotePlaybackForURL:(NSString *)u service:(NSDictionary *)service generation:(NSUInteger)generation;
 - (void)failRemoteReadiness:(NSError *)error generation:(NSUInteger)generation;
+- (void)applyLiveProbeToDescriptor:(NSMutableDictionary *)descriptor url:(NSString *)url;
 - (BOOL)startRemoteCicada:(NSString *)address generation:(NSUInteger)generation;
 - (void)startRemoteURL:(NSString *)url generation:(NSUInteger)generation;
 - (void)avItemStalled:(NSNotification *)n;

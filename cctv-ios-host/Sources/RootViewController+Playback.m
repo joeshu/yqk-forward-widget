@@ -1,3 +1,4 @@
+#import "HostStreamPolicy.h"
 #import "CCTVLiveToolbar.h"
 #import "CCTVLiveControlSheetViewController.h"
 #import "HostGlassActionSheetViewController.h"
@@ -699,30 +700,20 @@
 - (void)failRemoteReadiness:(NSError *)error generation:(NSUInteger)generation {
     if(generation!=self.playbackGeneration)return;NSDictionary *service=[self localServiceForURL:[NSURL URLWithString:self.currentRemoteURL?:@""]];NSMutableDictionary *fields=[@{@"correlation_id":self.currentPlaybackTraceID?:@"", @"playback_generation":@(generation), @"failure_stage":error.code==1?@"health_probe_timeout":@"service_start_or_state", @"service_id":service[@"id"]?:@"", @"service_name":service[@"name"]?:@"", @"engine":service[@"engine"]?:@"unknown", @"port":service[@"port"]?:@0, @"error_domain":error.domain?:@"", @"error_code":@(error.code), @"error_message":error.localizedDescription?:@""} mutableCopy];[fields addEntriesFromDictionary:CCTVDiagnosticURLFields([NSURL URLWithString:self.currentRemoteURL?:@""])];[RuntimeDiagnostics.shared recordEvent:@"playback_readiness_failed" category:@"service" fields:fields];[HostPerfMetrics.shared recordPlaybackAttemptFailed:self.currentRemotePlaybackAttemptID generation:generation engine:service[@"engine"] stage:error.code==1?@"health_probe_timeout":@"service_start_or_state"];self.remotePlaybackFailed=YES;[self endPlaybackPriority];[self.spinner stopAnimating];self.titleLabel.text=[NSString stringWithFormat:@"%@ · 服务未就绪",self.channelName];self.titleLabel.hidden=NO;self.infoLabel.hidden=NO;[self.playPauseBtn setTitle:@"重试" forState:UIControlStateNormal];self.playPauseBtn.enabled=YES;NSString *reason=[HostLogRedactor redactText:error.localizedDescription?:@""];if(service)[self logPluginLine:[NSString stringWithFormat:@"播放接口未就绪 · %@",reason.length?reason:@"无可用错误详情"] identifier:service[@"id"] name:service[@"name"]];[self log:@"本机续播失败 %@",reason];self.infoLabel.text=reason.length?[NSString stringWithFormat:@"%@\n查看该服务日志后重试。",reason]:@"服务未就绪。查看该服务日志后重试。";
 }
-- (BOOL)startRemoteCicada:(NSString *)address generation:(NSUInteger)generation {
-    if(generation!=self.playbackGeneration||self.remoteTriedCicada||![MediaPlaybackCicadaAdapter isAvailable])return NO;
-    [self stopPlayback];self.remoteTriedCicada=YES;self.remotePlaybackWanted=YES;
-    NSURL *cicadaURL=[NSURL URLWithString:address];NSDictionary *cicadaHeaders=self.nativePlainRouteActive?@{@"User-Agent":@"qqlive",@"Referer":@"https://live.cctv.cn/"}:(self.currentRemoteHeaders?:@{});if([@[@"127.0.0.1",@"localhost",@"::1"] containsObject:(cicadaURL.host.lowercaseString?:@"")]){NSString *tok=PyHostControlToken();if(tok.length){NSMutableDictionary *m=[cicadaHeaders mutableCopy];m[@"X-CCTVHost-Token"]=tok;cicadaHeaders=m.copy;}}
-    MediaPlaybackCicadaAdapter *adapter=[[MediaPlaybackCicadaAdapter alloc] initWithURL:cicadaURL headers:cicadaHeaders networkTimeout:12];
-    adapter.liveStreamHint=!self.remoteCatchupActive;self.remoteAdapter=adapter;adapter.delegate=self;adapter.playerView.frame=self.playerBox.bounds;adapter.playerView.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[self.playerBox insertSubview:adapter.playerView atIndex:0];
-    [adapter prepare];[adapter start];[self updateLiveScreenAwakeState];return YES;
-}
 - (void)startRemoteURL:(NSString *)url generation:(NSUInteger)generation {
     if(generation!=self.playbackGeneration)return;[[PlaybackCoordinator shared] acquireSession:(id<PlaybackSession>)self];
     NSDictionary *headers=self.nativePlainRouteActive?@{@"User-Agent":@"qqlive",@"Referer":@"https://live.cctv.cn/"}:(self.currentRemoteHeaders?:@{});
     NSURL *remoteTargetURL=[NSURL URLWithString:url?:@""];if([@[@"127.0.0.1",@"localhost",@"::1"] containsObject:(remoteTargetURL.host.lowercaseString?:@"")]){NSString *tok=PyHostControlToken();if(tok.length){NSMutableDictionary *m=[headers mutableCopy];m[@"X-CCTVHost-Token"]=tok;headers=m.copy;}}
     NSMutableDictionary *descriptor=[@{@"url":url?:@""} mutableCopy];
     if(headers.count)descriptor[@"headers"]=headers;
-    NSDictionary *telemetry=self.channelID.length?self.channelTelemetryStore[self.channelID]:nil;
-    NSTimeInterval probeAge=NSDate.date.timeIntervalSince1970-[telemetry[@"ts"] doubleValue];
-    if(![telemetry[@"probeURL"] isEqual:url]||probeAge<0||probeAge>60)telemetry=nil;
-    if([telemetry[@"contentType"] isKindOfClass:NSString.class]&&[telemetry[@"contentType"] length])descriptor[@"probedMIME"]=telemetry[@"contentType"];
-    if([telemetry[@"headerBytes"] isKindOfClass:NSData.class])descriptor[@"headerBytes"]=telemetry[@"headerBytes"];
+    [self applyLiveProbeToDescriptor:descriptor url:url];
     MediaPlaybackDecodeRoute liveFirst=MediaPlaybackDecodeRouteNextForLiveResult(descriptor,0);
     if(liveFirst==MediaPlaybackDecodeRouteMPV){
         id<CCTVPlaybackEngine> engine=[HostLivePlayerCoordinator engineForRoute:liveFirst url:remoteTargetURL headers:@{} networkTimeout:8 liveStreamHint:YES];
         [self stopPlayback];
         if(engine){
+            if([(id)engine isKindOfClass:MediaPlaybackMPVAdapter.class])
+                ((MediaPlaybackMPVAdapter *)engine).transportRetry=self.remoteRetryCount;
             self.remoteAdapter=engine;
             self.remotePlaybackWanted=YES;
             engine.delegate=self;
@@ -738,16 +729,25 @@
         liveFirst=MediaPlaybackDecodeRouteNone;
     }
     if(liveFirst==MediaPlaybackDecodeRouteCicadaPlayer&&[self startRemoteCicada:url generation:generation])return;
+    if(liveFirst==MediaPlaybackDecodeRouteCicadaPlayer&&!MediaPlaybackResultSupportsAVPlayer(descriptor)){
+        NSDictionary *alternate=self.remoteCatchupActive?[self nextUntriedAlternateCatchupChannel]:[self nextUntriedAlternateChannel];
+        if(alternate){[self startRemoteChannel:alternate];return;}
+        liveFirst=MediaPlaybackDecodeRouteNone;
+    }
     if(liveFirst==MediaPlaybackDecodeRouteNone){[self.spinner stopAnimating];self.remotePlaybackFailed=YES;self.titleLabel.hidden=NO;self.titleLabel.text=@"该直播源没有可用的播放方式";HostClearVideoOverlayGlassContainer(self.infoLabel);self.infoLabel.hidden=NO;self.infoLabel.text=@"可重试或切换线路";[self.playPauseBtn setTitle:@"重试" forState:UIControlStateNormal];self.playPauseBtn.enabled=YES;return;}
     AVURLAsset *asset=[AVURLAsset URLAssetWithURL:[NSURL URLWithString:url] options:headers.count?@{@"AVURLAssetHTTPHeaderFieldsKey":headers,@"AVURLAssetPreferPreciseDurationAndTimingKey":@NO}:@{@"AVURLAssetPreferPreciseDurationAndTimingKey":@NO}];
-    AVPlayerItem *item=[AVPlayerItem playerItemWithAsset:asset];item.preferredForwardBufferDuration=1.0;
+    AVPlayerItem *item=[AVPlayerItem playerItemWithAsset:asset];HostStreamMode mode=HostCurrentStreamMode();
+    if(mode==HostStreamAdaptive && !self.remoteRetryCount)item.preferredForwardBufferDuration=1.0;
+    else item.preferredForwardBufferDuration=mode==HostStreamStable?3.0:(mode==HostStreamFast?0.6:2.0);
     // 直播 AVPlayer 回退路径也按默认清晰度偏好约束 HLS 自适应码率，
     // 与影视播放页的映射一致（smooth 1.5M / hd 4M / uhd 8M，auto 不限）。
     NSString *preferredQuality=[NSUserDefaults.standardUserDefaults stringForKey:@"cctv.mediaPreferredQuality.v1"]?:@"auto";
     if([preferredQuality isEqualToString:@"smooth"])item.preferredPeakBitRate=1500000;
     else if([preferredQuality isEqualToString:@"hd"])item.preferredPeakBitRate=4000000;
     else if([preferredQuality isEqualToString:@"uhd"])item.preferredPeakBitRate=8000000;
-    self.avPlayer=[AVPlayer playerWithPlayerItem:item];self.avPlayer.automaticallyWaitsToMinimizeStalling=NO;self.avPlayer.allowsExternalPlayback=YES;self.avPlayer.usesExternalPlaybackWhileExternalScreenIsActive=YES;self.remotePlaybackWanted=YES;
+    self.avPlayer=[AVPlayer playerWithPlayerItem:item];if(mode==HostStreamStable)self.avPlayer.automaticallyWaitsToMinimizeStalling=YES;
+    else self.avPlayer.automaticallyWaitsToMinimizeStalling=NO;
+    self.avPlayer.allowsExternalPlayback=YES;self.avPlayer.usesExternalPlaybackWhileExternalScreenIsActive=YES;self.remotePlaybackWanted=YES;
     self.avLayer=[AVPlayerLayer playerLayerWithPlayer:self.avPlayer];self.avLayer.frame=self.playerBox.bounds;self.avLayer.videoGravity=AVLayerVideoGravityResizeAspect;[self.playerBox.layer insertSublayer:self.avLayer atIndex:0];
     [item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionInitial|NSKeyValueObservingOptionNew context:kAVItemStatusContext];
     self.avKeepUpObserved=YES;
@@ -758,8 +758,7 @@
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(avItemStalled:) name:AVPlayerItemPlaybackStalledNotification object:item];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(avItemDidPlayToEnd:) name:AVPlayerItemDidPlayToEndTimeNotification object:item];
     if(generation!=self.playbackGeneration || item!=self.avPlayer.currentItem)return;[self startRemoteProgressWatchdogForItem:item generation:generation];[self recordStartupStage:@"prepareCall"];
-    if(@available(iOS 10.0,*))[self.avPlayer playImmediatelyAtRate:1.0];
-    else [self.avPlayer play];
+    if(mode==HostStreamStable)[self.avPlayer play];else [self.avPlayer playImmediatelyAtRate:1.0];
     __weak typeof(self) w=self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),dispatch_get_main_queue(),^{
         if(generation!=w.playbackGeneration||item!=w.avPlayer.currentItem||!w.firstRender)return;item.preferredForwardBufferDuration=4.0;

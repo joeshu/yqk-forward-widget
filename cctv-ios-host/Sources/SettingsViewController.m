@@ -1,3 +1,4 @@
+#import "HostStreamPolicy.h"
 #import "SettingsViewController.h"
 #import "HostLibraryStore.h"
 #import "HostTheme.h"
@@ -350,6 +351,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
 }
 
 @interface SettingsViewController () <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate>
+- (void)presentStreamModePicker:(NSIndexPath *)ip;
 @property(nonatomic,strong) UITableView *table;
 @property(nonatomic,strong) UIView *heroHeaderView;
 @property(nonatomic,strong) UIView *settingsTopImmersiveScrim;
@@ -448,6 +450,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         @{ @"title":@"保存搜索历史", @"detail":@"在影视全局搜索与分类浏览中保留历史搜索词", @"key":@"media.globalSearchHistoryEnabled.v1", @"icon":@"magnifyingglass", @"default":@NO, @"subgroup":@"搜索偏好" }
       ]},
       @{ @"category":@"engine", @"icon":@"bolt.horizontal.fill", @"subtitle":@"首帧秒开优化 · 邻台预热 · 全局网络超时", @"title":@"播放引擎与网络性能", @"footer":@"快速起播降低首帧前的缓冲门槛，出画面后恢复 SDK 原值；预解析提前缓存相邻频道信息。网络请求超时统一控制 Spider、TVBox、MacCMS 与全局搜索等待时间。", @"rows":@[
+        @{ @"title":@"网络播放策略", @"detail":HostStreamModeName(), @"action":@"streamMode", @"icon":@"waveform.path.ecg", @"subgroup":@"起播加速" },
         @{ @"title":@"原生播放器快速起播", @"detail":@"降低首帧前缓冲水位，提升切台响应速度", @"key":@"fastNativeStartup", @"icon":@"bolt", @"default":@YES, @"subgroup":@"起播加速" },
         @{ @"title":@"预解析下一个 CCTV 频道", @"detail":@"空闲时预热相邻央视频道线路信息", @"key":@"preloadNativeChannel", @"icon":@"forward.end", @"default":@YES, @"subgroup":@"起播加速" },
         @{ @"title":@"复用原生播放器", @"detail":@"切台时复用已有播放器实例以减少重建开销", @"key":@"legacyNativePlayback", @"icon":@"backward.end", @"default":@YES, @"subgroup":@"起播加速" },
@@ -1203,6 +1206,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
     if([action isEqualToString:@"themePalette"])return [HostThemePalette currentPalette].displayName;
     if([action isEqualToString:@"defaultNativeRate"])return SettingsNativeRateText();
     if([action isEqualToString:@"defaultQuality"])return SettingsPreferredQualityText();
+    if([action isEqualToString:@"streamMode"])return HostStreamModeName();
     if([action isEqualToString:@"defaultDecodeMode"])return SettingsDecodeModeText();
     if([action isEqualToString:@"defaultPlaybackRate"])return SettingsPlaybackRateText();
     if([action isEqualToString:@"defaultVideoGravity"])return SettingsVideoGravityText();
@@ -1640,6 +1644,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
     else if([row[@"action"] isEqualToString:@"defaultVideoGravity"]) [self presentVideoGravityPicker:ip];
     else if([row[@"action"] isEqualToString:@"defaultNativeRate"]) [self presentNativeRatePicker:ip];
     else if([row[@"action"] isEqualToString:@"defaultQuality"]) [self presentPreferredQualityPicker:ip];
+    else if([row[@"action"] isEqualToString:@"streamMode"]) [self presentStreamModePicker:ip];
     else if([row[@"action"] isEqualToString:@"defaultDecodeMode"]) [self presentDecodeModePicker:ip];
     else if([row[@"action"] isEqualToString:@"themePalette"]) [self presentThemePicker:ip];
     else if([row[@"action"] isEqualToString:@"checkUpdate"]) [self checkForUpdateFromIndexPath:ip];
@@ -1799,6 +1804,22 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
                                        sourceView:cell?:self.view];
 }
 
+- (void)presentStreamModePicker:(NSIndexPath *)ip {
+    if(self.presentedViewController)return;
+    NSMutableArray *rows=[NSMutableArray array];
+    NSArray *notes=@[@"根据播放状态调整缓存，弱网重连时增加缓冲", @"缩短起播等待，网络波动时可能更易卡顿", @"增加起播缓冲，适合高码率或不稳定网络"];
+    __weak typeof(self) weakSelf=self;
+    [@[@"智能",@"极速",@"稳定"] enumerateObjectsUsingBlock:^(NSString *title, NSUInteger idx, BOOL *stop){
+        [rows addObject:[HostGlassSheetAction actionWithTitle:title subtitle:notes[idx] value:nil icon:@"waveform.path.ecg" tint:HostAccent() destructive:NO selected:(idx==(NSUInteger)HostCurrentStreamMode()) handler:^{
+            [NSUserDefaults.standardUserDefaults setInteger:idx forKey:HostStreamModeKey];
+            [weakSelf.table reloadData];
+            UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,title);
+        }]];
+    }];
+    [HostGlassActionSheetViewController presentOn:self title:@"网络播放策略" subtitle:@"适用于 AVPlayer 和 MPV，下次起播时生效。"
+        badgeText:HostStreamModeName() badgeColor:HostAccent() sections:@[[HostGlassSheetSection sectionWithTitle:@"缓冲偏好" actions:rows]]
+        sourceView:[self.table cellForRowAtIndexPath:ip]?:self.view];
+}
 - (void)presentDecodeModePicker:(NSIndexPath *)ip {
     if(self.presentedViewController)return;
     NSString *current=[[NSUserDefaults standardUserDefaults] stringForKey:@"cctv.mediaDecodeMode.v1"]?:@"auto";
@@ -1981,7 +2002,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
             @"cctv.mediaKeepScreenAwake", @"allowBackgroundAudio", @"autoPiP", @"autoLoadEPG",
             @"rememberLastChannel", @"resumeLastChannel", @"cctv.mediaPreferredQuality.v1", CCTVNativePreferredRatePreferenceKey,
             @"cctv.mediaGridColumns.v1", @"cctv.mediaHome.modules.v1", @"cctv.mediaAutoPlayNext", @"cctv.mediaAutoSkipIntroOutro",
-            @"cctv.mediaPlaybackRate", @"cctv.mediaVideoGravity", @"cctv.mediaDecodeMode.v1", @"media.globalSearchHistoryEnabled.v1",
+            @"cctv.mediaPlaybackRate", @"cctv.mediaVideoGravity", HostStreamModeKey, @"cctv.mediaDecodeMode.v1", @"media.globalSearchHistoryEnabled.v1",
             @"fastNativeStartup", @"preloadNativeChannel", @"legacyNativePlayback",
             @"cctv.networkTimeout.v1", @"nativeSDKVerboseLogs", @"runtimeDiagnosticsEnabled", @"cctv.adaptationMonitor.enabled", @"cctv.allowPublicMediaResolvers"
         ];

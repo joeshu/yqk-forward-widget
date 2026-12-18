@@ -34,18 +34,30 @@ static const NSUInteger MediaChannelProbeSegmentByteLimit = 65536;
 
 static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL *baseURL) {
     if (!playlist.length || !baseURL) return nil;
+    BOOL live=[playlist containsString:@"#EXT-X-MEDIA-SEQUENCE:"] && [playlist containsString:@"#EXTINF:"] &&
+        ![playlist containsString:@"#EXT-X-ENDLIST"] && ![playlist containsString:@"#EXT-X-START:"] &&
+        ![playlist containsString:@"#EXT-X-PLAYLIST-TYPE:"] && ![playlist containsString:@"#EXT-X-PART:"];
+    NSMutableArray<NSURL *> *edge=[NSMutableArray arrayWithCapacity:3];
+    __block BOOL gap=NO;
     __block NSURL *found = nil;
     [playlist enumerateLinesUsingBlock:^(NSString *line, BOOL *stop) {
         NSString *trimmed = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if([trimmed isEqual:@"#EXT-X-GAP"])gap=YES;
         if (!trimmed.length || [trimmed hasPrefix:@"#"]) return;
+        if(gap){gap=NO;return;}
         NSURL *resolved = [NSURL URLWithString:trimmed relativeToURL:baseURL].absoluteURL;
         NSString *scheme = resolved.scheme.lowercaseString;
         if (resolved.host.length && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"])) {
+            if(live){
+                if(edge.count==3)[edge removeObjectAtIndex:0];
+                [edge addObject:resolved];
+                return;
+            }
             found = resolved;
             *stop = YES;
         }
     }];
-    return found;
+    return edge.firstObject ?: found;
 }
 
 @implementation MediaChannelProbe
@@ -199,7 +211,9 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
                 return;
             }
             self.invalidSample=YES;
-        }else if([text hasPrefix:@"<"]||[text hasPrefix:@"{"]){
+        }else if([text hasPrefix:@"<"]||[text hasPrefix:@"{"]||
+                 [self.contentType.lowercaseString hasPrefix:@"text/html"]||
+                 [self.contentType.lowercaseString hasPrefix:@"application/json"]){
             self.invalidSample=YES;
         }
     }

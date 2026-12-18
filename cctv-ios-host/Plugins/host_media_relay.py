@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 import socket
+import select
 import ssl
 import threading
 import time
@@ -177,6 +178,18 @@ class UpstreamConnectionPool:
             return False
         return getattr(conn, '_HTTPConnection__response', None) is None
 
+    @staticmethod
+    def _peer_closed(conn):
+        # A stale HTTP/1.1 keepalive should not cost another request. Do not
+        # peek TLS sockets (post-handshake records may legitimately be pending).
+        sock = conn.sock
+        if not isinstance(sock, socket.socket) or isinstance(sock, ssl.SSLSocket):
+            return False
+        try:
+            return bool(select.select([sock], [], [], 0)[0])
+        except (OSError, ValueError):
+            return True
+
     def acquire(self, scheme, host, http_class, timeout, http_conn_args, connection_identity=None):
         ctx_id = id(http_conn_args.get('context')) if http_conn_args and 'context' in http_conn_args else 0
         key = (scheme.lower(), host.lower(), ctx_id)
@@ -188,7 +201,7 @@ class UpstreamConnectionPool:
             bucket = self._pools.get(key)
             while bucket:
                 conn, ts = bucket.pop()
-                if now - ts < self._idle_timeout and self._is_socket_ready(conn):
+                if now - ts < self._idle_timeout and self._is_socket_ready(conn) and not self._peer_closed(conn):
                     conn.timeout = timeout
                     if getattr(conn, 'sock', None) is not None:
                         try:
@@ -1066,6 +1079,12 @@ class MediaRelay:
             self.ad_segments_dropped += dropped_ad_segments
         # Delivery directives apply to manifest reloads, not media/key requests.
         inherited_query = '&'.join(item for item in parent.query.split('&') if item and urllib.parse.unquote(item.split('=', 1)[0]) not in ('_HLS_msn', '_HLS_part', '_HLS_skip'))
+        # Match FFmpeg's default live_start_index=-3 on ordinary sliding
+        # playlists. Explicit starts, LL parts and VOD keep their own policy.
+        sliding = ('#EXT-X-MEDIA-SEQUENCE:' in text and '#EXTINF:' in text and
+                   not any(t in text for t in ('#EXT-X-ENDLIST', '#EXT-X-START:',
+                           '#EXT-X-PLAYLIST-TYPE:', '#EXT-X-PART:', '#EXT-X-STREAM-INF:')))
+        edge = collections.deque(maxlen=3)
         segment_count = 0
         warmup_key_token = None
         warmup_map_token = None
@@ -1105,9 +1124,9 @@ class MediaRelay:
                 refresh_interval=refresh_interval if is_manifest else 0,
                 refresh_relative=relative, expected_hls=is_manifest, segment=not is_manifest, resource_kind=resource_kind, resource_scope=resource_scope, segment_fallback=default_suffix)
             if not is_manifest and warm:
-                if resource_kind == 'key' and warmup_key_token is None:
+                if resource_kind == 'key' and (sliding or warmup_key_token is None):
                     warmup_key_token = token
-                elif resource_kind == 'map' and warmup_map_token is None:
+                elif resource_kind == 'map' and (sliding or warmup_map_token is None):
                     warmup_map_token = token
                 elif resource_kind == 'media' and warmup_segment_token is None:
                     warmup_segment_token = token
@@ -1121,7 +1140,11 @@ class MediaRelay:
                 # HLS identifies playlists by tag semantics, not URL suffix.
                 # Keys/maps/parts remain byte resources even on PHP endpoints.
                 tag = line.split(':', 1)[0]
+                if sliding and tag == '#EXT-X-KEY':
+                    warmup_key_token = None
                 if tag == '#EXT-X-MAP':
+                    if sliding:
+                        warmup_map_token = None
                     default_suffix = '.m4s'
                 uri_manifest = tag in ('#EXT-X-MEDIA', '#EXT-X-I-FRAME-STREAM-INF',
                                        '#EXT-X-IMAGE-STREAM-INF', '#EXT-X-RENDITION-REPORT')
@@ -1139,9 +1162,14 @@ class MediaRelay:
                     variant_pending = True
             elif line.strip():
                 line = local(line.strip(), variant_pending, warm=not skip_segment_warmup)
+                if sliding:
+                    edge.append((warmup_key_token, warmup_map_token, warmup_segment_token))
+                    warmup_segment_token = None
                 skip_segment_warmup = False
                 variant_pending = False
             lines.append(line)
+        if edge:
+            warmup_key_token, warmup_map_token, warmup_segment_token = edge[0]
         if (warmup_key_token or warmup_map_token or warmup_segment_token) and self._should_speculative_warmup(parent.hostname):
             executor = self._get_warmup_executor()
             if executor is not None:
@@ -1658,7 +1686,13 @@ class MediaRelay:
             elif handler.headers.get('Range'):
                 headers['Range'] = handler.headers['Range']
             range_requested = any(name.lower() == 'range' for name in headers)
-            if not head and not range_requested and not record[3] and not manifest_request:
+            # FFmpeg opens full HLS segments with bytes=0-. A complete 200
+            # response satisfies that request. Keep Range on upstream misses.
+            full_segment = (resource_kind == 'media' and token in self.segments
+                            and handler.headers.get('Range', '').strip().lower() == 'bytes=0-'
+                            and not handler.headers.get('If-Range')
+                            and not any(k.lower() in ('range','if-range') for k,v in pairs))
+            if not head and (not range_requested or full_segment) and not record[3] and not manifest_request:
                 self._wait_for_warmup(resource_kind, url, pairs)
             if expected_hls and not head:
                 manifest_identity = (token, url, tuple(sorted(headers.items())),
@@ -1721,7 +1755,7 @@ class MediaRelay:
                     resource_event('completed', len(map_bytes))
                     return
             prefetched_prefix = b''
-            if resource_kind == 'media' and not head and not record[3] and not range_requested and not expected_hls:
+            if resource_kind == 'media' and not head and not record[3] and (not range_requested or full_segment) and not expected_hls:
                 with self.lock:
                     self._evict_expired_prefetched_streams_locked()
                     warm_entry = self.prefetched_segment_streams.pop((url, pairs), None)

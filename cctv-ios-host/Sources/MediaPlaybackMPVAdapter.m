@@ -1,3 +1,4 @@
+#import "HostStreamPolicy.h"
 #import "MediaPlaybackMPVAdapter.h"
 #import "HostMPVLifecycle.h"
 #import "RuntimeDiagnostics.h"
@@ -325,6 +326,7 @@ enum {
 @property (nonatomic, strong) NSURL *url;
 @property (nonatomic, copy) NSDictionary<NSString *, NSString *> *headers;
 @property (nonatomic) NSTimeInterval networkTimeout;
+@property (atomic,copy) NSString *rtspTransport;
 @property (nonatomic, strong) CCTVMPVMetalLayerView *metalView;
 @property (nonatomic, strong, nullable) CALayer *metalLayer;
 @property (nonatomic, strong, nullable) AVSampleBufferDisplayLayer *pipDisplayLayer;
@@ -475,6 +477,16 @@ enum {
 @end
 
 @implementation MediaPlaybackMPVAdapter
+
+static NSCache<NSString *,NSString *> *HostRTSPTransportCache(void) {
+    static NSCache *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{cache=[NSCache new];cache.countLimit=32;});
+    return cache;
+}
+static NSString *HostRTSPEndpoint(NSURL *url) {
+    return [NSString stringWithFormat:@"%@:%@",url.host.lowercaseString,url.port?:@554];
+}
 
 - (BOOL)destroyed {
     return atomic_load_explicit(&_destroyedFlag, memory_order_acquire);
@@ -960,7 +972,15 @@ enum {
     [thread start];
 
     NSString *loadTarget = self.url.isFileURL ? self.url.path : self.url.absoluteString;
-    if (srt) loadTarget=[@"cctvsrt" stringByAppendingString:[loadTarget substringFromIndex:3]];
+    if (srt) {
+        loadTarget=[@"cctvsrt" stringByAppendingString:[loadTarget substringFromIndex:3]];
+        // FFmpeg-style URL units are microseconds. Preserve explicit options verbatim.
+        BOOL fixedLatency=NO;
+        for(NSURLQueryItem *q in [NSURLComponents componentsWithURL:self.url resolvingAgainstBaseURL:NO].queryItems)
+            if([q.name.lowercaseString isEqual:@"latency"])fixedLatency=YES;
+        if(self.transportRetry && !fixedLatency)
+            loadTarget=[loadTarget stringByAppendingFormat:@"%@latency=%d",self.url.query!=nil?@"&":@"?",self.transportRetry==1?300000:600000];
+    }
     self.loadFileIssuedAt = CACurrentMediaTime();
     const char *loadCmd[] = {"loadfile", loadTarget.UTF8String, "replace", NULL};
     loadErr = syms->command_async(ctx, 0, loadCmd);
@@ -994,14 +1014,27 @@ enum {
     [self mpvSetOptionString:ctx name:"network-timeout" value:timeoutStr.UTF8String];
     [self mpvSetOptionString:ctx name:"cache" value:"yes"];
     NSString *scheme=self.url.scheme.lowercaseString;
-    if ([@[@"rtsp",@"rtsps"] containsObject:scheme])
-        [self mpvSetOptionString:ctx name:"rtsp-transport" value:"tcp"];
-    if ([scheme isEqual:@"udp"])
-        [self mpvSetOptionString:ctx name:"stream-lavf-o" value:"overrun_nonfatal=1,timeout=8000000"];
+    if ([@[@"rtsp",@"rtsps"] containsObject:scheme]){
+        // Never downgrade RTSPS to unencrypted UDP.
+        NSString *transport=@"tcp";
+        if([scheme isEqual:@"rtsp"]){
+            transport=[HostRTSPTransportCache() objectForKey:HostRTSPEndpoint(self.url)]?:@"tcp";
+            if(self.transportRetry==1)transport=[transport isEqual:@"tcp"]?@"udp":@"tcp";
+        }
+        self.rtspTransport=transport;
+        [self mpvSetOptionString:ctx name:"rtsp-transport" value:transport.UTF8String];
+    }
+    if ([scheme isEqual:@"udp"]){
+        const char *options=self.transportRetry?"overrun_nonfatal=1,timeout=6000000,fifo_size=32768":
+                                                "overrun_nonfatal=1,timeout=3500000,fifo_size=16384";
+        [self mpvSetOptionString:ctx name:"stream-lavf-o" value:options];
+    }
+    HostStreamMode mode=HostCurrentStreamMode();
+    BOOL stable=mode==HostStreamStable||(mode==HostStreamAdaptive && self.transportRetry>0);
     if (self.prepareLiveHintSnapshot || [@[@"rtsp",@"rtsps",@"srt",@"udp",@"rtp"] containsObject:scheme]) {
-        [self mpvSetOptionString:ctx name:"profile" value:"low-latency"];
-        [self mpvSetOptionString:ctx name:"cache-pause-initial" value:"no"];
-        [self mpvSetOptionString:ctx name:"cache-pause-wait" value:"0.5"];
+        if(!stable)[self mpvSetOptionString:ctx name:"profile" value:"low-latency"];
+        [self mpvSetOptionString:ctx name:"cache-pause-initial" value:(stable?"yes":"no")];
+        [self mpvSetOptionString:ctx name:"cache-pause-wait" value:(stable?"1.5":(mode==HostStreamFast?"0.25":"0.5"))];
         [self mpvSetOptionString:ctx name:"demuxer-max-bytes" value:"16MiB"];
         [self mpvSetOptionString:ctx name:"demuxer-readahead-secs" value:"12"];
     } else {
@@ -1010,7 +1043,11 @@ enum {
             // Let the HLS demuxer reuse the playlist connection and open the
             // next segment while the current segment is being read.
             [self mpvSetOptionString:ctx name:"demuxer-lavf-o" value:"http_persistent=1,http_multiple=1"];
-            [self mpvSetOptionString:ctx name:"cache-pause-initial" value:"no"];
+            [self mpvSetOptionString:ctx name:"cache-pause-initial" value:(stable?"yes":"no")];
+        }
+        if(mode!=HostStreamAdaptive){
+            [self mpvSetOptionString:ctx name:"cache-pause-initial" value:(stable?"yes":"no")];
+            [self mpvSetOptionString:ctx name:"cache-pause-wait" value:(stable?"2.0":"0.3")];
         }
         [self mpvSetOptionString:ctx name:"demuxer-max-bytes" value:"64MiB"];
         [self mpvSetOptionString:ctx name:"demuxer-readahead-secs" value:"45"];
@@ -1997,6 +2034,8 @@ enum {
 
 - (void)handleFirstFrameOnMain {
     if (self.destroyed || self.firstFrameNotified) return;
+    if([self.url.scheme.lowercaseString isEqual:@"rtsp"] && self.rtspTransport.length)
+        [HostRTSPTransportCache() setObject:self.rtspTransport forKey:HostRTSPEndpoint(self.url)];
     self.firstFrameNotified = YES;
     if (self.loadFirstFrameAt <= 0) self.loadFirstFrameAt = CACurrentMediaTime();
     [self.metalView syncMetalDrawableMetrics];

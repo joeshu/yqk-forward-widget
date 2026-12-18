@@ -14,6 +14,7 @@ typedef struct {
     SRTSOCKET socket;
     atomic_bool cancelled;
     size_t pos, length;
+    int maxTimeouts;
     char bytes[65536];
 } Receiver;
 
@@ -30,7 +31,7 @@ static int64_t readLive(void *cookie, char *dst, uint64_t size) {
         }
         int count=srt_recvmsg(r->socket,r->bytes,sizeof(r->bytes));
         if (count<=0) {
-            if (count<0 && srt_getlasterror(NULL)==SRT_ETIMEOUT && ++timeouts<32) continue;
+            if (count<0 && srt_getlasterror(NULL)==SRT_ETIMEOUT && ++timeouts<r->maxTimeouts) continue;
             return -1;
         }
         r->length=count;
@@ -59,6 +60,11 @@ static int openLive(void *unused, char *uri, mpv_stream_cb_info *info) {
         hints.ai_flags=AI_NUMERICSERV;
         if (getaddrinfo(host.UTF8String,parts.port.stringValue.UTF8String,&hints,&addresses)) return -1;
         int connectMs=3000,recvMs=250;
+        // FFmpeg connect_timeout uses ms, timeout uses microseconds.
+        long long requestedConnect=[opts[@"connect_timeout"] longLongValue];
+        long long requestedRead=[opts[@"timeout"] longLongValue];
+        if(requestedConnect>0)connectMs=(int)MIN(5000LL,MAX(250LL,requestedConnect));
+        int readMs=requestedRead>0?(int)MIN(15000LL,MAX(500LL,requestedRead/1000)):5000;
         int latency=(int)MIN(8000LL,MAX(20LL,[opts[@"latency"] longLongValue]/1000));
         SRTSOCKET sock=SRT_INVALID_SOCK;
         NSString *stream=opts[@"streamid"] ?: opts[@"srt_streamid"];
@@ -81,6 +87,7 @@ static int openLive(void *unused, char *uri, mpv_stream_cb_info *info) {
         Receiver *r=calloc(1,sizeof(*r));
         if (!r) { srt_close(sock); return -1; }
         atomic_init(&r->cancelled,false);
+        r->maxTimeouts=(readMs+recvMs-1)/recvMs;
         r->socket=sock;
         *info=(mpv_stream_cb_info){.cookie=r,.read_fn=readLive,.close_fn=closeLive,.cancel_fn=cancelLive};
         return 0;

@@ -1,3 +1,4 @@
+#import "HostStreamPolicy.h"
 #import "MediaPlaybackAVSession.h"
 #import "MediaPlaybackBackdrop.h"
 #import "ForADMSource.h"
@@ -1250,7 +1251,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
 - (BOOL)playbackBufferConstrained {return self.playbackMemoryConstrained||NSProcessInfo.processInfo.lowPowerModeEnabled;}
 - (void)updateForwardBufferForItem:(AVPlayerItem *)item {
     if(!item||item!=self.observedItem)return;
-    BOOL fast=[NSUserDefaults.standardUserDefaults objectForKey:@"fastNativeStartup"]?[NSUserDefaults.standardUserDefaults boolForKey:@"fastNativeStartup"]:YES;
+    BOOL fast=HostFastStreamStart();
     float currentRate=MediaPlaybackDefaultRate(self.player);
     NSTimeInterval steadyTarget=MediaPlaybackForwardBuffer(self.videoFrameReady,fast,currentRate,self.diagnosticStallCount,[self playbackBufferConstrained]);
     NSTimeInterval target=self->_progressEvidence.observed>=15.0?steadyTarget:MediaPlaybackSmoothForwardBuffer(self.videoFrameReady,fast,self->_progressEvidence.observed,currentRate,self.diagnosticStallCount,[self playbackBufferConstrained]);
@@ -1952,7 +1953,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     [asset.resourceLoader setDelegate:self queue:dispatch_get_main_queue()];
     AVPlayerItem *item=[AVPlayerItem playerItemWithAsset:asset];
     item.canUseNetworkResourcesForLiveStreamingWhilePaused=YES;
-    BOOL fastStartup=[[NSUserDefaults standardUserDefaults] objectForKey:@"fastNativeStartup"]?[[NSUserDefaults standardUserDefaults] boolForKey:@"fastNativeStartup"]:YES;
+    BOOL fastStartup=HostFastStreamStart();
     item.preferredForwardBufferDuration=MediaPlaybackForwardBuffer(NO,fastStartup,[NSUserDefaults.standardUserDefaults doubleForKey:@"cctv.mediaPlaybackRate"],0,[self playbackBufferConstrained]);
     // 默认清晰度只约束多码率 HLS 的自适应选线：单文件 MP4 只有一个码率，不受影响；央视直播走 SDK，不走这里。
     NSString *preferredQuality=[[NSUserDefaults standardUserDefaults] stringForKey:@"cctv.mediaPreferredQuality.v1"]?:@"auto";
@@ -3003,11 +3004,12 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     [self.prefetchedAsset loadValuesAsynchronouslyForKeys:@[@"playable"] completionHandler:^{}];
 }
 - (void)prefetchNextEpisodeIfNeeded {
+    if([self isRestoringPlaybackPosition])return;
     if(self.resolving||self.prefetchInFlight||!self.videoFrameReady||self.pendingPlaybackSeekTime||self.resumePromptPending||![HostMemoryBudgetCoordinator shouldAllowBackgroundWarmup])return;
     double buffered=self.cicadaAdapter?MAX(0,self.cicadaAdapter.bufferedPosition-self.cicadaAdapter.currentPosition):[self bufferedAheadForItem:self.observedItem];
     BOOL waiting=self.cicadaAdapter?(self.cicadaAdapter.loading||self.cicadaAdapter.state!=MediaPlaybackCicadaAdapterStatePlaying):self.player.timeControlStatus!=AVPlayerTimeControlStatusPlaying;
     BOOL inTailPrefetchWindow=MediaPlaybackShouldPrefetch([self activeEngineCurrentPosition],[self activeEngineDuration],buffered,waiting,[self playbackBufferConstrained]);
-    BOOL steadyPreResolve=!waiting&&![self playbackBufferConstrained]&&buffered>=2.0&&self->_progressEvidence.observed>=5.0;
+    BOOL steadyPreResolve=HostCurrentStreamMode()!=HostStreamStable&&!waiting&&![self playbackBufferConstrained]&&buffered>=2.0&&self->_progressEvidence.observed>=5.0;
     if(!inTailPrefetchWindow&&!steadyPreResolve)return;
     if(self.prefetchLastAttemptAt>0&&CACurrentMediaTime()-self.prefetchLastAttemptAt<30)return;
     NSArray *lines=self.lines,*episodes=self.episodes;

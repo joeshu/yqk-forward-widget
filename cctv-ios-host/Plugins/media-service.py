@@ -107,6 +107,8 @@ class Server(ThreadingHTTPServer):
         self.artwork_relay = MediaRelay(limit=1024)
         self.plugin_proxy_lock = threading.Lock()
         self.plugin_proxy_entries = collections.OrderedDict()
+        from host_smb2 import SMBRangePool
+        self.smb_pool = SMBRangePool()
         self.smb_tickets = collections.OrderedDict()
         self.cenc_entries = collections.OrderedDict()
         self.cenc_sessions = collections.OrderedDict()
@@ -126,6 +128,7 @@ class Server(ThreadingHTTPServer):
         return f'http://127.0.0.1:{self.server_port}/smb/{ticket}'
 
     def server_close(self):
+        self.smb_pool.close()
         self.artwork_relay.close()
         self.relay.close()
         with self.plugin_proxy_lock:
@@ -673,8 +676,9 @@ class Handler(BaseHTTPRequestHandler):
         client = None
         sent = False
         try:
-            client = connect()
-            handle, total = client.open_file(path)
+            ticket = self.path[5:]
+            pool = self.server.smb_pool
+            client, handle, total = pool.acquire(ticket, connect, path)
             start, stop = 0, total
             requested = self.headers.get('Range')
             if requested:
@@ -708,13 +712,34 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             sent = True
             if self.command == 'HEAD':
+                pool.release(ticket, (client, handle, total))
+                client = None
                 return
+            retry = True
             while start < stop and not self.server.runtime.stopping.is_set():
-                chunk = client.read_at(handle, start, min(65536,stop-start))
+                try:
+                    chunk = client.read_at(handle, start, min(65536, stop-start))
+                except (OSError, RuntimeError):
+                    if not retry or self.server.runtime.stopping.is_set():
+                        raise
+                    retry = False
+                    modified = getattr(client, 'last_write_time', None)
+                    # Reopen at the first unsent byte. Never retry HTTP writes.
+                    client.close()
+                    client = connect()
+                    handle, size = client.open_file(path)
+                    if size != total or getattr(client, 'last_write_time', None) != modified:
+                        raise RuntimeError('SMB file changed')
+                    continue
+                if not chunk:
+                    raise RuntimeError('SMB short read')
                 self.wfile.write(chunk)
                 start += len(chunk)
             if start < stop:
                 self.close_connection = True
+            elif requested and stop < total:
+                pool.release(ticket, (client, handle, total))
+                client = None
         except (OSError, RuntimeError, ValueError):
             self.close_connection = True
             if not sent:

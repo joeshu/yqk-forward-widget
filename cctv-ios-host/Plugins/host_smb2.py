@@ -200,6 +200,8 @@ class SMB2Client:
         reply = self._transact(CMD_CREATE, body + name)
         if reply['status'] or len(reply['body']) < 88:
             raise SMB2Error('SMB file open failed')
+        # SMB2 CREATE LastWriteTime, checked on interrupted range resumes.
+        self.last_write_time = reply['body'][24:32]
         return reply['body'][64:80], struct.unpack_from('<Q', reply['body'], 48)[0]
 
     def read_at(self, file_id, offset, length):
@@ -270,3 +272,71 @@ class SMB2Client:
             except Exception:
                 pass
         return entries
+
+
+class SMBRangePool:
+    """Exclusive leases for sequential HTTP ranges. Never share a socket across readers."""
+    def __init__(self, limit=4, ttl=6.0):
+        import threading
+        self.lock = threading.Lock()
+        self.idle = {}
+        self.limit, self.ttl = limit, ttl
+        self.closed = False
+        self.timer = None
+
+    def acquire(self, ticket, connect, path):
+        import time
+        with self.lock:
+            if self.closed:
+                raise SMB2Error('SMB relay stopped')
+            old = self.idle.pop(ticket, None)
+        if old:
+            deadline, lease = old
+            if time.monotonic() < deadline:
+                return lease
+            lease[0].close()
+        client = connect()
+        try:
+            handle, size = client.open_file(path)
+            return client, handle, size
+        except Exception:
+            client.close()
+            raise
+
+    def _schedule(self):
+        import threading
+        import time
+        if not self.timer and self.idle and not self.closed:
+            delay = min(v[0] for v in self.idle.values()) - time.monotonic()
+            self.timer = threading.Timer(max(0.01, delay), self._expire)
+            self.timer.daemon = True
+            self.timer.start()
+
+    def _expire(self):
+        import time
+        with self.lock:
+            self.timer = None
+            now = time.monotonic()
+            expired = [k for k, v in self.idle.items() if v[0] <= now]
+            clients = [self.idle.pop(k)[1][0] for k in expired]
+            self._schedule()
+        for client in clients:
+            client.close()
+
+    def release(self, ticket, lease):
+        import time
+        with self.lock:
+            if not self.closed and ticket not in self.idle and len(self.idle) < self.limit:
+                self.idle[ticket] = (time.monotonic() + self.ttl, lease)
+                self._schedule()
+                return
+        lease[0].close()
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            if self.timer:
+                self.timer.cancel()
+            idle, self.idle = self.idle, {}
+        for _, lease in idle.values():
+            lease[0].close()

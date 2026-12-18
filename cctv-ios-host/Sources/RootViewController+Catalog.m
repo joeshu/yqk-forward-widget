@@ -1332,6 +1332,7 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
     BOOL catchupOnly = self.catchupOnlyFilter;
     NSInteger sortMode = self.channelSortMode;
     NSDictionary *telemetrySnapshot = [self.channelTelemetryStore copy] ?: @{};
+    NSTimeInterval sampleNow=NSDate.date.timeIntervalSince1970;
     NSUInteger catalogVersion = CCTVCurrentCatalogVersion(self);
 
     NSUInteger generation = [objc_getAssociatedObject(self, &CCTVCatalogFilterGenerationKey) unsignedIntegerValue] + 1;
@@ -1416,8 +1417,10 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
                 if(sortMode==1){NSString *an=[(a[@"name"]?:@"") description],*bn=[(b[@"name"]?:@"") description];return [an localizedCaseInsensitiveCompare:bn];}
                 if(sortMode==2){
                     NSDictionary *ta=telemetrySnapshot[a[@"id"]?:@""],*tb=telemetrySnapshot[b[@"id"]?:@""];
-                    double ma=([ta[@"ok"] boolValue]&&[(ta[@"mediaFirstByteMs"] ?: ta[@"requestMs"]) doubleValue]>0)?[(ta[@"mediaFirstByteMs"] ?: ta[@"requestMs"]) doubleValue]:1e9;
-                    double mb=([tb[@"ok"] boolValue]&&[(tb[@"mediaFirstByteMs"] ?: tb[@"requestMs"]) doubleValue]>0)?[(tb[@"mediaFirstByteMs"] ?: tb[@"requestMs"]) doubleValue]:1e9;
+                    double ma=([ta[@"ok"] boolValue]&&[(ta[@"mediaFirstByteMs"] ?: ta[@"firstFrameMs"] ?: ta[@"requestMs"]) doubleValue]>0)?[(ta[@"mediaFirstByteMs"] ?: ta[@"firstFrameMs"] ?: ta[@"requestMs"]) doubleValue]:1e9;
+                    double mb=([tb[@"ok"] boolValue]&&[(tb[@"mediaFirstByteMs"] ?: tb[@"firstFrameMs"] ?: tb[@"requestMs"]) doubleValue]>0)?[(tb[@"mediaFirstByteMs"] ?: tb[@"firstFrameMs"] ?: tb[@"requestMs"]) doubleValue]:1e9;
+                    if(fabs(sampleNow-[ta[@"ts"] doubleValue])>=60)ma=1e9;
+                    if(fabs(sampleNow-[tb[@"ts"] doubleValue])>=60)mb=1e9;
                     if(ma!=mb)return ma<mb?NSOrderedAscending:NSOrderedDescending;
                 }
                 return NSOrderedSame;
