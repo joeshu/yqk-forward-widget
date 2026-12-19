@@ -418,8 +418,16 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
 
 - (void)refreshDockColors {
     if(!self.bottomDockFadeGradient)return;
-    // CGColor snapshots do not follow system appearance changes.
-    UIColor *background=[HostBackground() resolvedColorWithTraitCollection:self.view.traitCollection];
+    // Window and child traits can still reflect the previous theme during a switch.
+    UIUserInterfaceStyle style=HostSelectedInterfaceStyle();
+    UIColor *background;
+    if(style==UIUserInterfaceStyleUnspecified){
+        style=self.view.traitCollection.userInterfaceStyle;
+        background=[HostBackground() resolvedColorWithTraitCollection:self.view.traitCollection];
+    }else{
+        background=[HostThemePalette effectivePaletteForDark:style==UIUserInterfaceStyleDark].background;
+    }
+    self.bottomDockResolvedStyle=style;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     self.bottomDockFadeGradient.colors=@[(id)[background colorWithAlphaComponent:0].CGColor,
@@ -1361,6 +1369,9 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
             pageBottomInset=MAX(pageBottomInset,height-CGRectGetMinY(self.liveMiniPlayerBar.frame)+8);
         }
         // Extend the existing fade behind the suspended channel, without adding a blur layer.
+        // Reconcile after system traits propagate, without rebuilding colors on every layout.
+        if(self.bottomDockResolvedStyle!=self.view.traitCollection.userInterfaceStyle &&
+           HostSelectedInterfaceStyle()==UIUserInterfaceStyleUnspecified)[self refreshDockColors];
         CGFloat fadeRise=showMiniBar ? pageBottomInset-tabContentInset+12 : 0;
         [CATransaction begin];
         [CATransaction setDisableActions:YES];

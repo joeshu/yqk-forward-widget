@@ -319,11 +319,9 @@ static inline void HostApplyThemeToWindow(UIWindow *window) {
         }
     }
     for(UIWindow *w in windows){
-        UIUserInterfaceStyle opposite=(target==UIUserInterfaceStyleDark)?UIUserInterfaceStyleLight:UIUserInterfaceStyleDark;
+        // A temporary inverted style can be captured by gradients during layout.
+        // Refresh palette-dependent layers explicitly even when the style is unchanged.
         [CATransaction begin];[CATransaction setDisableActions:YES];
-        w.overrideUserInterfaceStyle=opposite;
-        if(w.rootViewController)w.rootViewController.overrideUserInterfaceStyle=opposite;
-        [w layoutIfNeeded];
         w.overrideUserInterfaceStyle=target;
         if(w.rootViewController)w.rootViewController.overrideUserInterfaceStyle=target;
         [CATransaction commit];

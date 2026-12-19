@@ -6,6 +6,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class GlobalThemeContracts(unittest.TestCase):
+    def test_window_never_lays_out_in_the_opposite_theme(self):
+        source = (ROOT / "Sources/HostTheme.h").read_text(encoding="utf-8")
+        apply = source.split("static inline void HostApplyThemeToWindow", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("overrideUserInterfaceStyle=opposite", apply)
+        self.assertLess(apply.index("w.overrideUserInterfaceStyle=target"), apply.index("[w layoutIfNeeded]"))
+        self.assertIn("HostRefreshAppearanceLayers(w)", apply)
+
     def test_theme_palette_has_persisted_system_light_and_dark_styles(self):
         theme = (ROOT / "Sources/HostTheme.h").read_text(encoding="utf-8")
         settings = (ROOT / "Sources/SettingsViewController.m").read_text(encoding="utf-8")

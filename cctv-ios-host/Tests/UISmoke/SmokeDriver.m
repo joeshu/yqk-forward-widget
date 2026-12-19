@@ -1663,6 +1663,22 @@ static void next(NSArray *steps, NSUInteger index) {
                 check(fade.colors.count==3 && CGColorEqualToColor((__bridge CGColorRef)fade.colors.lastObject,expected.CGColor),@"dark tab bar fade follows resolved page color");
             }
             capture(self.window,@"23-global-dark-theme");
+            // Reproduce the reverse transition even on simulators starting in light mode.
+            for(NSNumber *selection in @[@1,@0,@2]){
+                theme.selectedSegmentIndex=selection.integerValue;
+                [theme sendActionsForControlEvents:UIControlEventValueChanged];
+                [self.window layoutIfNeeded];
+                UIUserInterfaceStyle style=selection.integerValue==0?self.window.traitCollection.userInterfaceStyle:
+                    (selection.integerValue==1?UIUserInterfaceStyleLight:UIUserInterfaceStyleDark);
+                UIColor *base=[HostBackground() resolvedColorWithTraitCollection:[UITraitCollection traitCollectionWithUserInterfaceStyle:style]];
+                CAGradientLayer *dock=[root valueForKey:@"bottomDockFadeGradient"];
+                NSArray *alphas=@[@0,@0.78,@0.96];
+                check(dock.colors.count==alphas.count,@"dock retains three fade stops after theme switch");
+                for(NSUInteger i=0;i<MIN(dock.colors.count,alphas.count);i++){
+                    UIColor *expected=[base colorWithAlphaComponent:[alphas[i] doubleValue]];
+                    check(CGColorEqualToColor((__bridge CGColorRef)dock.colors[i],expected.CGColor),@"all dock stops match the active theme after layout");
+                }
+            }
           }},
           ^{
             // Exercise the app's real MPV view and fullscreen controls without

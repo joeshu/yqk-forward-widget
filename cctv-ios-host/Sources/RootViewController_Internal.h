@@ -412,6 +412,7 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 @property (nonatomic, strong) UIView *playerBottomScrim;
 @property (nonatomic, strong) CAGradientLayer *playerBottomGradient;
 @property (nonatomic, strong) CAGradientLayer *bottomDockFadeGradient;
+@property (nonatomic) UIUserInterfaceStyle bottomDockResolvedStyle;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *infoLabel;
 @property (nonatomic, strong) UIView *playbackFailureOverlay;
