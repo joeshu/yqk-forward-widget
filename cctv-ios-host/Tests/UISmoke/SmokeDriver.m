@@ -208,6 +208,7 @@ extern BOOL MPVSeekRunSmokeChecks(void);
 @end
 @interface SmokePlayingAVPlayer : SmokeWaitingAVPlayer @end
 @implementation SmokePlayingAVPlayer
+- (float)rate {return 1.0f;}
 - (AVPlayerTimeControlStatus)timeControlStatus {return AVPlayerTimeControlStatusPlaying;}
 @end
 @interface SmokePrefetchController : MediaPlaybackViewController
@@ -298,7 +299,7 @@ static void SmokePlaybackPrefetchReuse(void) {
     [probe didReceiveMemoryWarning];
     check(background.cancellations==cancellations&&[probe valueForKey:@"promotedPrefetchCompletion"]!=nil,@"memory pressure preserves a promoted foreground resolution");
     NSDictionary *result=@{@"url":@"http://127.0.0.1:19876/media/fixture",@"originalURL":@"https://cdn.example/master.m3u8",@"format":@"hls",@"headers":@{@"Cookie":@"fixture=private"}};
-    background.pending(result,nil);
+    if(background.pending)background.pending(result,nil);else check(NO,@"missing promoted prefetch completion");
     check(probe.receivedResult==result&&![[probe valueForKey:@"resolving"] boolValue],@"the original prefetch completion reaches the user's selected playback");
     NSString *identity=[probe prefetchIdentityForEpisode:episodes[1]];
     [probe prepareAssetForPrefetchedResult:result identity:identity];
