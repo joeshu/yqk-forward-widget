@@ -56,6 +56,13 @@ static NSString *SettingsDecodeModeText(void) {
     return @"自动 · MPV 优先";
 }
 
+static NSString *SettingsMPVHDRModeText(void) {
+    NSString *mode=[[NSUserDefaults standardUserDefaults] stringForKey:@"cctv.mpvHDRMode.v1"]?:@"auto";
+    if([mode isEqualToString:@"edr"])return @"EDR 原生高动态范围";
+    if([mode isEqualToString:@"sdr"])return @"SDR 色调映射";
+    return @"自动检测";
+}
+
 static NSString *SettingsEPGCacheFilePath(void) {
     NSArray *dirs=NSSearchPathForDirectoriesInDomains(NSCachesDirectory,NSUserDomainMask,YES);
     return [[dirs firstObject] stringByAppendingPathComponent:@"epg-cache.json"];
@@ -379,6 +386,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
 -  (void)presentThemePicker:(nullable NSIndexPath *)ip;
 -  (void)presentPreferredQualityPicker:(nullable NSIndexPath *)ip;
 -  (void)presentDecodeModePicker:(NSIndexPath *)ip;
+- (void)presentMPVHDRModePicker:(NSIndexPath *)ip;
 -  (void)showPrivacyStatement;
 -  (void)confirmClearAllCaches;
 -  (void)copyVersionDiagnosticsFromIndexPath:(NSIndexPath *)ip;
@@ -456,6 +464,10 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         @{ @"title":@"复用原生播放器", @"detail":@"切台时复用已有播放器实例以减少重建开销", @"key":@"legacyNativePlayback", @"icon":@"backward.end", @"default":@YES, @"subgroup":@"起播加速" },
         @{ @"title":@"网络请求超时", @"detail":@"影视接口、目录抓取与搜索请求超时上限", @"key":@"cctv.networkTimeout.v1", @"segmented":@YES, @"options":@[@"10 秒",@"20 秒",@"40 秒"], @"values":@[@10,@20,@40], @"default":@20, @"icon":@"network", @"subgroup":@"网络策略" },
         @{ @"title":@"点播解码引擎偏好", @"detail":SettingsDecodeModeText(), @"action":@"defaultDecodeMode", @"icon":@"cpu", @"subgroup":@"解码策略" },
+        @{ @"title":@"直播允许 MPV 解码", @"detail":@"允许在直播异常流或特定编码下启用 MPV 内核（实验性）", @"key":@"cctv.liveAllowMPV.v1", @"icon":@"antenna.radiowaves.left.and.right", @"default":@NO, @"subgroup":@"解码策略" },
+        @{ @"title":@"MPV HDR 色彩模式", @"detail":SettingsMPVHDRModeText(), @"action":@"mpvHDRMode", @"icon":@"sun.max.trianglebadge.exclamationmark", @"subgroup":@"MPV 高级" },
+        @{ @"title":@"MPV 显示刷新同步", @"detail":@"点播启用 display-resample 减少微卡顿与音画漂移", @"key":@"cctv.mpvDisplaySync.v1", @"icon":@"display", @"default":@YES, @"subgroup":@"MPV 高级" },
+        @{ @"title":@"MPV 磁盘缓存", @"detail":@"启用本地磁盘解复用缓存以提升大码率拖放体验", @"key":@"cctv.mpvDiskCacheEnabled.v1", @"icon":@"internaldrive", @"default":@NO, @"subgroup":@"MPV 高级" },
         @{ @"title":@"SDK 详细日志（诊断）", @"detail":@"输出底层播放器 SDK 调试日志供排障分析", @"key":@"nativeSDKVerboseLogs", @"icon":@"doc.text", @"default":@NO, @"subgroup":@"底层调试" }
       ]},
       @{ @"category":@"diagnostics", @"icon":@"waveform.path.ecg", @"subtitle":@"站点健康度 · 播放内核选路 · 会话崩溃追踪", @"title":@"运行诊断与日志中心", @"footer":@"开启后记录应用启动、影视加载与播放阶段、海报失败和系统内存告警。站点与播放适配监测支持实时追踪站点连通性、容器编码、播放器内核选路及网址/流媒体探测。", @"rows":@[
@@ -1208,6 +1220,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
     if([action isEqualToString:@"defaultQuality"])return SettingsPreferredQualityText();
     if([action isEqualToString:@"streamMode"])return HostStreamModeName();
     if([action isEqualToString:@"defaultDecodeMode"])return SettingsDecodeModeText();
+    if([action isEqualToString:@"mpvHDRMode"])return SettingsMPVHDRModeText();
     if([action isEqualToString:@"defaultPlaybackRate"])return SettingsPlaybackRateText();
     if([action isEqualToString:@"defaultVideoGravity"])return SettingsVideoGravityText();
     if([action isEqualToString:@"mediaDisplay"]){
@@ -1339,6 +1352,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
     if([row[@"action"] isEqualToString:@"defaultNativeRate"])cell.detailTextLabel.text=SettingsNativeRateText();
     if([row[@"action"] isEqualToString:@"defaultQuality"])cell.detailTextLabel.text=SettingsPreferredQualityText();
     if([row[@"action"] isEqualToString:@"defaultDecodeMode"])cell.detailTextLabel.text=SettingsDecodeModeText();
+    if([row[@"action"] isEqualToString:@"mpvHDRMode"])cell.detailTextLabel.text=SettingsMPVHDRModeText();
     if([row[@"action"] isEqualToString:@"themePalette"])cell.detailTextLabel.text=[HostThemePalette currentPalette].displayName;
     if([row[@"action"] isEqualToString:@"checkUpdate"])cell.detailTextLabel.text=self.lastUpdateCheckText?:@"点按检查最新发布";
 
@@ -1491,7 +1505,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
     if(!key.length && action.length){
         if([action isEqualToString:@"defaultNativeRate"]){
-            [CCTVNativeRateController setPreferredTierID:CCTVNativeRateTierMax];
+            [CCTVNativeRateController setPreferredTierID:CCTVNativeRateTier1080P];
             if(self.onPreferenceChanged)self.onPreferenceChanged(CCTVNativePreferredRatePreferenceKey,YES);
         }else if([action isEqualToString:@"defaultQuality"]){
             [defaults setObject:@"auto" forKey:@"cctv.mediaPreferredQuality.v1"];
@@ -1646,6 +1660,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
     else if([row[@"action"] isEqualToString:@"defaultQuality"]) [self presentPreferredQualityPicker:ip];
     else if([row[@"action"] isEqualToString:@"streamMode"]) [self presentStreamModePicker:ip];
     else if([row[@"action"] isEqualToString:@"defaultDecodeMode"]) [self presentDecodeModePicker:ip];
+    else if([row[@"action"] isEqualToString:@"mpvHDRMode"]) [self presentMPVHDRModePicker:ip];
     else if([row[@"action"] isEqualToString:@"themePalette"]) [self presentThemePicker:ip];
     else if([row[@"action"] isEqualToString:@"checkUpdate"]) [self checkForUpdateFromIndexPath:ip];
     else if([row[@"action"] isEqualToString:@"openTabLive"]){if(self.onOpenTab)self.onOpenTab(0);}
@@ -1853,6 +1868,39 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
                                        sourceView:cell?:self.view];
 }
 
+- (void)presentMPVHDRModePicker:(NSIndexPath *)ip {
+    if(self.presentedViewController)return;
+    NSString *current=[[NSUserDefaults standardUserDefaults] stringForKey:@"cctv.mpvHDRMode.v1"]?:@"auto";
+    NSArray<NSDictionary *> *options=@[
+        @{@"title":@"自动检测",@"sub":@"根据片源色彩空间自动选择 EDR 或色调映射",@"val":@"自动",@"icon":@"sparkles",@"value":@"auto"},
+        @{@"title":@"EDR 原生高动态范围",@"sub":@"在支持的屏幕上输出宽色域高动态范围亮度",@"val":@"EDR",@"icon":@"sun.max.fill",@"value":@"edr"},
+        @{@"title":@"SDR 色调映射",@"sub":@"强制使用 bt.2446a 色调映射以保持亮度稳定",@"val":@"SDR",@"icon":@"sun.min",@"value":@"sdr"}
+    ];
+    NSMutableArray<HostGlassSheetAction *> *rows=[NSMutableArray array];
+    NSString *activeTitle=@"自动检测";
+    __weak typeof(self) weakSelf=self;
+    for(NSDictionary *option in options){
+        NSString *title=option[@"title"],*value=option[@"value"];
+        BOOL selected=[current isEqualToString:value];
+        if(selected)activeTitle=title;
+        [rows addObject:[HostGlassSheetAction actionWithTitle:title subtitle:option[@"sub"] value:option[@"val"] icon:option[@"icon"] tint:HostAccent() destructive:NO selected:selected handler:^{
+            SettingsViewController *owner=weakSelf;if(!owner)return;
+            [NSUserDefaults.standardUserDefaults setObject:value forKey:@"cctv.mpvHDRMode.v1"];
+            [owner.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+            if(owner.onPreferenceChanged)owner.onPreferenceChanged(@"cctv.mpvHDRMode.v1",YES);
+            UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,[NSString stringWithFormat:@"MPV HDR 色彩模式已设为%@",title]);
+        }]];
+    }
+    UITableViewCell *cell=[self.table cellForRowAtIndexPath:ip];
+    [HostGlassActionSheetViewController presentOn:self
+                                            title:@"MPV HDR 色彩模式"
+                                         subtitle:@"调整 MPV Metal 渲染管的 HDR/EDR 色彩输出策略，下一次起播生效。"
+                                        badgeText:[NSString stringWithFormat:@"当前 · %@",activeTitle]
+                                       badgeColor:HostAccent()
+                                         sections:@[[HostGlassSheetSection sectionWithTitle:@"色彩模式" actions:rows]]
+                                       sourceView:cell?:self.view];
+}
+
 - (void)presentSettingsAlert:(UIAlertController *)alert {
     if (!alert || !self.isViewLoaded || !self.view.window || self.presentedViewController) return;
     [self presentViewController:alert animated:YES completion:nil];
@@ -2002,7 +2050,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
             @"cctv.mediaKeepScreenAwake", @"allowBackgroundAudio", @"autoPiP", @"autoLoadEPG",
             @"rememberLastChannel", @"resumeLastChannel", @"cctv.mediaPreferredQuality.v1", CCTVNativePreferredRatePreferenceKey,
             @"cctv.mediaGridColumns.v1", @"cctv.mediaHome.modules.v1", @"cctv.mediaAutoPlayNext", @"cctv.mediaAutoSkipIntroOutro",
-            @"cctv.mediaPlaybackRate", @"cctv.mediaVideoGravity", HostStreamModeKey, @"cctv.mediaDecodeMode.v1", @"media.globalSearchHistoryEnabled.v1",
+            @"cctv.mediaPlaybackRate", @"cctv.mediaVideoGravity", HostStreamModeKey, @"cctv.mediaDecodeMode.v1", @"cctv.liveAllowMPV.v1", @"cctv.mpvHDRMode.v1", @"cctv.mpvDisplaySync.v1", @"cctv.mpvDiskCacheEnabled.v1", @"media.globalSearchHistoryEnabled.v1",
             @"fastNativeStartup", @"preloadNativeChannel", @"legacyNativePlayback",
             @"cctv.networkTimeout.v1", @"nativeSDKVerboseLogs", @"runtimeDiagnosticsEnabled", @"cctv.adaptationMonitor.enabled", @"cctv.allowPublicMediaResolvers"
         ];

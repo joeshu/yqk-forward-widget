@@ -90,12 +90,22 @@ def scoped_headers(headers, origin, url):
 class ScopedRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, response, code, message, headers, new_url):
         new_url = http_url(new_url)
+        orig_parts = urllib.parse.urlsplit(request.full_url)
+        new_parts = urllib.parse.urlsplit(new_url)
+        if orig_parts.scheme.lower() == 'https' and new_parts.scheme.lower() == 'http':
+            raise urllib.error.HTTPError(new_url, code, 'HTTPS to HTTP redirect downgrade blocked', headers, response)
         redirected = super().redirect_request(request, response, code, message, headers, new_url)
         # urllib creates a fresh Request without a method on redirects, which
         # turns HEAD into GET and can download the media during a probe.
         if redirected is not None and request.get_method() == 'HEAD':
             redirected.method = 'HEAD'
-        if redirected is not None and _origin_identity(request.full_url) != _origin_identity(new_url):
+        same_origin = _origin_identity(request.full_url) == _origin_identity(new_url)
+        upgraded_same_host = (
+            orig_parts.scheme.lower() == 'http' and (orig_parts.port or 80) == 80 and
+            new_parts.scheme.lower() == 'https' and (new_parts.port or 443) == 443 and
+            (orig_parts.hostname or '').lower() == (new_parts.hostname or '').lower()
+        )
+        if redirected is not None and not same_origin and not upgraded_same_host:
             for name in list(redirected.headers):
                 if name.lower() not in _CROSS_ORIGIN_SAFE_HEADERS:
                     redirected.remove_header(name)
@@ -215,7 +225,8 @@ class UpstreamConnectionPool:
                 except Exception:
                     pass
         conn = http_class(host, timeout=timeout, **http_conn_args)
-        self.created_count += 1
+        with self._lock:
+            self.created_count += 1
         return conn, False, key
 
     def release(self, key, conn):
@@ -587,7 +598,7 @@ def _open_with_timeout_retry(request, diagnostic_id=''):
             'upstream_host': parsed.hostname or '',
         }, separators=(',', ':')))
         time.sleep(0.15)
-        retry_opener = _DEFAULT_OPENER if use_cached_opener else urllib.request.build_opener(
+        retry_opener = opener if use_cached_opener else urllib.request.build_opener(
             ScopedRedirect(), urllib.request.HTTPSHandler(context=_DEFAULT_SSL_CONTEXT))
         return _tune_response_socket(retry_opener.open(_retry_request(request), timeout=2))
 
@@ -610,31 +621,7 @@ def _segment_directory(uri, playlist_url):
 
 
 def _drop_spliced_ad_segments(text, playlist_url):
-    """Drop discontinuity-bounded ad splices from an HLS media playlist.
-
-    Returns (filtered_text, dropped_segment_count).
-
-    Some sources splice a short promo clip into the stream: a few segments
-    from a different video directory, wrapped in #EXT-X-DISCONTINUITY
-    markers (a pre-roll, and the same clip again mid-roll). The relay
-    already rewrites every segment URI, so dropping those blocks here also
-    keeps prefetch/warmup from downloading them, and playback starts on
-    the real content instead of the ad.
-
-    A block is dropped only when ALL of these hold, so ordinary
-    multi-CDN / multi-encoding playlists are left alone:
-    - the playlist is a media playlist (has #EXTINF, no #EXT-X-STREAM-INF)
-      with at least one #EXT-X-DISCONTINUITY and no
-      #EXT-X-DISCONTINUITY-SEQUENCE (renumbering that is out of scope);
-    - at least 20 segments, and one directory holds a strict majority;
-    - the block's segments all resolve to ONE directory different from the
-      majority directory, number at least 2, at most 10% of all segments,
-      and total at most 120 seconds.
-    Kept blocks are rejoined with their discontinuity marker preserved
-    only when the neighbouring block was also kept; a marker that only
-    delimited a dropped splice is removed with it, because the remaining
-    stream is continuous.
-    """
+    """Drop discontinuity-bounded ad splices from an HLS media playlist."""
     if not isinstance(text, str) or '#EXTINF' not in text:
         return text, 0
     if '#EXT-X-STREAM-INF' in text or '#EXT-X-DISCONTINUITY-SEQUENCE' in text:
@@ -642,21 +629,24 @@ def _drop_spliced_ad_segments(text, playlist_url):
     if '#EXT-X-DISCONTINUITY' not in text:
         return text, 0
     lines = text.split('\n')
-    blocks = []  # each: {'lines': [...], 'segments': [(dir, dur)], 'had_marker': bool}
+    blocks = []  # each: {'lines': [...], 'segments': [(dir, dur)], 'had_marker': bool, 'sticky_tags': [...]}
     preamble = []  # header tags before the first segment; always kept
-    current = {'lines': [], 'segments': [], 'had_marker': False}
+    current = {'lines': [], 'segments': [], 'had_marker': False, 'sticky_tags': []}
     pending_duration = None
     seen_segment = False
     for line in lines:
         if not seen_segment and not line.startswith('#EXTINF:'):
-            if line.startswith(('#EXT-X-KEY:', '#EXT-X-MAP:', '#EXT-X-BYTERANGE:', '#EXT-X-PROGRAM-DATE-TIME:')):
+            if line.startswith(('#EXT-X-KEY:', '#EXT-X-MAP:')):
+                current['sticky_tags'].append(line)
+                current['lines'].append(line)
+            elif line.startswith(('#EXT-X-BYTERANGE:', '#EXT-X-PROGRAM-DATE-TIME:')):
                 current['lines'].append(line)
             else:
                 preamble.append(line)
             continue
         if line.startswith('#EXT-X-DISCONTINUITY'):
             blocks.append(current)
-            current = {'lines': [], 'segments': [], 'had_marker': True}
+            current = {'lines': [], 'segments': [], 'had_marker': True, 'sticky_tags': []}
             pending_duration = None
             continue
         if line.startswith('#EXTINF:'):
@@ -705,6 +695,16 @@ def _drop_spliced_ad_segments(text, playlist_url):
     if not dropped:
         return text, 0
     output = list(preamble)
+    if 0 not in kept_indexes and blocks[0].get('sticky_tags'):
+        ad_dirs = {directory for directory, _ in blocks[0]['segments']}
+        for sticky in blocks[0]['sticky_tags']:
+            uri_match = re.search(r'\bURI=(?:"([^"]+)"|\x27([^\x27]+)\x27)', sticky)
+            if not uri_match:
+                output.append(sticky)
+                continue
+            sticky_uri = uri_match.group(1) or uri_match.group(2)
+            if _segment_directory(sticky_uri, playlist_url) not in ad_dirs:
+                output.append(sticky)
     previous_kept = False
     for index, block in enumerate(blocks):
         if index not in kept_indexes:
@@ -994,8 +994,8 @@ class MediaRelay:
                 self.diagnosed_manifests.discard(removed)
             return token
 
-    def register_dash(self, url, headers, diagnostic_id='', resource_scope='', validate=True):
-        session = DashSession(self, url, headers, diagnostic_id, resource_scope)
+    def register_dash(self, url, headers, diagnostic_id='', resource_scope='', validate=True, clearkey_keys=None):
+        session = DashSession(self, url, headers, diagnostic_id, resource_scope, clearkey_keys=clearkey_keys)
         # Validate before returning HLS metadata. Unsupported MPDs can still be
         # handed to the original DASH engine by the caller.
         if validate:
@@ -1077,6 +1077,12 @@ class MediaRelay:
         text, dropped_ad_segments = _drop_spliced_ad_segments(text, url)
         if dropped_ad_segments:
             self.ad_segments_dropped += dropped_ad_segments
+            print('[CCTVHostMediaRelay] ' + json.dumps({
+                'event': 'media_relay_manifest_readable',
+                'request_id': diagnostic_id or '',
+                'ad_segments_dropped': dropped_ad_segments,
+                'upstream_host': parent.hostname or '',
+            }, separators=(',', ':')))
         # Delivery directives apply to manifest reloads, not media/key requests.
         inherited_query = '&'.join(item for item in parent.query.split('&') if item and urllib.parse.unquote(item.split('=', 1)[0]) not in ('_HLS_msn', '_HLS_part', '_HLS_skip'))
         # Match FFmpeg's default live_start_index=-3 on ordinary sliding
@@ -1169,8 +1175,16 @@ class MediaRelay:
                 variant_pending = False
             lines.append(line)
         if edge:
-            warmup_key_token, warmup_map_token, warmup_segment_token = edge[0]
-        if (warmup_key_token or warmup_map_token or warmup_segment_token) and self._should_speculative_warmup(parent.hostname):
+            warmup_targets = list(edge)[:1]
+            for wk, wm, ws in warmup_targets:
+                if (wk or wm or ws) and self._should_speculative_warmup(parent.hostname):
+                    executor = self._get_warmup_executor()
+                    if executor is not None:
+                        try:
+                            self._schedule_manifest_warmup(executor, wk, wm, ws)
+                        except RuntimeError:
+                            pass
+        elif (warmup_key_token or warmup_map_token or warmup_segment_token) and self._should_speculative_warmup(parent.hostname):
             executor = self._get_warmup_executor()
             if executor is not None:
                 try:
@@ -1236,7 +1250,10 @@ class MediaRelay:
             headers=self._safe_refresh_headers(value.get('headers',{}))
             origin=(base.scheme.lower(),base.netloc.lower())
             key=(refreshed_url,tuple(sorted(headers.items())),origin,None,record[2],
-                 record[0][5] if len(record[0]) > 5 else False, record[0][6] if len(record[0]) > 6 else "media", record[0][7] if len(record[0]) > 7 else record[2])
+                 record[0][5] if len(record[0]) > 5 else False,
+                 record[0][6] if len(record[0]) > 6 else "media",
+                 record[0][7] if len(record[0]) > 7 else record[2],
+                 record[0][8] if len(record[0]) > 8 else ".ts")
             interval=max(0.0,min(float(value.get('refreshInterval') or record[5] or 0),3600.0))
             next_refresh=float(value.get('refreshAfter') or (time.time()+interval if interval else 0))
             updated=(key,record[1],record[2],record[3],next_refresh,interval,relative)
@@ -1554,7 +1571,7 @@ class MediaRelay:
                 handler.send_header('Content-Type', 'application/vnd.apple.mpegurl')
                 handler.send_header('Content-Length', str(len(body)))
                 handler.send_header('Cache-Control', 'no-store')
-                handler.send_header('Connection', 'close')
+                handler.send_header('Connection', self._connection_header(handler, has_content_length=True))
                 handler.end_headers()
                 if not head:
                     self._write_client(handler, body)
@@ -1574,7 +1591,7 @@ class MediaRelay:
             handler.send_header('Content-Type', 'application/octet-stream')
             handler.send_header('Content-Length', str(len(key_data)))
             handler.send_header('Cache-Control', 'no-store')
-            handler.send_header('Connection', 'close')
+            handler.send_header('Connection', self._connection_header(handler, has_content_length=True))
             handler.end_headers()
             if not head:
                 self._write_client(handler, key_data)
@@ -1594,7 +1611,7 @@ class MediaRelay:
             handler.send_header('Content-Type', 'application/vnd.apple.mpegurl')
             handler.send_header('Content-Length', str(len(rewritten)))
             handler.send_header('Cache-Control', 'no-store')
-            handler.send_header('Connection', 'close')
+            handler.send_header('Connection', self._connection_header(handler, has_content_length=True))
             handler.end_headers()
             if not head:
                 self._write_client(handler, rewritten)
@@ -1729,7 +1746,7 @@ class MediaRelay:
                     handler.send_header('Content-Type', 'application/octet-stream')
                     handler.send_header('Content-Length', str(len(cached_norm_key)))
                     handler.send_header('Cache-Control', 'no-store')
-                    handler.send_header('Connection', 'close')
+                    handler.send_header('Connection', self._connection_header(handler, has_content_length=True))
                     handler.end_headers()
                     sent = True
                     self._write_client(handler, cached_norm_key)
@@ -1748,14 +1765,15 @@ class MediaRelay:
                     handler.send_header('Content-Type', map_ct)
                     handler.send_header('Content-Length', str(len(map_bytes)))
                     handler.send_header('Cache-Control', 'no-store')
-                    handler.send_header('Connection', 'close')
+                    handler.send_header('Connection', self._connection_header(handler, has_content_length=True))
                     handler.end_headers()
                     sent = True
                     self._write_client(handler, map_bytes)
                     resource_event('completed', len(map_bytes))
                     return
             prefetched_prefix = b''
-            if resource_kind == 'media' and not head and not record[3] and (not range_requested or full_segment) and not expected_hls:
+            is_probe_range = (str(handler.headers.get('Range') or '')).strip().lower() in ('bytes=0-1', 'bytes=0-0')
+            if resource_kind == 'media' and not head and not record[3] and not is_probe_range and (not range_requested or full_segment) and not expected_hls:
                 with self.lock:
                     self._evict_expired_prefetched_streams_locked()
                     warm_entry = self.prefetched_segment_streams.pop((url, pairs), None)
@@ -1825,7 +1843,13 @@ class MediaRelay:
                     raise RelayFailure('manifest_too_large')
                 if expected_bytes is not None and len(body) < expected_bytes:
                     raise RelayFailure('upstream_body_truncated')
-                text = body.decode('utf-8-sig')
+                try:
+                    text = body.decode('utf-8-sig')
+                except UnicodeDecodeError:
+                    try:
+                        text = body.decode('gb18030')
+                    except UnicodeDecodeError:
+                        text = body.decode('utf-8', errors='replace')
                 if not text.lstrip().startswith('#EXTM3U'):
                     raise RelayFailure('manifest_invalid')
                 if not urllib.parse.urlsplit(final_url).query:
@@ -1861,7 +1885,7 @@ class MediaRelay:
                 handler.send_header('Content-Type', 'application/octet-stream')
                 handler.send_header('Content-Length', str(len(norm_key)))
                 handler.send_header('Cache-Control', 'no-store')
-                handler.send_header('Connection', 'close')
+                handler.send_header('Connection', self._connection_header(handler, has_content_length=True))
                 handler.end_headers()
                 sent = True
                 self._write_client(handler, norm_key)
@@ -1912,16 +1936,22 @@ class MediaRelay:
             received_bytes = len(prefix)
             stripped_diff = 0
             override_ct = None
-            # A partial response is already a selection of source bytes. Any
-            # prefix removal/unwrapping would corrupt BYTERANGE offsets and
-            # contradict Content-Range; transformations apply only to full GETs.
             if not head and token in self.segments and resource_kind == 'media' and response.status == 200:
                 first_chunk = prefix + read_stream_chunk(65536) if not prefix else prefix
                 prefix = b''
                 received_bytes = len(first_chunk)
                 if first_chunk.startswith(b'\x89PNG\r\n\x1a\n') and (b'roUd' in first_chunk[:256] or 'rou.video' in final_url.lower()):
-                    raw_png = first_chunk + response.read(16 * 1024 * 1024 + 1 - len(first_chunk))
-                    unwrapped = self._unwrap_rou_png_bytes(raw_png) if len(raw_png) <= 16 * 1024 * 1024 else None
+                    png_parts = [first_chunk]
+                    png_total = len(first_chunk)
+                    png_limit = 16 * 1024 * 1024
+                    while png_total <= png_limit:
+                        piece = read_stream_chunk(65536)
+                        if not piece:
+                            break
+                        png_total += len(piece)
+                        png_parts.append(piece)
+                    raw_png = b''.join(png_parts)
+                    unwrapped = self._unwrap_rou_png_bytes(raw_png) if png_total <= png_limit else None
                     if unwrapped is not None:
                         resource_event('byte', len(unwrapped))
                         u_mime = 'video/mp2t' if (len(unwrapped) > 376 and unwrapped[0] == 0x47 and unwrapped[188] == 0x47) else ('video/mp4' if unwrapped[4:8] in (b'ftyp', b'styp', b'moof', b'moov') else 'application/octet-stream')
@@ -1929,7 +1959,7 @@ class MediaRelay:
                         handler.send_header('Content-Type', u_mime)
                         handler.send_header('Content-Length', str(len(unwrapped)))
                         handler.send_header('Cache-Control', 'no-store')
-                        handler.send_header('Connection', 'close')
+                        handler.send_header('Connection', self._connection_header(handler, has_content_length=True))
                         handler.end_headers()
                         sent = True
                         self._write_client(handler, unwrapped)
@@ -2004,6 +2034,7 @@ class MediaRelay:
                         resource_event('byte', received_bytes)
                     self._write_client(handler, chunk)
                 if not self.stopping.is_set() and expected_bytes is not None and received_bytes < expected_bytes:
+                    handler.close_connection = True
                     raise RelayFailure('upstream_body_truncated')
                 if not self.stopping.is_set(): resource_event('completed', received_bytes)
         except RelayClientDisconnected as error:

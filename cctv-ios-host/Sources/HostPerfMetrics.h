@@ -84,6 +84,13 @@ FOUNDATION_EXPORT NSUInteger const HostPerfMetricsRingCapacity;
 /// Generic perf mark (name is prefixed with "perf_" when missing).
 - (void)recordMark:(NSString *)name fields:(nullable NSDictionary<NSString *, id> *)fields;
 
+/// Wave 2: Rebuffer / stall duration and seek latency counters.
+@property(nonatomic, readonly) NSUInteger rebufferCount;
+@property(nonatomic, readonly) double totalRebufferMs;
+@property(nonatomic, readonly) double avgSeekMs;
+- (void)recordPlaybackStallDuration:(NSTimeInterval)durationSeconds engine:(nullable NSString *)engine;
+- (void)recordSeekLatencyMs:(double)latencyMs engine:(nullable NSString *)engine;
+
 /// Snapshot of the ring buffer, oldest first.
 - (NSArray<NSDictionary<NSString *, id> *> *)recentEntries;
 /// Summary dictionary: launch milestones, per-engine first-frame stats, switch stats,

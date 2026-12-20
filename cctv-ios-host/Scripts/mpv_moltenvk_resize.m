@@ -110,7 +110,7 @@ static int moltenvk_control(struct ra_ctx *ctx, int *events, int request, void *
 // normal frame deadlines and explicit VO wakeups still take precedence.
 static void moltenvk_wait_events(struct ra_ctx *ctx, int64_t until_time_ns)
 {
-    int64_t poll_until = mp_time_ns() + MP_TIME_MS_TO_NS(100);
+    int64_t poll_until = mp_time_ns() + MP_TIME_MS_TO_NS(500);
     if (until_time_ns < poll_until)
         poll_until = until_time_ns;
     vo_wait_default(ctx->vo, poll_until);

@@ -57,6 +57,41 @@ NSNotificationName const LocalMediaStoreDidChangeNotification = @"LocalMediaStor
 - (void)notifyChange {@synchronized(self){self.cachedState=@{@"importing":@(self.importing),@"stopRequested":@(self.stopRequested),@"completed":@(self.completedCount),@"total":@(self.totalCount),@"currentFileName":self.currentFileName?:@"",@"failureCount":@(self.lastFailureCount),@"duplicateCount":@(self.lastDuplicateCount)};}dispatch_async(dispatch_get_main_queue(),^{[NSNotificationCenter.defaultCenter postNotificationName:LocalMediaStoreDidChangeNotification object:self];});}
 + (NSString *)displayNameForFileURL:(NSURL *)url {NSString *name=url.lastPathComponent?:@"媒体文件";if(name.length>37&&[name characterAtIndex:36]=='-')return [name substringFromIndex:37];return name;}
 - (BOOL)isCopiedFileURL:(NSURL *)url {NSURL *candidate=url.URLByStandardizingPath;if(!candidate.isFileURL)return NO;return [candidate.URLByDeletingLastPathComponent.path isEqualToString:self.directory.path];}
+- (BOOL)isTrustedLocalMediaURL:(NSURL *)url {
+    if(!url||!url.isFileURL)return NO;
+    NSString *resolvedPath=url.URLByResolvingSymlinksInPath.path;
+    if(!resolvedPath.length)return NO;
+    NSString *root=[self.directory.URLByResolvingSymlinksInPath.path stringByAppendingString:@"/"];
+    if([resolvedPath hasPrefix:root])return YES;
+    NSArray<NSURL *> *mounted=nil;
+    @synchronized(self){mounted=self.cachedMountedURLs;}
+    for(NSURL *item in mounted){
+        if([item.URLByResolvingSymlinksInPath.path isEqualToString:resolvedPath]||[item.URLByStandardizingPath.path isEqualToString:url.URLByStandardizingPath.path])return YES;
+    }
+    return NO;
+}
+- (NSArray<NSDictionary<NSString *, NSString *> *> *)sidecarSubtitlesForMediaURL:(NSURL *)url {
+    if(!url||!url.isFileURL)return @[];
+    BOOL scoped=[url startAccessingSecurityScopedResource];
+    NSURL *folder=url.URLByDeletingLastPathComponent;
+    NSString *display=[LocalMediaStore displayNameForFileURL:url];
+    NSString *stem=display.stringByDeletingPathExtension.lowercaseString;
+    NSString *rawStem=url.lastPathComponent.stringByDeletingPathExtension.lowercaseString;
+    NSSet<NSString *> *subExts=[NSSet setWithArray:@[@"srt",@"ass",@"ssa",@"vtt"]];
+    NSMutableArray<NSDictionary<NSString *, NSString *> *> *found=[NSMutableArray array];
+    NSArray<NSURL *> *entries=[NSFileManager.defaultManager contentsOfDirectoryAtURL:folder includingPropertiesForKeys:@[NSURLIsRegularFileKey] options:NSDirectoryEnumerationSkipsHiddenFiles error:nil]?:@[];
+    for(NSURL *entry in entries){
+        NSString *ext=entry.pathExtension.lowercaseString?:@"";
+        if(![subExts containsObject:ext])continue;
+        NSString *entryStem=[LocalMediaStore displayNameForFileURL:entry].stringByDeletingPathExtension.lowercaseString;
+        NSString *entryRawStem=entry.lastPathComponent.stringByDeletingPathExtension.lowercaseString;
+        BOOL matches=(stem.length&&([entryStem isEqualToString:stem]||[entryStem hasPrefix:[stem stringByAppendingString:@"."]]))||
+                     (rawStem.length&&([entryRawStem isEqualToString:rawStem]||[entryRawStem hasPrefix:[rawStem stringByAppendingString:@"."]]));
+        if(matches)[found addObject:@{@"url":entry.absoluteString,@"name":entry.lastPathComponent?:@"字幕",@"ext":ext}];
+    }
+    if(scoped)[url stopAccessingSecurityScopedResource];
+    return found.copy;
+}
 - (BOOL)stopWasRequested {@synchronized(self){return self.stopRequested;}}
 - (NSString *)safeNameForURL:(NSURL *)url {
     NSString *name=url.lastPathComponent.length?url.lastPathComponent:@"media";NSString *stem=name.stringByDeletingPathExtension,*extension=name.pathExtension;

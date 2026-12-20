@@ -519,12 +519,12 @@ static BOOL ExtractZip(NSData *data,NSString *directory,NSError **error){
             if(![ruleData writeToFile:[package stringByAppendingPathComponent:@"rule.json"] options:NSDataWritingAtomic error:error]||![[wrapper dataUsingEncoding:NSUTF8StringEncoding] writeToFile:[package stringByAppendingPathComponent:@"index.js"] options:NSDataWritingAtomic error:error]||![[NSJSONSerialization dataWithJSONObject:ruleManifest options:0 error:error] writeToFile:[package stringByAppendingPathComponent:@"cctvhost.json"] options:NSDataWritingAtomic error:error])return nil;
         }
         else if(serverConnection){
-            if(![@[@"emby",@"jellyfin",@"xtream",@"webdav",@"smb"] containsObject:connection[@"type"]]){PackageError(error,@"不支持的媒体服务器类型");return nil;}
+            if(![@[@"emby",@"jellyfin",@"xtream",@"webdav",@"smb",@"plex",@"alist"] containsObject:connection[@"type"]]){PackageError(error,@"不支持的媒体服务器类型");return nil;}
             NSURL *url=[connection[@"url"] isKindOfClass:NSString.class]?[NSURL URLWithString:connection[@"url"]]:nil;
             BOOL smb=[connection[@"type"] isEqual:@"smb"];
             BOOL validScheme=smb ? ([url.scheme.lowercaseString isEqual:@"smb"] && url.pathComponents.count>1) : [@[@"http",@"https"] containsObject:url.scheme.lowercaseString];
             if(!url.host.length||!validScheme||url.user.length||url.password.length){
-                PackageError(error,smb?@"请填写 smb://主机/共享名，仅支持访客访问":@"服务器地址必须是 HTTP/HTTPS，账号请填写到独立字段");
+                PackageError(error,smb?@"请填写 smb://主机/共享名，账号请填写到独立字段":@"服务器地址必须是 HTTP/HTTPS，账号请填写到独立字段");
                 return nil;
             }
             NSMutableDictionary *options=[NSMutableDictionary dictionary];for(NSString *key in @[@"type",@"url",@"name",@"username",@"password",@"apiKey",@"userId"]){id value=connection[key];if(value&&(![value isKindOfClass:NSString.class]||[value length]>8192)){PackageError(error,@"服务器配置字段无效");return nil;}if(value)options[key]=value;}
@@ -534,7 +534,6 @@ static BOOL ExtractZip(NSData *data,NSString *directory,NSError **error){
                 if(value.length)credentials[key]=value;
                 [options removeObjectForKey:key];
             }
-            if(smb && credentials.count){PackageError(error,@"SMB 仅支持访客共享，请移除账号和凭据");return nil;}
             if(credentials.count){
                 NSData *secret=[NSJSONSerialization dataWithJSONObject:credentials options:0 error:error];
                 if(!secret || !HostSecureStoreWrite(@"media-server",identifier,secret)){PackageError(error,@"无法安全保存媒体服务器凭据，请检查设备钥匙串后重试");return nil;}

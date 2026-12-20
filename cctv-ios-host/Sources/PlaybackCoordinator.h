@@ -15,6 +15,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)sessionSupportsSkipInterval;
 /// B5：按秒数偏移跳转（正数快进，负数快退），返回是否接受。
 - (BOOL)sessionSkipByInterval:(NSTimeInterval)delta;
+/// 锁屏进度拖动：跳转至绝对秒数。
+- (BOOL)sessionSeekToTime:(NSTimeInterval)time;
+/// 锁屏倍速切换。
+- (BOOL)sessionSetRate:(float)rate;
 @end
 @interface PlaybackCoordinator : NSObject
 @property(nonatomic,weak,readonly,nullable) id<PlaybackSession> currentSession;
@@ -27,5 +31,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (MPRemoteCommandHandlerStatus)togglePlayPause;
 - (MPRemoteCommandHandlerStatus)step:(NSInteger)direction;
 - (MPRemoteCommandHandlerStatus)skipByInterval:(NSTimeInterval)delta;
+- (MPRemoteCommandHandlerStatus)seekToTime:(NSTimeInterval)time;
+- (MPRemoteCommandHandlerStatus)setRate:(float)rate;
 @end
 NS_ASSUME_NONNULL_END

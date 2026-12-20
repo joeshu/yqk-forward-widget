@@ -749,7 +749,7 @@ static const NSUInteger MediaAdaptationProbeByteLimit = 4096;
 - (NSDictionary *)playerAdaptationSummary {
     NSArray<NSDictionary *> *all = [self allRecords];
     NSUInteger total = all.count, okCount = 0;
-    NSUInteger avCount = 0, cicadaCount = 0, cencCount = 0, relayCount = 0, dashCount = 0, webCount = 0, jarBridgeCount = 0, catalogCount = 0;
+    NSUInteger avCount = 0, mpvCount = 0, cicadaCount = 0, cencCount = 0, relayCount = 0, dashCount = 0, webCount = 0, jarBridgeCount = 0, catalogCount = 0;
     for (NSDictionary *rec in all) {
         if ([rec[@"success"] boolValue]) okCount++;
         NSString *eng = CCTVMonitorSafeString(rec[@"playerEngine"]).lowercaseString;
@@ -757,7 +757,8 @@ static const NSUInteger MediaAdaptationProbeByteLimit = 4096;
         NSString *fmt = CCTVMonitorSafeString(rec[@"format"]).lowercaseString;
         NSString *proto = CCTVMonitorSafeString(rec[@"protocol"]).lowercaseString;
         NSString *kind = CCTVMonitorSafeString(rec[@"kind"]).lowercaseString;
-        if ([eng containsString:@"cicada"] || [eng containsString:@"cnplayer"]) cicadaCount++;
+        if ([eng containsString:@"mpv"]) mpvCount++;
+        else if ([eng containsString:@"cicada"] || [eng containsString:@"cnplayer"]) cicadaCount++;
         else if ([eng containsString:@"avplayer"]) avCount++;
         else if ([eng containsString:@"web"]) webCount++;
         if ([route containsString:@"cenc"] || [route containsString:@"local-proxy"] || [fmt containsString:@"cenc"]) cencCount++;
@@ -770,6 +771,7 @@ static const NSUInteger MediaAdaptationProbeByteLimit = 4096;
         @"totalRecords": @(total),
         @"successRecords": @(okCount),
         @"avPlayerCount": @(avCount),
+        @"mpvPlayerCount": @(mpvCount),
         @"cicadaPlayerCount": @(cicadaCount),
         @"cencProxyCount": @(cencCount),
         @"mediaRelayCount": @(relayCount),

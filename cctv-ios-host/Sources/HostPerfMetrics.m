@@ -457,6 +457,44 @@ static NSNumber *HostPerfMilliseconds(NSTimeInterval seconds) {
     return dict;
 }
 
+#pragma mark - Wave 2 Stall & Seek Latency
+
+static NSUInteger gRebufferCount = 0;
+static double gTotalRebufferMs = 0.0;
+static NSUInteger gSeekCount = 0;
+static double gTotalSeekMs = 0.0;
+
+- (NSUInteger)rebufferCount {
+    @synchronized (self) { return gRebufferCount; }
+}
+
+- (double)totalRebufferMs {
+    @synchronized (self) { return gTotalRebufferMs; }
+}
+
+- (double)avgSeekMs {
+    @synchronized (self) { return gSeekCount > 0 ? (gTotalSeekMs / (double)gSeekCount) : 0.0; }
+}
+
+- (void)recordPlaybackStallDuration:(NSTimeInterval)durationSeconds engine:(nullable NSString *)engine {
+    if (!isfinite(durationSeconds) || durationSeconds <= 0) return;
+    double ms = durationSeconds * 1000.0;
+    @synchronized (self) {
+        gRebufferCount += 1;
+        gTotalRebufferMs += ms;
+    }
+    [self emit:@"perf_playback_stall" fields:@{@"engine": engine ?: @"unknown", @"stall_ms": @(llround(ms))}];
+}
+
+- (void)recordSeekLatencyMs:(double)latencyMs engine:(nullable NSString *)engine {
+    if (!isfinite(latencyMs) || latencyMs < 0) return;
+    @synchronized (self) {
+        gSeekCount += 1;
+        gTotalSeekMs += latencyMs;
+    }
+    [self emit:@"perf_playback_seek" fields:@{@"engine": engine ?: @"unknown", @"seek_ms": @(llround(latencyMs))}];
+}
+
 #pragma mark - Export
 
 - (NSArray<NSDictionary<NSString *, id> *> *)recentEntries {
@@ -478,6 +516,9 @@ static NSNumber *HostPerfMilliseconds(NSTimeInterval seconds) {
         summary[@"launch"] = [self.milestones copy];
         summary[@"first_frame_by_engine"] = frames;
         summary[@"channel_switch"] = [self.switchStats copy];
+        summary[@"rebuffer_count"] = @(gRebufferCount);
+        summary[@"total_rebuffer_ms"] = @(llround(gTotalRebufferMs));
+        summary[@"avg_seek_ms"] = @(gSeekCount > 0 ? llround(gTotalSeekMs / (double)gSeekCount) : 0);
         summary[@"attempts"] = [self attemptSummary];
         summary[@"recent"] = [self.ring copy];
     }

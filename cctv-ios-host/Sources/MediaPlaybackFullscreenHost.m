@@ -1,8 +1,10 @@
 #import "MediaPlaybackFullscreenHost.h"
 #import "MediaPlaybackCicadaControls.h"
 #import "PlaybackOverlayController.h"
+#import "HostPlayerStatsHUDView.h"
 #import "HostTheme.h"
 #import "RuntimeDiagnostics.h"
+#import <AVKit/AVKit.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <math.h>
 
@@ -16,16 +18,31 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     FullscreenPanModeVolume
 };
 
+static NSString *FullscreenFormatDuration(NSTimeInterval seconds) {
+    NSInteger s = MAX(0, (NSInteger)llround(isfinite(seconds) ? seconds : 0));
+    if (s >= 3600) {
+        return [NSString stringWithFormat:@"%02ld:%02ld:%02ld", (long)(s / 3600), (long)((s % 3600) / 60), (long)(s % 60)];
+    }
+    return [NSString stringWithFormat:@"%02ld:%02ld", (long)(s / 60), (long)(s % 60)];
+}
+
 // The playback controller owns the session. This host presents the render view,
-// reparented full controls (F1), gestures (F2), screen lock (F3), and stats HUD (F8).
+// reparented full controls (F1), gestures (F2), screen lock (F3), stats HUD (F8),
+// pinch zoom, cumulative multi-tap seek, preview thumbnail, auto-next countdown,
+// drawer/AirPlay/DLNA buttons, and hardware keyboard shortcuts.
 @interface MediaPlaybackFullscreenHost () <UIGestureRecognizerDelegate>
 @property(nonatomic,strong,readwrite) UIButton *closeButton;
 @property(nonatomic,strong,readwrite) UIButton *lockButton;
 @property(nonatomic,strong,readwrite) UIButton *pipButton;
+@property(nonatomic,strong,readwrite) UIButton *drawerButton;
+@property(nonatomic,strong,readwrite) UIButton *dlnaButton;
+@property(nonatomic,strong) AVRoutePickerView *airPlayPicker;
 @property(nonatomic,strong) UIButton *playPauseButton;
 @property(nonatomic,weak) MediaPlaybackCicadaControls *attachedControls;
 @property(nonatomic,strong) PlaybackOverlayController *overlayController;
 @property(nonatomic,assign,readwrite) BOOL controlsLocked;
+@property(nonatomic,assign,readwrite) CGFloat videoZoomScale;
+@property(nonatomic,assign) CGFloat pinchStartScale;
 @property(nonatomic,assign) BOOL controlsHidden;
 @property(nonatomic,assign) BOOL playingNow;
 @property(nonatomic) BOOL closing;
@@ -35,48 +52,72 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
 @property(nonatomic) BOOL fillVideo;
 @property(nonatomic,weak) UIView *aspectFitRenderView;
 @property(nonatomic) CGFloat aspectFitRenderViewRatio;
-// F2: Gesture feedback pill (sibling Liquid Glass behind UILabel — never inside UILabel)
+// F2: Gesture feedback pill & scrub preview thumbnail
 @property(nonatomic,strong) UIVisualEffectView *feedbackGlass;
 @property(nonatomic,strong) UILabel *feedbackLabel;
+@property(nonatomic,strong) UIImageView *previewImageView;
+@property(nonatomic,assign) NSUInteger previewGeneration;
 @property(nonatomic,assign) NSUInteger feedbackGeneration;
+@property(nonatomic,assign) NSTimeInterval cumulativeTapSeek;
+@property(nonatomic,assign) CFTimeInterval lastTapSeekAt;
 @property(nonatomic,assign) FullscreenPanMode panMode;
 @property(nonatomic,assign) CGPoint panStartPoint;
 @property(nonatomic,assign) NSTimeInterval panStartPosition;
 @property(nonatomic,assign) NSTimeInterval panTargetPosition;
+@property(nonatomic,assign) CFTimeInterval lastPreviewSeekEmitAt;
 @property(nonatomic,assign) CGFloat panStartBrightness;
 @property(nonatomic,assign) float panStartVolume;
 @property(nonatomic,strong) MPVolumeView *hiddenVolumeView;
 @property(nonatomic,assign) BOOL longPressActive;
-// F8: Monospace stats HUD (sibling Liquid Glass behind UILabel — never inside UILabel)
-@property(nonatomic,strong) UIVisualEffectView *statsGlass;
-@property(nonatomic,strong) UILabel *statsLabel;
+// F8: Rich Nerd Stats HUD (default OFF)
+@property(nonatomic,strong) HostPlayerStatsHUDView *statsHUD;
 @property(nonatomic,strong,nullable) NSTimer *statsTimer;
+// Auto-next countdown pill
+@property(nonatomic,strong) UIVisualEffectView *countdownGlass;
+@property(nonatomic,strong) UILabel *countdownLabel;
+@property(nonatomic,strong) UIButton *countdownConfirmButton;
+@property(nonatomic,strong) UIButton *countdownCancelButton;
+@property(nonatomic,strong,nullable) NSTimer *countdownTimer;
+@property(nonatomic,assign) NSInteger countdownRemaining;
+@property(nonatomic,copy,nullable) dispatch_block_t countdownConfirmAction;
+@property(nonatomic,copy,nullable) dispatch_block_t countdownCancelAction;
+@property(nonatomic,copy,nullable) NSString *countdownNextTitle;
 - (void)closeFullscreen;
 - (void)notifyClosed;
 - (void)refreshStatsHUD;
 - (void)applyOverlayVisibility:(BOOL)visible;
 - (void)syncStatsHUDTimer;
 - (void)showFeedback:(NSString *)text;
+- (void)openDrawerTapped;
+- (void)openDLNACastTapped;
+- (void)handlePinch:(UIPinchGestureRecognizer *)pinch;
+- (void)applyRenderLayout;
+- (void)confirmAutoNextTapped;
+- (void)cancelAutoNextTapped;
+- (void)updateCountdownLabel;
 @end
 
 @implementation MediaPlaybackFullscreenHost
 
 - (BOOL)shouldAutorotate { return YES; }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAllButUpsideDown; }
+- (BOOL)canBecomeFirstResponder { return YES; }
 
 - (void)dealloc {
     [self.statsTimer invalidate];
+    [self.countdownTimer invalidate];
     [self.overlayController invalidate];
     [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    self.videoZoomScale = 1.0;
     self.view.backgroundColor = UIColor.blackColor;
     self.view.accessibilityViewIsModal = YES;
     self.view.clipsToBounds = YES;
 
-    // F2: Single tap, double tap (±10s), long press (3x), pan (seek/brightness/volume)
+    // F2: Single tap, double tap (center play/pause, sides cumulative ±10s), long press (3x), pan, pinch
     UITapGestureRecognizer *singleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleSingleTap:)];
     singleTap.cancelsTouchesInView = NO;
     singleTap.delegate = self;
@@ -98,10 +139,15 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     pan.cancelsTouchesInView = NO;
     pan.delegate = self;
 
+    UIPinchGestureRecognizer *pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(handlePinch:)];
+    pinch.cancelsTouchesInView = NO;
+    pinch.delegate = self;
+
     [self.view addGestureRecognizer:singleTap];
     [self.view addGestureRecognizer:doubleTap];
     [self.view addGestureRecognizer:longPress];
     [self.view addGestureRecognizer:pan];
+    [self.view addGestureRecognizer:pinch];
 
     // Hidden MPVolumeView for F2 right-side vertical volume gesture
     self.hiddenVolumeView = [[MPVolumeView alloc] initWithFrame:CGRectMake(-1000, -1000, 1, 1)];
@@ -109,7 +155,6 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     self.hiddenVolumeView.userInteractionEnabled = NO;
     [self.view addSubview:self.hiddenVolumeView];
 
-    // Top-right close button
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
     close.translatesAutoresizingMaskIntoConstraints = NO;
     HostStyleVideoOverlayGlassButton(close, 22.0);
@@ -121,7 +166,6 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     [self.view addSubview:close];
     self.closeButton = close;
 
-    // F3: Top-right lock button beside close button
     UIButton *lockBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     lockBtn.translatesAutoresizingMaskIntoConstraints = NO;
     HostStyleVideoOverlayGlassButton(lockBtn, 22.0);
@@ -133,19 +177,6 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     [lockBtn addTarget:self action:@selector(toggleLockTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:lockBtn];
     self.lockButton = lockBtn;
-
-    UIButton *pip=[UIButton buttonWithType:UIButtonTypeSystem];
-    pip.translatesAutoresizingMaskIntoConstraints=NO;
-    HostStyleVideoOverlayGlassButton(pip, 22.0);
-    HostInstallPressFeedback(pip);
-    [pip setImage:[UIImage systemImageNamed:@"pip.enter"] forState:UIControlStateNormal];
-    pip.accessibilityLabel=@"画中画";
-    pip.accessibilityIdentifier=@"media-fullscreen-pip";
-    pip.accessibilityHint=@"开启或退出画中画";
-    pip.hidden=YES;
-    [pip addTarget:self action:@selector(togglePiPTapped) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:pip];
-    self.pipButton=pip;
 
     UIButton *scale = [UIButton buttonWithType:UIButtonTypeSystem];
     scale.translatesAutoresizingMaskIntoConstraints = NO;
@@ -160,9 +191,52 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     [self.view addSubview:scale];
     self.scaleButton = scale;
 
-    // Fallback play/pause button (hidden when full MediaPlaybackCicadaControls is attached via F1)
-    UIButton *playPause=[UIButton buttonWithType:UIButtonTypeSystem];
-    playPause.translatesAutoresizingMaskIntoConstraints=NO;
+    UIButton *pip = [UIButton buttonWithType:UIButtonTypeSystem];
+    pip.translatesAutoresizingMaskIntoConstraints = NO;
+    HostStyleVideoOverlayGlassButton(pip, 22.0);
+    HostInstallPressFeedback(pip);
+    [pip setImage:[UIImage systemImageNamed:@"pip.enter"] forState:UIControlStateNormal];
+    pip.accessibilityLabel = @"画中画";
+    pip.accessibilityIdentifier = @"media-fullscreen-pip";
+    pip.accessibilityHint = @"开启或退出画中画";
+    pip.hidden = YES;
+    [pip addTarget:self action:@selector(togglePiPTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:pip];
+    self.pipButton = pip;
+
+    UIButton *drawer = [UIButton buttonWithType:UIButtonTypeSystem];
+    drawer.translatesAutoresizingMaskIntoConstraints = NO;
+    HostStyleVideoOverlayGlassButton(drawer, 22.0);
+    HostInstallPressFeedback(drawer);
+    [drawer setImage:[UIImage systemImageNamed:@"sidebar.right"] forState:UIControlStateNormal];
+    drawer.accessibilityLabel = @"播放抽屉";
+    drawer.accessibilityIdentifier = @"media-fullscreen-drawer";
+    [drawer addTarget:self action:@selector(openDrawerTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:drawer];
+    self.drawerButton = drawer;
+
+    UIButton *dlna = [UIButton buttonWithType:UIButtonTypeSystem];
+    dlna.translatesAutoresizingMaskIntoConstraints = NO;
+    HostStyleVideoOverlayGlassButton(dlna, 22.0);
+    HostInstallPressFeedback(dlna);
+    [dlna setImage:[UIImage systemImageNamed:@"tv.badge.wifi"] forState:UIControlStateNormal];
+    dlna.accessibilityLabel = @"DLNA 投屏";
+    dlna.accessibilityIdentifier = @"media-fullscreen-dlna";
+    [dlna addTarget:self action:@selector(openDLNACastTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:dlna];
+    self.dlnaButton = dlna;
+
+    AVRoutePickerView *airPlay = [AVRoutePickerView new];
+    airPlay.translatesAutoresizingMaskIntoConstraints = NO;
+    airPlay.tintColor = UIColor.whiteColor;
+    airPlay.activeTintColor = HostAccent();
+    airPlay.accessibilityLabel = @"AirPlay 隔空播放";
+    airPlay.accessibilityIdentifier = @"media-fullscreen-airplay";
+    [self.view addSubview:airPlay];
+    self.airPlayPicker = airPlay;
+
+    UIButton *playPause = [UIButton buttonWithType:UIButtonTypeSystem];
+    playPause.translatesAutoresizingMaskIntoConstraints = NO;
     HostStyleVideoOverlayGlassButton(playPause, 24.0);
     HostInstallPressFeedback(playPause);
     playPause.accessibilityIdentifier = @"media-cicada-fullscreen-playpause";
@@ -170,7 +244,6 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     [self.view addSubview:playPause];
     self.playPauseButton = playPause;
 
-    // F2: Gesture feedback pill (sibling glass behind UILabel — never inside UILabel)
     self.feedbackGlass = HostMakeLiquidGlassView(YES, NO, [UIColor colorWithWhite:0.06 alpha:0.56], 16.0);
     self.feedbackGlass.translatesAutoresizingMaskIntoConstraints = NO;
     self.feedbackGlass.userInteractionEnabled = NO;
@@ -190,26 +263,52 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     self.feedbackLabel.accessibilityIdentifier = @"media-fullscreen-gesture-feedback";
     [self.view addSubview:self.feedbackLabel];
 
-    // F8: Stats HUD in top-left corner (sibling glass behind UILabel, default OFF)
-    self.statsGlass = HostMakeLiquidGlassView(YES, NO, [UIColor colorWithWhite:0.06 alpha:0.58], 10.0);
-    self.statsGlass.translatesAutoresizingMaskIntoConstraints = NO;
-    self.statsGlass.userInteractionEnabled = NO;
-    self.statsGlass.hidden = YES;
-    self.statsGlass.layer.borderWidth = 0.6;
-    self.statsGlass.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.20].CGColor;
-    [self.view addSubview:self.statsGlass];
+    self.previewImageView = [UIImageView new];
+    self.previewImageView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.previewImageView.contentMode = UIViewContentModeScaleAspectFill;
+    self.previewImageView.clipsToBounds = YES;
+    self.previewImageView.layer.cornerRadius = 10.0;
+    self.previewImageView.layer.borderWidth = 0.8;
+    self.previewImageView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.35].CGColor;
+    self.previewImageView.hidden = YES;
+    self.previewImageView.userInteractionEnabled = NO;
+    [self.view addSubview:self.previewImageView];
 
-    self.statsLabel = [UILabel new];
-    self.statsLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.statsLabel.font = HostMonoCodeFont(11.0, UIFontWeightMedium);
-    self.statsLabel.adjustsFontForContentSizeCategory = YES;
-    self.statsLabel.textColor = [UIColor colorWithWhite:0.96 alpha:0.95];
-    self.statsLabel.numberOfLines = 1;
-    self.statsLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-    self.statsLabel.backgroundColor = UIColor.clearColor;
-    self.statsLabel.hidden = YES;
-    self.statsLabel.accessibilityIdentifier = @"media-fullscreen-stats-hud";
-    [self.view addSubview:self.statsLabel];
+    self.statsHUD = [HostPlayerStatsHUDView new];
+    self.statsHUD.translatesAutoresizingMaskIntoConstraints = NO;
+    self.statsHUD.accessibilityIdentifier = @"media-fullscreen-stats-hud";
+    self.statsHUD.hidden = YES;
+    [self.view addSubview:self.statsHUD];
+
+    // Auto-next 5-second countdown glass pill
+    self.countdownGlass = HostMakeLiquidGlassView(YES, YES, [UIColor colorWithWhite:0.08 alpha:0.72], 16.0);
+    self.countdownGlass.translatesAutoresizingMaskIntoConstraints = NO;
+    self.countdownGlass.hidden = YES;
+    self.countdownGlass.layer.borderWidth = 0.7;
+    self.countdownGlass.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.25].CGColor;
+    [self.view addSubview:self.countdownGlass];
+
+    self.countdownLabel = [UILabel new];
+    self.countdownLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.countdownLabel.textColor = UIColor.whiteColor;
+    self.countdownLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    [self.countdownGlass.contentView addSubview:self.countdownLabel];
+
+    self.countdownConfirmButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.countdownConfirmButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.countdownConfirmButton setTitle:@"立即播放" forState:UIControlStateNormal];
+    [self.countdownConfirmButton setTitleColor:HostAccent() forState:UIControlStateNormal];
+    self.countdownConfirmButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightBold];
+    [self.countdownConfirmButton addTarget:self action:@selector(confirmAutoNextTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.countdownGlass.contentView addSubview:self.countdownConfirmButton];
+
+    self.countdownCancelButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.countdownCancelButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.countdownCancelButton setTitle:@"取消" forState:UIControlStateNormal];
+    [self.countdownCancelButton setTitleColor:[UIColor colorWithWhite:0.85 alpha:1.0] forState:UIControlStateNormal];
+    self.countdownCancelButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    [self.countdownCancelButton addTarget:self action:@selector(cancelAutoNextTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.countdownGlass.contentView addSubview:self.countdownCancelButton];
 
     [NSLayoutConstraint activateConstraints:@[
         [close.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-12],
@@ -217,16 +316,32 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
         [close.widthAnchor constraintEqualToConstant:kHostMinTouchTarget],
         [close.heightAnchor constraintEqualToConstant:kHostMinTouchTarget],
 
-        [lockBtn.trailingAnchor constraintEqualToAnchor:close.leadingAnchor constant:-10],
+        [lockBtn.trailingAnchor constraintEqualToAnchor:close.leadingAnchor constant:-8],
         [lockBtn.centerYAnchor constraintEqualToAnchor:close.centerYAnchor],
         [lockBtn.widthAnchor constraintEqualToConstant:kHostMinTouchTarget],
         [lockBtn.heightAnchor constraintEqualToConstant:kHostMinTouchTarget],
 
-        [scale.trailingAnchor constraintEqualToAnchor:lockBtn.leadingAnchor constant:-10],
+        [scale.trailingAnchor constraintEqualToAnchor:lockBtn.leadingAnchor constant:-8],
         [scale.centerYAnchor constraintEqualToAnchor:close.centerYAnchor],
         [scale.widthAnchor constraintEqualToConstant:44],
         [scale.heightAnchor constraintEqualToConstant:44],
-        [pip.trailingAnchor constraintEqualToAnchor:scale.leadingAnchor constant:-10],
+
+        [drawer.trailingAnchor constraintEqualToAnchor:scale.leadingAnchor constant:-8],
+        [drawer.centerYAnchor constraintEqualToAnchor:close.centerYAnchor],
+        [drawer.widthAnchor constraintEqualToConstant:44],
+        [drawer.heightAnchor constraintEqualToConstant:44],
+
+        [dlna.trailingAnchor constraintEqualToAnchor:drawer.leadingAnchor constant:-8],
+        [dlna.centerYAnchor constraintEqualToAnchor:close.centerYAnchor],
+        [dlna.widthAnchor constraintEqualToConstant:44],
+        [dlna.heightAnchor constraintEqualToConstant:44],
+
+        [airPlay.trailingAnchor constraintEqualToAnchor:dlna.leadingAnchor constant:-8],
+        [airPlay.centerYAnchor constraintEqualToAnchor:close.centerYAnchor],
+        [airPlay.widthAnchor constraintEqualToConstant:40],
+        [airPlay.heightAnchor constraintEqualToConstant:40],
+
+        [pip.trailingAnchor constraintEqualToAnchor:airPlay.leadingAnchor constant:-8],
         [pip.centerYAnchor constraintEqualToAnchor:close.centerYAnchor],
         [pip.widthAnchor constraintEqualToConstant:44],
         [pip.heightAnchor constraintEqualToConstant:44],
@@ -244,16 +359,27 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
         [self.feedbackGlass.topAnchor constraintEqualToAnchor:self.feedbackLabel.topAnchor],
         [self.feedbackGlass.bottomAnchor constraintEqualToAnchor:self.feedbackLabel.bottomAnchor],
 
-        [self.statsLabel.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:22],
-        [self.statsLabel.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:14],
-        [self.statsLabel.trailingAnchor constraintLessThanOrEqualToAnchor:pip.leadingAnchor constant:-18],
-        [self.statsGlass.leadingAnchor constraintEqualToAnchor:self.statsLabel.leadingAnchor constant:-10],
-        [self.statsGlass.trailingAnchor constraintEqualToAnchor:self.statsLabel.trailingAnchor constant:10],
-        [self.statsGlass.topAnchor constraintEqualToAnchor:self.statsLabel.topAnchor constant:-5],
-        [self.statsGlass.bottomAnchor constraintEqualToAnchor:self.statsLabel.bottomAnchor constant:5]
+        [self.previewImageView.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [self.previewImageView.topAnchor constraintEqualToAnchor:self.feedbackGlass.bottomAnchor constant:8],
+        [self.previewImageView.widthAnchor constraintEqualToConstant:160],
+        [self.previewImageView.heightAnchor constraintEqualToConstant:90],
+
+        [self.statsHUD.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:14],
+        [self.statsHUD.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:12],
+        [self.statsHUD.trailingAnchor constraintLessThanOrEqualToAnchor:pip.leadingAnchor constant:-12],
+
+        [self.countdownGlass.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],
+        [self.countdownGlass.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-76],
+        [self.countdownLabel.leadingAnchor constraintEqualToAnchor:self.countdownGlass.contentView.leadingAnchor constant:14],
+        [self.countdownLabel.centerYAnchor constraintEqualToAnchor:self.countdownGlass.contentView.centerYAnchor],
+        [self.countdownConfirmButton.leadingAnchor constraintEqualToAnchor:self.countdownLabel.trailingAnchor constant:12],
+        [self.countdownConfirmButton.centerYAnchor constraintEqualToAnchor:self.countdownGlass.contentView.centerYAnchor],
+        [self.countdownCancelButton.leadingAnchor constraintEqualToAnchor:self.countdownConfirmButton.trailingAnchor constant:10],
+        [self.countdownCancelButton.trailingAnchor constraintEqualToAnchor:self.countdownGlass.contentView.trailingAnchor constant:-14],
+        [self.countdownCancelButton.centerYAnchor constraintEqualToAnchor:self.countdownGlass.contentView.centerYAnchor],
+        [self.countdownGlass.heightAnchor constraintEqualToConstant:42]
     ]];
 
-    // F1: 3-second auto-hide overlay controller (VoiceOver-aware)
     self.overlayController = [PlaybackOverlayController new];
     __weak typeof(self) weakSelf = self;
     self.overlayController.onVisibilityChanged = ^(BOOL visible) {
@@ -268,6 +394,12 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(statsPreferenceChanged:) name:MediaPlaybackStatsHUDPreferenceDidChangeNotification object:nil];
     [self syncStatsHUDTimer];
 }
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self becomeFirstResponder];
+}
+
 #pragma mark - F1 Full Controls Reparenting
 
 - (void)attachControls:(MediaPlaybackCicadaControls *)controls {
@@ -281,23 +413,20 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     self.playPauseButton.hidden = YES;
     controls.view.hidden = self.controlsLocked || self.controlsHidden;
     [self.view bringSubviewToFront:controls.view];
-    [self.view bringSubviewToFront:self.closeButton];
-    [self.view bringSubviewToFront:self.lockButton];
-    [self.view bringSubviewToFront:self.pipButton];
-    [self.view bringSubviewToFront:self.feedbackGlass];
-    [self.view bringSubviewToFront:self.feedbackLabel];
-    if (self.view.subviews.lastObject != self.statsLabel && !self.attachedControls.menuPresented) {
-        [self.view bringSubviewToFront:self.statsGlass];
-        [self.view bringSubviewToFront:self.statsLabel];
+    for (UIView *v in @[self.closeButton, self.lockButton, self.scaleButton, self.drawerButton, self.dlnaButton, self.airPlayPicker, self.pipButton, self.feedbackGlass, self.feedbackLabel, self.previewImageView, self.countdownGlass]) {
+        [self.view bringSubviewToFront:v];
+    }
+    if (!self.statsHUD.hidden && !self.attachedControls.menuPresented) {
+        [self.view bringSubviewToFront:self.statsHUD];
     }
     [self.overlayController show];
 }
 
 - (void)toggleControlsVisibility {
-    if(UIAccessibilityIsVoiceOverRunning())return;
-    self.controlsHidden=!self.controlsHidden;
-    NSMutableArray<UIView *> *hud=[NSMutableArray arrayWithObjects:self.closeButton, self.scaleButton, self.playPauseButton, nil];
-    if(self.pipButton&&!self.pipButton.hidden)[hud addObject:self.pipButton];
+    if (UIAccessibilityIsVoiceOverRunning()) return;
+    self.controlsHidden = !self.controlsHidden;
+    NSMutableArray<UIView *> *hud = [NSMutableArray arrayWithObjects:self.closeButton, self.scaleButton, self.drawerButton, self.dlnaButton, self.airPlayPicker, self.playPauseButton, nil];
+    if (self.pipButton && !self.pipButton.hidden) [hud addObject:self.pipButton];
     HostAnimateHUDVisibility(hud, self.controlsHidden);
 }
 
@@ -313,15 +442,14 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
 - (void)applyOverlayVisibility:(BOOL)visible {
     self.controlsHidden = !visible;
     if (self.controlsLocked) {
-        self.scaleButton.alpha = 0.0;
-        self.closeButton.alpha = 0.0;
-        self.playPauseButton.alpha = 0.0;
-        self.pipButton.alpha = 0.0;
+        for (UIView *v in @[self.scaleButton, self.drawerButton, self.dlnaButton, self.airPlayPicker, self.closeButton, self.playPauseButton, self.pipButton]) {
+            v.alpha = 0.0;
+        }
         self.attachedControls.view.hidden = YES;
         self.lockButton.alpha = visible ? 1.0 : 0.35;
         return;
     }
-    NSMutableArray<UIView *> *targets = [NSMutableArray arrayWithObjects:self.closeButton, self.lockButton, self.scaleButton, nil];
+    NSMutableArray<UIView *> *targets = [NSMutableArray arrayWithObjects:self.closeButton, self.lockButton, self.scaleButton, self.drawerButton, self.dlnaButton, self.airPlayPicker, nil];
     if (self.pipButton && !self.pipButton.hidden) [targets addObject:self.pipButton];
     if (self.attachedControls) {
         self.attachedControls.view.hidden = !visible;
@@ -332,7 +460,7 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     HostAnimateHUDVisibility(targets, !visible);
 }
 
-#pragma mark - F3 Screen Lock
+#pragma mark - F3 Screen Lock & Top Actions
 
 - (void)toggleLockTapped {
     HostHapticImpactMedium();
@@ -343,19 +471,33 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     UIColor *tint = self.controlsLocked ? [HostAccent() colorWithAlphaComponent:0.55] : [UIColor colorWithWhite:0.08 alpha:0.42];
     HostStyleVideoOverlayGlassContainerWithTint(self.lockButton, 22.0, tint);
     self.scaleButton.hidden = self.controlsLocked;
+    self.drawerButton.hidden = self.controlsLocked;
+    self.dlnaButton.hidden = self.controlsLocked;
+    self.airPlayPicker.hidden = self.controlsLocked;
     if (self.onLockChanged) self.onLockChanged(self.controlsLocked);
     if (self.controlsLocked) {
-        self.scaleButton.alpha = 0.0;
-        self.closeButton.alpha = 0.0;
+        for (UIView *v in @[self.scaleButton, self.drawerButton, self.dlnaButton, self.airPlayPicker, self.closeButton, self.playPauseButton, self.pipButton]) {
+            v.alpha = 0.0;
+        }
         self.attachedControls.view.hidden = YES;
-        self.playPauseButton.alpha = 0.0;
-        self.pipButton.alpha = 0.0;
         self.lockButton.alpha = 1.0;
         [self showFeedback:@"全屏手势已锁定"];
     } else {
         [self.overlayController show];
         [self showFeedback:@"全屏手势已解锁"];
     }
+}
+
+- (void)openDrawerTapped {
+    if (self.controlsLocked) return;
+    HostHapticImpactLight();
+    if (self.onOpenDrawer) self.onOpenDrawer();
+}
+
+- (void)openDLNACastTapped {
+    if (self.controlsLocked) return;
+    HostHapticImpactLight();
+    if (self.onOpenDLNACast) self.onOpenDLNACast();
 }
 
 #pragma mark - F2 Fullscreen Gestures
@@ -380,17 +522,36 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     CGPoint loc = [tap locationInView:self.view];
     CGFloat xRatio = loc.x / size.width;
     CGFloat yRatio = loc.y / size.height;
-    // Match inline dead zones: center 32%-68% and bottom 84%+ do not seek.
-    if (yRatio >= 0.84 || (xRatio >= 0.32 && xRatio <= 0.68)) return;
+    if (yRatio >= 0.84) return;
+    if (xRatio >= 0.32 && xRatio <= 0.68) {
+        HostHapticImpactMedium();
+        if (self.videoZoomScale > 1.05) {
+            self.videoZoomScale = 1.0;
+            [self applyRenderLayout];
+            [self showFeedback:@"画面缩放已重置 (1.0×)"];
+        } else if (self.onTogglePlayPause) {
+            self.onTogglePlayPause();
+        }
+        return;
+    }
     NSTimeInterval delta = (xRatio < 0.32) ? -10.0 : 10.0;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - self.lastTapSeekAt <= 0.75 && ((delta < 0) == (self.cumulativeTapSeek < 0))) {
+        self.cumulativeTapSeek += delta;
+    } else {
+        self.cumulativeTapSeek = delta;
+    }
+    self.lastTapSeekAt = now;
     HostHapticImpactLight();
     if (self.onSeekBy) self.onSeekBy(delta);
-    [self showFeedback:delta < 0 ? @"后退 10 秒" : @"快进 10 秒"];
+    NSInteger shown = (NSInteger)llabs(llround(self.cumulativeTapSeek));
+    [self showFeedback:[NSString stringWithFormat:@"%@ %ld 秒", delta < 0 ? @"后退" : @"快进", (long)shown]];
 }
 
 - (void)handleLongPress:(UILongPressGestureRecognizer *)press {
     if (self.controlsLocked) return;
     if (press.state == UIGestureRecognizerStateBegan) {
+        if (!self.playingNow) return;
         self.longPressActive = YES;
         HostHapticImpactMedium();
         if (self.onSetTemporaryRate) self.onSetTemporaryRate(3.0);
@@ -401,6 +562,17 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
         if (self.onRestoreRate) self.onRestoreRate();
         double saved = [NSUserDefaults.standardUserDefaults objectForKey:@"cctv.mediaPlaybackRate"] ? [NSUserDefaults.standardUserDefaults doubleForKey:@"cctv.mediaPlaybackRate"] : 1.0;
         [self showFeedback:[NSString stringWithFormat:@"恢复 %.2g×", saved]];
+    }
+}
+
+- (void)handlePinch:(UIPinchGestureRecognizer *)pinch {
+    if (self.controlsLocked || !self.aspectFitRenderView) return;
+    if (pinch.state == UIGestureRecognizerStateBegan) {
+        self.pinchStartScale = MAX(1.0, self.videoZoomScale);
+    } else if (pinch.state == UIGestureRecognizerStateChanged) {
+        self.videoZoomScale = MAX(1.0, MIN(3.0, self.pinchStartScale * pinch.scale));
+        [self applyRenderLayout];
+        [self showFeedback:[NSString stringWithFormat:@"缩放 %.1f×", self.videoZoomScale]];
     }
 }
 
@@ -442,9 +614,22 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
             NSTimeInterval maxDelta = MIN(180.0, duration * 0.25);
             NSTimeInterval delta = (trans.x / MAX(120.0, size.width * 0.6)) * maxDelta;
             self.panTargetPosition = MIN(duration, MAX(0, self.panStartPosition + delta));
-            NSInteger s = (NSInteger)llround(self.panTargetPosition);
-            NSInteger total = (NSInteger)llround(duration);
-            [self showFeedback:[NSString stringWithFormat:@"%02ld:%02ld / %02ld:%02ld", (long)(s / 60), (long)(s % 60), (long)(total / 60), (long)(total % 60)]];
+            [self showFeedback:[NSString stringWithFormat:@"%@ / %@", FullscreenFormatDuration(self.panTargetPosition), FullscreenFormatDuration(duration)]];
+            CFTimeInterval now = CACurrentMediaTime();
+            if (now - self.lastPreviewSeekEmitAt >= 0.20) {
+                self.lastPreviewSeekEmitAt = now;
+                if (self.onScrubPreviewSeekTo) self.onScrubPreviewSeekTo(self.panTargetPosition);
+                if (self.onRequestPreviewImageAtTime) {
+                    NSUInteger gen = ++self.previewGeneration;
+                    __weak typeof(self) weakSelf = self;
+                    self.onRequestPreviewImageAtTime(self.panTargetPosition, ^(UIImage *image) {
+                        MediaPlaybackFullscreenHost *owner = weakSelf;
+                        if (!owner || owner.previewGeneration != gen || owner.panMode != FullscreenPanModeSeek) return;
+                        owner.previewImageView.image = image;
+                        owner.previewImageView.hidden = (image == nil);
+                    });
+                }
+            }
         } else if (self.panMode == FullscreenPanModeBrightness) {
             UIScreen *screen = self.view.window.windowScene.screen ?: UIScreen.mainScreen;
             CGFloat next = MIN(1.0, MAX(0.0, self.panStartBrightness - (trans.y / MAX(160.0, size.height * 0.55))));
@@ -453,16 +638,23 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
         } else if (self.panMode == FullscreenPanModeVolume) {
             UISlider *volSlider = [self systemVolumeSlider];
             float next = (float)MIN(1.0, MAX(0.0, self.panStartVolume - (trans.y / MAX(160.0, size.height * 0.55))));
-            if (volSlider) volSlider.value = next;
+            if (volSlider) {
+                volSlider.value = next;
+                [volSlider sendActionsForControlEvents:UIControlEventValueChanged];
+            }
             [self showFeedback:[NSString stringWithFormat:@"音量 %.0f%%", next * 100.0]];
         }
     } else if (pan.state == UIGestureRecognizerStateEnded) {
+        self.previewImageView.hidden = YES;
+        self.previewGeneration++;
         if (self.panMode == FullscreenPanModeSeek && self.onSeekTo) {
             self.onSeekTo(self.panTargetPosition);
             HostHapticSelection();
         }
         self.panMode = FullscreenPanModeNone;
     } else if (pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) {
+        self.previewImageView.hidden = YES;
+        self.previewGeneration++;
         self.panMode = FullscreenPanModeNone;
     }
 }
@@ -495,9 +687,61 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
     for (UIView *view = touch.view; view && view != self.view; view = view.superview) {
-        if ([view isKindOfClass:UIControl.class] || view == self.attachedControls.view) return NO;
+        if ([view isKindOfClass:UIControl.class] || view == self.attachedControls.view || view == self.countdownGlass) return NO;
     }
     return YES;
+}
+
+#pragma mark - Auto-Next Countdown Pill
+
+- (void)showAutoNextCountdownWithTitle:(NSString *)nextTitle
+                               seconds:(NSInteger)seconds
+                             onConfirm:(dispatch_block_t)onConfirm
+                              onCancel:(nullable dispatch_block_t)onCancel {
+    [self loadViewIfNeeded];
+    [self.countdownTimer invalidate];
+    self.countdownNextTitle = nextTitle.length ? nextTitle : @"下一集";
+    self.countdownRemaining = MAX(1, seconds);
+    self.countdownConfirmAction = onConfirm;
+    self.countdownCancelAction = onCancel;
+    self.countdownGlass.hidden = NO;
+    [self updateCountdownLabel];
+    [self.view bringSubviewToFront:self.countdownGlass];
+    __weak typeof(self) weakSelf = self;
+    self.countdownTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer) {
+        MediaPlaybackFullscreenHost *owner = weakSelf;
+        if (!owner) { [timer invalidate]; return; }
+        owner.countdownRemaining--;
+        if (owner.countdownRemaining <= 0) {
+            [owner confirmAutoNextTapped];
+        } else {
+            [owner updateCountdownLabel];
+        }
+    }];
+}
+
+- (void)updateCountdownLabel {
+    self.countdownLabel.text = [NSString stringWithFormat:@"%ld 秒后播放 %@", (long)self.countdownRemaining, self.countdownNextTitle ?: @"下一集"];
+}
+
+- (void)confirmAutoNextTapped {
+    dispatch_block_t action = self.countdownConfirmAction;
+    [self dismissAutoNextCountdown];
+    if (action) action();
+}
+
+- (void)cancelAutoNextTapped {
+    dispatch_block_t action = self.countdownCancelAction;
+    [self dismissAutoNextCountdown];
+    if (action) action();
+}
+
+- (void)dismissAutoNextCountdown {
+    [self.countdownTimer invalidate];
+    self.countdownTimer = nil;
+    self.countdownConfirmAction = nil;
+    self.countdownCancelAction = nil;
+    self.countdownGlass.hidden = YES;
 }
 
 #pragma mark - F8 Stats HUD
@@ -510,35 +754,58 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     BOOL enabled = [NSUserDefaults.standardUserDefaults boolForKey:MediaPlaybackStatsHUDPreferenceKey];
     [self.statsTimer invalidate];
     self.statsTimer = nil;
-    self.statsGlass.hidden = !enabled;
-    self.statsLabel.hidden = !enabled;
+    self.statsHUD.hidden = !enabled;
     if (!enabled) return;
     [self refreshStatsHUD];
     __weak typeof(self) weakSelf = self;
-    self.statsTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(__unused NSTimer *t) {
+    self.statsTimer = [NSTimer scheduledTimerWithTimeInterval:1.5 repeats:YES block:^(__unused NSTimer *t) {
         [weakSelf refreshStatsHUD];
     }];
 }
 
 - (void)refreshStatsHUD {
-    if (self.statsLabel.hidden || !self.onRequestStatsSnapshot) return;
-    NSDictionary *stats = self.onRequestStatsSnapshot();
-    if (!stats.count) {
-        self.statsLabel.text = @"统计等待首帧…";
-        return;
+    if (self.statsHUD.hidden || !self.onRequestStatsSnapshot) return;
+    NSDictionary *stats = self.onRequestStatsSnapshot() ?: @{};
+    [self.statsHUD updateWithSnapshot:stats];
+    [self.view bringSubviewToFront:self.statsHUD];
+}
+
+#pragma mark - Hardware Keyboard Shortcuts
+
+- (NSArray<UIKeyCommand *> *)keyCommands {
+    NSMutableArray<UIKeyCommand *> *cmds = [NSMutableArray arrayWithObjects:
+        [UIKeyCommand commandWithTitle:@"播放/暂停" image:nil action:@selector(fsKeyPlayPause) input:@" " modifierFlags:0 propertyList:nil],
+        [UIKeyCommand commandWithTitle:@"快退 10 秒" image:nil action:@selector(fsKeyBack) input:UIKeyInputLeftArrow modifierFlags:0 propertyList:nil],
+        [UIKeyCommand commandWithTitle:@"快进 10 秒" image:nil action:@selector(fsKeyForward) input:UIKeyInputRightArrow modifierFlags:0 propertyList:nil],
+        [UIKeyCommand commandWithTitle:@"退出全屏" image:nil action:@selector(closeFullscreen) input:@"f" modifierFlags:0 propertyList:nil],
+        [UIKeyCommand commandWithTitle:@"退出全屏" image:nil action:@selector(closeFullscreen) input:UIKeyInputEscape modifierFlags:0 propertyList:nil],
+        [UIKeyCommand commandWithTitle:@"静音" image:nil action:@selector(fsKeyMute) input:@"m" modifierFlags:0 propertyList:nil],
+        [UIKeyCommand commandWithTitle:@"减速" image:nil action:@selector(fsKeyRateDown) input:@"[" modifierFlags:0 propertyList:nil],
+        [UIKeyCommand commandWithTitle:@"加速" image:nil action:@selector(fsKeyRateUp) input:@"]" modifierFlags:0 propertyList:nil],
+        nil];
+    for (int d = 0; d <= 9; d++) {
+        NSString *digit = [NSString stringWithFormat:@"%d", d];
+        [cmds addObject:[UIKeyCommand commandWithTitle:[NSString stringWithFormat:@"跳转 %d0%%", d]
+                                                 image:nil
+                                                action:@selector(fsKeySeekDigit:)
+                                                 input:digit
+                                         modifierFlags:0
+                                          propertyList:digit]];
     }
-    NSInteger w = [stats[@"width"] integerValue], h = [stats[@"height"] integerValue];
-    double fps = [stats[@"fps"] doubleValue];
-    double kbps = [stats[@"bitrateKbps"] doubleValue];
-    NSString *hw = [stats[@"hwdec"] isKindOfClass:NSString.class] && [stats[@"hwdec"] length] ? stats[@"hwdec"] : @"软解";
-    NSInteger dropped = [stats[@"droppedFrames"] integerValue];
-    double buf = [stats[@"bufferAhead"] doubleValue];
-    NSString *res = (w > 0 && h > 0) ? [NSString stringWithFormat:@"%ld×%ld", (long)w, (long)h] : @"--";
-    NSString *fpsStr = fps > 0.1 ? [NSString stringWithFormat:@"%.1ffps", fps] : @"--fps";
-    NSString *rateStr = kbps > 0.5 ? (kbps >= 1000.0 ? [NSString stringWithFormat:@"%.1fMbps", kbps / 1000.0] : [NSString stringWithFormat:@"%.0fkbps", kbps]) : @"--";
-    self.statsLabel.text = [NSString stringWithFormat:@"%@ · %@ · %@ · %@ · 丢帧%ld · 缓冲%.1fs", res, fpsStr, rateStr, hw, (long)MAX(0, dropped), MAX(0.0, buf)];
-    [self.view bringSubviewToFront:self.statsGlass];
-    [self.view bringSubviewToFront:self.statsLabel];
+    return cmds;
+}
+
+- (void)fsKeyPlayPause { if (self.onTogglePlayPause) self.onTogglePlayPause(); }
+- (void)fsKeyBack { if (self.onSeekBy) self.onSeekBy(-10.0); }
+- (void)fsKeyForward { if (self.onSeekBy) self.onSeekBy(10.0); }
+- (void)fsKeyMute { if (self.onToggleMute) self.onToggleMute(); }
+- (void)fsKeyRateDown { if (self.onAdjustRateBy) self.onAdjustRateBy(-0.25); }
+- (void)fsKeyRateUp { if (self.onAdjustRateBy) self.onAdjustRateBy(0.25); }
+- (void)fsKeySeekDigit:(UIKeyCommand *)cmd {
+    NSTimeInterval dur = self.onQueryDuration ? self.onQueryDuration() : 0;
+    if (isfinite(dur) && dur > 0 && self.onSeekTo) {
+        self.onSeekTo(dur * (cmd.input.integerValue / 10.0));
+    }
 }
 
 #pragma mark - Playback & Render Attachment
@@ -548,12 +815,14 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     if (self.onTogglePlayPause) self.onTogglePlayPause();
 }
 
-- (void)togglePiPTapped {HostHapticImpactMedium();if(self.onTogglePiP)self.onTogglePiP();}
+- (void)togglePiPTapped { HostHapticImpactMedium(); if (self.onTogglePiP) self.onTogglePiP(); }
+
 - (void)updatePiPAvailable:(BOOL)available active:(BOOL)active {
-    self.pipButton.hidden=!available;
-    [self.pipButton setImage:[UIImage systemImageNamed:active?@"pip.exit":@"pip.enter"] forState:UIControlStateNormal];
-    self.pipButton.accessibilityLabel=active?@"退出画中画":@"开启画中画";
+    self.pipButton.hidden = !available;
+    [self.pipButton setImage:[UIImage systemImageNamed:active ? @"pip.exit" : @"pip.enter"] forState:UIControlStateNormal];
+    self.pipButton.accessibilityLabel = active ? @"退出画中画" : @"开启画中画";
 }
+
 - (void)updatePlayingState:(BOOL)playing enabled:(BOOL)enabled {
     BOOL stateChanged = (self.playingNow != playing);
     self.playingNow = playing;
@@ -591,17 +860,18 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
 - (void)toggleVideoScale {
     if (self.controlsLocked || !self.aspectFitRenderView) return;
     self.fillVideo = !self.fillVideo;
+    self.videoZoomScale = 1.0;
     [self.scaleButton setImage:[UIImage systemImageNamed:self.fillVideo ? @"aspectratio.fill" : @"aspectratio"] forState:UIControlStateNormal];
     self.scaleButton.accessibilityValue = self.fillVideo ? @"铺满裁切" : @"完整原比例";
     self.scaleButton.accessibilityHint = self.fillVideo ? @"恢复完整画面" : @"切换铺满，可能裁切边缘";
+    if (self.onScaleFillChanged) self.onScaleFillChanged(self.fillVideo);
     [self.view setNeedsLayout];
     [self.view layoutIfNeeded];
     [self showFeedback:self.scaleButton.accessibilityValue];
     [self.overlayController show];
 }
 
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
+- (void)applyRenderLayout {
     UIView *renderView = self.aspectFitRenderView;
     CGRect bounds = self.view.bounds;
     if (!renderView || bounds.size.width <= 1 || bounds.size.height <= 1) return;
@@ -609,10 +879,18 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
     CGFloat width = bounds.size.width, height = bounds.size.height;
     if ((width / height > ratio) != self.fillVideo) width = height * ratio;
     else height = width / ratio;
+    CGFloat zoom = (self.videoZoomScale > 1.01) ? self.videoZoomScale : 1.0;
+    width *= zoom;
+    height *= zoom;
     CGRect frame = CGRectMake(bounds.origin.x + (bounds.size.width - width) / 2.0, bounds.origin.y + (bounds.size.height - height) / 2.0, width, height);
     CGRect previous = renderView.frame;
     if (fabs(previous.origin.x - frame.origin.x) > 0.5 || fabs(previous.origin.y - frame.origin.y) > 0.5 || fabs(previous.size.width - frame.size.width) > 0.5 || fabs(previous.size.height - frame.size.height) > 0.5) renderView.frame = frame;
     [renderView setNeedsLayout];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self applyRenderLayout];
 }
 
 - (void)requestLandscapeIfPortrait {
@@ -651,6 +929,7 @@ typedef NS_ENUM(NSInteger, FullscreenPanMode) {
 - (void)notifyClosed {
     if (self.closing) return;
     self.closing = YES;
+    [self dismissAutoNextCountdown];
     [self.statsTimer invalidate];
     self.statsTimer = nil;
     [self.overlayController invalidate];

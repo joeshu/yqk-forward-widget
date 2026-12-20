@@ -334,13 +334,11 @@ class TestTrackSubtitleContracts(unittest.TestCase):
         self.assertIn('setSubtitleScale:1.5', menu[:3000])
         self.assertIn('时间轴 · 延后 0.5 秒', menu[:3000])
         self.assertIn('setSubtitleDelay:mpv.subtitleDelay+0.5', menu[:3000])
-        # Cicada 路径仍是禁用说明。
-        self.assertIn('Cicada 暂不支持外挂字幕', menu[:3000])
-        self.assertIn('UIMenuElementAttributesDisabled', menu[:3000])
+        # AV / Cicada 路径现已统一接入外挂字幕选择与 overlay 渲染。
+        self.assertIn('@"media.playback.extsub.add"', menu)
+        self.assertIn('subtitleOverlay', menu)
         # 标识符保持不变（VC 有断言）。
-        self.assertIn('@"media.playback.menu.extsub"', menu[:3000])
-        # AV 路径保留完整调节项，并标注仅纯文本。
-        self.assertIn('仅显示纯文本（复杂样式已去除）', menu)
+        self.assertIn('@"media.playback.menu.extsub"', menu)
 
     def test_overlay_load_generation_guards_late_completions(self):
         self.assertIn('loadGeneration', self.overlay)

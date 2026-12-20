@@ -163,24 +163,38 @@
             }
         }
     } else if (self.remoteAdapter) {
-        for (NSDictionary *tr in [self.remoteAdapter availableTracks]) {
-            if (![tr isKindOfClass:NSDictionary.class]) continue;
-            NSString *type = [tr[@"type"] description].lowercaseString ?: @"";
-            if ([type containsString:@"video"] || [tr[@"width"] doubleValue] > 0) {
-                double w = [tr[@"width"] doubleValue], h = [tr[@"height"] doubleValue];
-                if (videoSize.width <= 0 && w > 0 && h > 0) videoSize = CGSizeMake(w, h);
-                double tfps = [tr[@"videoFPS"] doubleValue] > 0 ? [tr[@"videoFPS"] doubleValue] : [tr[@"fps"] doubleValue];
-                if (tfps > 0) fps = tfps;
-                double tbr = [tr[@"videoBitrate"] doubleValue] > 0 ? [tr[@"videoBitrate"] doubleValue] : [tr[@"bitrate"] doubleValue];
-                if (bitrateBps <= 0 && tbr > 0) bitrateBps = tbr;
-                NSString *cName = [tr[@"codecName"] isKindOfClass:NSString.class] ? tr[@"codecName"] : ([tr[@"codec"] isKindOfClass:NSString.class] ? tr[@"codec"] : @"");
-                if (cName.length) videoCodec = cName.uppercaseString;
-            } else if ([type containsString:@"audio"]) {
-                NSString *aName = [tr[@"codecName"] isKindOfClass:NSString.class] ? tr[@"codecName"] : ([tr[@"codec"] isKindOfClass:NSString.class] ? tr[@"codec"] : @"");
-                if (aName.length) audioCodec = aName.uppercaseString;
+        NSDictionary *stats = [self.remoteAdapter respondsToSelector:@selector(playbackStatistics)] ? [self.remoteAdapter playbackStatistics] : nil;
+        if ([stats isKindOfClass:NSDictionary.class]) {
+            double sw = [stats[@"width"] doubleValue], sh = [stats[@"height"] doubleValue];
+            if (sw > 0 && sh > 0) videoSize = CGSizeMake(sw, sh);
+            if ([stats[@"fps"] isKindOfClass:NSNumber.class] && [stats[@"fps"] doubleValue] > 0) fps = [stats[@"fps"] doubleValue];
+            if ([stats[@"videoBitrate"] isKindOfClass:NSNumber.class] && [stats[@"videoBitrate"] doubleValue] > 0) bitrateBps = [stats[@"videoBitrate"] doubleValue];
+            if ([stats[@"droppedFrames"] isKindOfClass:NSNumber.class]) droppedFrames = [stats[@"droppedFrames"] integerValue];
+            if ([stats[@"bufferedAheadSeconds"] isKindOfClass:NSNumber.class]) bufferedSec = [stats[@"bufferedAheadSeconds"] doubleValue];
+            else if ([stats[@"cacheSeconds"] isKindOfClass:NSNumber.class]) bufferedSec = [stats[@"cacheSeconds"] doubleValue];
+            if ([stats[@"videoCodec"] isKindOfClass:NSString.class] && ![stats[@"videoCodec"] isEqual:@"unknown"]) videoCodec = [stats[@"videoCodec"] uppercaseString];
+            if ([stats[@"audioCodec"] isKindOfClass:NSString.class] && ![stats[@"audioCodec"] isEqual:@"unknown"]) audioCodec = [stats[@"audioCodec"] uppercaseString];
+            if ([stats[@"hwdec"] isKindOfClass:NSString.class] && ![stats[@"hwdec"] isEqual:@"unknown"] && [stats[@"hwdec"] length]) {
+                nodeInfo = [stats[@"hwdec"] isEqual:@"no"] ? @"软解" : [NSString stringWithFormat:@"硬解 (%@)", stats[@"hwdec"]];
             }
         }
-        if (self.remoteAdapter.bufferedPosition > self.remoteAdapter.currentPosition) {
+        if (videoSize.width <= 0 && [self.remoteAdapter isKindOfClass:MediaPlaybackMPVAdapter.class]) {
+            NSDictionary *snap = [(MediaPlaybackMPVAdapter *)self.remoteAdapter playbackStatsSnapshot];
+            double sw = [snap[@"width"] doubleValue], sh = [snap[@"height"] doubleValue];
+            if (sw > 0 && sh > 0) videoSize = CGSizeMake(sw, sh);
+            if (fps <= 0 && [snap[@"fps"] doubleValue] > 0) fps = [snap[@"fps"] doubleValue];
+            if (bitrateBps <= 0 && [snap[@"bitrateKbps"] doubleValue] > 0) bitrateBps = [snap[@"bitrateKbps"] doubleValue] * 1000.0;
+        }
+        if ((!videoCodec.length || !audioCodec.length) && [self.remoteAdapter respondsToSelector:@selector(availableTracks)]) {
+            for (NSDictionary *t in [self.remoteAdapter availableTracks]) {
+                if (![t isKindOfClass:NSDictionary.class]) continue;
+                NSString *type = t[@"type"], *name = t[@"name"];
+                if (![name isKindOfClass:NSString.class]) continue;
+                if ([type isEqualToString:@"video"] && !videoCodec.length && name.length) videoCodec = name;
+                else if ([type isEqualToString:@"audio"] && !audioCodec.length && name.length) audioCodec = name;
+            }
+        }
+        if (bufferedSec < 0 && self.remoteAdapter.bufferedPosition > self.remoteAdapter.currentPosition) {
             bufferedSec = self.remoteAdapter.bufferedPosition - self.remoteAdapter.currentPosition;
         }
     } else if (self.currentPlayer) {
@@ -233,8 +247,8 @@
     NSString *bitrateShort = bitrateBps >= 1000000.0 ? [NSString stringWithFormat:@"%.1fM", bitrateBps / 1000000.0] : (bitrateBps > 0 ? [NSString stringWithFormat:@"%.0fK", bitrateBps / 1000.0] : @"—");
     NSString *peakStr = peakBps > 0 ? [self formatBitrateMbps:peakBps timedOut:metricsTimedOut] : (metricsTimedOut ? @"暂无" : @"—");
     NSString *fpsStr = fps > 0 ? [NSString stringWithFormat:@"%.0f FPS", fps] : (metricsTimedOut ? @"暂无" : @"—");
-    NSString *codecStr = videoCodec.length ? (audioCodec.length ? [NSString stringWithFormat:@"%@ / %@", videoCodec, audioCodec] : videoCodec) : @"硬解自动";
-    NSString *codecShort = videoCodec.length ? [[videoCodec componentsSeparatedByString:@" "] firstObject] : @"自动";
+    NSString *codecStr = videoCodec.length ? (audioCodec.length ? [NSString stringWithFormat:@"%@ / %@", videoCodec, audioCodec] : videoCodec) : (metricsTimedOut ? @"未知" : @"检测中");
+    NSString *codecShort = videoCodec.length ? [[videoCodec componentsSeparatedByString:@" "] firstObject] : @"—";
     NSString *bufferStr = bufferedSec >= 0 ? [NSString stringWithFormat:@"%.1f 秒", bufferedSec] : (self.firstRender ? @"实时流正常" : @"缓冲中");
     if (!nodeInfo.length && self.currentRemoteURL.length) {
         nodeInfo = [NSURL URLWithString:self.currentRemoteURL].host ?: @"";

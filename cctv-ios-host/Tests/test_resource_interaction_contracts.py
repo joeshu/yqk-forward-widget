@@ -1477,7 +1477,8 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertIn('initWithURL:health timeout:45 requiresHealthJSON:YES', browser)
 
     def test_playback_recovery_is_generation_scoped_and_quality_restores_pause_state(self):
-        self.assertIn('owner.stallRecoveryAttempts>=1', self.playback)
+        # Wave 2 upgraded VOD stall recovery to 3 stages (soft reconnect -> fresh resolve -> alternate quality/line).
+        self.assertIn('owner.stallRecoveryAttempts>=3', self.playback)
         self.assertIn('playback_stall_recovery_started', self.playback)
         self.assertIn('generation!=owner.playerGeneration', self.playback)
         self.assertIn('pendingQualityWasPlaying', self.playback)
@@ -1514,7 +1515,7 @@ class ResourceInteractionContracts(unittest.TestCase):
         # T13/U04: 直播全屏时允许横屏（退出全屏恢复竖屏）；点播页与
         # 详情页的竖屏限制不变。
         self.assertIn('supportedInterfaceOrientations { return self.fullscreen?UIInterfaceOrientationMaskAllButUpsideDown:UIInterfaceOrientationMaskPortrait;', self.root)
-        self.assertIn('[UIViewController attemptRotationToDeviceOrientation]', self.root)
+        self.assertIn('requestGeometryUpdateWithPreferences:', self.root)
         self.assertIn('supportedInterfaceOrientations {return UIInterfaceOrientationMaskPortrait;}', self.detail)
         self.assertIn('UIInterfaceOrientationMaskAllButUpsideDown', self.playback)
 

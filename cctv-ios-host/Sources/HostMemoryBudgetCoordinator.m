@@ -1,4 +1,5 @@
 #import "HostMemoryBudgetCoordinator.h"
+#import "HostPlaybackNetworkMonitor.h"
 #import "HostImageLoader.h"
 #import "MediaMetadataCache.h"
 #import "RuntimeDiagnostics.h"
@@ -80,6 +81,8 @@ static NSTimeInterval const HostMemoryTrimMinimumInterval = 10.0;
     // 的有界机制收尾：预热单槽 90s TTL、下一集预取单次 15s 客户端超时、
     // 中继预热 4 线程 + 10s 流过期）；Unknown 按 Normal 放行（T21 同款口径）。
     if (NSProcessInfo.processInfo.lowPowerModeEnabled) return NO;
+    HostPlaybackNetworkMonitor *net = HostPlaybackNetworkMonitor.shared;
+    if (!net.isReachable || net.isConstrained) return NO;
     HostMemoryBudgetPressure pressure = [[self shared] currentPressure];
     return pressure == HostMemoryBudgetPressureNormal || pressure == HostMemoryBudgetPressureUnknown;
 }

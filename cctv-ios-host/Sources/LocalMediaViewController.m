@@ -3,6 +3,7 @@
 #import "MediaPlaybackViewController.h"
 #import "HostGlassActionSheetViewController.h"
 #import "HostTheme.h"
+#import <AVFoundation/AVFoundation.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @interface LocalMediaViewController () <UIDocumentPickerDelegate>
@@ -10,6 +11,9 @@
 @property(nonatomic,copy) NSArray<NSURL *> *allFiles;
 @property(nonatomic,copy) NSArray<NSURL *> *files;
 @property(nonatomic,strong) NSMutableDictionary<NSURL *, NSNumber *> *fileSizesByURL;
+@property(nonatomic,strong) dispatch_queue_t metadataQueue;
+@property(nonatomic,strong) NSCache<NSString *, NSDictionary *> *metadataCache;
+@property(nonatomic,assign) NSUInteger loadGeneration;
 @property(nonatomic,assign) NSInteger filterKind; // 0=all, 1=video, 2=audio
 @property(nonatomic,assign) NSInteger sortMode;   // 0=name, 1=size desc
 @property(nonatomic,strong) UIView *progressHeader;
@@ -32,6 +36,9 @@
 - (void)applyFilterAndSort;
 - (UIMenu *)buildSortFilterMenu;
 - (NSString *)displayNameForURL:(NSURL *)url;
+- (NSString *)metadataCacheKeyForURL:(NSURL *)url;
+- (void)scheduleAsyncMetadataForCell:(UITableViewCell *)cell url:(NSURL *)url tableView:(UITableView *)tableView isAudio:(BOOL)isAudio;
+- (void)applyMetadata:(NSDictionary *)meta toCell:(UITableViewCell *)cell isAudio:(BOOL)isAudio;
 @property(nonatomic,assign) BOOL nextImportUsesZeroCopyBookmark;
 - (void)presentDocumentPickerForBookmark:(BOOL)useBookmark;
 - (void)importMedia;
@@ -153,7 +160,7 @@
     [self.tableView reloadData];
 }
 - (void)viewDidLoad {
-    [super viewDidLoad];self.store=LocalMediaStore.shared;self.fileSizesByURL=[NSMutableDictionary dictionary];self.title=@"本地媒体";self.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();self.tableView.rowHeight=UITableViewAutomaticDimension;self.tableView.estimatedRowHeight=72;self.tableView.backgroundColor=HostBackground();self.tableView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;UIRefreshControl *localRefresh=[UIRefreshControl new];localRefresh.tintColor=HostAccent();localRefresh.accessibilityIdentifier=@"local.media.refreshControl";[localRefresh addTarget:self action:@selector(refreshLocalMedia) forControlEvents:UIControlEventValueChanged];self.refreshControl=localRefresh;
+    [super viewDidLoad];self.store=LocalMediaStore.shared;self.fileSizesByURL=[NSMutableDictionary dictionary];self.metadataQueue=dispatch_queue_create("com.cctvhost.localmedia.metadata",DISPATCH_QUEUE_SERIAL);self.metadataCache=[NSCache new];self.metadataCache.countLimit=200;self.title=@"本地媒体";self.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();self.tableView.rowHeight=UITableViewAutomaticDimension;self.tableView.estimatedRowHeight=72;self.tableView.backgroundColor=HostBackground();self.tableView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;UIRefreshControl *localRefresh=[UIRefreshControl new];localRefresh.tintColor=HostAccent();localRefresh.accessibilityIdentifier=@"local.media.refreshControl";[localRefresh addTarget:self action:@selector(refreshLocalMedia) forControlEvents:UIControlEventValueChanged];self.refreshControl=localRefresh;
     UIBarButtonItem *addItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(importMedia)];addItem.accessibilityLabel=@"导入本地媒体";addItem.accessibilityHint=@"选择并导入视频或音频文件";
     self.sortBarButton=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"line.3.horizontal.decrease.circle"] menu:[self buildSortFilterMenu]];
     self.sortBarButton.accessibilityIdentifier=@"local.media.sort";
@@ -199,18 +206,37 @@
     NSMutableArray<NSURL *> *merged=[NSMutableArray arrayWithArray:[self.store filesSnapshot]?:@[]];
     for(NSURL *bm in [self.store mountedBookmarkURLsSnapshot]?:@[])if(![merged containsObject:bm])[merged addObject:bm];
     self.allFiles=merged.copy;NSDictionary *state=[self.store stateSnapshot];BOOL importing=[state[@"importing"] boolValue],stopping=[state[@"stopRequested"] boolValue];self.navigationItem.rightBarButtonItem.enabled=!importing;
-    NSMutableDictionary<NSURL *, NSNumber *> *sizes=[NSMutableDictionary dictionaryWithCapacity:self.allFiles.count];
-    long long totalBytes=0;NSUInteger videoCount=0,audioCount=0;
-    for(NSURL *u in self.allFiles){
-        BOOL scoped=[u startAccessingSecurityScopedResource];
-        NSNumber *sz=nil;[u getResourceValue:&sz forKey:NSURLFileSizeKey error:nil];
-        if(scoped)[u stopAccessingSecurityScopedResource];
-        NSNumber *safeSize=sz?:@0;sizes[u]=safeSize;totalBytes+=safeSize.longLongValue;
+    self.loadGeneration++;
+    NSUInteger gen=self.loadGeneration;
+    NSArray<NSURL *> *snapshot=self.allFiles?:@[];
+    long long cachedBytes=0;NSUInteger videoCount=0,audioCount=0;
+    for(NSURL *u in snapshot){
+        NSNumber *cached=self.fileSizesByURL[u];
+        if(cached)cachedBytes+=cached.longLongValue;
         if([self isAudioURL:u])audioCount++;else videoCount++;
     }
-    self.fileSizesByURL=sizes;
-    self.summaryTitleLabel.text=[NSString stringWithFormat:@"本机媒体库 · 共 %lu 项",(unsigned long)self.allFiles.count];
-    self.summaryDetailLabel.text=[NSString stringWithFormat:@"视频 %lu · 音频 %lu · 占用 %@",(unsigned long)videoCount,(unsigned long)audioCount,[NSByteCountFormatter stringFromByteCount:totalBytes countStyle:NSByteCountFormatterCountStyleFile]];
+    self.summaryTitleLabel.text=[NSString stringWithFormat:@"本机媒体库 · 共 %lu 项",(unsigned long)snapshot.count];
+    self.summaryDetailLabel.text=[NSString stringWithFormat:@"视频 %lu · 音频 %lu · 占用 %@",(unsigned long)videoCount,(unsigned long)audioCount,[NSByteCountFormatter stringFromByteCount:cachedBytes countStyle:NSByteCountFormatterCountStyleFile]];
+    __weak typeof(self) weakSelf=self;
+    if(snapshot.count&&self.metadataQueue){
+        dispatch_async(self.metadataQueue,^{
+            NSMutableDictionary<NSURL *, NSNumber *> *sizes=[NSMutableDictionary dictionaryWithCapacity:snapshot.count];
+            long long totalBytes=0;
+            for(NSURL *u in snapshot){
+                BOOL scoped=[u startAccessingSecurityScopedResource];
+                NSNumber *sz=nil;[u getResourceValue:&sz forKey:NSURLFileSizeKey error:nil];
+                if(scoped)[u stopAccessingSecurityScopedResource];
+                NSNumber *safeSize=sz?:@0;sizes[u]=safeSize;totalBytes+=safeSize.longLongValue;
+            }
+            dispatch_async(dispatch_get_main_queue(),^{
+                LocalMediaViewController *owner=weakSelf;
+                if(!owner||owner.loadGeneration!=gen)return;
+                owner.fileSizesByURL=sizes;
+                owner.summaryDetailLabel.text=[NSString stringWithFormat:@"视频 %lu · 音频 %lu · 占用 %@",(unsigned long)videoCount,(unsigned long)audioCount,[NSByteCountFormatter stringFromByteCount:totalBytes countStyle:NSByteCountFormatterCountStyleFile]];
+                if(owner.sortMode==1)[owner applyFilterAndSort];
+            });
+        });
+    }
     if(importing){NSString *name=[state[@"currentFileName"] isKindOfClass:NSString.class]?state[@"currentFileName"]:@"";NSString *line=[NSString stringWithFormat:@"正在保存：%@\n已完成 %lu/%lu 个文件",name,(unsigned long)[state[@"completed"] unsignedIntegerValue],(unsigned long)[state[@"total"] unsignedIntegerValue]];self.progressLabel.text=line;self.stopButton.hidden=stopping;self.stopButton.enabled=!stopping;self.tableView.tableHeaderView=self.progressHeader;[self updateProgressHeaderSize];self.navigationItem.prompt=stopping?@"停止请求已收到 · 当前文件完成后结束":@"导入过程中仍可播放已完成文件";
     }else{
         self.tableView.tableHeaderView=self.allFiles.count?self.summaryHeaderContainer:nil;
@@ -253,9 +279,91 @@
 - (void)stopImport {[self.store stopAfterCurrentFile];}
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {return self.files.count;}
 - (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section { (void)tableView;(void)section;HostStyleSectionHeaderView(view); }
+- (NSString *)metadataCacheKeyForURL:(NSURL *)url {
+    NSString *path=url.path?:url.absoluteString?:@"";
+    NSDictionary *attrs=[NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL];
+    NSTimeInterval mtime=[attrs[NSFileModificationDate] timeIntervalSince1970];
+    return [NSString stringWithFormat:@"%@|%.0f",path,mtime];
+}
+- (void)applyMetadata:(NSDictionary *)meta toCell:(UITableViewCell *)cell isAudio:(BOOL)isAudio {
+    NSString *kind=isAudio?@"音频文件":@"视频文件";
+    NSMutableArray<NSString *> *parts=[NSMutableArray arrayWithObject:kind];
+    NSNumber *size=meta[@"size"];
+    if(size&&size.longLongValue>0)[parts addObject:[NSByteCountFormatter stringFromByteCount:size.longLongValue countStyle:NSByteCountFormatterCountStyleFile]];
+    double duration=[meta[@"duration"] doubleValue];
+    if(isfinite(duration)&&duration>0.5){
+        NSInteger s=(NSInteger)llround(duration);
+        [parts addObject:(s>=3600?[NSString stringWithFormat:@"%ld:%02ld:%02ld",(long)(s/3600),(long)((s%3600)/60),(long)(s%60)]:[NSString stringWithFormat:@"%02ld:%02ld",(long)(s/60),(long)(s%60)])];
+    }
+    NSString *res=meta[@"resolution"];
+    if([res isKindOfClass:NSString.class]&&res.length)[parts addObject:res];
+    cell.detailTextLabel.text=[parts componentsJoinedByString:@" · "];
+    UIImage *thumb=meta[@"thumbnail"];
+    if([thumb isKindOfClass:UIImage.class]){
+        cell.imageView.image=thumb;
+        cell.imageView.layer.cornerRadius=6.0;
+        cell.imageView.clipsToBounds=YES;
+    } else {
+        cell.imageView.image=[UIImage systemImageNamed:isAudio?@"waveform.circle.fill":@"film.fill"];
+        cell.imageView.tintColor=isAudio?UIColor.systemPurpleColor:HostAccent();
+    }
+}
+- (void)scheduleAsyncMetadataForCell:(UITableViewCell *)cell url:(NSURL *)url tableView:(UITableView *)tableView isAudio:(BOOL)isAudio {
+    if(!url||!self.metadataQueue)return;
+    __weak typeof(self) weakSelf=self;
+    __weak UITableView *weakTable=tableView;
+    __weak UITableViewCell *weakCell=cell;
+    dispatch_async(self.metadataQueue,^{
+        LocalMediaViewController *owner=weakSelf;if(!owner)return;
+        BOOL scoped=[url startAccessingSecurityScopedResource];
+        NSString *cacheKey=[owner metadataCacheKeyForURL:url];
+        NSDictionary *cached=[owner.metadataCache objectForKey:cacheKey];
+        NSMutableDictionary *meta=cached?[cached mutableCopy]:[NSMutableDictionary dictionary];
+        if(!cached){
+            NSNumber *sz=nil;[url getResourceValue:&sz forKey:NSURLFileSizeKey error:nil];
+            if(sz)meta[@"size"]=sz;
+            AVURLAsset *asset=[AVURLAsset URLAssetWithURL:url options:nil];
+            double dur=CMTimeGetSeconds(asset.duration);
+            if(isfinite(dur)&&dur>0)meta[@"duration"]=@(dur);
+            if(!isAudio){
+                AVAssetTrack *vTrack=[[asset tracksWithMediaType:AVMediaTypeVideo] firstObject];
+                if(vTrack){
+                    CGSize nat=CGSizeApplyAffineTransform(vTrack.naturalSize, vTrack.preferredTransform);
+                    CGFloat w=fabs(nat.width),h=fabs(nat.height);
+                    if(w>0&&h>0)meta[@"resolution"]=[NSString stringWithFormat:@"%.0f×%.0f",w,h];
+                    AVAssetImageGenerator *gen=[AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
+                    gen.appliesPreferredTrackTransform=YES;
+                    gen.maximumSize=CGSizeMake(120, 80);
+                    CMTime shot=CMTimeMakeWithSeconds(MIN(MAX(0.5,dur*0.1),5.0),600);
+                    CGImageRef img=[gen copyCGImageAtTime:shot actualTime:NULL error:NULL];
+                    if(img){meta[@"thumbnail"]=[UIImage imageWithCGImage:img];CGImageRelease(img);}
+                }
+            }
+            [owner.metadataCache setObject:meta.copy forKey:cacheKey];
+        }
+        if(scoped)[url stopAccessingSecurityScopedResource];
+        dispatch_async(dispatch_get_main_queue(),^{
+            LocalMediaViewController *o=weakSelf;
+            UITableView *tv=weakTable;
+            UITableViewCell *c=weakCell;
+            if(!o||!tv||!c)return;
+            NSIndexPath *current=[tv indexPathForCell:c];
+            if(!current||current.row<0||current.row>=(NSInteger)o.files.count)return;
+            if(![o.files[(NSUInteger)current.row] isEqual:url])return;
+            if(meta[@"size"])o.fileSizesByURL[url]=meta[@"size"];
+            [o applyMetadata:meta toCell:c isAudio:isAudio];
+        });
+    });
+}
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
-    UITableViewCell *cell=[tableView dequeueReusableCellWithIdentifier:@"local"];if(!cell)cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"local"];cell.transform=CGAffineTransformIdentity;if(path.row<0||path.row>=self.files.count)return cell;NSURL *url=self.files[path.row];NSString *name=[self displayNameForURL:url];NSNumber *size=self.fileSizesByURL[url];if(!size){BOOL scoped=[url startAccessingSecurityScopedResource];[url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];if(scoped)[url stopAccessingSecurityScopedResource];if(size)self.fileSizesByURL[url]=size;}BOOL isAudio=[self isAudioURL:url];NSString *kind=isAudio?@"音频文件":@"视频文件";NSString *ext=url.pathExtension.uppercaseString;if(!ext.length)ext=isAudio?@"AUDIO":@"VIDEO";
-    cell.textLabel.text=name;cell.detailTextLabel.text=[NSString stringWithFormat:@"%@ · %@",kind,[NSByteCountFormatter stringFromByteCount:size.longLongValue countStyle:NSByteCountFormatterCountStyleFile]];cell.imageView.image=[UIImage systemImageNamed:isAudio?@"waveform.circle.fill":@"film.fill"];cell.imageView.tintColor=isAudio?UIColor.systemPurpleColor:HostAccent();cell.textLabel.numberOfLines=2;cell.textLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];cell.textLabel.adjustsFontForContentSizeCategory=YES;cell.detailTextLabel.font=HostMonospacedDigitFont(12,UIFontWeightRegular,UIFontTextStyleCaption1);cell.detailTextLabel.adjustsFontForContentSizeCategory=YES;cell.backgroundColor=HostCard();cell.layer.cornerRadius=14;cell.layer.cornerCurve=kCACornerCurveContinuous;cell.clipsToBounds=YES;cell.layer.borderWidth=0.6;HostSetLayerBorderColor(cell,HostBorder());cell.textLabel.textColor=HostText();cell.detailTextLabel.textColor=HostSecondaryText();
+    UITableViewCell *cell=[tableView dequeueReusableCellWithIdentifier:@"local"];if(!cell)cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"local"];cell.transform=CGAffineTransformIdentity;if(path.row<0||path.row>=self.files.count)return cell;NSURL *url=self.files[path.row];NSString *name=[self displayNameForURL:url];NSNumber *size=self.fileSizesByURL[url];BOOL isAudio=[self isAudioURL:url];NSString *kind=isAudio?@"音频文件":@"视频文件";NSString *ext=url.pathExtension.uppercaseString;if(!ext.length)ext=isAudio?@"AUDIO":@"VIDEO";
+    cell.textLabel.text=name;
+    NSDictionary *cachedMeta=nil;
+    if(self.metadataCache&&url.path.length)cachedMeta=[self.metadataCache objectForKey:[NSString stringWithFormat:@"%@|0",url.path]];
+    if(cachedMeta){[self applyMetadata:cachedMeta toCell:cell isAudio:isAudio];}
+    else{cell.detailTextLabel.text=size?[NSString stringWithFormat:@"%@ · %@",kind,[NSByteCountFormatter stringFromByteCount:size.longLongValue countStyle:NSByteCountFormatterCountStyleFile]]:kind;cell.imageView.image=[UIImage systemImageNamed:isAudio?@"waveform.circle.fill":@"film.fill"];cell.imageView.tintColor=isAudio?UIColor.systemPurpleColor:HostAccent();}
+    [self scheduleAsyncMetadataForCell:cell url:url tableView:tableView isAudio:isAudio];
+    cell.textLabel.numberOfLines=2;cell.textLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];cell.textLabel.adjustsFontForContentSizeCategory=YES;cell.detailTextLabel.font=HostMonospacedDigitFont(12,UIFontWeightRegular,UIFontTextStyleCaption1);cell.detailTextLabel.adjustsFontForContentSizeCategory=YES;cell.backgroundColor=HostCard();cell.layer.cornerRadius=14;cell.layer.cornerCurve=kCACornerCurveContinuous;cell.clipsToBounds=YES;cell.layer.borderWidth=0.6;HostSetLayerBorderColor(cell,HostBorder());cell.textLabel.textColor=HostText();cell.detailTextLabel.textColor=HostSecondaryText();
     UIView *accentBar=[cell.contentView viewWithTag:8801];
     if(!accentBar){accentBar=[[UIView alloc] initWithFrame:CGRectMake(2,10,3,MAX(0,CGRectGetHeight(cell.contentView.bounds)-20))];accentBar.tag=8801;accentBar.autoresizingMask=UIViewAutoresizingFlexibleHeight|UIViewAutoresizingFlexibleRightMargin;accentBar.layer.cornerRadius=1.5;accentBar.userInteractionEnabled=NO;accentBar.accessibilityElementsHidden=YES;[cell.contentView addSubview:accentBar];}
     accentBar.frame=CGRectMake(2,10,3,MAX(0,CGRectGetHeight(cell.contentView.bounds)-20));
@@ -308,7 +416,7 @@
     NSNumber *regular=nil;[url.URLByStandardizingPath getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil];
     if(scoped)[url stopAccessingSecurityScopedResource];
     if(!regular.boolValue){self.navigationItem.prompt=[self.store isCopiedFileURL:url]?@"该文件已不存在":@"该文件已移动或删除，可左滑移除挂载";return;}
-    NSString *name=[self displayNameForURL:url];MediaPlaybackViewController *page=[MediaPlaybackViewController new];page.title=name;page.context=@{@"localMedia":@YES,@"source":@{@"id":@"local-media",@"name":@"本地媒体"},@"item":@{@"name":name,@"id":url.absoluteString},@"detail":@{@"name":name,@"id":url.absoluteString}};page.result=@{@"url":url.absoluteString,@"directMedia":@YES};[self.navigationController pushViewController:page animated:YES];
+    NSString *name=[self displayNameForURL:url];NSArray *sidecars=[LocalMediaStore.shared sidecarSubtitlesForMediaURL:url];MediaPlaybackViewController *page=[MediaPlaybackViewController new];page.title=name;page.context=@{@"localMedia":@YES,@"source":@{@"id":@"local-media",@"name":@"本地媒体"},@"item":@{@"name":name,@"id":url.absoluteString},@"detail":@{@"name":name,@"id":url.absoluteString},@"lines":@[@{@"name":@"本地",@"episodes":@[@{@"name":name,@"id":url.absoluteString}]}]};NSMutableDictionary *res=[@{@"url":url.absoluteString,@"directMedia":@YES} mutableCopy];if(sidecars.count)res[@"subtitles"]=sidecars;page.result=res.copy;[self.navigationController pushViewController:page animated:YES];
 }
 - (UIMenuElement *)deleteMenuForIndexPath:(NSIndexPath *)path {
     NSURL *url=(path.row>=0&&path.row<self.files.count)?self.files[(NSUInteger)path.row]:nil;

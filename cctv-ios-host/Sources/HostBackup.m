@@ -1,9 +1,9 @@
 #import "HostBackup.h"
 #import "ProfileStore.h"
 #import "HostLibraryStore.h"
-static NSArray<NSString *> *booleanPreferenceKeys(void){return @[@"nativeChannelsEnabled",@"resumeLastChannel",@"rememberLastChannel",@"autoLoadEPG",@"allowBackgroundAudio",@"autoPiP",@"legacyNativePlayback",@"preloadNativeChannel",@"fastNativeStartup",@"nativeSDKVerboseLogs",@"runtimeDiagnosticsEnabled",@"cctv.adaptationMonitor.enabled",@"channelGridMode",@"nativeChannelLogoEnabled",@"nativePlayerCornerLogoEnabled",@"nativeChannelPreviewEnabled",@"nativeChannelTelemetryEnabled",@"cctv.restoreLastTab.v1",@"cctv.mediaAutoPlayNext",@"cctv.mediaAutoSkipIntroOutro",@"cctv.mediaKeepScreenAwake",@"cctv.mediaEpisodeShowBadge.v1",@"cctv.mediaEpisodeAutoExpand.v1",@"media.globalSearchHistoryEnabled.v1",@"hostDarkTheme"];}
-static NSArray<NSString *> *numberPreferenceKeys(void){return @[@"cctv.mediaPlaybackRate",@"cctv.channelGridColumns.v1",@"cctv.channelSortMode.v1",@"cctv.mediaGridColumns.v1",@"cctv.mediaEpisodeLayoutStyle.v1",@"cctv.networkTimeout.v1",@"cctv.appFontSize.v1"];}
-static NSArray<NSString *> *stringPreferenceKeys(void){return @[@"cctv.mediaVideoGravity",@"cctv.mediaPreferredQuality.v1",@"hostThemeMode",@"cctv.themeIdentifier.v1"];}
+static NSArray<NSString *> *booleanPreferenceKeys(void){return @[@"nativeChannelsEnabled",@"resumeLastChannel",@"rememberLastChannel",@"autoLoadEPG",@"allowBackgroundAudio",@"autoPiP",@"legacyNativePlayback",@"preloadNativeChannel",@"fastNativeStartup",@"nativeSDKVerboseLogs",@"runtimeDiagnosticsEnabled",@"cctv.adaptationMonitor.enabled",@"channelGridMode",@"nativeChannelLogoEnabled",@"nativePlayerCornerLogoEnabled",@"nativeChannelPreviewEnabled",@"nativeChannelTelemetryEnabled",@"cctv.restoreLastTab.v1",@"cctv.mediaAutoPlayNext",@"cctv.mediaAutoSkipIntroOutro",@"cctv.mediaKeepScreenAwake",@"cctv.mediaEpisodeShowBadge.v1",@"cctv.mediaEpisodeAutoExpand.v1",@"media.globalSearchHistoryEnabled.v1",@"hostDarkTheme",@"cctv.mediaStatsHUDEnabled.v1",@"cctv.shortDramaLoopEnabled.v1",@"cctv.mpvDisplaySync.v1",@"cctv.liveAllowMPV.v1",@"cctv.mpvDiskCacheEnabled.v1"];}
+static NSArray<NSString *> *numberPreferenceKeys(void){return @[@"cctv.mediaPlaybackRate",@"cctv.channelGridColumns.v1",@"cctv.channelSortMode.v1",@"cctv.mediaGridColumns.v1",@"cctv.mediaEpisodeLayoutStyle.v1",@"cctv.networkTimeout.v1",@"cctv.appFontSize.v1",@"cctv.streamMode.v1"];}
+static NSArray<NSString *> *stringPreferenceKeys(void){return @[@"cctv.mediaVideoGravity",@"cctv.mediaPreferredQuality.v1",@"hostThemeMode",@"cctv.themeIdentifier.v1",@"cctv.mediaDecodeMode.v1",@"cctv.nativePreferredRate.v2",@"cctv.mpvHDRMode.v1"];}
 @implementation HostBackup
 + (NSArray<NSString *> *)arrayPreferenceKeys {return @[@"disabledChannelLogoSources",@"disabledPlayerCornerLogoSources",@"disabledChannelPreviewSources",@"disabledChannelTelemetrySources",@"enabledChannelLogoSources",@"enabledPlayerCornerLogoSources",@"enabledChannelPreviewSources",@"enabledChannelTelemetrySources",@"resourceUnifiedOrder",@"cctv.mediaHome.modules.v1"];}
 + (NSDictionary *)snapshot {
@@ -83,19 +83,23 @@ static NSArray<NSString *> *stringPreferenceKeys(void){return @[@"cctv.mediaVide
                 if(![value isKindOfClass:NSNumber.class])goto invalid;
             }else if([numKeys containsObject:k]){
                 if(![value isKindOfClass:NSNumber.class]||strcmp([value objCType],@encode(BOOL))==0)goto invalid;
-                if([k isEqual:@"cctv.mediaPlaybackRate"]&&([value doubleValue]<0.5||[value doubleValue]>2.0))goto invalid;
+                if([k isEqual:@"cctv.mediaPlaybackRate"]&&([value doubleValue]<0.5||[value doubleValue]>3.0))goto invalid;
                 if([k isEqual:@"cctv.channelGridColumns.v1"]&&[value integerValue]!=3&&[value integerValue]!=4)goto invalid;
                 if([k isEqual:@"cctv.channelSortMode.v1"]&&([value integerValue]<0||[value integerValue]>2))goto invalid;
                 if([k isEqual:@"cctv.mediaGridColumns.v1"]&&[value integerValue]!=2&&[value integerValue]!=3&&[value integerValue]!=4)goto invalid;
                 if([k isEqual:@"cctv.mediaEpisodeLayoutStyle.v1"]&&([value integerValue]<0||[value integerValue]>3))goto invalid;
                 if([k isEqual:@"cctv.networkTimeout.v1"]&&([value doubleValue]<5||[value doubleValue]>40))goto invalid;
                 if([k isEqual:@"cctv.appFontSize.v1"]&&([value integerValue]<0||[value integerValue]>2))goto invalid;
+                if([k isEqual:@"cctv.streamMode.v1"]&&([value integerValue]<0||[value integerValue]>2))goto invalid;
             }else if([strKeys containsObject:k]){
                 if(![value isKindOfClass:NSString.class])goto invalid;
                 if([k isEqual:@"cctv.mediaVideoGravity"]&&![@[@"AVLayerVideoGravityResizeAspect",@"AVLayerVideoGravityResizeAspectFill",@"AVLayerVideoGravityResize"] containsObject:value])goto invalid;
                 if([k isEqual:@"cctv.mediaPreferredQuality.v1"]&&![@[@"auto",@"smooth",@"hd",@"uhd"] containsObject:value])goto invalid;
                 if([k isEqual:@"hostThemeMode"]&&![@[@"system",@"light",@"dark"] containsObject:value])goto invalid;
                 if([k isEqual:@"cctv.themeIdentifier.v1"]&&![@[@"midnight",@"obsidian",@"ocean",@"amber",@"daylight",@"snow"] containsObject:value])goto invalid;
+                if([k isEqual:@"cctv.mediaDecodeMode.v1"]&&![@[@"auto",@"mpv",@"av",@"avplayer",@"cicada",@"cicada_soft",@"cicada_legacy"] containsObject:value])goto invalid;
+                if([k isEqual:@"cctv.mpvHDRMode.v1"]&&![@[@"auto",@"edr",@"sdr"] containsObject:value])goto invalid;
+                if([k isEqual:@"cctv.nativePreferredRate.v2"]&&[(NSString *)value length]>64)goto invalid;
             }else if([arrKeys containsObject:k]){
                 if(![value isKindOfClass:NSArray.class])goto invalid;
                 for(id item in (NSArray *)value)if(![item isKindOfClass:NSString.class]||![item length]||[item length]>512)goto invalid;

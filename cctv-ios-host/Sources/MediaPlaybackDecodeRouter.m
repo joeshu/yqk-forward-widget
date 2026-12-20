@@ -56,10 +56,20 @@ NSString *MediaPlaybackSniffContainerFormat(NSData *headerBytes) {
     const uint8_t *b = (const uint8_t *)headerBytes.bytes;
     NSUInteger len = headerBytes.length;
     if (b[0] == 'F' && b[1] == 'L' && b[2] == 'V' && b[3] == 0x01) return @"flv";
-    if (b[0] == 0x1A && b[1] == 0x45 && b[2] == 0xDF && b[3] == 0xA3) return @"mkv";
+    if (b[0] == 0x1A && b[1] == 0x45 && b[2] == 0xDF && b[3] == 0xA3) {
+        NSUInteger probeLen = MIN(len, (NSUInteger)64);
+        NSData *head = [NSData dataWithBytesNoCopy:(void *)b length:probeLen freeWhenDone:NO];
+        NSData *webmSig = [@"webm" dataUsingEncoding:NSASCIIStringEncoding];
+        if ([head rangeOfData:webmSig options:0 range:NSMakeRange(0, probeLen)].location != NSNotFound) return @"webm";
+        return @"mkv";
+    }
     if (len >= 8 && (memcmp(b + 4, "ftyp", 4) == 0 || memcmp(b + 4, "styp", 4) == 0 ||
-                     memcmp(b + 4, "moof", 4) == 0 || memcmp(b + 4, "moov", 4) == 0)) return @"mp4";
+                     memcmp(b + 4, "moof", 4) == 0 || memcmp(b + 4, "moov", 4) == 0 ||
+                     memcmp(b + 4, "wide", 4) == 0 || memcmp(b + 4, "mdat", 4) == 0 ||
+                     memcmp(b + 4, "free", 4) == 0)) return @"mp4";
     if (len >= 189 && b[0] == 0x47 && b[188] == 0x47) return @"ts";
+    if (len >= 197 && b[4] == 0x47 && b[196] == 0x47) return @"m2ts";
+    if (memcmp(b, "OggS", 4) == 0) return @"ogg";
     if (b[0] == 'f' && b[1] == 'L' && b[2] == 'a' && b[3] == 'C') return @"flac";
     if (len >= 12 && memcmp(b, "RIFF", 4) == 0 && memcmp(b + 8, "WAVE", 4) == 0) return @"wav";
     if (len >= 12 && memcmp(b, "RIFF", 4) == 0 && memcmp(b + 8, "AVI ", 4) == 0) return @"avi";
@@ -103,7 +113,14 @@ BOOL HostHLSHint(NSDictionary *result) {
     if([@[@"hls",@"m3u8"] containsObject:format?:@""])return YES;
     if([format containsString:@"mpegurl"])return YES;
     NSString *mime=MediaPlaybackDecodeResultMIME(result);
-    return [mime containsString:@"mpegurl"] || [@[@"m3u8",@"m3u"] containsObject:MediaPlaybackDecodeResultExtension(result)];
+    if([mime containsString:@"mpegurl"] || [@[@"m3u8",@"m3u"] containsObject:MediaPlaybackDecodeResultExtension(result)])return YES;
+    NSString *urlStr=[result[@"url"] isKindOfClass:NSString.class]?result[@"url"]:@"";
+    if(urlStr.length){
+        NSURLComponents *parts=[NSURLComponents componentsWithString:urlStr];
+        NSString *ext=parts.path.pathExtension.lowercaseString?:@"";
+        if([@[@"m3u8",@"m3u"] containsObject:ext])return YES;
+    }
+    return NO;
 }
 
 static BOOL MediaPlaybackMPVUniversalAvailable(void);
@@ -194,7 +211,11 @@ NSString *MediaPlaybackDecodeRouteRejectionReasonForResultForLive(NSDictionary *
     NSString *raw=[result[@"url"] isKindOfClass:NSString.class] ? result[@"url"] : @"";
     NSURL *url=[NSURL URLWithString:raw];
     NSString *transport=url.scheme.lowercaseString ?: @"";
-    if (MediaCapabilityIsStreamURL(url)) return MediaPlaybackMPVRouteEnabled() ? nil : @"unsupported_transport";
+    if (MediaCapabilityIsStreamURL(url)) {
+        if (MediaPlaybackMPVRouteEnabled()) return nil;
+        if ([transport isEqualToString:@"udp"] && NSClassFromString(@"MediaPlaybackCicadaAdapter")) return nil;
+        return @"unsupported_transport";
+    }
     if (MediaPlaybackResultRequiresWebViewOnlyWithMPVBypass(result, !forLive)) return @"unsupported_container";
     if ([result[@"videoCodec"] isKindOfClass:NSString.class] && [MediaCapabilityMPVOnlyVideoCodecs() containsObject:[result[@"videoCodec"] lowercaseString]] && (forLive || !MediaPlaybackMPVRouteEnabled())) return @"unsupported_video_codec";
     if (![MediaCapabilityNetworkTransports() containsObject:transport] && !url.isFileURL) return @"unsupported_transport";
@@ -203,11 +224,17 @@ NSString *MediaPlaybackDecodeRouteRejectionReasonForResultForLive(NSDictionary *
 
 NSArray<NSDictionary *> *MediaPlaybackDecodeRouteCandidatesForResult(NSDictionary *result, NSUInteger attemptedRoutes, BOOL forLive) {
     if (![result isKindOfClass:NSDictionary.class]) return @[];
-    // 专用流协议走 MPV，普通直播沿用原候选链。
+    // 专用流协议走 MPV（UDP 在 MPV 不可用时允许回退 Cicada），普通直播沿用原候选链。
     if (MediaPlaybackDecodeRouteRejectionReasonForResultForLive(result, forLive)) return @[];
-    if (MediaCapabilityIsStreamURL([NSURL URLWithString:result[@"url"]])) {
-        if (attemptedRoutes & MediaPlaybackDecodeRouteAttemptedMPV) return @[];
-        return @[@{@"route":@(MediaPlaybackDecodeRouteMPV),@"decodeMode":@"mpv",@"reason":@"stream_transport"}];
+    NSURL *streamURL = [NSURL URLWithString:[result[@"url"] isKindOfClass:NSString.class] ? result[@"url"] : @""];
+    if (MediaCapabilityIsStreamURL(streamURL)) {
+        if (MediaPlaybackMPVRouteEnabled() && !(attemptedRoutes & MediaPlaybackDecodeRouteAttemptedMPV)) {
+            return @[@{@"route":@(MediaPlaybackDecodeRouteMPV),@"decodeMode":@"mpv",@"reason":@"stream_transport"}];
+        }
+        if ([streamURL.scheme.lowercaseString isEqualToString:@"udp"] && !(attemptedRoutes & MediaPlaybackDecodeRouteAttemptedCicadaPlayer)) {
+            return @[@{@"route":@(MediaPlaybackDecodeRouteCicadaPlayer),@"decodeMode":@"cicada",@"reason":@"udp_cicada_fallback"}];
+        }
+        return @[];
     }
     BOOL directMedia = MediaPlaybackResultIsDirectMedia(result);
     BOOL avSupported = MediaPlaybackResultSupportsAVPlayer(result);
@@ -226,13 +253,14 @@ NSArray<NSDictionary *> *MediaPlaybackDecodeRouteCandidatesForResult(NSDictionar
                          [MediaCapabilityMPVOnlyVideoCodecs() containsObject:videoCodec]);
     BOOL rawProgressiveTS = ([urlExt isEqualToString:@"ts"] && ![resolvedFormat isEqualToString:@"hls"] && ![resolvedFormat isEqualToString:@"m3u8"]);
     NSString *requestedEngine = MediaPlaybackDecodeLowerString(result[@"playbackEngine"]);
-    BOOL explicitPreferAV = [decodeMode isEqualToString:@"av"] || [decodeMode isEqualToString:@"avplayer"];
+    BOOL explicitPreferAV = [decodeMode isEqualToString:@"av"] || [decodeMode isEqualToString:@"avplayer"] || [requestedEngine isEqualToString:@"av"] || [requestedEngine isEqualToString:@"avplayer"];
     BOOL explicitPreferMPV = [decodeMode isEqualToString:@"mpv"] || [requestedEngine isEqualToString:@"mpv"];
     BOOL legacyCicada = [decodeMode isEqualToString:@"cicada_legacy"];
     BOOL userExplicitCicada = [decodeMode isEqualToString:@"cicada"] || [decodeMode isEqualToString:@"cicada_soft"] || legacyCicada;
     BOOL mpvEnabledForVOD = !forLive && !legacyCicada && MediaPlaybackMPVRouteEnabled();
+    BOOL allowMPVInLive = forLive && !legacyCicada && MediaPlaybackMPVRouteEnabled() && ([NSUserDefaults.standardUserDefaults boolForKey:@"cctv.liveAllowMPV.v1"] || [requestedEngine isEqualToString:@"mpv"]);
     BOOL defaultPreferMPV = mpvEnabledForVOD && !userExplicitCicada && !explicitPreferAV;
-    BOOL allowCicadaInVOD = !mpvEnabledForVOD || userExplicitCicada;
+    BOOL allowCicadaInVOD = !mpvEnabledForVOD || userExplicitCicada || ((attemptedRoutes & MediaPlaybackDecodeRouteAttemptedMPV) != 0 && !mpvOnlyMedia);
     BOOL explicitPreferCicada = userExplicitCicada || (!mpvEnabledForVOD && [requestedEngine isEqualToString:@"cicada"]);
     BOOL preferCicada = !mpvOnlyMedia && !explicitPreferMPV && !defaultPreferMPV && allowCicadaInVOD && (probedCicadaOnly || rawProgressiveTS || explicitPreferCicada);
     NSString *cicadaDecodeMode = ([decodeMode isEqualToString:@"cicada_soft"] || [result[@"preferSoftwareDecode"] boolValue]) ? @"cicada_soft" : @"cicada";
@@ -247,7 +275,7 @@ NSArray<NSDictionary *> *MediaPlaybackDecodeRouteCandidatesForResult(NSDictionar
         return @[@{@"route": @(MediaPlaybackDecodeRouteWebView), @"decodeMode": @"webview", @"reason": @"web_page"}];
     }
 
-    // Ordered VOD fallback: MPV (default preferred) → AVPlayer (Cicada only when explicitly requested or MPV unavailable) → WebView.
+    // Ordered VOD fallback: MPV (default preferred) → AVPlayer → Cicada fallback (if compatible) → WebView.
     MediaPlaybackDecodeRoute candidates[] = { MediaPlaybackDecodeRouteAVPlayer, MediaPlaybackDecodeRouteMPV, MediaPlaybackDecodeRouteCicadaPlayer, MediaPlaybackDecodeRouteWebView };
     NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
     for (NSUInteger i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
@@ -255,19 +283,15 @@ NSArray<NSDictionary *> *MediaPlaybackDecodeRouteCandidatesForResult(NSDictionar
         if (route == MediaPlaybackDecodeRouteMPV && !MediaPlaybackMPVRouteEnabled()) continue;
         // cicada_legacy 是历史遗留值：MPV 不参与，Cicada 恒在链内。
         if (route == MediaPlaybackDecodeRouteMPV && legacyCicada) continue;
-        // 直播默认不走实验中的 MPV，也没有网页播放器。
-        if (forLive && (route == MediaPlaybackDecodeRouteMPV || route == MediaPlaybackDecodeRouteWebView)) continue;
-        // 点播默认仅走 MPV → AVPlayer，不再自动回落到 Cicada（除非用户显式选择 Cicada 或 MPV 不可用）。
+        // 直播默认不走 MPV（除非用户开启 cctv.liveAllowMPV.v1），也没有网页播放器。
+        if (forLive && ((route == MediaPlaybackDecodeRouteMPV && !allowMPVInLive) || route == MediaPlaybackDecodeRouteWebView)) continue;
+        // 点播默认优先 MPV → AVPlayer；MPV 失败后在 Cicada 兼容格式上允许回落到 Cicada。
         if (!forLive && route == MediaPlaybackDecodeRouteCicadaPlayer && !allowCicadaInVOD) continue;
         // MPV-only 容器/编码（AVI/WMV/ASF/RM/VP8/VP9/AV1 等）Cicada 必败，直接跳过。
         if (route == MediaPlaybackDecodeRouteCicadaPlayer && mpvOnlyMedia) continue;
         // 直连媒体不进 WebView：耗尽后返回 None，走统一终态。
         if (route == MediaPlaybackDecodeRouteWebView && directMedia) continue;
-        // AVPlayer only leads the chain for formats it can decode. For non-AVPlayer
-        // containers (FLV/DASH/MKV/WebM/RTMP) MediaPlaybackResultSupportsAVPlayer
-        // returns NO; attempting AVPlayer first wastes a full startup-watchdog
-        // budget on a deterministically-failing leg. Skip it so the ordered
-        // chain starts at MPV/Cicada.
+        // AVPlayer only leads the chain for formats it can decode.
         if (route == MediaPlaybackDecodeRouteAVPlayer && mpvOnlyMedia) continue;
         if (route == MediaPlaybackDecodeRouteAVPlayer && !avSupported) continue;
         NSUInteger bit = route == MediaPlaybackDecodeRouteAVPlayer ? MediaPlaybackDecodeRouteAttemptedAVPlayer :
@@ -282,8 +306,15 @@ NSArray<NSDictionary *> *MediaPlaybackDecodeRouteCandidatesForResult(NSDictionar
             route == MediaPlaybackDecodeRouteCicadaPlayer ? (preferCicada ? @"cicada_preferred" : @"cicada_fallback") : @"web_page";
         [out addObject:@{@"route": @(route), @"decodeMode": decodeModeForRoute, @"reason": reason}];
     }
-    // 点播默认 MPV 优先（或显式指定 MPV）时将 MPV 置顶；显式指定 Cicada 时置顶 Cicada。
-    if (explicitPreferMPV || defaultPreferMPV) {
+    // 显式指定 AV / MPV / 默认 MPV 优先 / 显式指定 Cicada 时置顶对应引擎。
+    if (explicitPreferAV && !mpvOnlyMedia) {
+        NSUInteger avIndex = [out indexOfObjectPassingTest:^BOOL(NSDictionary *entry, NSUInteger idx, BOOL *stop) { return [entry[@"route"] integerValue] == MediaPlaybackDecodeRouteAVPlayer; }];
+        if (avIndex != NSNotFound && avIndex > 0) {
+            NSDictionary *entry = out[avIndex];
+            [out removeObjectAtIndex:avIndex];
+            [out insertObject:entry atIndex:0];
+        }
+    } else if (explicitPreferMPV || defaultPreferMPV) {
         NSUInteger mpvIndex = [out indexOfObjectPassingTest:^BOOL(NSDictionary *entry, NSUInteger idx, BOOL *stop) { return [entry[@"route"] integerValue] == MediaPlaybackDecodeRouteMPV; }];
         if (mpvIndex != NSNotFound && mpvIndex > 0) {
             NSDictionary *entry = out[mpvIndex];
@@ -317,10 +348,20 @@ MediaPlaybackDecodeRoute MediaPlaybackDecodeRouteNextForLiveResult(NSDictionary 
 }
 
 BOOL MediaPlaybackCicadaErrorAllowsSoftwareRetry(NSError *error) {
+    if (!error) return NO;
+    // Handle libmpv negative error codes before the Cicada positive code-family check.
+    if ([error.domain isEqualToString:@"CCTVHost.MediaPlaybackMPVAdapter"]) {
+        if ([error.userInfo[@"upstream_status"] integerValue] >= 400) return NO;
+        NSString *msg = error.localizedDescription.lowercaseString ?: @"";
+        if ([msg containsString:@"timeout"] || [msg containsString:@"超时"] || [msg containsString:@"offline"] || [msg containsString:@"404"] || [msg containsString:@"403"] || [msg containsString:@"401"]) return NO;
+        return [msg containsString:@"decoder"] || [msg containsString:@"avcodec"] || [msg containsString:@"videotoolbox"] ||
+               [msg containsString:@"hwdec"] || [msg containsString:@"hardware"] || [msg containsString:@"codec"] ||
+               [msg containsString:@"解码"] || [msg containsString:@"unrecognized"];
+    }
     // The SDK code families are defined in CicadaErrorCode.h. Only the
     // 0x2004xxxx codec family can benefit from rebuilding the decoder.
     // 0x2003xxxx demux and 0x2005xxxx network errors must advance the route.
-    if (!error || error.code < 0) return NO;
+    if (error.code < 0) return NO;
     if (((NSUInteger)error.code & 0xFFFF0000) == 0x20040000) return YES;
     if (((NSUInteger)error.code & 0xFFFF0000) == 0x20030000 ||
         ((NSUInteger)error.code & 0xFFFF0000) == 0x20050000) return NO;

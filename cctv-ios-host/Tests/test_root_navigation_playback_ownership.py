@@ -305,7 +305,8 @@ class RootNavigationContracts(unittest.TestCase):
 
     def test_toggle_fullscreen_requests_rotation(self):
         body = method_body(ROOT_SOURCE, "- (void)toggleFullscreen")
-        self.assertIn("[UIViewController attemptRotationToDeviceOrientation]", body)
+        self.assertIn("requestGeometryUpdateWithPreferences:", body)
+        self.assertIn("UIWindowSceneGeometryPreferencesIOS", body)
         self.assertIn('@"退出全屏"', body)
         self.assertIn('@"全屏"', body)
 

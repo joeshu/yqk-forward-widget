@@ -52,7 +52,10 @@ static int openLive(void *unused, char *uri, mpv_stream_cb_info *info) {
         if (!parts.host.length || parts.user || parts.password || parts.port.intValue<1 || parts.port.intValue>65535) return -1;
         NSMutableDictionary *opts=[NSMutableDictionary dictionary];
         for (NSURLQueryItem *q in parts.queryItems) opts[q.name.lowercaseString]=q.value ?: @"";
-        if (opts[@"mode"] && ![opts[@"mode"] isEqual:@"caller"]) return -1;
+        NSString *mode = opts[@"mode"].lowercaseString ?: @"caller";
+        BOOL isListener = [mode isEqualToString:@"listener"];
+        BOOL isRendezvous = [mode isEqualToString:@"rendezvous"];
+        if (![mode isEqualToString:@"caller"] && !isListener && !isRendezvous) return -1;
         NSString *host=parts.host;
         if ([host hasPrefix:@"["] && [host hasSuffix:@"]"]) host=[host substringWithRange:NSMakeRange(1,host.length-2)];
         struct addrinfo hints={0}, *addresses=NULL;
@@ -60,12 +63,14 @@ static int openLive(void *unused, char *uri, mpv_stream_cb_info *info) {
         hints.ai_flags=AI_NUMERICSERV;
         if (getaddrinfo(host.UTF8String,parts.port.stringValue.UTF8String,&hints,&addresses)) return -1;
         int connectMs=3000,recvMs=250;
-        // FFmpeg connect_timeout uses ms, timeout uses microseconds.
         long long requestedConnect=[opts[@"connect_timeout"] longLongValue];
         long long requestedRead=[opts[@"timeout"] longLongValue];
         if(requestedConnect>0)connectMs=(int)MIN(5000LL,MAX(250LL,requestedConnect));
         int readMs=requestedRead>0?(int)MIN(15000LL,MAX(500LL,requestedRead/1000)):5000;
         int latency=(int)MIN(8000LL,MAX(20LL,[opts[@"latency"] longLongValue]/1000));
+        int pbkeylen = opts[@"pbkeylen"] ? opts[@"pbkeylen"].intValue : 0;
+        int rcvbuf = opts[@"rcvbuf"] ? opts[@"rcvbuf"].intValue : 0;
+        int tlpktdrop = opts[@"tlpktdrop"] ? (opts[@"tlpktdrop"].intValue != 0) : 1;
         SRTSOCKET sock=SRT_INVALID_SOCK;
         NSString *stream=opts[@"streamid"] ?: opts[@"srt_streamid"];
         NSString *pass=opts[@"passphrase"];
@@ -73,13 +78,33 @@ static int openLive(void *unused, char *uri, mpv_stream_cb_info *info) {
         for (struct addrinfo *a=addresses;a && attempts<2;a=a->ai_next,attempts++) {
             sock=srt_create_socket();
             if (sock==SRT_INVALID_SOCK) break;
-            if (srt_setsockflag(sock,SRTO_CONNTIMEO,&connectMs,sizeof(connectMs))==0 &&
+            BOOL optsOK = (srt_setsockflag(sock,SRTO_CONNTIMEO,&connectMs,sizeof(connectMs))==0 &&
                 srt_setsockflag(sock,SRTO_RCVTIMEO,&recvMs,sizeof(recvMs))==0 &&
                 (!opts[@"latency"] || !srt_setsockflag(sock,SRTO_LATENCY,&latency,sizeof(latency))) &&
+                (!opts[@"pbkeylen"] || (pbkeylen==16||pbkeylen==24||pbkeylen==32) && !srt_setsockflag(sock,SRTO_PBKEYLEN,&pbkeylen,sizeof(pbkeylen))) &&
+                (rcvbuf<=0 || !srt_setsockflag(sock,SRTO_RCVBUF,&rcvbuf,sizeof(rcvbuf))) &&
+                (!opts[@"tlpktdrop"] || !srt_setsockflag(sock,SRTO_TLPKTDROP,&tlpktdrop,sizeof(tlpktdrop))) &&
                 (!stream.length || !srt_setsockflag(sock,SRTO_STREAMID,stream.UTF8String,(int)[stream lengthOfBytesUsingEncoding:NSUTF8StringEncoding])) &&
-                (!pass.length || !srt_setsockflag(sock,SRTO_PASSPHRASE,pass.UTF8String,(int)[pass lengthOfBytesUsingEncoding:NSUTF8StringEncoding])) &&
-                srt_connect(sock,a->ai_addr,a->ai_addrlen)==0) break;
-            srt_close(sock);
+                (!pass.length || !srt_setsockflag(sock,SRTO_PASSPHRASE,pass.UTF8String,(int)[pass lengthOfBytesUsingEncoding:NSUTF8StringEncoding])));
+            if (optsOK) {
+                if (isListener) {
+                    if (srt_bind(sock, a->ai_addr, a->ai_addrlen) == 0 && srt_listen(sock, 1) == 0) {
+                        struct sockaddr_storage peer; int plen = sizeof(peer);
+                        SRTSOCKET accepted = srt_accept(sock, (struct sockaddr *)&peer, &plen);
+                        srt_close(sock);
+                        sock = accepted;
+                        if (sock != SRT_INVALID_SOCK) break;
+                    }
+                } else {
+                    if (isRendezvous) {
+                        int rdv = 1;
+                        srt_setsockflag(sock, SRTO_RENDEZVOUS, &rdv, sizeof(rdv));
+                        srt_bind(sock, a->ai_addr, a->ai_addrlen);
+                    }
+                    if (srt_connect(sock, a->ai_addr, a->ai_addrlen) == 0) break;
+                }
+            }
+            if (sock != SRT_INVALID_SOCK) srt_close(sock);
             sock=SRT_INVALID_SOCK;
         }
         freeaddrinfo(addresses);

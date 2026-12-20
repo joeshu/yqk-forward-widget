@@ -35,6 +35,8 @@ targets:
       - sdk: CoreVideo.framework
       - sdk: UniformTypeIdentifiers.framework
       - sdk: QuartzCore.framework
+      - sdk: Metal.framework
+      - sdk: Network.framework
       - sdk: MetricKit.framework
       - sdk: AVFoundation.framework
       - sdk: AVKit.framework
@@ -76,6 +78,8 @@ targets:
       - sdk: CoreVideo.framework
       - sdk: UniformTypeIdentifiers.framework
       - sdk: QuartzCore.framework
+      - sdk: Metal.framework
+      - sdk: Network.framework
       - sdk: MetricKit.framework
       - sdk: AVFoundation.framework
       - sdk: AVKit.framework

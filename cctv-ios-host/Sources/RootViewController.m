@@ -597,10 +597,18 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     // active live page eligible for background audio; pages covered by a
     // navigation push or modal were already suspended above.
     if(!livePageRemainsVisible)[self call:self.currentPlayer sel:@"resignActive"];
-    if (CCTVBoolPreference(@"autoPiP",NO) && self.avLayer && AVPictureInPictureController.isPictureInPictureSupported && !self.pip.isPictureInPictureActive) {
-        self.pip=[[AVPictureInPictureController alloc] initWithPlayerLayer:self.avLayer];
-        [self.pip startPictureInPicture];
-        [self log:@"后台自动进入画中画"];
+    if (CCTVBoolPreference(@"autoPiP",NO) && !self.pip.isPictureInPictureActive) {
+        if (self.remoteAdapter && [self.remoteAdapter respondsToSelector:@selector(isPictureInPictureSupported)] && [self.remoteAdapter isPictureInPictureSupported]) {
+            [self.remoteAdapter startPictureInPicture];
+            [self log:@"后台自动进入 MPV 画中画"];
+        } else if (self.avLayer && AVPictureInPictureController.isPictureInPictureSupported) {
+            if (!self.pip || self.pip.playerLayer != self.avLayer) {
+                self.pip=[[AVPictureInPictureController alloc] initWithPlayerLayer:self.avLayer];
+                self.pip.canStartPictureInPictureAutomaticallyFromInline=YES;
+            }
+            [self.pip startPictureInPicture];
+            [self log:@"后台自动进入画中画"];
+        }
     }
     [self log:@"进入后台"];
     [self flushDiagnosticLog];
@@ -714,10 +722,20 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
 }
 
 - (void)togglePiP {
+    if (self.remoteAdapter && [self.remoteAdapter isPictureInPictureSupported]) {
+        if ([self.remoteAdapter isPictureInPictureActive]) {
+            [self.remoteAdapter stopPictureInPicture];
+            [self log:@"退出画中画"];
+        } else {
+            [self.remoteAdapter startPictureInPicture];
+            [self log:@"进入画中画"];
+        }
+        return;
+    }
     if (!AVPictureInPictureController.isPictureInPictureSupported) { [self log:@"设备不支持画中画"]; [self showServiceError:@"当前设备不支持系统画中画。"]; return; }
     if (!self.avLayer) {
-        [self log:@"画中画仅支持订阅源（AVPlayer）"];
-        [self showServiceError:@"央视原生加密频道由专用内核（CNPlayerSDK）解密渲染，不支持系统画中画；仅「频道」页的普通 HLS 订阅源（AVPlayer）支持画中画。"];
+        [self log:@"画中画仅支持订阅源（AVPlayer）或 MPV 播放源"];
+        [self showServiceError:@"央视原生加密频道由专用内核（CNPlayerSDK）解密渲染，不支持系统画中画；仅普通 HLS 订阅源（AVPlayer）或支持画中画的 MPV 播放源可用。"];
         return;
     }
     if (self.pip && self.pip.isPictureInPictureActive) { [self.pip stopPictureInPicture]; return; }
@@ -1463,7 +1481,13 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     [self configureCatalogNavigation];
     [self updatePlaybackControlAccessibility];
     [self setNeedsStatusBarAppearanceUpdate];
-    [self.view setNeedsLayout];[UIViewController attemptRotationToDeviceOrientation];
+    [self setNeedsUpdateOfSupportedInterfaceOrientations];
+    [self.view setNeedsLayout];
+    UIWindowScene *scene=self.view.window.windowScene;
+    if(scene){
+        UIInterfaceOrientationMask mask=self.fullscreen?UIInterfaceOrientationMaskLandscape:UIInterfaceOrientationMaskPortrait;
+        [scene requestGeometryUpdateWithPreferences:[[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:mask] errorHandler:nil];
+    }
     [self relayoutPlayer];
     [self attachVideoView];
     self.avLayer.frame = self.playerBox.bounds;

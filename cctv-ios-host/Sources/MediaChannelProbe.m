@@ -211,7 +211,7 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
                 return;
             }
             self.invalidSample=YES;
-        }else if([text hasPrefix:@"<"]||[text hasPrefix:@"{"]||
+        }else if(([text hasPrefix:@"<"]&&!([text rangeOfString:@"<MPD" options:NSCaseInsensitiveSearch].location!=NSNotFound||[text rangeOfString:@":MPD" options:NSCaseInsensitiveSearch].location!=NSNotFound))||[text hasPrefix:@"{"]||
                  [self.contentType.lowercaseString hasPrefix:@"text/html"]||
                  [self.contentType.lowercaseString hasPrefix:@"application/json"]){
             self.invalidSample=YES;

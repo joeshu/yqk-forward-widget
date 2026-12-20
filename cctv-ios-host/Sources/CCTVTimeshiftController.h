@@ -92,6 +92,7 @@ typedef NS_ENUM(NSInteger, CCTVTimeshiftError) {
 - (void)noteStatEvent:(NSUInteger)event;
 - (void)noteCopyrightChanged:(BOOL)isPublic error:(nullable NSError *)error;
 - (void)notePeriodicTick;
+- (void)notePlaybackPaused:(BOOL)paused;
 - (void)noteReturnedToLive;
 - (void)cancel;
 @end

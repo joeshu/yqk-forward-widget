@@ -5,6 +5,7 @@
 // 状态机/路由层不被触碰。accessibilityIdentifier 与菜单 identifier 全部保留。
 // 为保持与既有源码契约测试一致，菜单构建体沿用原始紧凑写法（if(!x)return nil;）。
 #import "MediaPlaybackSettingsCoordinator.h"
+#import "HostDLNACastManager.h"
 #import "MediaPlaybackFullscreenHost.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -41,7 +42,7 @@
 
 @implementation MediaPlaybackSettingsCoordinator
 
-- (void)presentMPVSubtitlePickerForAdapter:(MediaPlaybackMPVAdapter *)mpv {
+- (void)presentMPVSubtitlePickerForAdapter:(nullable MediaPlaybackMPVAdapter *)mpv {
     UIViewController *presenter = [self.owner isKindOfClass:UIViewController.class] ? (UIViewController *)self.owner : nil;
     while (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed) {
         presenter = presenter.presentedViewController;
@@ -60,8 +61,7 @@
     __weak MediaPlaybackMPVAdapter *weakMPV = mpv;
     bridge.onPickURL = ^(NSURL *url) {
         MediaPlaybackSettingsCoordinator *owner = weakSelf;
-        MediaPlaybackMPVAdapter *adapter = weakMPV;
-        if (!owner || !adapter || !url) return;
+        if (!owner || !url) return;
         if (owner.activeSecurityScopedSubtitleURL) {
             [owner.activeSecurityScopedSubtitleURL stopAccessingSecurityScopedResource];
             owner.activeSecurityScopedSubtitleURL = nil;
@@ -69,8 +69,16 @@
         if ([url startAccessingSecurityScopedResource]) {
             owner.activeSecurityScopedSubtitleURL = url;
         }
-        BOOL ok = [adapter addExternalSubtitleURL:url];
-        [owner.owner showGestureFeedback:ok ? @"已加载外挂字幕" : @"外挂字幕加载失败"];
+        MediaPlaybackMPVAdapter *adapter = weakMPV;
+        if (adapter) {
+            BOOL ok = [adapter addExternalSubtitleURL:url];
+            [owner.owner showGestureFeedback:ok ? @"已加载外挂字幕" : @"外挂字幕加载失败"];
+        } else {
+            [owner.owner ensureSubtitleOverlayInstalled];
+            [owner.owner.subtitleOverlay loadSubtitleURL:url headers:nil completion:^(BOOL loaded, NSUInteger cueCount) {
+                [owner.owner showGestureFeedback:loaded ? [NSString stringWithFormat:@"已加载外挂字幕（%lu 条）", (unsigned long)cueCount] : @"外挂字幕加载失败"];
+            }];
+        }
         [owner refreshMenus];
     };
     bridge.onFinish = ^{
@@ -269,13 +277,8 @@
     // updateForPlaybackTime）；adapter 路径下 overlay 无数据，字号/偏移/
     // 隐藏控件是无效控件，不提供，改给一句说明（标识符保持不变）。
     id<CCTVPlaybackEngine> adapter=(id<CCTVPlaybackEngine>)owner.cicadaAdapter;
-    if(adapter){
-        BOOL isMPV=[adapter isKindOfClass:[MediaPlaybackMPVAdapter class]];
-        if(!isMPV){
-            UIAction *noteAct=[UIAction actionWithTitle:@"Cicada 暂不支持外挂字幕" image:[UIImage systemImageNamed:@"captions.bubble"] identifier:nil handler:^(__unused UIAction *a){}];
-            noteAct.attributes=UIMenuElementAttributesDisabled;
-            return [UIMenu menuWithTitle:@"外挂字幕调节" image:[UIImage systemImageNamed:@"captions.bubble"] identifier:@"media.playback.menu.extsub" options:0 children:@[noteAct]];
-        }
+    BOOL isMPV=adapter&&[adapter isKindOfClass:[MediaPlaybackMPVAdapter class]];
+    if(isMPV){
         MediaPlaybackMPVAdapter *mpv=(MediaPlaybackMPVAdapter *)adapter;
         double curScale=mpv.subtitleScale>0?mpv.subtitleScale:1.0;
         double curDelay=mpv.subtitleDelay;
@@ -288,26 +291,112 @@
         UIAction *dMinus=[UIAction actionWithTitle:@"时间轴 · 提前 0.5 秒" image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setSubtitleDelay:mpv.subtitleDelay-0.5];[weakSelf refreshMenus];}];
         UIAction *dZero=[UIAction actionWithTitle:@"时间轴 · 重置 0 秒" image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setSubtitleDelay:0.0];[weakSelf refreshMenus];}];
         UIAction *dPlus=[UIAction actionWithTitle:@"时间轴 · 延后 0.5 秒" image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setSubtitleDelay:mpv.subtitleDelay+0.5];[weakSelf refreshMenus];}];
-        UIMenu *mpvSub=[UIMenu menuWithTitle:@"外挂字幕调节" image:[UIImage systemImageNamed:@"captions.bubble"] identifier:@"media.playback.menu.extsub" options:0 children:@[addFile,s1,s2,s3,dMinus,dZero,dPlus]];
+        NSMutableArray<UIMenuElement *> *children=[NSMutableArray arrayWithObjects:addFile,s1,s2,s3,dMinus,dZero,dPlus,nil];
+        NSMutableArray<UIAction *> *secActs=[NSMutableArray array];
+        [secActs addObject:[UIAction actionWithTitle:@"关闭副字幕" image:nil identifier:nil handler:^(__unused UIAction *a){[mpv selectSecondarySubtitleTrackWithIndex:-1];[weakSelf refreshMenus];}]];
+        for(NSDictionary *t in [mpv availableTracks]){
+            if(![t[@"type"] isEqual:@"subtitle"])continue;
+            NSInteger idx=[t[@"index"] integerValue];
+            NSString *nm=[t[@"name"] isKindOfClass:NSString.class]?t[@"name"]:@"字幕";
+            [secActs addObject:[UIAction actionWithTitle:nm image:nil identifier:nil handler:^(__unused UIAction *a){[mpv selectSecondarySubtitleTrackWithIndex:idx];[weakSelf.owner showGestureFeedback:@"已切换副字幕"];[weakSelf refreshMenus];}]];
+        }
+        if(secActs.count>1)[children addObject:[UIMenu menuWithTitle:@"双字幕（副字幕）" image:[UIImage systemImageNamed:@"captions.bubble.fill"] identifier:@"media.playback.mpv.extsub.secondary" options:0 children:secActs]];
+        UIMenu *mpvSub=[UIMenu menuWithTitle:@"外挂字幕调节" image:[UIImage systemImageNamed:@"captions.bubble"] identifier:@"media.playback.menu.extsub" options:0 children:children];
         mpvSub.subtitle=[NSString stringWithFormat:@"%.2g× · %+.1fs",curScale,curDelay];
         return mpvSub;
     }
     BOOL enabled=owner.subtitleOverlay?owner.subtitleOverlay.subtitlesEnabled:YES;
+    UIAction *addFile=[UIAction actionWithTitle:@"添加外挂字幕…" image:[UIImage systemImageNamed:@"doc.badge.plus"] identifier:@"media.playback.extsub.add" handler:^(__unused UIAction *a){
+        [weakSelf presentMPVSubtitlePickerForAdapter:nil];
+    }];
     UIAction *toggle=[UIAction actionWithTitle:(enabled?@"隐藏外挂字幕":@"显示外挂字幕") image:[UIImage systemImageNamed:@"captions.bubble"] identifier:nil handler:^(__unused UIAction *a){
         [weakSelf.owner ensureSubtitleOverlayInstalled];
         weakSelf.owner.subtitleOverlay.subtitlesEnabled=!enabled;
         [weakSelf refreshMenus];
     }];
-    UIAction *scaleStd=[UIAction actionWithTitle:@"字号 · 标准 (1.0×)" image:nil identifier:nil handler:^(__unused UIAction *a){[weakSelf.owner ensureSubtitleOverlayInstalled];weakSelf.owner.subtitleOverlay.fontScale=1.0;}];
-    UIAction *scaleLg=[UIAction actionWithTitle:@"字号 · 大号 (1.25×)" image:nil identifier:nil handler:^(__unused UIAction *a){[weakSelf.owner ensureSubtitleOverlayInstalled];weakSelf.owner.subtitleOverlay.fontScale=1.25;}];
-    UIAction *scaleXl=[UIAction actionWithTitle:@"字号 · 超大 (1.5×)" image:nil identifier:nil handler:^(__unused UIAction *a){[weakSelf.owner ensureSubtitleOverlayInstalled];weakSelf.owner.subtitleOverlay.fontScale=1.5;}];
-    UIAction *offMinus=[UIAction actionWithTitle:@"时间轴 · 提前 0.5 秒" image:nil identifier:nil handler:^(__unused UIAction *a){[weakSelf.owner ensureSubtitleOverlayInstalled];weakSelf.owner.subtitleOverlay.timeOffset-=0.5;}];
-    UIAction *offZero=[UIAction actionWithTitle:@"时间轴 · 重置 0 秒" image:nil identifier:nil handler:^(__unused UIAction *a){[weakSelf.owner ensureSubtitleOverlayInstalled];weakSelf.owner.subtitleOverlay.timeOffset=0.0;}];
-    UIAction *offPlus=[UIAction actionWithTitle:@"时间轴 · 延后 0.5 秒" image:nil identifier:nil handler:^(__unused UIAction *a){[weakSelf.owner ensureSubtitleOverlayInstalled];weakSelf.owner.subtitleOverlay.timeOffset+=0.5;}];
-    UIMenu *menu=[UIMenu menuWithTitle:@"外挂字幕调节" image:[UIImage systemImageNamed:@"captions.bubble"] identifier:@"media.playback.menu.extsub" options:0 children:@[toggle,scaleStd,scaleLg,scaleXl,offMinus,offZero,offPlus]];
-    // T09：overlay 只做纯文本渲染（ASS/VTT 的复杂样式已去除），菜单上明确标注。
-    menu.subtitle=@"仅显示纯文本（复杂样式已去除）";
+    UIAction *scaleStd=[UIAction actionWithTitle:@"字号 · 标准 (1.0×)" image:nil identifier:nil handler:^(__unused UIAction *a){[weakSelf.owner ensureSubtitleOverlayInstalled];weakSelf.owner.subtitleOverlay.fontScale=1.0;[weakSelf refreshMenus];}];
+    UIAction *scaleLg=[UIAction actionWithTitle:@"字号 · 大号 (1.25×)" image:nil identifier:nil handler:^(__unused UIAction *a){[weakSelf.owner ensureSubtitleOverlayInstalled];weakSelf.owner.subtitleOverlay.fontScale=1.25;[weakSelf refreshMenus];}];
+    UIAction *scaleXl=[UIAction actionWithTitle:@"字号 · 超大 (1.5×)" image:nil identifier:nil handler:^(__unused UIAction *a){[weakSelf.owner ensureSubtitleOverlayInstalled];weakSelf.owner.subtitleOverlay.fontScale=1.5;[weakSelf refreshMenus];}];
+    UIAction *offMinus=[UIAction actionWithTitle:@"时间轴 · 提前 0.5 秒" image:nil identifier:nil handler:^(__unused UIAction *a){[weakSelf.owner ensureSubtitleOverlayInstalled];weakSelf.owner.subtitleOverlay.timeOffset-=0.5;[weakSelf refreshMenus];}];
+    UIAction *offZero=[UIAction actionWithTitle:@"时间轴 · 重置 0 秒" image:nil identifier:nil handler:^(__unused UIAction *a){[weakSelf.owner ensureSubtitleOverlayInstalled];weakSelf.owner.subtitleOverlay.timeOffset=0.0;[weakSelf refreshMenus];}];
+    UIAction *offPlus=[UIAction actionWithTitle:@"时间轴 · 延后 0.5 秒" image:nil identifier:nil handler:^(__unused UIAction *a){[weakSelf.owner ensureSubtitleOverlayInstalled];weakSelf.owner.subtitleOverlay.timeOffset+=0.5;[weakSelf refreshMenus];}];
+    UIMenu *menu=[UIMenu menuWithTitle:@"外挂字幕调节" image:[UIImage systemImageNamed:@"captions.bubble"] identifier:@"media.playback.menu.extsub" options:0 children:@[addFile,toggle,scaleStd,scaleLg,scaleXl,offMinus,offZero,offPlus]];
+    menu.subtitle=owner.subtitleOverlay.cueCount?[NSString stringWithFormat:@"%lu 条 · %.2g× · %+.1fs",(unsigned long)owner.subtitleOverlay.cueCount,owner.subtitleOverlay.fontScale,owner.subtitleOverlay.timeOffset]:@"支持 SRT / ASS / VTT";
     return menu;
+}
+
+- (nullable UIMenu *)hdrAndVideoEnhancementMenu {
+    __weak typeof(self) weakSelf=self;
+    id<MediaPlaybackSettingsCoordinatorOwner> owner=self.owner;
+    MediaPlaybackMPVAdapter *mpv=[owner.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class]?(MediaPlaybackMPVAdapter *)owner.cicadaAdapter:nil;
+    NSString *curHDR=[NSUserDefaults.standardUserDefaults stringForKey:@"cctv.mpvHDRMode.v1"]?:@"auto";
+    NSMutableArray<UIMenuElement *> *items=[NSMutableArray array];
+    for(NSDictionary *opt in @[@{@"t":@"HDR · 自动 (EDR)",@"v":@"auto"},@{@"t":@"HDR · 强制 EDR",@"v":@"edr"},@{@"t":@"HDR · SDR 色调映射",@"v":@"sdr"}]){
+        NSString *v=opt[@"v"];
+        UIAction *a=[UIAction actionWithTitle:opt[@"t"] image:nil identifier:nil handler:^(__unused UIAction *act){
+            [NSUserDefaults.standardUserDefaults setObject:v forKey:@"cctv.mpvHDRMode.v1"];
+            [weakSelf.owner showGestureFeedback:@"HDR 模式已保存（重播或切集生效）"];
+            [weakSelf refreshMenus];
+        }];
+        a.state=[curHDR isEqualToString:v]?UIMenuElementStateOn:UIMenuElementStateOff;
+        [items addObject:a];
+    }
+    if(mpv){
+        [items addObject:[UIAction actionWithTitle:@"旋转画面 +90°" image:[UIImage systemImageNamed:@"rotate.right"] identifier:nil handler:^(__unused UIAction *a){[mpv setVideoRotate:mpv.videoRotate+90];[weakSelf.owner showGestureFeedback:[NSString stringWithFormat:@"旋转 %ld°",(long)mpv.videoRotate]];}]];
+        UIAction *mirror=[UIAction actionWithTitle:@"水平镜像" image:[UIImage systemImageNamed:@"arrow.left.and.right.righttriangle.left.righttriangle.right"] identifier:nil handler:^(__unused UIAction *a){[mpv setMirrorHorizontal:!mpv.mirrorHorizontal vertical:mpv.mirrorVertical];[weakSelf refreshMenus];}];
+        mirror.state=mpv.mirrorHorizontal?UIMenuElementStateOn:UIMenuElementStateOff;
+        [items addObject:mirror];
+        UIAction *deband=[UIAction actionWithTitle:@"去色带 (Deband)" image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setDebandEnabled:!mpv.debandEnabled];[weakSelf refreshMenus];}];
+        deband.state=mpv.debandEnabled?UIMenuElementStateOn:UIMenuElementStateOff;
+        [items addObject:deband];
+        NSString *nextDeint=[mpv.deinterlaceMode isEqualToString:@"yes"]?@"no":([mpv.deinterlaceMode isEqualToString:@"no"]?@"auto":@"yes");
+        [items addObject:[UIAction actionWithTitle:[NSString stringWithFormat:@"去隔行：%@",mpv.deinterlaceMode?:@"auto"] image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setDeinterlaceMode:nextDeint];[weakSelf refreshMenus];}]];
+        [items addObject:[UIAction actionWithTitle:@"画面增强 · 鲜艳" image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setVideoEqualizerBrightness:0 contrast:8 saturation:15 gamma:0];[weakSelf.owner showGestureFeedback:@"已应用鲜艳预设"];}]];
+        [items addObject:[UIAction actionWithTitle:@"画面增强 · 重置" image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setVideoEqualizerBrightness:0 contrast:0 saturation:0 gamma:0];[mpv setVideoZoom:0];[mpv setVideoAspectOverride:@"auto"];[weakSelf.owner showGestureFeedback:@"已重置画面参数"];}]];
+    }
+    return [UIMenu menuWithTitle:@"HDR 与画质" image:[UIImage systemImageNamed:@"sparkles.tv"] identifier:@"media.playback.menu.hdr" options:0 children:items];
+}
+
+- (nullable UIMenu *)audioEnhancementMenu {
+    id<MediaPlaybackSettingsCoordinatorOwner> owner=self.owner;
+    MediaPlaybackMPVAdapter *mpv=[owner.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class]?(MediaPlaybackMPVAdapter *)owner.cicadaAdapter:nil;
+    if(!mpv)return nil;
+    __weak typeof(self) weakSelf=self;
+    NSMutableArray<UIMenuElement *> *items=[NSMutableArray array];
+    UIAction *norm=[UIAction actionWithTitle:@"人声增强 / 响度均衡" image:[UIImage systemImageNamed:@"waveform.circle"] identifier:nil handler:^(__unused UIAction *a){[mpv setAudioNormalizeEnabled:!mpv.audioNormalizeEnabled];[weakSelf refreshMenus];}];
+    norm.state=mpv.audioNormalizeEnabled?UIMenuElementStateOn:UIMenuElementStateOff;
+    [items addObject:norm];
+    UIAction *pitch=[UIAction actionWithTitle:@"变速音调校正" image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setPitchCorrectionEnabled:!mpv.pitchCorrectionEnabled];[weakSelf refreshMenus];}];
+    pitch.state=mpv.pitchCorrectionEnabled?UIMenuElementStateOn:UIMenuElementStateOff;
+    [items addObject:pitch];
+    [items addObject:[UIAction actionWithTitle:[NSString stringWithFormat:@"音量增益：%ld%% → +25%%",(long)llround(mpv.volumeGain)] image:[UIImage systemImageNamed:@"speaker.wave.3"] identifier:nil handler:^(__unused UIAction *a){double next=mpv.volumeGain>=200?100:MIN(250,mpv.volumeGain+25);[mpv setVolumeGain:next];[weakSelf.owner showGestureFeedback:[NSString stringWithFormat:@"音量增益 %.0f%%",next]];[weakSelf refreshMenus];}]];
+    [items addObject:[UIAction actionWithTitle:@"音频延迟 -0.1s" image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setAudioDelay:mpv.audioDelay-0.1];[weakSelf.owner showGestureFeedback:[NSString stringWithFormat:@"音频偏移 %+.1fs",mpv.audioDelay]];}]];
+    [items addObject:[UIAction actionWithTitle:@"音频延迟 +0.1s" image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setAudioDelay:mpv.audioDelay+0.1];[weakSelf.owner showGestureFeedback:[NSString stringWithFormat:@"音频偏移 %+.1fs",mpv.audioDelay]];}]];
+    for(NSString *m in @[@"auto",@"stereo",@"mono"]){
+        NSString *label=[m isEqualToString:@"auto"]?@"声道 · 自动":([m isEqualToString:@"stereo"]?@"声道 · 立体声":@"声道 · 单声道");
+        UIAction *c=[UIAction actionWithTitle:label image:nil identifier:nil handler:^(__unused UIAction *a){[mpv setAudioChannelsMode:m];[weakSelf refreshMenus];}];
+        c.state=[mpv.audioChannelsMode isEqualToString:m]?UIMenuElementStateOn:UIMenuElementStateOff;
+        [items addObject:c];
+    }
+    return [UIMenu menuWithTitle:@"音频增强" image:[UIImage systemImageNamed:@"slider.horizontal.3"] identifier:@"media.playback.menu.audiofx" options:0 children:items];
+}
+
+- (nullable UIMenu *)chaptersMenu {
+    id<MediaPlaybackSettingsCoordinatorOwner> owner=self.owner;
+    MediaPlaybackMPVAdapter *mpv=[owner.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class]?(MediaPlaybackMPVAdapter *)owner.cicadaAdapter:nil;
+    if(!mpv)return nil;
+    NSArray<NSDictionary *> *chapters=[mpv availableChapters];
+    if(!chapters.count)return nil;
+    __weak typeof(self) weakSelf=self;
+    NSMutableArray<UIAction *> *acts=[NSMutableArray array];
+    for(NSDictionary *ch in chapters){
+        NSInteger idx=[ch[@"index"] integerValue];
+        NSString *t=[ch[@"title"] isKindOfClass:NSString.class]?ch[@"title"]:@"章节";
+        double sec=[ch[@"time"] doubleValue];
+        NSString *label=[NSString stringWithFormat:@"%02ld:%02ld · %@",(long)(sec/60),(long)((NSInteger)sec%60),t];
+        [acts addObject:[UIAction actionWithTitle:label image:nil identifier:nil handler:^(__unused UIAction *a){[mpv selectChapterAtIndex:idx];[weakSelf.owner showGestureFeedback:t];}]];
+    }
+    return [UIMenu menuWithTitle:@"章节跳转" image:[UIImage systemImageNamed:@"list.bullet.indent"] identifier:@"media.playback.menu.chapters" options:0 children:acts];
 }
 
 #pragma mark - 顶层菜单
@@ -338,9 +427,7 @@
     awake.state=keepAwake?UIMenuElementStateOn:UIMenuElementStateOff;
 
     UIAction *autoNextAction=[owner autoPlayNextAction];
-
     UIAction *danmaku=[owner danmakuDisabledAction];
-
     UIMenu *decodeMenu=[owner decodeModeMenu];
 
     UIAction *copyDiag=[UIAction actionWithTitle:@"复制流媒体诊断信息" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(__unused UIAction *a){[weakSelf.owner copyCurrentStreamDiagnostics];}];
@@ -357,18 +444,47 @@
     NSMutableArray<UIMenuElement *> *avChildren=[NSMutableArray arrayWithObjects:decodeMenu,[owner externalSubtitleMenu],danmaku,nil];
     if(subtitleMenu)[avChildren insertObject:subtitleMenu atIndex:1];
     if(audioMenu)[avChildren insertObject:audioMenu atIndex:avChildren.count-1];
-    // Keep setting categories as real navigation levels. On compact iPhone menus,
-    // nested UIMenus inside an inline group render with disclosure indicators but
-    // do not reliably open (notably on the MPV playback surface). A normal parent
-    // menu gives UIKit a distinct submenu presentation context for each category.
+    UIMenu *hdrMenu=[self hdrAndVideoEnhancementMenu];
+    if(hdrMenu)[avChildren addObject:hdrMenu];
+    UIMenu *audioFx=[self audioEnhancementMenu];
+    if(audioFx)[avChildren addObject:audioFx];
     UIMenu *playbackGroup=[UIMenu menuWithTitle:@"音画与解码" image:nil identifier:@"media.playback.menu.av" options:0 children:avChildren];
+
     NSMutableArray<UIMenuElement *> *controlsChildren=[NSMutableArray arrayWithObjects:gravityMenu,[owner playbackSleepTimerMenu],nil];
+    UIMenu *chapters=[self chaptersMenu];
+    if(chapters)[controlsChildren addObject:chapters];
+    MediaPlaybackMPVAdapter *mpv=[owner.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class]?(MediaPlaybackMPVAdapter *)owner.cicadaAdapter:nil;
+    if(mpv){
+        UIAction *abSet=[UIAction actionWithTitle:(mpv.abLoopA<0?@"A-B 复读：设起点 A":(mpv.abLoopB<0?@"A-B 复读：设终点 B":@"A-B 复读：清除")) image:[UIImage systemImageNamed:@"repeat"] identifier:@"media.playback.menu.abloop" handler:^(__unused UIAction *a){
+            if(mpv.abLoopA<0){[mpv setABLoopA:mpv.currentPosition];[weakSelf.owner showGestureFeedback:@"已设复读起点 A"];}
+            else if(mpv.abLoopB<0){[mpv setABLoopB:mpv.currentPosition];[weakSelf.owner showGestureFeedback:@"已开启 A-B 复读"];}
+            else{[mpv clearABLoop];[weakSelf.owner showGestureFeedback:@"已清除 A-B 复读"];}
+            [weakSelf refreshMenus];
+        }];
+        UIAction *shot=[UIAction actionWithTitle:@"截图并分享" image:[UIImage systemImageNamed:@"camera"] identifier:@"media.playback.menu.screenshot" handler:^(__unused UIAction *a){
+            [mpv captureScreenshotWithCompletion:^(UIImage *img, NSError *err){
+                if(!img){[weakSelf.owner showGestureFeedback:err.localizedDescription?:@"截图失败"];return;}
+                UIViewController *vc=[weakSelf.owner isKindOfClass:UIViewController.class]?(UIViewController *)weakSelf.owner:nil;
+                if(vc){UIActivityViewController *av=[[UIActivityViewController alloc] initWithActivityItems:@[img] applicationActivities:nil];av.popoverPresentationController.sourceView=vc.view;[vc presentViewController:av animated:YES completion:nil];}
+            }];
+        }];
+        [controlsChildren addObjectsFromArray:@[abSet,shot]];
+    }
     if(AVPictureInPictureController.isPictureInPictureSupported&&[owner respondsToSelector:@selector(togglePictureInPicture)]){
         BOOL pipActive=([owner respondsToSelector:@selector(isPictureInPictureActive)]&&[owner isPictureInPictureActive])||([owner respondsToSelector:@selector(pictureInPictureActive)]&&[[(NSObject *)owner valueForKey:@"pictureInPictureActive"] boolValue]);
         UIAction *pipAction=[UIAction actionWithTitle:(pipActive?@"退出画中画":@"画中画") image:[UIImage systemImageNamed:(pipActive?@"pip.exit":@"pip.enter")] identifier:@"media.playback.menu.pip" handler:^(__unused UIAction *a){[weakSelf.owner togglePictureInPicture];}];
         [controlsChildren insertObject:pipAction atIndex:0];
     }
     if([owner activeEngineSupportsRateWriting])[controlsChildren insertObject:[self playbackRateMenu] atIndex:0];
+    UIAction *dlnaCast=[UIAction actionWithTitle:@"DLNA 投屏" image:[UIImage systemImageNamed:@"tv.badge.wifi"] identifier:@"media.playback.menu.dlna" handler:^(__unused UIAction *a){
+        UIViewController *vc=[weakSelf.owner isKindOfClass:UIViewController.class]?(UIViewController *)weakSelf.owner:nil;
+        NSDictionary *res=[weakSelf.owner respondsToSelector:@selector(result)]?[(NSObject *)weakSelf.owner valueForKey:@"result"]:nil;
+        NSString *urlStr=[res[@"url"] isKindOfClass:NSString.class]?res[@"url"]:nil;
+        NSURL *url=urlStr.length?[NSURL URLWithString:urlStr]:nil;
+        NSString *title=[res[@"title"] isKindOfClass:NSString.class]?res[@"title"]:(vc.title?:@"当前视频");
+        if(vc)[HostDLNACastManager presentPickerFrom:vc mediaURL:url title:title];
+    }];
+    [controlsChildren addObject:dlnaCast];
     UIMenu *controlsGroup=[UIMenu menuWithTitle:@"播放控制" image:nil identifier:@"media.playback.menu.controls" options:0 children:controlsChildren];
     UIMenu *prefsGroup=[UIMenu menuWithTitle:@"观看偏好" image:nil identifier:@"media.playback.menu.prefs" options:0 children:@[autoNextAction,awake,skipMenu]];
     BOOL statsOn=[NSUserDefaults.standardUserDefaults boolForKey:MediaPlaybackStatsHUDPreferenceKey];

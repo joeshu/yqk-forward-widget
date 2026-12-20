@@ -279,11 +279,31 @@ static NSInteger MediaPlaybackCicadaCodeFromModel(id model) {
         _pendingRate = 1.0f;
         _pendingVideoGravity = AVLayerVideoGravityResizeAspect;
         _firstFrameRemaining=self.firstFrameTimeout;
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(cicadaHandleDidEnterBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(cicadaHandleDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
     }
     return self;
 }
 
+- (void)cicadaHandleDidEnterBackground:(NSNotification *)note {
+    (void)note;
+    if (self.destroyed || !self.player) return;
+    // Detach rendering surface in background to prevent GPU command submission SIGKILL.
+    CicadaCallVoidObject(self.player, NSSelectorFromString(@"setPlayerView:"), nil);
+    BOOL allowBgAudio = [NSUserDefaults.standardUserDefaults objectForKey:@"allowBackgroundAudio"] ? [NSUserDefaults.standardUserDefaults boolForKey:@"allowBackgroundAudio"] : YES;
+    if (!allowBgAudio) {
+        [self pause];
+    }
+}
+
+- (void)cicadaHandleDidBecomeActive:(NSNotification *)note {
+    (void)note;
+    if (self.destroyed || !self.player) return;
+    CicadaCallVoidObject(self.player, NSSelectorFromString(@"setPlayerView:"), self.playerView);
+}
+
 - (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
     [self destroy];
 }
 
@@ -388,7 +408,7 @@ static NSInteger MediaPlaybackCicadaCodeFromModel(id model) {
     if(!self.config||!self.player)return;
     BOOL constrained=NSProcessInfo.processInfo.lowPowerModeEnabled;
     NSString *lowerURL=self.url.absoluteString.lowercaseString?:@"";
-    BOOL urlLooksLive=[lowerURL hasPrefix:@"rtmp://"]||[lowerURL hasPrefix:@"rtmps://"]||[lowerURL containsString:@".flv"]||[lowerURL containsString:@"/live/"];
+    BOOL urlLooksLive=[lowerURL hasPrefix:@"rtmp://"]||[lowerURL hasPrefix:@"rtmps://"]||[lowerURL containsString:@"/live/"]||[lowerURL containsString:@"live=1"]||[lowerURL containsString:@"type=live"]||(self.liveStreamHint&&[lowerURL containsString:@".flv"]);
     // prepare 尚未完成时 self.duration 恒为 0，不能仅凭 duration<=0 将点播误判为直播；
     // 仅在显式标记 liveStreamHint、URL 具备直播特征、或已 prepared 后仍确认无时长时按直播缓冲。
     BOOL isLikelyLive=self.liveStreamHint||urlLooksLive||(self.preparedReported&&self.duration<=0);
@@ -462,12 +482,19 @@ static dispatch_queue_t MediaPlaybackCicadaQuarantineQueue(void) {
     if (self.destroyed && !self.player) return;
     self.destroyed = YES;
     self.generation++;
-    [self.pollTimer invalidate]; self.pollTimer = nil;
-    [self.firstFrameWatchdog invalidate]; self.firstFrameWatchdog = nil;
-    [self.seekTimeoutTimer invalidate]; self.seekTimeoutTimer = nil;
+    NSTimer *pt = self.pollTimer; self.pollTimer = nil;
+    NSTimer *ft = self.firstFrameWatchdog; self.firstFrameWatchdog = nil;
+    NSTimer *st = self.seekTimeoutTimer; self.seekTimeoutTimer = nil;
     void (^cancelledSeek)(BOOL) = self.pendingSeekCompletion;
     self.pendingSeekCompletion = nil;
     self.loading = NO;
+    if (NSThread.isMainThread) {
+        [pt invalidate]; [ft invalidate]; [st invalidate];
+    } else if (pt || ft || st) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [pt invalidate]; [ft invalidate]; [st invalidate];
+        });
+    }
     id player = self.player;
     self.player = nil;
     self.config = nil;
@@ -485,7 +512,10 @@ static dispatch_queue_t MediaPlaybackCicadaQuarantineQueue(void) {
         });
     }
     self.state = MediaPlaybackCicadaAdapterStateIdle;
-    if (cancelledSeek) cancelledSeek(NO);
+    if (cancelledSeek) {
+        if (NSThread.isMainThread) cancelledSeek(NO);
+        else dispatch_async(dispatch_get_main_queue(), ^{ cancelledSeek(NO); });
+    }
 }
 
 // ---------- 控制 ----------

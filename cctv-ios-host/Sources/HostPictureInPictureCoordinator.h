@@ -25,6 +25,9 @@ FOUNDATION_EXPORT NSNotificationName const HostEnginePictureInPictureDidStopNoti
 /// F6g：同步 autoPiP 最新设置到 playerController 与辅助 AVPictureInPictureController。
 + (void)syncAutoPictureInPictureForOwner:(id)owner playerController:(nullable AVPlayerViewController *)playerController;
 
+/// 记录 AVPlayerViewController 原生 PiP 活跃状态。
++ (void)setPlayerControllerPiPActive:(BOOL)active forOwner:(id)owner;
+
 /// 判断当前点播会话是否处于 PiP 活跃态。
 + (BOOL)isPictureInPictureActiveForOwner:(id)owner
                         playerController:(nullable AVPlayerViewController *)playerController

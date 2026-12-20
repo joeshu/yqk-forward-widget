@@ -45,9 +45,8 @@ class ServerSpider:
         if self.kind == 'smb':
             if not self.smb_share or any(k in ('.','..') or any(c in k for c in '\\:\x00') for k in path_parts):
                 raise ValueError('SMB 需要有效的共享名与目录')
-            if self.config.get('username') or self.config.get('password'):
-                raise ValueError('目前仅支持 SMB 访客共享')
         self.closed = False
+        self._http_session = None
 
     def getName(self):
         return str(self.config.get('name') or self.kind)
@@ -91,14 +90,16 @@ class ServerSpider:
         import requests
         if self.closed:
             raise RuntimeError('Media server stopped')
+        if self._http_session is None:
+            self._http_session = requests.Session()
         headers = self._headers()
         if xml:
             headers.update({'Depth': '1', 'Content-Type': 'application/xml', 'Accept': 'application/xml'})
         url = self._url(path, query)
         deadline = time.monotonic() + 15
         for hop in range(6):
-            response = requests.request(method, url, headers=headers, json=None if xml else body,
-                                        data=body if xml else None, stream=True, timeout=(5, 5), allow_redirects=False)
+            response = self._http_session.request(method, url, headers=headers, json=None if xml else body,
+                                                  data=body if xml else None, stream=True, timeout=(5, 5), allow_redirects=False)
             try:
                 if response.status_code in (301, 302, 303, 307, 308):
                     if hop == 5:
@@ -188,6 +189,8 @@ class ServerSpider:
         except Exception as error:
             raise ValueError('Invalid or unsafe WebDAV XML response') from error
         result = []
+        sub_by_stem = {}
+        raw_media = []
         current = urllib.parse.unquote(urllib.parse.urlsplit(self._url(path)).path).rstrip('/')
         root_path = urllib.parse.unquote(urllib.parse.urlsplit(self.base).path).rstrip('/') + '/'
         for response in xml_root.findall('{DAV:}response'):
@@ -200,10 +203,25 @@ class ServerSpider:
             if prop is None:
                 continue
             directory = prop.find('{DAV:}resourcetype/{DAV:}collection') is not None
-            if not directory and not decoded.lower().endswith(_MEDIA):
+            lower_decoded = decoded.lower()
+            name = prop.findtext('{DAV:}displayname') or decoded.rstrip('/').rsplit('/', 1)[-1]
+            if not directory and lower_decoded.endswith(_SUBTITLES):
+                stem = posixpath.basename(decoded).rsplit('.', 1)[0].lower()
+                sub_by_stem.setdefault(stem, []).append(url)
                 continue
-            result.append({'url': url, 'directory': directory,
-                           'name': prop.findtext('{DAV:}displayname') or decoded.rstrip('/').rsplit('/', 1)[-1]})
+            if not directory and not lower_decoded.endswith(_MEDIA):
+                continue
+            entry = {'url': url, 'directory': directory, 'name': name}
+            if directory:
+                result.append(entry)
+            else:
+                stem = posixpath.basename(decoded).rsplit('.', 1)[0].lower()
+                raw_media.append((stem, entry))
+        for stem, entry in raw_media:
+            subs = sub_by_stem.get(stem, [])
+            if subs:
+                entry['subtitles'] = subs
+            result.append(entry)
         return result[:5000]
 
     def _smb_open(self):
@@ -212,7 +230,7 @@ class ServerSpider:
         try:
             client.connect()
             client.negotiate()
-            client.session_setup()
+            client.session_setup(self.config.get('username', ''), self.config.get('password', ''))
             client.tree_connect(self.smb_share)
             return client
         except Exception:
@@ -496,6 +514,7 @@ class ServerSpider:
     def playerContent(self, flag, identifier, vipFlags=None):
         item=self._decode(identifier)
         subtitles = []
+        alternates = []
         if self.kind in ('emby','jellyfin'):
             self._authenticate()
             qid = urllib.parse.quote(str(item['id']), safe='')
@@ -503,6 +522,8 @@ class ServerSpider:
             if item.get('mediaSourceId'):
                 params['MediaSourceId'] = item['mediaSourceId']
             url = self._url('Videos/%s/stream' % qid, params)
+            hls_params = {'MediaSourceId': item.get('mediaSourceId') or item['id'], 'DeviceId': 'cctvhost', 'api_key': self.token} if self.token else {'MediaSourceId': item.get('mediaSourceId') or item['id'], 'DeviceId': 'cctvhost'}
+            alternates.append({'name': 'HLS 转码备选', 'url': self._url('Videos/%s/master.m3u8' % qid, hls_params), 'format': 'hls', 'headers': self._headers()})
             try:
                 info = self._request('Items/%s/PlaybackInfo' % qid, {'UserId': self.user_id})
                 for ms in (info.get('MediaSources') or [])[:1]:
@@ -526,10 +547,18 @@ class ServerSpider:
         elif self.kind == 'alist':
             self._authenticate()
             res = self._request('api/fs/get', method='POST', body={'path': item['path'], 'password': self.config.get('password', '')})
-            raw_url = str(((res.get('data') or {}).get('raw_url')) or '')
+            data_obj = res.get('data') or {}
+            raw_url = str(data_obj.get('raw_url') or '')
             if not raw_url:
                 raise ValueError('Alist item has no playable raw_url')
             url = raw_url
+            out_headers = {'User-Agent': 'CCTVHost/1'}
+            raw_hdr = data_obj.get('header') if isinstance(data_obj.get('header'), dict) else {}
+            for k, v in raw_hdr.items():
+                if isinstance(k, str) and isinstance(v, (str, int, float)):
+                    out_headers[k] = str(v)
+            if isinstance(data_obj.get('referer'), str) and data_obj.get('referer'):
+                out_headers.setdefault('Referer', data_obj['referer'])
             for sub_path in (item.get('subtitles') or [])[:4]:
                 try:
                     sub_res = self._request('api/fs/get', method='POST', body={'path': sub_path, 'password': self.config.get('password', '')})
@@ -538,7 +567,7 @@ class ServerSpider:
                         subtitles.append({'name': posixpath.basename(sub_path), 'url': sub_raw})
                 except Exception:
                     pass
-            out = {'url': url, 'header': {'User-Agent': 'CCTVHost/1'}, 'parse': 0, 'jx': 0}
+            out = {'url': url, 'header': out_headers, 'parse': 0, 'jx': 0}
             if subtitles:
                 out['subtitles'] = subtitles
             return out
@@ -552,12 +581,53 @@ class ServerSpider:
             for sub_url in (item.get('subtitles') or [])[:4]:
                 subtitles.append({'name': posixpath.basename(urllib.parse.unquote(sub_url)),
                                   'url': self._smb_ticket(sub_url, _SUBTITLES)})
-        else:url=self._url(item['url'])
+        else:
+            url = self._url(item['url'])
+            if self.kind == 'webdav':
+                for sub_url in (item.get('subtitles') or [])[:4]:
+                    subtitles.append({'name': posixpath.basename(urllib.parse.unquote(sub_url)),
+                                      'url': self._url(sub_url)})
         out = {'url':url,'header':self._headers(),'parse':0,'jx':0}
         if subtitles:
             out['subtitles'] = subtitles
+        if alternates:
+            out['alternates'] = alternates
         return out
 
+    def report_playback_progress(self, payload, position=0.0, is_paused=False, **kwargs):
+        if self.kind not in ('emby', 'jellyfin', 'plex'):
+            return False
+        if isinstance(payload, dict):
+            item_id = str(payload.get('itemId') or payload.get('id') or '').strip()
+            pos_sec = float(payload.get('position') or 0)
+            paused = bool(payload.get('paused') or payload.get('is_paused'))
+        else:
+            item_id = str(payload or '').strip()
+            pos_sec = float(position or 0)
+            paused = bool(is_paused or kwargs.get('paused'))
+        if not item_id or pos_sec < 0:
+            return False
+        if self.kind in ('emby', 'jellyfin'):
+            self._authenticate()
+            ticks = int(pos_sec * 10_000_000)
+            self._request('Sessions/Playing/Progress', method='POST',
+                          body={'ItemId': item_id, 'PositionTicks': ticks, 'IsPaused': paused})
+            return True
+        if self.kind == 'plex':
+            ms = int(pos_sec * 1000)
+            state = 'paused' if payload.get('paused') else 'playing'
+            self._request(':/timeline', query={'ratingKey': item_id, 'state': state, 'time': ms})
+            return True
+        return False
+
     def destroy(self):
-        self.closed=True;self.token=''
+        self.closed = True
+        self.token = ''
+        session = getattr(self, '_http_session', None)
+        self._http_session = None
+        if session is not None:
+            try:
+                session.close()
+            except Exception:
+                pass
 

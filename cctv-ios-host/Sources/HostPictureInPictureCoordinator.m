@@ -9,6 +9,7 @@ NSNotificationName const HostEnginePictureInPictureDidStopNotification = @"CCTVH
 
 static const void *kHostAuxPiPControllerKey = &kHostAuxPiPControllerKey;
 static const void *kHostPendingPiPSwitchKey = &kHostPendingPiPSwitchKey;
+static const void *kHostPlayerControllerPiPActiveKey = &kHostPlayerControllerPiPActiveKey;
 
 @interface HostPictureInPictureCoordinator ()
 + (nullable AVPictureInPictureController *)auxiliaryPiPControllerForOwner:(id)owner;
@@ -51,6 +52,11 @@ static const void *kHostPendingPiPSwitchKey = &kHostPendingPiPSwitchKey;
     }
 }
 
++ (void)setPlayerControllerPiPActive:(BOOL)active forOwner:(id)owner {
+    if (!owner) return;
+    objc_setAssociatedObject(owner, kHostPlayerControllerPiPActiveKey, active ? @YES : @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 + (nullable AVPictureInPictureController *)auxiliaryPiPControllerForOwner:(id)owner {
     if (!owner) return nil;
     return objc_getAssociatedObject(owner, kHostAuxPiPControllerKey);
@@ -64,12 +70,15 @@ static const void *kHostPendingPiPSwitchKey = &kHostPendingPiPSwitchKey;
 + (BOOL)isPictureInPictureActiveForOwner:(id)owner
                         playerController:(nullable AVPlayerViewController *)playerController
                                   engine:(nullable id<CCTVPlaybackEngine>)engine {
-    (void)playerController;
     if (engine && [engine respondsToSelector:@selector(isPictureInPictureActive)] && [engine isPictureInPictureActive]) {
         return YES;
     }
     AVPictureInPictureController *aux = [self auxiliaryPiPControllerForOwner:owner];
-    return aux != nil && aux.isPictureInPictureActive;
+    if (aux != nil && aux.isPictureInPictureActive) return YES;
+    if (playerController != nil && owner != nil && [objc_getAssociatedObject(owner, kHostPlayerControllerPiPActiveKey) boolValue]) {
+        return YES;
+    }
+    return NO;
 }
 
 + (BOOL)resultSupportsAVPlayerForPiP:(nullable NSDictionary *)result {
@@ -78,15 +87,24 @@ static const void *kHostPendingPiPSwitchKey = &kHostPendingPiPSwitchKey;
     if (!raw.length) return NO;
     NSURL *url = [NSURL URLWithString:raw];
     if (!url) return NO;
+    NSString *scheme = url.scheme.lowercaseString ?: @"";
+    if (![@[@"http", @"https", @"file"] containsObject:scheme]) return NO;
+    NSString *srcRaw = [result[@"sourceURL"] isKindOfClass:NSString.class] ? result[@"sourceURL"] : ([result[@"originalURL"] isKindOfClass:NSString.class] ? result[@"originalURL"] : @"");
+    NSString *srcScheme = srcRaw.length ? ([NSURL URLWithString:srcRaw].scheme.lowercaseString ?: @"") : @"";
+    if (srcScheme.length && [@[@"rtmp", @"rtmps", @"rtsp", @"rtsps", @"srt", @"udp", @"rtp"] containsObject:srcScheme] && ![result[@"dashRemuxed"] boolValue]) {
+        return NO;
+    }
     NSString *ext = url.pathExtension.lowercaseString ?: @"";
-    if ([result[@"sourceURL"] isKindOfClass:NSString.class] && [result[@"sourceURL"] length]) {
-        NSString *srcExt = [NSURL URLWithString:result[@"sourceURL"]].pathExtension.lowercaseString ?: @"";
+    if (srcRaw.length) {
+        NSString *srcExt = [NSURL URLWithString:srcRaw].pathExtension.lowercaseString ?: @"";
         if (srcExt.length) ext = srcExt;
     }
     BOOL incompatible = [@[@"mpd", @"flv", @"mkv", @"webm", @"rmvb", @"rm", @"avi", @"wmv", @"asf"] containsObject:ext];
     if (incompatible && ![result[@"dashRemuxed"] boolValue]) return NO;
     NSString *codec = [result[@"videoCodec"] isKindOfClass:NSString.class] ? [result[@"videoCodec"] lowercaseString] : @"";
     if ([@[@"vp8", @"vp9", @"av1", @"h263"] containsObject:codec]) return NO;
+    NSString *lowerRaw = raw.lowercaseString;
+    if ([lowerRaw containsString:@".flv?"] || [lowerRaw containsString:@"format=flv"] || [lowerRaw containsString:@"type=flv"]) return NO;
     return YES;
 }
 

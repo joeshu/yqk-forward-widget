@@ -26,3 +26,7 @@ _mpv_wakeup
 _mpv_request_log_messages
 _mpv_free_node_contents
 _mpv_cctv_register_srt
+_mpv_render_context_create
+_mpv_render_context_render
+_mpv_render_context_free
+_mpv_render_context_update

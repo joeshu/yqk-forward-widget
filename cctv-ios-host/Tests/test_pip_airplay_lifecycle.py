@@ -276,7 +276,7 @@ class TestPipAirPlayLifecycleContracts(unittest.TestCase):
         self.assertNotIn('} else if (isAirPlay && self.avPlayer) {', handler[:2500])
 
     def test_live_pip_stays_av_layer_only(self):
-        self.assertIn('BOOL pipAvailable = (self.avLayer && AVPictureInPictureController.isPictureInPictureSupported);',
+        self.assertIn('BOOL pipAvailable = (self.avLayer && AVPictureInPictureController.isPictureInPictureSupported) || (self.remoteAdapter && [self.remoteAdapter isPictureInPictureSupported]);',
                       self.playback)
 
     def test_av_pip_uses_system_player_controller(self):

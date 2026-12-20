@@ -23,10 +23,10 @@
     if (!sessionCls) return;
     id session = ((id (*)(id, SEL))objc_msgSend)(sessionCls, NSSelectorFromString(@"sharedInstance"));
     if (!session) return;
-    BOOL (*setCategory)(id, SEL, NSString *, NSError **) = (void *)objc_msgSend;
+    BOOL (*setCategory)(id, SEL, NSString *, NSString *, NSUInteger, NSError **) = (void *)objc_msgSend;
     BOOL (*setActive)(id, SEL, BOOL, NSError **) = (void *)objc_msgSend;
     NSString *category=CCTVBoolPreference(@"allowBackgroundAudio",YES)?@"AVAudioSessionCategoryPlayback":@"AVAudioSessionCategoryAmbient";
-    setCategory(session, NSSelectorFromString(@"setCategory:error:"), category, NULL);
+    setCategory(session, NSSelectorFromString(@"setCategory:mode:options:error:"), category, @"AVAudioSessionModeMoviePlayback", 0, NULL);
     setActive(session, NSSelectorFromString(@"setActive:error:"), YES, NULL);
 }
 
@@ -709,7 +709,7 @@
     [self applyLiveProbeToDescriptor:descriptor url:url];
     MediaPlaybackDecodeRoute liveFirst=MediaPlaybackDecodeRouteNextForLiveResult(descriptor,0);
     if(liveFirst==MediaPlaybackDecodeRouteMPV){
-        id<CCTVPlaybackEngine> engine=[HostLivePlayerCoordinator engineForRoute:liveFirst url:remoteTargetURL headers:@{} networkTimeout:8 liveStreamHint:YES];
+        id<CCTVPlaybackEngine> engine=[HostLivePlayerCoordinator engineForRoute:liveFirst url:remoteTargetURL headers:headers networkTimeout:8 liveStreamHint:YES];
         [self stopPlayback];
         if(engine){
             if([(id)engine isKindOfClass:MediaPlaybackMPVAdapter.class]){
@@ -1727,7 +1727,7 @@
     NSString *modeSummary = [self isCatchupOrTimeshiftActive] ? (self.activeCatchupProgramTitle.length ? [NSString stringWithFormat:@"回看中 · %@", self.activeCatchupProgramTitle] : @"时移 / 回看中") : @"实时直播";
     NSDictionary *activeChannel = self.activeCatchupLiveChannel ?: [self channelWithID:self.channelID];
     BOOL canTimeshiftOrCatchup = (self.currentPlayer && !self.avPlayer) || [self channelSupportsCatchup:activeChannel] || ([self nativeFallbackChannelForChannel:activeChannel] != nil) || [self isCatchupOrTimeshiftActive];
-    BOOL pipAvailable = (self.avLayer && AVPictureInPictureController.isPictureInPictureSupported);
+    BOOL pipAvailable = (self.avLayer && AVPictureInPictureController.isPictureInPictureSupported) || (self.remoteAdapter && [self.remoteAdapter isPictureInPictureSupported]);
 
     CCTVLiveControlSheetViewController *sheet = [CCTVLiveControlSheetViewController new];
     sheet.channelTitle = self.channelName ?: @"播放控制";

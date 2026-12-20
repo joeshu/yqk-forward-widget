@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from host_media_runtime import MediaRuntime, MediaError, NativeJS, PythonSpider, playback, report_runtime_stage
-from host_media_relay import MediaRelay, safe_error_summary, _is_missing_intermediate_ca_error, _resolve_aia_opener_for_host
+from host_media_relay import MediaRelay, safe_error_summary, _is_missing_intermediate_ca_error, _resolve_aia_opener_for_host, _CROSS_ORIGIN_SAFE_HEADERS
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -115,6 +115,7 @@ class Server(ThreadingHTTPServer):
         self.host_fetch_token = uuid.uuid4().hex
         self.control_token = os.environ.get('CCTVHOST_CONTROL_TOKEN', '')
         self.slots = threading.BoundedSemaphore(16)
+        self.media_slots = threading.BoundedSemaphore(24)
         self._host_workers = self.slots
         super().__init__(address, Handler)
         self._host_workers = self.slots
@@ -220,6 +221,7 @@ class Server(ThreadingHTTPServer):
         except (OSError, AttributeError):
             pass
         if not self.slots.acquire(blocking=False):
+            print('[CCTVHostMediaRelay] ' + json.dumps({'event': 'media_relay_slot_rejected', 'pool': 'api', 'limit': 16}, separators=(',', ':')))
             try:
                 request.sendall(b'HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
             except OSError:
@@ -240,8 +242,34 @@ class Server(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
     def log_message(self, *_):
         pass
+
+    def _connection_header(self, has_content_length=True):
+        if not has_content_length:
+            self.close_connection = True
+            return 'close'
+        req_conn = (self.headers.get('Connection') or '').lower() if self.headers else ''
+        if self.request_version >= 'HTTP/1.1' and 'close' not in req_conn:
+            return 'keep-alive'
+        self.close_connection = True
+        return 'close'
+
+    def _acquire_media_slot(self):
+        if not self.server.media_slots.acquire(blocking=False):
+            print('[CCTVHostMediaRelay] ' + json.dumps({'event': 'media_relay_slot_rejected', 'pool': 'media', 'limit': 24}, separators=(',', ':')))
+            try:
+                self.send_response(503, 'Service Unavailable')
+                self.send_header('Content-Length', '0')
+                self.send_header('Connection', 'close')
+                self.close_connection = True
+                self.end_headers()
+            except OSError:
+                pass
+            return False
+        return True
 
     def call_runtime(self, runtime, operation, args, request_id=None, correlation_id=None):
         """Attach request IDs to safe Python Spider queue diagnostics."""
@@ -556,7 +584,7 @@ class Handler(BaseHTTPRequestHandler):
                         if next_origin != prev_origin:
                             current_headers = {
                                 k: v for k, v in current_headers.items()
-                                if k.lower() not in ('authorization', 'proxy-authorization', 'cookie')
+                                if k.lower() in _CROSS_ORIGIN_SAFE_HEADERS
                             }
                         redirect_code = int(response.getcode() or 0)
                         response.close()
@@ -646,7 +674,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Length', str(len(body)))
         elif source_length is not None and source_length <= 9223372036854775807:
             self.send_header('Content-Length', str(source_length))
-        self.send_header('Connection', 'close')
+        self.send_header('Connection', self._connection_header(has_content_length=(not no_body or source_length is not None)))
         self.end_headers()
         if body:
             self.wfile.write(body)
@@ -675,6 +703,8 @@ class Handler(BaseHTTPRequestHandler):
         connect, path = entry
         client = None
         sent = False
+        if not self._acquire_media_slot():
+            return
         try:
             ticket = self.path[5:]
             pool = self.server.smb_pool
@@ -697,6 +727,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_response(416)
                     self.send_header('Content-Range', f'bytes */{total}')
                     self.send_header('Content-Length', '0')
+                    self.send_header('Connection', self._connection_header(has_content_length=True))
                     self.end_headers()
                     return
             self.send_response(206 if requested else 200)
@@ -705,10 +736,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Accept-Ranges', 'bytes')
             self.send_header('Content-Length', str(stop-start))
             mime = {'.mp4':'video/mp4','.m4v':'video/mp4','.mkv':'video/x-matroska',
-                    '.ts':'video/mp2t','.mov':'video/quicktime','.mp3':'audio/mpeg',
-                    '.vtt':'text/vtt','.srt':'application/x-subrip'}
+                    '.ts':'video/mp2t','.mov':'video/quicktime','.webm':'video/webm','.flv':'video/x-flv',
+                    '.mp3':'audio/mpeg','.m4a':'audio/mp4','.aac':'audio/aac','.flac':'audio/flac',
+                    '.vtt':'text/vtt','.srt':'application/x-subrip','.ass':'text/plain; charset=utf-8',
+                    '.ssa':'text/plain; charset=utf-8','.m3u8':'application/vnd.apple.mpegurl'}
             self.send_header('Content-Type', mime.get(os.path.splitext(path)[1].lower(), 'application/octet-stream'))
             self.send_header('Cache-Control','no-store')
+            self.send_header('Connection', self._connection_header(has_content_length=True))
             self.end_headers()
             sent = True
             if self.command == 'HEAD':
@@ -716,9 +750,10 @@ class Handler(BaseHTTPRequestHandler):
                 client = None
                 return
             retry = True
+            max_chunk = min(int(getattr(client, 'max_read_size', 524288) or 524288), 524288)
             while start < stop and not self.server.runtime.stopping.is_set():
                 try:
-                    chunk = client.read_at(handle, start, min(65536, stop-start))
+                    chunk = client.read_at(handle, start, min(max_chunk, stop-start))
                 except (OSError, RuntimeError):
                     if not retry or self.server.runtime.stopping.is_set():
                         raise
@@ -747,6 +782,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             if client:
                 client.close()
+            self.server.media_slots.release()
 
     def do_HEAD(self):
         if self.path.startswith('/smb/'):
@@ -792,7 +828,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header('Content-Type', 'application/vnd.apple.mpegurl')
             self.send_header('Content-Length', '0')
-            self.send_header('Connection', 'close')
+            self.send_header('Connection', self._connection_header(has_content_length=True))
             self.end_headers()
             return
         # Probes never run source code or resolve a playback ticket.
@@ -834,7 +870,7 @@ class Handler(BaseHTTPRequestHandler):
         if not any(str(name).lower() == 'content-type' for name in route_headers):
             self.send_header('Content-Type', 'application/json; charset=utf-8' if isinstance(result.get('body'), dict) else 'application/octet-stream')
         self.send_header('Content-Length', str(len(body)))
-        self.send_header('Connection', 'close')
+        self.send_header('Connection', self._connection_header(has_content_length=True))
         self.end_headers()
         if method != 'HEAD':
             self.wfile.write(body)
@@ -884,10 +920,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.artwork_relay.serve(self, parts.path.rsplit('/', 1)[-1])
                 return
             if parts.path.startswith('/cenc/'):
-                self.serve_cenc_stream(parts.path, False)
+                if not self._acquire_media_slot():
+                    return
+                try:
+                    self.serve_cenc_stream(parts.path, False)
+                finally:
+                    self.server.media_slots.release()
                 return
             if parts.path.startswith('/media/'):
-                self.server.relay.serve(self, parts.path.rsplit('/', 1)[-1])
+                if not self._acquire_media_slot():
+                    return
+                try:
+                    self.server.relay.serve(self, parts.path.rsplit('/', 1)[-1])
+                finally:
+                    self.server.media_slots.release()
                 return
             if parts.path.startswith('/spider/'):
                 self.route_plugin_path('POST' if post else 'GET')
@@ -911,7 +957,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/x-mpegURL; charset=utf-8')
                 self.send_header('Content-Length', str(len(body)))
-                self.send_header('Connection', 'close')
+                self.send_header('Connection', self._connection_header(has_content_length=True))
                 self.end_headers()
                 self.wfile.write(body)
                 return
@@ -926,7 +972,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_response(200)
                     self.send_header('Content-Type', 'application/vnd.apple.mpegurl')
                     self.send_header('Content-Length', str(len(body)))
-                    self.send_header('Connection', 'close')
+                    self.send_header('Connection', self._connection_header(has_content_length=True))
                     self.end_headers()
                     self.wfile.write(body)
                     return
@@ -956,7 +1002,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(302)
                 self.send_header('Location', url)
                 self.send_header('Content-Length', '0')
-                self.send_header('Connection', 'close')
+                self.send_header('Connection', self._connection_header(has_content_length=True))
                 self.end_headers()
                 return
             if parts.path in ('/', '/health'):
@@ -967,6 +1013,20 @@ class Handler(BaseHTTPRequestHandler):
             if not parts.path.startswith('/api/v1/'):
                 raise MediaError('NOT_FOUND', '没有此接口')
             operation = parts.path.rsplit('/', 1)[-1]
+            if operation == 'progress':
+                if not post:
+                    raise MediaError('NOT_FOUND', '进度上报需要 POST 请求')
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 <= length <= 65536:
+                    raise MediaError('INVALID_INPUT', '请求内容超过 64 KB')
+                payload = json.loads(self.rfile.read(length) or b'{}')
+                reported = False
+                spider = getattr(runtime, 'spider', None) or getattr(getattr(runtime, '_session', None), 'spider', None)
+                fn = getattr(spider, 'report_playback_progress', None)
+                if callable(fn):
+                    reported = bool(fn(payload))
+                self.send(200, {'ok': True, 'reported': reported})
+                return
             if operation not in ('capabilities', 'home', 'category', 'search', 'detail', 'play', 'providers', 'catalog', 'resolve', 'epg', 'configuration', 'invalidate'):
                 raise MediaError('NOT_FOUND', '没有此接口')
             if operation == 'invalidate' and not post:
@@ -1000,9 +1060,10 @@ class Handler(BaseHTTPRequestHandler):
                     if not is_dash_media(candidate, candidate.get('url')) or candidate.get('proxy'):
                         return False
                     address = candidate['url']
+                    ck_keys = candidate.get('clearkeyKeys') or candidate.get('drmKeys') or result.get('clearkeyKeys') or result.get('drmKeys')
                     try:
                         token = self.server.relay.register_dash(address, request_headers,
-                            diagnostic_id=diagnostic_id, resource_scope=request_id, validate=validate)
+                            diagnostic_id=diagnostic_id, resource_scope=request_id, validate=validate, clearkey_keys=ck_keys)
                     except Exception as error:
                         # The original DASH engine remains available for layouts
                         # or licensed streams the clear manifest bridge cannot handle.

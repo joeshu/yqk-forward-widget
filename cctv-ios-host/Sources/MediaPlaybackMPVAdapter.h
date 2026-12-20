@@ -86,6 +86,47 @@ FOUNDATION_EXPORT NSString * const MediaPlaybackMPVAdapterErrorDomain;
 - (void)startPictureInPicture;
 - (void)stopPictureInPicture;
 
+/// Wave 1: 高级音画控制、章节、A-B 复读、双字幕、截图、录制与码率上限。
+@property (nonatomic, readonly) double audioDelay;
+@property (nonatomic, readonly) double volumeGain;
+@property (nonatomic, readonly) BOOL audioNormalizeEnabled;
+@property (nonatomic, copy, readonly) NSString *audioChannelsMode;
+@property (nonatomic, readonly) BOOL pitchCorrectionEnabled;
+@property (nonatomic, readonly) double videoZoom;
+@property (nonatomic, readonly) NSInteger videoRotate;
+@property (nonatomic, readonly) BOOL mirrorHorizontal;
+@property (nonatomic, readonly) BOOL mirrorVertical;
+@property (nonatomic, copy, readonly) NSString *deinterlaceMode;
+@property (nonatomic, readonly) BOOL debandEnabled;
+@property (nonatomic, copy, readonly) NSString *videoAspectOverride;
+@property (nonatomic, readonly) double abLoopA;
+@property (nonatomic, readonly) double abLoopB;
+@property (nonatomic, readonly) BOOL isRecording;
+
+- (void)setAudioDelay:(double)delay;
+- (void)setVolumeGain:(double)gain;
+- (void)setAudioNormalizeEnabled:(BOOL)enabled;
+- (void)setAudioChannelsMode:(NSString *)mode;
+- (void)setPitchCorrectionEnabled:(BOOL)enabled;
+- (void)setVideoAspectOverride:(nullable NSString *)aspect;
+- (void)setVideoZoom:(double)zoom;
+- (void)setVideoRotate:(NSInteger)degrees;
+- (void)setMirrorHorizontal:(BOOL)mirrorH vertical:(BOOL)mirrorV;
+- (void)setDeinterlaceMode:(NSString *)mode;
+- (void)setVideoEqualizerBrightness:(double)brightness contrast:(double)contrast saturation:(double)saturation gamma:(double)gamma;
+- (void)setDebandEnabled:(BOOL)enabled;
+- (NSArray<NSDictionary *> *)availableChapters;
+- (void)selectChapterAtIndex:(NSInteger)index;
+- (void)setABLoopA:(NSTimeInterval)seconds;
+- (void)setABLoopB:(NSTimeInterval)seconds;
+- (void)clearABLoop;
+- (BOOL)selectSecondarySubtitleTrackWithIndex:(NSInteger)index;
+- (void)seekToTime:(NSTimeInterval)time exact:(BOOL)exact completion:(nullable void (^)(BOOL finished))completion;
+- (void)captureScreenshotWithCompletion:(void (^)(UIImage * _Nullable image, NSError * _Nullable error))completion;
+- (void)setPreferredPeakBitrate:(double)bitsPerSecond;
+- (BOOL)startRecordingToPath:(NSString *)path;
+- (void)stopRecording;
+
 @end
 
 NS_ASSUME_NONNULL_END

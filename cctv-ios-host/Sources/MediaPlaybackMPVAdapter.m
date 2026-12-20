@@ -8,6 +8,8 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <QuartzCore/QuartzCore.h>
+#import <Metal/Metal.h>
+#import "HostMemoryBudgetCoordinator.h"
 #import <dlfcn.h>
 #import <math.h>
 #import <stdatomic.h>
@@ -262,6 +264,16 @@ static const CCTVMPVSymbolTable *CCTVMPVLoadSymbols(void) {
         metalLayer.contentsScale = scale;
         metalLayer.framebufferOnly = YES;
         metalLayer.drawableSize = CGSizeMake(MAX(2,ceil(initialFrame.size.width * scale)), MAX(2,ceil(initialFrame.size.height * scale)));
+        NSString *hdrMode = [[NSUserDefaults standardUserDefaults] stringForKey:@"cctv.mpvHDRMode.v1"] ?: @"auto";
+        if (![hdrMode isEqualToString:@"sdr"]) {
+            metalLayer.wantsExtendedDynamicRangeContent = YES;
+            metalLayer.pixelFormat = MTLPixelFormatRGBA16Float;
+            CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearDisplayP3);
+            if (cs) {
+                metalLayer.colorspace = cs;
+                CGColorSpaceRelease(cs);
+            }
+        }
     }
     return self;
 }
@@ -389,6 +401,25 @@ enum {
 @property (nonatomic) float prepareRateSnapshot;
 @property (nonatomic, readwrite) double subtitleScale;
 @property (nonatomic, readwrite) double subtitleDelay;
+@property (nonatomic) double prepareSubtitleScaleSnapshot;
+@property (nonatomic) double prepareSubtitleDelaySnapshot;
+@property (nonatomic, readwrite) double audioDelay;
+@property (nonatomic, readwrite) double volumeGain;
+@property (nonatomic, readwrite) BOOL audioNormalizeEnabled;
+@property (nonatomic, copy, readwrite) NSString *audioChannelsMode;
+@property (nonatomic, readwrite) BOOL pitchCorrectionEnabled;
+@property (nonatomic, readwrite) double videoZoom;
+@property (nonatomic, readwrite) NSInteger videoRotate;
+@property (nonatomic, readwrite) BOOL mirrorHorizontal;
+@property (nonatomic, readwrite) BOOL mirrorVertical;
+@property (nonatomic, copy, readwrite) NSString *deinterlaceMode;
+@property (nonatomic, readwrite) BOOL debandEnabled;
+@property (nonatomic, copy, readwrite) NSString *videoAspectOverride;
+@property (nonatomic, readwrite) double abLoopA;
+@property (nonatomic, readwrite) double abLoopB;
+@property (nonatomic, readwrite) BOOL isRecording;
+@property (nonatomic, copy, nullable) NSString *savedHwdecBeforePiP;
+@property (nonatomic, copy, nullable) NSArray<NSDictionary *> *cachedChapters;
 @property (nonatomic) BOOL prepareMutedSnapshot;
 // T20/S4：串行命令队列——全部 handle 触碰（创建/初始化/属性/命令/
 // 轨道枚举/统计读取）只在这里执行，调用线程（常为主线程）不再同步
@@ -523,6 +554,15 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         _rate = 1.0f;
         _subtitleScale = 1.0;
         _subtitleDelay = 0.0;
+        _audioDelay = 0.0;
+        _volumeGain = 100.0;
+        _audioChannelsMode = @"auto";
+        _pitchCorrectionEnabled = YES;
+        _videoZoom = 0.0;
+        _deinterlaceMode = @"auto";
+        _videoAspectOverride = @"auto";
+        _abLoopA = -1.0;
+        _abLoopB = -1.0;
         _pendingGravity = AVLayerVideoGravityResizeAspect;
         _mpvLock = [NSLock new];
         _lifecycle = host_mpv_lifecycle_create();
@@ -535,12 +575,29 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         [nc addObserver:self selector:@selector(handleApplicationDidEnterBackground:) name:UIApplicationWillResignActiveNotification object:nil];
         [nc addObserver:self selector:@selector(handleApplicationDidEnterBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
         [nc addObserver:self selector:@selector(handleApplicationDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
+        [nc addObserver:self selector:@selector(handleMemoryBudgetTrim:) name:HostMemoryBudgetDidTrimNotification object:nil];
     }
     return self;
 }
 
-- (void)handleApplicationDidEnterBackground:(NSNotification *)note {
+- (void)handleMemoryBudgetTrim:(NSNotification *)note {
     (void)note;
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *strongSelf = weakSelf;
+        if (!strongSelf || strongSelf.destroyed || !host_mpv_lifecycle_command_allowed(strongSelf->_lifecycle)) return;
+        [strongSelf.mpvLock lock];
+        mpv_handle *ctx = strongSelf.mpvHandle;
+        if (ctx) {
+            const char *limit = strongSelf.prepareLiveHintSnapshot ? "8MiB" : "16MiB";
+            [strongSelf mpvSetPropertyString:ctx name:"demuxer-max-bytes" value:limit operation:@"memoryTrim"];
+        }
+        [strongSelf.mpvLock unlock];
+    }];
+}
+
+- (void)handleApplicationDidEnterBackground:(NSNotification *)note {
     if (self.destroyed || self.videoDisabledForBackground) return;
     if (!host_mpv_lifecycle_command_allowed(_lifecycle)) return;
     // A5 后台 SIGKILL 边界证明：当 T24 软件渲染 PiP 处于活跃态时，vo 已切为 "libmpv"
@@ -552,7 +609,8 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         self.firstFrameRemaining=MAX(0,self.firstFrameRemaining-(CACurrentMediaTime()-self.firstFrameBudgetStarted));
         [self cancelFirstFrameWatchdog];
     }
-    if (self.pipUsingSoftwareRenderContext && self.pipController.isPictureInPictureActive) {
+    if (self.pipUsingSoftwareRenderContext &&
+        (self.pipController.isPictureInPictureActive || [note.name isEqualToString:UIApplicationWillResignActiveNotification])) {
         return;
     }
     self.videoDisabledForBackground = YES;
@@ -828,6 +886,8 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     self.prepareLiveHintSnapshot = self.liveStreamHint;
     self.prepareRateSnapshot = self.rate;
     self.prepareMutedSnapshot = self.muted;
+    self.prepareSubtitleScaleSnapshot = self.subtitleScale;
+    self.prepareSubtitleDelaySnapshot = self.subtitleDelay;
     [self.mpvLock unlock];
 
     // T20/S4：创建句柄、全部 set_option、initialize、observe 与 loadfile
@@ -877,13 +937,43 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     [self mpvSetOptionString:ctx name:"sub-auto" value:"no"];
     [self mpvSetOptionString:ctx name:"subs-with-matching-audio" value:"yes"];
     [self mpvSetOptionString:ctx name:"sub-ass" value:"yes"];
+    [self mpvSetOptionString:ctx name:"sub-codepage" value:"uchardet"];
+    [self mpvSetOptionString:ctx name:"sub-font" value:"PingFang SC"];
     [self mpvSetOptionString:ctx name:"pause" value:"yes"];
+    NSString *hdrMode = [[NSUserDefaults standardUserDefaults] stringForKey:@"cctv.mpvHDRMode.v1"] ?: @"auto";
+    if (![hdrMode isEqualToString:@"sdr"]) {
+        [self mpvSetOptionString:ctx name:"target-colorspace-hint" value:"yes"];
+        [self mpvSetOptionString:ctx name:"tone-mapping" value:"bt.2446a"];
+        [self mpvSetOptionString:ctx name:"hdr-compute-peak" value:"yes"];
+        [self mpvSetOptionString:ctx name:"gamut-mapping-mode" value:"perceptual"];
+    }
+    BOOL displaySync = [[NSUserDefaults standardUserDefaults] objectForKey:@"cctv.mpvDisplaySync.v1"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"cctv.mpvDisplaySync.v1"] : YES;
+    if (displaySync && !self.prepareLiveHintSnapshot) {
+        [self mpvSetOptionString:ctx name:"video-sync" value:"display-resample"];
+    }
+    BOOL diskCache = [[NSUserDefaults standardUserDefaults] boolForKey:@"cctv.mpvDiskCacheEnabled.v1"];
+    if (diskCache && !self.prepareLiveHintSnapshot) {
+        NSString *cacheDir = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"CCTVHost/MPVCache"];
+        if (cacheDir.length) {
+            [[NSFileManager defaultManager] createDirectoryAtPath:cacheDir withIntermediateDirectories:YES attributes:nil error:nil];
+            [self mpvSetOptionString:ctx name:"cache-on-disk" value:"yes"];
+            [self mpvSetOptionString:ctx name:"demuxer-cache-dir" value:cacheDir.UTF8String];
+        }
+    }
 
     [self.mpvLock lock];
     NSString *gravitySnapshot = self.prepareGravitySnapshot ?: AVLayerVideoGravityResizeAspect;
     float rateSnapshot = self.prepareRateSnapshot;
     BOOL mutedSnapshot = self.prepareMutedSnapshot;
+    double subScaleSnapshot = self.prepareSubtitleScaleSnapshot;
+    double subDelaySnapshot = self.prepareSubtitleDelaySnapshot;
     [self.mpvLock unlock];
+    if (fabs(subScaleSnapshot - 1.0) > 0.001) {
+        [self mpvSetOptionString:ctx name:"sub-scale" value:[NSString stringWithFormat:@"%.2f", subScaleSnapshot].UTF8String];
+    }
+    if (fabs(subDelaySnapshot) > 0.001) {
+        [self mpvSetOptionString:ctx name:"sub-delay" value:[NSString stringWithFormat:@"%.3f", subDelaySnapshot].UTF8String];
+    }
 
     [self applyBufferOptionsOnHandle:ctx];
     [self configureHTTPHeadersOnHandle:ctx];
@@ -1107,24 +1197,19 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     if (self.destroyed) return;
     self.pausedByUser = NO;
     self.wantStartAfterPrepare = YES;
-    if(self.videoDisabledForBackground)return;
-    // S2：暂停后恢复重新按剩余预算计时（watchdog 已存在时 arm 是 no-op；
-    // prepare 尚未完成时不 arm，预算从 prepare 末尾开始计）。
-    if (self.preparedNotified) [self armFirstFrameWatchdog];
-    // A pause can also interrupt the interval between loadfile and FILE_LOADED.
-    else if (self.firstFrameBudgetStarted>0 && self.firstFrameRemaining<MediaPlaybackMPVFirstFrameTimeout)
-        [self armFirstFrameWatchdog];
-    // Media commands may only touch the handle while the lifecycle is
-    // PREPARED (T02/S1): after destroy the handle is gone.
+    BOOL bgAudioAllowed = [HostPictureInPictureCoordinator allowBackgroundAudioEnabled];
+    if (self.videoDisabledForBackground && !bgAudioAllowed) return;
+    if (!self.videoDisabledForBackground) {
+        if (self.preparedNotified) [self armFirstFrameWatchdog];
+        else if (self.firstFrameBudgetStarted>0 && self.firstFrameRemaining<MediaPlaybackMPVFirstFrameTimeout)
+            [self armFirstFrameWatchdog];
+    }
     if (!host_mpv_lifecycle_command_allowed(_lifecycle)) return;
-    // T20：状态转移仍在调用方同步做（旧语义：句柄未发布时不置 Playing，
-    // 交给 FILE_LOADED 后的 start 再置）；set_property 进命令队列，
-    // 锁内取句柄、锁内调用（与 destroy 的认领互斥，见旧代码纪律）。
-    // UI state only. Never wait for an in-flight decoder command on the caller.
     BOOL handleLive = self.handlePublished;
     if (handleLive && (self.state == MediaPlaybackCicadaAdapterStatePaused || self.preparedNotified)) {
         self.state = MediaPlaybackCicadaAdapterStatePlaying;
     }
+    [self.pipController invalidatePlaybackState];
     __weak typeof(self) weakSelf = self;
     [self runOnCommandQueue:^{
         MediaPlaybackMPVAdapter *strongSelf = weakSelf;
@@ -1155,6 +1240,7 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     if (handleLive && self.state == MediaPlaybackCicadaAdapterStatePlaying) {
         self.state = MediaPlaybackCicadaAdapterStatePaused;
     }
+    [self.pipController invalidatePlaybackState];
     __weak typeof(self) weakSelf = self;
     [self runOnCommandQueue:^{
         MediaPlaybackMPVAdapter *strongSelf = weakSelf;
@@ -1430,17 +1516,32 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         NSString *display = parts.count ? [parts componentsJoinedByString:@" · "] : [NSString stringWithFormat:@"%@ #%lld", kind, trackId];
         // T09：真实选中状态（track-list/N/selected，引擎同步值），供菜单
         // 标当前选中与验证切换结果；未知时不填 BOOL、不伪造。
-        int selectedFlag = 0;
+        int selectedFlag = 0, defaultFlag = 0, forcedFlag = 0, externalFlag = 0;
+        int64_t channels = 0, sampleRate = 0;
         int selectedErr = syms->get_property(ctx, [prefix stringByAppendingString:@"/selected"].UTF8String, MPV_FORMAT_FLAG, &selectedFlag);
-        // Encode type in upper bits so selectTrackWithIndex: knows aid vs sid vs vid.
+        syms->get_property(ctx, [prefix stringByAppendingString:@"/default"].UTF8String, MPV_FORMAT_FLAG, &defaultFlag);
+        syms->get_property(ctx, [prefix stringByAppendingString:@"/forced"].UTF8String, MPV_FORMAT_FLAG, &forcedFlag);
+        syms->get_property(ctx, [prefix stringByAppendingString:@"/external"].UTF8String, MPV_FORMAT_FLAG, &externalFlag);
+        if ([kind isEqualToString:@"audio"]) {
+            syms->get_property(ctx, [prefix stringByAppendingString:@"/demux-channel-count"].UTF8String, MPV_FORMAT_INT64, &channels);
+            syms->get_property(ctx, [prefix stringByAppendingString:@"/demux-samplerate"].UTF8String, MPV_FORMAT_INT64, &sampleRate);
+        }
         NSInteger encodedIndex = (NSInteger)trackId;
         if ([kind isEqualToString:@"subtitle"]) encodedIndex += 10000;
         else if ([kind isEqualToString:@"video"]) encodedIndex += 20000;
-        if (selectedErr >= 0) {
-            [tracks addObject:@{@"type": kind, @"index": @(encodedIndex), @"name": display, @"selected": @(selectedFlag != 0)}];
-        } else {
-            [tracks addObject:@{@"type": kind, @"index": @(encodedIndex), @"name": display, @"selected": @"unknown"}];
-        }
+        NSMutableDictionary *entry = [@{
+            @"type": kind,
+            @"index": @(encodedIndex),
+            @"name": display,
+            @"selected": @(selectedFlag != 0),
+            @"default": @(defaultFlag != 0),
+            @"forced": @(forcedFlag != 0),
+            @"external": @(externalFlag != 0),
+        } mutableCopy];
+        if (selectedErr < 0) entry[@"selected"] = @"unknown";
+        if (channels > 0) entry[@"channels"] = @(channels);
+        if (sampleRate > 0) entry[@"sampleRate"] = @(sampleRate);
+        [tracks addObject:entry.copy];
     }
     return tracks.copy;
 }
@@ -1564,7 +1665,7 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
 
 - (void)setSubtitleScale:(double)scale {
     double clamped = isfinite(scale) ? MIN(2.5, MAX(0.5, scale)) : 1.0;
-    self.subtitleScale = clamped;
+    _subtitleScale = clamped;
     if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
     __weak typeof(self) weakSelf = self;
     [self runOnCommandQueue:^{
@@ -1583,7 +1684,7 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
 
 - (void)setSubtitleDelay:(double)delay {
     double clamped = isfinite(delay) ? MIN(60.0, MAX(-60.0, delay)) : 0.0;
-    self.subtitleDelay = clamped;
+    _subtitleDelay = clamped;
     if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
     __weak typeof(self) weakSelf = self;
     [self runOnCommandQueue:^{
@@ -1601,11 +1702,10 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
 }
 
 - (NSDictionary<NSString *, id> *)playbackStatsSnapshot {
-    if (self.destroyed) return @{};
-    __block double fps = 0.0;
-    __block double bitrateKbps = 0.0;
+    if (self.destroyed || !self.handlePublished) return @{};
+    __block double fps = 0.0, bitrateKbps = 0.0, audioBitrateKbps = 0.0, avsyncMs = 0.0;
     __block int64_t dropped = 0;
-    __block NSString *hwdecLabel = @"软解";
+    __block NSString *hwdecLabel = @"软解", *videoCodec = @"", *audioCodec = @"", *primaries = @"", *gamma = @"", *pixelFormat = @"";
     [self runOnCommandQueueSync:^{
         if (self.destroyed || !host_mpv_lifecycle_command_allowed(self->_lifecycle)) return;
         [self.mpvLock lock];
@@ -1616,28 +1716,53 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
             if (syms->get_property(ctx, "estimated-vf-fps", MPV_FORMAT_DOUBLE, &f) >= 0 && isfinite(f) && f > 0) fps = f;
             double vbr = 0.0;
             if (syms->get_property(ctx, "video-bitrate", MPV_FORMAT_DOUBLE, &vbr) >= 0 && isfinite(vbr) && vbr > 0) bitrateKbps = vbr / 1000.0;
+            double abr = 0.0;
+            if (syms->get_property(ctx, "audio-bitrate", MPV_FORMAT_DOUBLE, &abr) >= 0 && isfinite(abr) && abr > 0) audioBitrateKbps = abr / 1000.0;
             int64_t drop = 0;
-            if (syms->get_property(ctx, "frame-drop-count", MPV_FORMAT_INT64, &drop) >= 0 && drop >= 0) dropped = drop;
+            if (syms->get_property(ctx, "decoder-frame-drop-count", MPV_FORMAT_INT64, &drop) >= 0 && drop >= 0) dropped = drop;
+            else if (syms->get_property(ctx, "frame-drop-count", MPV_FORMAT_INT64, &drop) >= 0 && drop >= 0) dropped = drop;
+            double syncSec = 0.0;
+            if (syms->get_property(ctx, "avsync", MPV_FORMAT_DOUBLE, &syncSec) >= 0 && isfinite(syncSec)) avsyncMs = syncSec * 1000.0;
             char *hw = syms->get_property_string(ctx, "hwdec-current");
-            if (hw) {
-                NSString *s = [NSString stringWithUTF8String:hw];
-                syms->free_mem(hw);
-                if (s.length && ![s isEqualToString:@"no"] && ![s isEqualToString:@"none"]) hwdecLabel = @"硬解";
-            }
+            if (hw) { NSString *s = [NSString stringWithUTF8String:hw]; syms->free_mem(hw); if (s.length && ![s isEqualToString:@"no"] && ![s isEqualToString:@"none"]) hwdecLabel = @"硬解"; }
+            char *vc = syms->get_property_string(ctx, "video-codec");
+            if (vc) { videoCodec = [NSString stringWithUTF8String:vc] ?: @""; syms->free_mem(vc); }
+            char *ac = syms->get_property_string(ctx, "audio-codec-name");
+            if (ac) { audioCodec = [NSString stringWithUTF8String:ac] ?: @""; syms->free_mem(ac); }
+            char *pr = syms->get_property_string(ctx, "video-params/primaries");
+            if (pr) { primaries = [NSString stringWithUTF8String:pr] ?: @""; syms->free_mem(pr); }
+            char *gm = syms->get_property_string(ctx, "video-params/gamma");
+            if (gm) { gamma = [NSString stringWithUTF8String:gm] ?: @""; syms->free_mem(gm); }
+            char *pf = syms->get_property_string(ctx, "video-params/pixelformat");
+            if (pf) { pixelFormat = [NSString stringWithUTF8String:pf] ?: @""; syms->free_mem(pf); }
         }
         [self.mpvLock unlock];
     }];
-    if (bitrateKbps <= 0.1 && self.pendingSpeedBytesPerSec > 0) bitrateKbps = (self.pendingSpeedBytesPerSec * 8.0) / 1000.0;
+    double speedBps = 0.0;
+    [self.mpvLock lock];
+    speedBps = self.pendingSpeedBytesPerSec;
+    [self.mpvLock unlock];
+    if (bitrateKbps <= 0.1 && speedBps > 0) bitrateKbps = (speedBps * 8.0) / 1000.0;
     double ahead = (isfinite(self.bufferedPosition) && isfinite(self.currentPosition)) ? MAX(0.0, self.bufferedPosition - self.currentPosition) : 0.0;
+    NSString *hdrMode = [[NSUserDefaults standardUserDefaults] stringForKey:@"cctv.mpvHDRMode.v1"] ?: @"auto";
     return @{
+        @"engine": @"MPV",
         @"width": @((NSInteger)llround(self.lastVideoSize.width)),
         @"height": @((NSInteger)llround(self.lastVideoSize.height)),
         @"fps": @(fps),
         @"bitrateKbps": @(bitrateKbps),
+        @"audioBitrateKbps": @(audioBitrateKbps),
         @"hwdec": hwdecLabel,
         @"droppedFrames": @(dropped),
         @"bufferAhead": @(ahead),
-        @"loading": @(self.loading)
+        @"loading": @(self.loading),
+        @"videoCodec": videoCodec,
+        @"audioCodec": audioCodec,
+        @"primaries": primaries,
+        @"gamma": gamma,
+        @"pixelFormat": pixelFormat,
+        @"hdrMode": hdrMode,
+        @"avsyncMs": @(avsyncMs)
     };
 }
 
@@ -2049,6 +2174,23 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     self.loading = NO;
     [self cancelFirstFrameWatchdog];
     if (self.wantStartAfterPrepare) self.state = MediaPlaybackCicadaAdapterStatePlaying;
+    if ([HostPictureInPictureCoordinator autoPictureInPictureEnabled] && [self isPictureInPictureSupported] && !self.pipController) {
+        if (!self.pipDisplayLayer) {
+            AVSampleBufferDisplayLayer *layer = [AVSampleBufferDisplayLayer layer];
+            layer.frame = self.metalView.bounds;
+            layer.videoGravity = AVLayerVideoGravityResizeAspect;
+            layer.backgroundColor = UIColor.clearColor.CGColor;
+            [self.metalView.layer addSublayer:layer];
+            self.pipDisplayLayer = layer;
+        }
+        AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc]
+            initWithSampleBufferDisplayLayer:self.pipDisplayLayer playbackDelegate:self];
+        AVPictureInPictureController *pip = [[AVPictureInPictureController alloc] initWithContentSource:source];
+        pip.delegate = self;
+        pip.canStartPictureInPictureAutomaticallyFromInline = YES;
+        self.pipController = pip;
+    }
+    [self.pipController invalidatePlaybackState];
     id<MediaPlaybackCicadaAdapterDelegate> d = self.delegate;
     if ([d respondsToSelector:@selector(cicadaAdapterDidShowFirstFrame:)]) {
         [d cicadaAdapterDidShowFirstFrame:self];
@@ -2206,6 +2348,7 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     void (^cb)(BOOL) = self.pendingSeekCompletion;
     self.pendingSeekCompletion = nil;
     if (cb) cb(finished);
+    [self.pipController invalidatePlaybackState];
     if (finished) {
         id<MediaPlaybackCicadaAdapterDelegate> d = self.delegate;
         if ([d respondsToSelector:@selector(cicadaAdapterDidSeek:)]) {
@@ -2262,6 +2405,14 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         const CCTVMPVSymbolTable *syms = strongSelf.syms;
         mpv_render_context *renderCtx = NULL;
         if (ctx && syms && syms->render_context_create && !strongSelf.pipRenderContext) {
+            char *curHwdec = syms->get_property_string(ctx, "hwdec");
+            if (curHwdec) {
+                strongSelf.savedHwdecBeforePiP = [NSString stringWithUTF8String:curHwdec];
+                syms->free_mem(curHwdec);
+            }
+            if ([strongSelf.savedHwdecBeforePiP isEqualToString:@"videotoolbox"]) {
+                [strongSelf mpvSetPropertyString:ctx name:"hwdec" value:"videotoolbox-copy" operation:@"pipStartHWCopy"];
+            }
             // 切离 gpu-next/moltenvk 到 libmpv，确保 PiP 期间（含后台）零 Metal GPU 提交。
             [strongSelf mpvSetPropertyString:ctx name:"vo" value:"libmpv" operation:@"pipStartSW"];
             cctv_mpv_render_param params[] = {
@@ -2273,7 +2424,11 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
                 strongSelf.pipUsingSoftwareRenderContext = YES;
                 strongSelf.pipFirstFramePending = YES;
             } else {
-                // 创建软件渲染上下文失败，立刻回退到 Metal vo
+                // 创建软件渲染上下文失败，立刻回退到 Metal vo 与原 hwdec
+                if (strongSelf.savedHwdecBeforePiP.length) {
+                    [strongSelf mpvSetPropertyString:ctx name:"hwdec" value:strongSelf.savedHwdecBeforePiP.UTF8String operation:@"pipFallbackHW"];
+                    strongSelf.savedHwdecBeforePiP = nil;
+                }
                 [strongSelf mpvSetPropertyString:ctx name:"vo" value:"gpu-next" operation:@"pipFallbackMetal"];
             }
         }
@@ -2338,14 +2493,11 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     BOOL forceFirst = self.pipFirstFramePending;
     [self.mpvLock unlock];
 
+    // Teardown drains pipRenderQueue synchronously before calling render_context_free,
+    // so invoking render_context_update/render here without mpvLock avoids deadlock.
     if (!renderCtx || !syms || !syms->render_context_render) return;
     if (!forceFirst && syms->render_context_update) {
-        uint64_t flags = 0;
-        [self.mpvLock lock];
-        if (self.pipRenderContext == renderCtx && !self.destroyed) {
-            flags = syms->render_context_update(renderCtx);
-        }
-        [self.mpvLock unlock];
+        uint64_t flags = syms->render_context_update(renderCtx);
         if ((flags & CCTV_MPV_RENDER_UPDATE_FRAME) == 0) return;
     }
 
@@ -2398,12 +2550,9 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         { CCTV_MPV_RENDER_PARAM_SW_POINTER, baseAddr },
         { CCTV_MPV_RENDER_PARAM_INVALID, NULL }
     };
-    int rc = -1;
+    int rc = syms->render_context_render(renderCtx, renderParams);
     [self.mpvLock lock];
-    if (self.pipRenderContext == renderCtx && !self.destroyed) {
-        rc = syms->render_context_render(renderCtx, renderParams);
-        self.pipFirstFramePending = NO;
-    }
+    self.pipFirstFramePending = NO;
     [self.mpvLock unlock];
     CVPixelBufferUnlockBaseAddress(pixelBuffer, 0);
 
@@ -2448,6 +2597,8 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     self.pipRenderContext = NULL;
     self.pipUsingSoftwareRenderContext = NO;
     self.pipFirstFramePending = NO;
+    NSString *savedHwdec = self.savedHwdecBeforePiP;
+    self.savedHwdecBeforePiP = nil;
     const CCTVMPVSymbolTable *syms = self.syms;
     mpv_handle *ctx = self.mpvHandle;
     [self.mpvLock unlock];
@@ -2491,6 +2642,9 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
                 if (inBackground) {
                     strongSelf.videoDisabledForBackground = YES;
                     [strongSelf mpvSetPropertyString:h name:"vid" value:"no" operation:@"pipStopBackgroundGuard"];
+                }
+                if (savedHwdec.length) {
+                    [strongSelf mpvSetPropertyString:h name:"hwdec" value:savedHwdec.UTF8String operation:@"pipStopRestoreHW"];
                 }
                 [strongSelf mpvSetPropertyString:h name:"vo" value:"gpu-next" operation:@"pipStopRestoreMetal"];
             }
@@ -2546,6 +2700,385 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     NSTimeInterval target = MAX(0.0, self.currentPosition + (isfinite(delta) ? delta : 0.0));
     [self seekToTime:target completion:^(__unused BOOL finished) {
         if (completionHandler) completionHandler();
+    }];
+}
+
+#pragma mark - Wave 1 Advanced Audio / Video / Chapter / Loop / Capture Controls
+
+- (void)applyAudioFiltersOnHandle:(mpv_handle *)ctx {
+    if (!ctx) return;
+    NSMutableArray<NSString *> *filters = [NSMutableArray array];
+    if (self.audioNormalizeEnabled) [filters addObject:@"dynaudnorm=f=150:g=15"];
+    NSString *af = [filters componentsJoinedByString:@","];
+    [self mpvSetPropertyString:ctx name:"af" value:af.UTF8String operation:@"applyAudioFilters"];
+}
+
+- (void)applyVideoFiltersOnHandle:(mpv_handle *)ctx {
+    if (!ctx) return;
+    NSMutableArray<NSString *> *filters = [NSMutableArray array];
+    if (self.mirrorHorizontal) [filters addObject:@"hflip"];
+    if (self.mirrorVertical) [filters addObject:@"vflip"];
+    NSString *vf = [filters componentsJoinedByString:@","];
+    [self mpvSetPropertyString:ctx name:"vf" value:vf.UTF8String operation:@"applyVideoFilters"];
+}
+
+- (void)setAudioDelay:(double)delay {
+    double clamped = isfinite(delay) ? MIN(10.0, MAX(-10.0, delay)) : 0.0;
+    _audioDelay = clamped;
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) { double v = clamped; [s mpvSetProperty:s.mpvHandle name:"audio-delay" format:MPV_FORMAT_DOUBLE value:&v operation:@"setAudioDelay"]; }
+        [s.mpvLock unlock];
+    }];
+}
+
+- (void)setVolumeGain:(double)gain {
+    double clamped = isfinite(gain) ? MIN(250.0, MAX(0.0, gain)) : 100.0;
+    _volumeGain = clamped;
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) { double v = clamped; [s mpvSetProperty:s.mpvHandle name:"volume" format:MPV_FORMAT_DOUBLE value:&v operation:@"setVolumeGain"]; }
+        [s.mpvLock unlock];
+    }];
+}
+
+- (void)setAudioNormalizeEnabled:(BOOL)enabled {
+    _audioNormalizeEnabled = enabled;
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        [s applyAudioFiltersOnHandle:s.mpvHandle];
+        [s.mpvLock unlock];
+    }];
+}
+
+- (void)setAudioChannelsMode:(NSString *)mode {
+    NSString *clean = [@[@"auto", @"stereo", @"mono"] containsObject:mode] ? mode : @"auto";
+    _audioChannelsMode = [clean copy];
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) [s mpvSetPropertyString:s.mpvHandle name:"audio-channels" value:clean.UTF8String operation:@"setAudioChannels"];
+        [s.mpvLock unlock];
+    }];
+}
+
+- (void)setPitchCorrectionEnabled:(BOOL)enabled {
+    _pitchCorrectionEnabled = enabled;
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) [s mpvSetPropertyString:s.mpvHandle name:"audio-pitch-correction" value:(enabled ? "yes" : "no") operation:@"setPitchCorrection"];
+        [s.mpvLock unlock];
+    }];
+}
+
+- (void)setVideoAspectOverride:(nullable NSString *)aspect {
+    NSString *clean = aspect.length ? aspect : @"auto";
+    _videoAspectOverride = [clean copy];
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) {
+            const char *val = [clean isEqualToString:@"auto"] ? "-1" : clean.UTF8String;
+            [s mpvSetPropertyString:s.mpvHandle name:"video-aspect-override" value:val operation:@"setVideoAspect"];
+        }
+        [s.mpvLock unlock];
+    }];
+}
+
+- (void)setVideoZoom:(double)zoom {
+    double clamped = isfinite(zoom) ? MIN(2.0, MAX(-1.0, zoom)) : 0.0;
+    _videoZoom = clamped;
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) { double v = clamped; [s mpvSetProperty:s.mpvHandle name:"video-zoom" format:MPV_FORMAT_DOUBLE value:&v operation:@"setVideoZoom"]; }
+        [s.mpvLock unlock];
+    }];
+}
+
+- (void)setVideoRotate:(NSInteger)degrees {
+    NSInteger normalized = ((degrees % 360) + 360) % 360;
+    _videoRotate = normalized;
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) { int64_t v = normalized; [s mpvSetProperty:s.mpvHandle name:"video-rotate" format:MPV_FORMAT_INT64 value:&v operation:@"setVideoRotate"]; }
+        [s.mpvLock unlock];
+    }];
+}
+
+- (void)setMirrorHorizontal:(BOOL)mirrorH vertical:(BOOL)mirrorV {
+    _mirrorHorizontal = mirrorH;
+    _mirrorVertical = mirrorV;
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        [s applyVideoFiltersOnHandle:s.mpvHandle];
+        [s.mpvLock unlock];
+    }];
+}
+
+- (void)setDeinterlaceMode:(NSString *)mode {
+    NSString *clean = [@[@"auto", @"yes", @"no"] containsObject:mode] ? mode : @"auto";
+    _deinterlaceMode = [clean copy];
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) [s mpvSetPropertyString:s.mpvHandle name:"deinterlace" value:clean.UTF8String operation:@"setDeinterlace"];
+        [s.mpvLock unlock];
+    }];
+}
+
+- (void)setVideoEqualizerBrightness:(double)brightness contrast:(double)contrast saturation:(double)saturation gamma:(double)gamma {
+    double b = isfinite(brightness) ? MIN(100.0, MAX(-100.0, brightness)) : 0.0;
+    double c = isfinite(contrast) ? MIN(100.0, MAX(-100.0, contrast)) : 0.0;
+    double sat = isfinite(saturation) ? MIN(100.0, MAX(-100.0, saturation)) : 0.0;
+    double g = isfinite(gamma) ? MIN(100.0, MAX(-100.0, gamma)) : 0.0;
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) {
+            double vb = b, vc = c, vs = sat, vg = g;
+            [s mpvSetProperty:s.mpvHandle name:"brightness" format:MPV_FORMAT_DOUBLE value:&vb operation:@"setEqBrightness"];
+            [s mpvSetProperty:s.mpvHandle name:"contrast" format:MPV_FORMAT_DOUBLE value:&vc operation:@"setEqContrast"];
+            [s mpvSetProperty:s.mpvHandle name:"saturation" format:MPV_FORMAT_DOUBLE value:&vs operation:@"setEqSaturation"];
+            [s mpvSetProperty:s.mpvHandle name:"gamma" format:MPV_FORMAT_DOUBLE value:&vg operation:@"setEqGamma"];
+        }
+        [s.mpvLock unlock];
+    }];
+}
+
+- (void)setDebandEnabled:(BOOL)enabled {
+    _debandEnabled = enabled;
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) [s mpvSetPropertyString:s.mpvHandle name:"deband" value:(enabled ? "yes" : "no") operation:@"setDeband"];
+        [s.mpvLock unlock];
+    }];
+}
+
+- (NSArray<NSDictionary *> *)availableChapters {
+    if (self.destroyed || !self.handlePublished) return @[];
+    __block NSArray<NSDictionary *> *chapters = @[];
+    [self runOnCommandQueueSync:^{
+        if (self.destroyed || !host_mpv_lifecycle_command_allowed(self->_lifecycle)) return;
+        [self.mpvLock lock];
+        mpv_handle *ctx = self.mpvHandle;
+        const CCTVMPVSymbolTable *syms = self.syms;
+        if (ctx && syms) {
+            int64_t count = 0;
+            syms->get_property(ctx, "chapter-list/count", MPV_FORMAT_INT64, &count);
+            NSMutableArray<NSDictionary *> *list = [NSMutableArray array];
+            for (int64_t i = 0; i < count && i < 200; i++) {
+                NSString *prefix = [NSString stringWithFormat:@"chapter-list/%lld", i];
+                char *rawTitle = syms->get_property_string(ctx, [prefix stringByAppendingString:@"/title"].UTF8String);
+                NSString *title = rawTitle ? [NSString stringWithUTF8String:rawTitle] : [NSString stringWithFormat:@"章节 %lld", i + 1];
+                if (rawTitle) syms->free_mem(rawTitle);
+                double t = 0.0;
+                syms->get_property(ctx, [prefix stringByAppendingString:@"/time"].UTF8String, MPV_FORMAT_DOUBLE, &t);
+                [list addObject:@{@"index": @(i), @"title": title ?: @"", @"time": @(isfinite(t) ? MAX(0.0, t) : 0.0)}];
+            }
+            chapters = list.copy;
+            self.cachedChapters = chapters;
+        }
+        [self.mpvLock unlock];
+    }];
+    return chapters;
+}
+
+- (void)selectChapterAtIndex:(NSInteger)index {
+    if (index < 0 || self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) { int64_t v = index; [s mpvSetProperty:s.mpvHandle name:"chapter" format:MPV_FORMAT_INT64 value:&v operation:@"selectChapter"]; }
+        [s.mpvLock unlock];
+    }];
+}
+
+- (void)setABLoopA:(NSTimeInterval)seconds {
+    _abLoopA = (isfinite(seconds) && seconds >= 0) ? seconds : -1.0;
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    NSString *val = _abLoopA >= 0 ? [NSString stringWithFormat:@"%.3f", _abLoopA] : @"no";
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) [s mpvSetPropertyString:s.mpvHandle name:"ab-loop-a" value:val.UTF8String operation:@"setABLoopA"];
+        [s.mpvLock unlock];
+    }];
+}
+
+- (void)setABLoopB:(NSTimeInterval)seconds {
+    _abLoopB = (isfinite(seconds) && seconds >= 0) ? seconds : -1.0;
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    NSString *val = _abLoopB >= 0 ? [NSString stringWithFormat:@"%.3f", _abLoopB] : @"no";
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) [s mpvSetPropertyString:s.mpvHandle name:"ab-loop-b" value:val.UTF8String operation:@"setABLoopB"];
+        [s.mpvLock unlock];
+    }];
+}
+
+- (void)clearABLoop {
+    [self setABLoopA:-1.0];
+    [self setABLoopB:-1.0];
+}
+
+- (BOOL)selectSecondarySubtitleTrackWithIndex:(NSInteger)index {
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return NO;
+    NSString *val = index >= 0 ? [NSString stringWithFormat:@"%ld", (long)(index >= 10000 ? index - 10000 : index)] : @"no";
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) [s mpvSetPropertyString:s.mpvHandle name:"secondary-sid" value:val.UTF8String operation:@"selectSecondarySub"];
+        [s.mpvLock unlock];
+    }];
+    return YES;
+}
+
+- (void)seekToTime:(NSTimeInterval)time exact:(BOOL)exact completion:(nullable void (^)(BOOL finished))completion {
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle) || !isfinite(time)) {
+        if (completion) completion(NO);
+        return;
+    }
+    NSTimeInterval target = MAX(0.0, time);
+    if (exact) {
+        [self seekToTime:target completion:completion];
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        int rc = -1;
+        if (s && host_mpv_lifecycle_command_allowed(s->_lifecycle)) {
+            [s.mpvLock lock];
+            if (s.mpvHandle && s.syms) {
+                NSString *tStr = [NSString stringWithFormat:@"%.2f", target];
+                const char *cmd[] = {"seek", tStr.UTF8String, "absolute+keyframes", NULL};
+                rc = s.syms->command_async(s.mpvHandle, 0, cmd);
+            }
+            [s.mpvLock unlock];
+        }
+        if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(rc >= 0); });
+    }];
+}
+
+- (void)captureScreenshotWithCompletion:(void (^)(UIImage * _Nullable image, NSError * _Nullable error))completion {
+    if (!completion) return;
+    if (self.destroyed || !self.handlePublished || !host_mpv_lifecycle_command_allowed(_lifecycle)) {
+        completion(nil, [NSError errorWithDomain:MediaPlaybackMPVAdapterErrorDomain code:-2001 userInfo:@{NSLocalizedDescriptionKey: @"播放器未就绪"}]);
+        return;
+    }
+    NSString *tmpPath = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"cctv_shot_%@.png", NSUUID.UUID.UUIDString]];
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        int rc = -1;
+        if (s && host_mpv_lifecycle_command_allowed(s->_lifecycle)) {
+            [s.mpvLock lock];
+            if (s.mpvHandle && s.syms) {
+                const char *cmd[] = {"screenshot-to-file", tmpPath.UTF8String, "video", NULL};
+                rc = s.syms->command(s.mpvHandle, cmd);
+            }
+            [s.mpvLock unlock];
+        }
+        UIImage *img = (rc >= 0) ? [UIImage imageWithContentsOfFile:tmpPath] : nil;
+        [[NSFileManager defaultManager] removeItemAtPath:tmpPath error:nil];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (img) completion(img, nil);
+            else completion(nil, [NSError errorWithDomain:MediaPlaybackMPVAdapterErrorDomain code:rc userInfo:@{NSLocalizedDescriptionKey: @"截图失败"}]);
+        });
+    }];
+}
+
+- (void)setPreferredPeakBitrate:(double)bitsPerSecond {
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    NSString *val = (isfinite(bitsPerSecond) && bitsPerSecond > 0) ? [NSString stringWithFormat:@"%.0f", bitsPerSecond] : @"max";
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) [s mpvSetPropertyString:s.mpvHandle name:"hls-bitrate" value:val.UTF8String operation:@"setHLSBitrate"];
+        [s.mpvLock unlock];
+    }];
+}
+
+- (BOOL)startRecordingToPath:(NSString *)path {
+    if (!path.length || self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return NO;
+    _isRecording = YES;
+    NSString *copyPath = [path copy];
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) [s mpvSetPropertyString:s.mpvHandle name:"stream-record" value:copyPath.UTF8String operation:@"startRecording"];
+        [s.mpvLock unlock];
+    }];
+    return YES;
+}
+
+- (void)stopRecording {
+    _isRecording = NO;
+    if (self.destroyed || !host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+    __weak typeof(self) weakSelf = self;
+    [self runOnCommandQueue:^{
+        MediaPlaybackMPVAdapter *s = weakSelf;
+        if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) return;
+        [s.mpvLock lock];
+        if (s.mpvHandle) [s mpvSetPropertyString:s.mpvHandle name:"stream-record" value:"" operation:@"stopRecording"];
+        [s.mpvLock unlock];
     }];
 }
 

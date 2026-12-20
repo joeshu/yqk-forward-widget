@@ -21,6 +21,10 @@ FOUNDATION_EXPORT NSNotificationName const LocalMediaStoreDidChangeNotification;
 - (void)removeBookmarkForURL:(NSURL *)url completion:(void (^)(BOOL removed))completion;
 /// 是否本机沙盒内的副本（挂载的外部文件返回 NO）。
 - (BOOL)isCopiedFileURL:(NSURL *)url;
+/// 是否受信任的本地媒体文件（沙盒副本或已挂载的外部书签 URL）。
+- (BOOL)isTrustedLocalMediaURL:(NSURL *)url;
+/// 查找同目录同文件名前缀的外挂字幕（.srt/.ass/.ssa/.vtt）。
+- (NSArray<NSDictionary<NSString *, NSString *> *> *)sidecarSubtitlesForMediaURL:(NSURL *)url;
 @end
 
 NS_ASSUME_NONNULL_END

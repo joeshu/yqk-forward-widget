@@ -92,6 +92,109 @@ def parse_file_id_both_dir_info(buf: bytes) -> list[dict]:
     return entries
 
 
+import hashlib
+import hmac
+import os
+
+
+def _md4(data: bytes) -> bytes:
+    """Pure-Python MD4 (RFC 1320) for NTLMv2 password hashing when OpenSSL disables MD4."""
+    def _lrot(x, n):
+        return ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF
+
+    msg = bytearray(data)
+    orig_len_bits = (8 * len(msg)) & 0xFFFFFFFFFFFFFFFF
+    msg.append(0x80)
+    while len(msg) % 64 != 56:
+        msg.append(0)
+    msg += struct.pack('<Q', orig_len_bits)
+    h0, h1, h2, h3 = 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476
+    for off in range(0, len(msg), 64):
+        x = struct.unpack_from('<16I', msg, off)
+        a, b, c, d = h0, h1, h2, h3
+        for i in range(16):
+            f = (b & c) | ((~b & 0xFFFFFFFF) & d)
+            s = (3, 7, 11, 19)[i % 4]
+            a, b, c, d = d, _lrot((a + f + x[i]) & 0xFFFFFFFF, s), b, c
+        for i in range(16):
+            k = (i % 4) * 4 + (i // 4)
+            f = (b & c) | (b & d) | (c & d)
+            s = (3, 5, 9, 13)[i % 4]
+            a, b, c, d = d, _lrot((a + f + x[k] + 0x5A827999) & 0xFFFFFFFF, s), b, c
+        order = (0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15)
+        for i in range(16):
+            f = b ^ c ^ d
+            s = (3, 9, 11, 15)[i % 4]
+            a, b, c, d = d, _lrot((a + f + x[order[i]] + 0x6ED9EBA1) & 0xFFFFFFFF, s), b, c
+        h0 = (h0 + a) & 0xFFFFFFFF
+        h1 = (h1 + b) & 0xFFFFFFFF
+        h2 = (h2 + c) & 0xFFFFFFFF
+        h3 = (h3 + d) & 0xFFFFFFFF
+    return struct.pack('<4I', h0, h1, h2, h3)
+
+
+def _ntlmv2_auth_blob(challenge_blob: bytes, username: str, password: str, domain: str = '') -> tuple[bytes, bytes]:
+    """Build NTLMv2 Type 3 auth blob and session base key from server Type 2 challenge."""
+    server_challenge = b'\x00' * 8
+    target_info = b''
+    idx = challenge_blob.find(b'NTLMSSP\x00')
+    if idx >= 0 and len(challenge_blob) >= idx + 48:
+        t2 = challenge_blob[idx:]
+        server_challenge = t2[24:32]
+        ti_len, _ti_max, ti_off = struct.unpack_from('<HHI', t2, 40)
+        if ti_off + ti_len <= len(t2):
+            target_info = t2[ti_off:ti_off + ti_len]
+    nt_hash = _md4(password.encode('utf-16le'))
+    user_dom = (username.upper() + domain).encode('utf-16le')
+    response_key_nt = hmac.new(nt_hash, user_dom, hashlib.md5).digest()
+    client_challenge = os.urandom(8)
+    ts_filetime = int((11644473600) * 10_000_000)
+    temp = struct.pack('<BBHIQ8sI', 1, 1, 0, 0, ts_filetime, client_challenge, 0) + target_info + b'\x00' * 4
+    nt_proof = hmac.new(response_key_nt, server_challenge + temp, hashlib.md5).digest()
+    nt_response = nt_proof + temp
+    session_base_key = hmac.new(response_key_nt, nt_proof, hashlib.md5).digest()
+    lm_response = hmac.new(response_key_nt, server_challenge + client_challenge, hashlib.md5).digest() + client_challenge
+    dom_u16 = domain.encode('utf-16le')
+    user_u16 = username.encode('utf-16le')
+    ws_u16 = b'CCTVHOST'.decode('ascii').encode('utf-16le')
+    base_off = 12 + 48 + 4
+    payload = dom_u16 + user_u16 + ws_u16 + lm_response + nt_response
+    dom_off = base_off
+    user_off = dom_off + len(dom_u16)
+    ws_off = user_off + len(user_u16)
+    lm_off = ws_off + len(ws_u16)
+    nt_off = lm_off + len(lm_response)
+    blob = b'NTLMSSP\x00' + struct.pack('<I', 3)
+    blob += struct.pack('<HHI', len(lm_response), len(lm_response), lm_off)
+    blob += struct.pack('<HHI', len(nt_response), len(nt_response), nt_off)
+    blob += struct.pack('<HHI', len(dom_u16), len(dom_u16), dom_off)
+    blob += struct.pack('<HHI', len(user_u16), len(user_u16), user_off)
+    blob += struct.pack('<HHI', len(ws_u16), len(ws_u16), ws_off)
+    blob += struct.pack('<HHI', 0, 0, base_off + len(payload))
+    blob += struct.pack('<I', 0xE2888215) + payload
+    return blob, session_base_key
+
+
+def pack_smb2_header_ex(command: int, message_id: int, session_id: int = 0, tree_id: int = 0,
+                        credits_req: int = 1, credit_charge: int = 1, flags: int = 0) -> bytes:
+    return struct.pack(
+        '<4sHHIHHIIQIIQ16s',
+        SMB2_MAGIC,
+        SMB2_HEADER_LEN,
+        credit_charge,
+        0,
+        command,
+        credits_req,
+        flags,
+        0,
+        message_id,
+        0,
+        tree_id,
+        session_id,
+        b'\x00' * 16,
+    )
+
+
 class SMB2Client:
     def __init__(self, host: str, port: int = 445, timeout: float = 6.0):
         self.host = host
@@ -101,6 +204,10 @@ class SMB2Client:
         self.message_id = 0
         self.session_id = 0
         self.tree_id = 0
+        self.dialect = 0x0202
+        self.max_read_size = 65536
+        self.signing_required = False
+        self.session_key: bytes = b''
 
     def connect(self) -> None:
         self.sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
@@ -124,12 +231,24 @@ class SMB2Client:
             buf.extend(chunk)
         return bytes(buf)
 
-    def _transact(self, command: int, body: bytes) -> dict:
+    def _sign_packet(self, packet: bytes) -> bytes:
+        if not self.signing_required or not self.session_key:
+            return packet
+        signed = bytearray(packet)
+        signed[48:64] = b'\x00' * 16
+        sig = hmac.new(self.session_key[:16], bytes(signed), hashlib.sha256).digest()[:16]
+        signed[48:64] = sig
+        return bytes(signed)
+
+    def _transact(self, command: int, body: bytes, credit_charge: int = 1) -> dict:
         if self.sock is None:
             raise SMB2Error('SMB2 socket not connected')
         mid = self.message_id
-        self.message_id += 1
-        payload = pack_smb2_header(command, mid, session_id=self.session_id, tree_id=self.tree_id) + body
+        self.message_id += max(1, credit_charge)
+        flags = 0x00000008 if (self.signing_required and self.session_key and self.session_id) else 0
+        header = pack_smb2_header_ex(command, mid, session_id=self.session_id, tree_id=self.tree_id,
+                                     credits_req=max(1, credit_charge), credit_charge=credit_charge, flags=flags)
+        payload = self._sign_packet(header + body)
         if len(payload) > 0xFFFFFF:
             raise SMB2Error('SMB2 request exceeds NetBIOS frame limit')
         frame = struct.pack('>I', len(payload)) + payload
@@ -144,19 +263,24 @@ class SMB2Client:
         return reply
 
     def negotiate(self) -> int:
-        dialects = (0x0202, 0x0210, 0x0300, 0x0302)
+        dialects = (0x0202, 0x0210, 0x0300, 0x0302, 0x0311)
         body = struct.pack('<HHHHI16sQ', 36, len(dialects), 1, 0, 0, b'\x00' * 16, 0)
         body += b''.join(struct.pack('<H', d) for d in dialects)
         resp = self._transact(CMD_NEGOTIATE, body)
         if resp['status'] != STATUS_SUCCESS:
             raise SMB2Error(f'SMB2 negotiate failed: 0x{resp["status"]:08x}')
         if len(resp['body']) >= 6:
-            return struct.unpack_from('<H', resp['body'], 4)[0]
-        return 0x0202
+            self.dialect = struct.unpack_from('<H', resp['body'], 4)[0]
+            sec_mode = struct.unpack_from('<H', resp['body'], 2)[0]
+            self.signing_required = bool(sec_mode & 0x0002)
+        if len(resp['body']) >= 40:
+            srv_max_read = struct.unpack_from('<I', resp['body'], 32)[0]
+            if srv_max_read >= 65536:
+                self.max_read_size = min(srv_max_read, 1048576)
+        return self.dialect
 
     def session_setup(self, username: str = '', password: str = '') -> int:
-        # Anonymous/Guest NTLMSSP negotiate blob (minimal SPNEGO/NTLMSSP Type 1)
-        ntlm_neg = b'NTLMSSP\x00' + struct.pack('<IIHHIHHI', 1, 0x00008205, 0, 0, 0, 0, 0, 0)
+        ntlm_neg = b'NTLMSSP\x00' + struct.pack('<IIHHIHHI', 1, 0xE2888215 if (username or password) else 0x00008205, 0, 0, 0, 0, 0, 0)
         sec_offset = SMB2_HEADER_LEN + 24
         body = struct.pack('<HBBIIHHQ', 25, 0, 1, 0, 0, sec_offset, len(ntlm_neg), 0) + ntlm_neg
         resp = self._transact(CMD_SESSION_SETUP, body)
@@ -164,18 +288,24 @@ class SMB2Client:
             raise SMB2Error(f'SMB2 session setup failed: 0x{resp["status"]:08x}')
         self.session_id = resp['session_id']
         if resp['status'] == STATUS_MORE_PROCESSING_REQUIRED:
-            # Send minimal NTLMSSP Type 3 auth blob (guest / anonymous)
-            user_u16 = (username or '').encode('utf-16le')
-            ntlm_auth = b'NTLMSSP\x00' + struct.pack('<I', 3)
-            # LM, NT, Domain, User, Workstation, SessionKey descriptors (6 * 8 = 48 bytes) + Flags (4)
-            base_off = 12 + 48 + 4
-            ntlm_auth += struct.pack('<HHI', 1, 1, base_off + len(user_u16))  # Anonymous LM response
-            ntlm_auth += struct.pack('<HHI', 0, 0, base_off)       # NT
-            ntlm_auth += struct.pack('<HHI', 0, 0, base_off)       # Domain
-            ntlm_auth += struct.pack('<HHI', len(user_u16), len(user_u16), base_off)  # User
-            ntlm_auth += struct.pack('<HHI', 0, 0, base_off + len(user_u16))          # Workstation
-            ntlm_auth += struct.pack('<HHI', 0, 0, base_off + len(user_u16))          # SessionKey
-            ntlm_auth += struct.pack('<I', 0x00008A05) + user_u16 + b'\x00'
+            if username or password:
+                domain = ''
+                user = username
+                if '\\' in user:
+                    domain, user = user.split('\\', 1)
+                ntlm_auth, sess_key = _ntlmv2_auth_blob(resp['body'], user, password, domain)
+                self.session_key = sess_key
+            else:
+                user_u16 = (username or '').encode('utf-16le')
+                ntlm_auth = b'NTLMSSP\x00' + struct.pack('<I', 3)
+                base_off = 12 + 48 + 4
+                ntlm_auth += struct.pack('<HHI', 1, 1, base_off + len(user_u16))
+                ntlm_auth += struct.pack('<HHI', 0, 0, base_off)
+                ntlm_auth += struct.pack('<HHI', 0, 0, base_off)
+                ntlm_auth += struct.pack('<HHI', len(user_u16), len(user_u16), base_off)
+                ntlm_auth += struct.pack('<HHI', 0, 0, base_off + len(user_u16))
+                ntlm_auth += struct.pack('<HHI', 0, 0, base_off + len(user_u16))
+                ntlm_auth += struct.pack('<I', 0x00008A05) + user_u16 + b'\x00'
             body2 = struct.pack('<HBBIIHHQ', 25, 0, 1, 0, 0, sec_offset, len(ntlm_auth), 0) + ntlm_auth
             resp2 = self._transact(CMD_SESSION_SETUP, body2)
             if resp2['status'] != STATUS_SUCCESS:
@@ -200,16 +330,17 @@ class SMB2Client:
         reply = self._transact(CMD_CREATE, body + name)
         if reply['status'] or len(reply['body']) < 88:
             raise SMB2Error('SMB file open failed')
-        # SMB2 CREATE LastWriteTime, checked on interrupted range resumes.
         self.last_write_time = reply['body'][24:32]
         return reply['body'][64:80], struct.unpack_from('<Q', reply['body'], 48)[0]
 
     def read_at(self, file_id, offset, length):
-        if not 0 < length <= 65536:
+        limit = max(65536, min(self.max_read_size, 1048576))
+        if not 0 < length <= limit:
             raise ValueError('Invalid SMB read size')
+        credit_charge = max(1, (length + 65535) // 65536)
         body = struct.pack('<HBBIQ16sIIIHHB', 49, 0, 0, length, offset, file_id,
                            1, 0, 0, 0, 0, 0)
-        reply = self._transact(CMD_READ, body)
+        reply = self._transact(CMD_READ, body, credit_charge=credit_charge)
         data = reply['body']
         if reply['status'] or len(data) < 16:
             raise SMB2Error('SMB read failed')

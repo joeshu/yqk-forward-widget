@@ -13,7 +13,7 @@ class Round8AllPagesArchitectAuditTests(unittest.TestCase):
         more_body = play_m.split("- (void)showMorePlaybackActions {", 1)[1].split(
             "\n- (void)beginPlaybackPriority", 1
         )[0]
-        self.assertIn("BOOL pipAvailable = (self.avLayer && AVPictureInPictureController.isPictureInPictureSupported);", more_body)
+        self.assertIn("BOOL pipAvailable = (self.avLayer && AVPictureInPictureController.isPictureInPictureSupported) || (self.remoteAdapter && [self.remoteAdapter isPictureInPictureSupported]);", more_body)
         self.assertIn("sheet.onPiP = ^{ [weakSelf togglePiP]; };", more_body)
 
         rvc_m = (SOURCES / "RootViewController.m").read_text(encoding="utf-8")

@@ -1,6 +1,7 @@
 #import "CCTVTimeshiftController.h"
 #import "NativeTimeshiftSession.h"
 #import <math.h>
+#import <objc/runtime.h>
 #import <string.h>
 
 // 防抖窗口：0.3 秒内多次 seek 请求只执行最后一次。
@@ -375,11 +376,29 @@ static NSString *const CCTVTimeshiftErrorDomain = @"CCTVHostTimeshift";
     [self failWithError:copyrightError completion:nil];
 }
 
+- (void)notePlaybackPaused:(BOOL)paused {
+    objc_setAssociatedObject(self, @selector(notePlaybackPaused:), @(paused), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (paused) {
+        NSTimeInterval frozen = MAX(0, NSDate.date.timeIntervalSince1970 - self.seekStart);
+        objc_setAssociatedObject(self, @selector(notePeriodicTick), @(frozen), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else {
+        objc_setAssociatedObject(self, @selector(notePeriodicTick), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
 - (void)notePeriodicTick {
     if (self.state != CCTVTimeshiftStatePlayingReplay) return;
     [self updateBehindLive];
-    NSTimeInterval now = NSDate.date.timeIntervalSince1970;
-    NSTimeInterval position = MAX(0, now - self.seekStart);
+    BOOL pausedOrStalled = [objc_getAssociatedObject(self, @selector(notePlaybackPaused:)) boolValue];
+    NSTimeInterval position = 0;
+    if (pausedOrStalled) {
+        NSNumber *frozen = objc_getAssociatedObject(self, @selector(notePeriodicTick));
+        position = frozen ? frozen.doubleValue : MAX(0, NSDate.date.timeIntervalSince1970 - self.seekStart);
+        if (!frozen) objc_setAssociatedObject(self, @selector(notePeriodicTick), @(position), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else {
+        NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+        position = MAX(0, now - self.seekStart);
+    }
     if (self.onProgress) self.onProgress(self.behindLiveSeconds, position);
 }
 

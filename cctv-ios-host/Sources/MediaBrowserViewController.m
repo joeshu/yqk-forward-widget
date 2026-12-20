@@ -2640,7 +2640,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     NSNumber *regular=nil;[url.URLByStandardizingPath getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil];
     if(!url||!regular.boolValue){[self showMessage:@"本地文件已移动或删除" loading:NO];return;}
     NSString *name=[item[@"name"] isKindOfClass:NSString.class]?item[@"name"]:url.lastPathComponent;
-    MediaPlaybackViewController *page=[MediaPlaybackViewController new];page.title=name;page.context=@{@"localMedia":@YES,@"source":@{@"id":@"local-media",@"name":@"本地媒体"},@"item":item,@"detail":item};page.result=@{@"url":url.absoluteString,@"directMedia":@YES};page.onPlaybackWillStart=self.onPlaybackWillStart;[self pushMediaPage:page];
+    MediaPlaybackViewController *page=[MediaPlaybackViewController new];page.title=name;page.context=@{@"localMedia":@YES,@"source":@{@"id":@"local-media",@"name":@"本地媒体"},@"item":item,@"detail":item,@"lines":@[@{@"name":@"本地",@"episodes":@[@{@"name":name,@"id":url.absoluteString}]}]};page.result=@{@"url":url.absoluteString,@"directMedia":@YES,@"subtitles":[LocalMediaStore.shared sidecarSubtitlesForMediaURL:url]};page.onPlaybackWillStart=self.onPlaybackWillStart;[self pushMediaPage:page];
 }
 - (void)openHistoryDetail:(NSDictionary *)entry source:(NSDictionary *)source provider:(NSString *)provider {
     NSDictionary *item=[entry[@"item"] isKindOfClass:NSDictionary.class]?entry[@"item"]:@{};

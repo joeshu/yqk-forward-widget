@@ -9,6 +9,9 @@
 #import "XMLTVStore.h"
 #import "RuntimeDiagnostics.h"
 #import "HostPerfMetrics.h"
+#import "PlaybackCoordinator.h"
+#import "HostPlaybackNetworkMonitor.h"
+#import <UserNotifications/UserNotifications.h>
 #import <mach/mach.h>
 
 @interface HostNavigationController : UINavigationController
@@ -17,6 +20,9 @@
 @implementation HostNavigationController
 - (BOOL)shouldAutorotate { return self.topViewController.shouldAutorotate; }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return self.topViewController.supportedInterfaceOrientations; }
+@end
+
+@interface AppDelegate () <UNUserNotificationCenterDelegate>
 @end
 
 @implementation AppDelegate
@@ -41,8 +47,10 @@
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
     [RuntimeDiagnostics.shared beginAppSessionWithFields:[self diagnosticLifecycleFields]];
     [HostPerfMetrics.shared markLaunchStarted];
+    [HostPlaybackNetworkMonitor.shared start];
     [HostMemoryBudgetCoordinator.shared startMonitoring];
     [HostRuntimeLifecycleCoordinator.shared startMonitoring];
+    UNUserNotificationCenter.currentNotificationCenter.delegate = self;
     self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
     self.window.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();
     self.window.backgroundColor=UIColor.clearColor;
@@ -53,13 +61,39 @@
     __weak RootViewController *weakVC = vc;
     [HostRuntimeLifecycleCoordinator.shared registerPlaybackActiveProvider:^BOOL{
         RootViewController *w = weakVC;
-        return w && (w.currentPlayer != nil || w.avPlayer != nil || w.cicadaPlayer != nil);
+        return (w && (w.currentPlayer != nil || w.avPlayer != nil || w.cicadaPlayer != nil || w.remoteAdapter != nil)) || PlaybackCoordinator.shared.currentSession != nil;
     }];
     UINavigationController *nav = [[HostNavigationController alloc] initWithRootViewController:vc];
     self.window.rootViewController = nav;
     [self.window makeKeyAndVisible];
     [HostPerfMetrics.shared markDidFinishLaunching];
     return YES;
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+       willPresentNotification:(UNNotification *)notification
+         withCompletionHandler:(void (^)(UNNotificationPresentationOptions options))completionHandler {
+    (void)center; (void)notification;
+    if (completionHandler) {
+        completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionSound | UNNotificationPresentationOptionList);
+    }
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+didReceiveNotificationResponse:(UNNotificationResponse *)response
+         withCompletionHandler:(void (^)(void))completionHandler {
+    (void)center;
+    NSDictionary *info = response.notification.request.content.userInfo;
+    NSString *channelID = [info[@"channelID"] isKindOfClass:NSString.class] ? info[@"channelID"] : nil;
+    if (channelID.length) {
+        UINavigationController *nav = [self.window.rootViewController isKindOfClass:UINavigationController.class] ? (UINavigationController *)self.window.rootViewController : nil;
+        RootViewController *root = [nav.viewControllers.firstObject isKindOfClass:RootViewController.class] ? (RootViewController *)nav.viewControllers.firstObject : nil;
+        if (root) {
+            NSDictionary *channel = [root channelWithID:channelID];
+            if (channel) dispatch_async(dispatch_get_main_queue(), ^{ [root playChannel:channel]; });
+        }
+    }
+    if (completionHandler) completionHandler();
 }
 
 - (void)applicationWillResignActive:(UIApplication *)application {

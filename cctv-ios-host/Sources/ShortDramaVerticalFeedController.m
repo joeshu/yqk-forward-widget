@@ -7,6 +7,8 @@
 #import "PlaybackCoordinator.h"
 #import "HostMemoryBudgetCoordinator.h"
 #import "HostPictureInPictureCoordinator.h"
+#import "HostDLNACastManager.h"
+#import "MediaPlaybackMPVAdapter.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
 #import <MediaPlayer/MediaPlayer.h>
@@ -31,6 +33,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 @property (nonatomic, assign) NSInteger episodeIndex;
 @property (nonatomic, strong) AVPlayer *player;
 @property (nonatomic, strong) AVPlayerLayer *playerLayer;
+@property (nonatomic, strong, nullable) MediaPlaybackMPVAdapter *mpvAdapter;
+@property (nonatomic, assign) BOOL mpvTried;
 @property (nonatomic, assign) ShortDramaSlotState state;
 @property (nonatomic, copy, nullable) ShortDramaResolveCancel resolveCancel;
 @property (nonatomic, copy, nullable) NSString *failureReason;
@@ -47,6 +51,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 @interface ShortDramaFeedCell : UICollectionViewCell <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UIView *videoHost;
 @property (nonatomic, strong) UIPanGestureRecognizer *seekPan;
+@property (nonatomic, assign) BOOL seekPanLinkedToScrollView;
 @property (nonatomic, copy) NSString *(^previewTime)(float ratio);
 @property (nonatomic) float progressBeforeDrag;
 @property (nonatomic, strong) UILabel *titleLabel;
@@ -469,6 +474,14 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 @property (nonatomic, copy, nullable) ShortDramaEpisodeResolver episodeResolver;
 @property (nonatomic, strong) UICollectionView *collectionView;
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, ShortDramaPlayerSlot *> *playerPool;
+@property (nonatomic, strong) NSMutableArray<AVPlayer *> *reusablePlayerPool;
+@property (nonatomic, strong) MPVolumeView *hiddenVolumeView;
+@property (nonatomic, strong) UIButton *dlnaButton;
+@property (nonatomic, assign) CGFloat verticalPanStartBrightness;
+@property (nonatomic, assign) float verticalPanStartVolume;
+@property (nonatomic, assign) NSInteger verticalPanMode; // 0=none, 1=brightness, 2=volume
+@property (nonatomic, assign) BOOL previousIdleTimerDisabled;
+@property (nonatomic, assign) BOOL idleTimerSaved;
 @property (nonatomic, assign) BOOL fillScreenGravity;
 @property (nonatomic, assign) CGSize lastLayoutSize;
 @property (nonatomic, assign) BOOL feedActive;
@@ -514,6 +527,14 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 - (void)prepareSlotForIndex:(NSInteger)index autoPlay:(BOOL)autoPlay;
 - (void)startResolveForSlot:(ShortDramaPlayerSlot *)slot index:(NSInteger)index;
 - (void)syncActiveIndexForScrollView:(UIScrollView *)scrollView;
+- (AVPlayer *)acquirePooledAVPlayer;
+- (void)recycleAVPlayer:(nullable AVPlayer *)player;
+- (void)updateIdleTimerForPlaybackState:(BOOL)playing;
+- (void)trimOffscreenSlotsForMemoryPressure;
+- (void)handleVerticalFeedbackPan:(UIPanGestureRecognizer *)pan;
+- (void)openDLNACastTapped;
+- (void)showFeedback:(NSString *)text;
+- (void)sessionSeekToTime:(NSTimeInterval)seconds;
 @end
 
 @implementation ShortDramaVerticalFeedController
@@ -529,6 +550,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         _entryIndex = _activeIndex;
         _episodeResolver = [resolver copy];
         _playerPool = [NSMutableDictionary dictionary];
+        _reusablePlayerPool = [NSMutableArray array];
         _feedActive = YES;
         double savedRate = [NSUserDefaults.standardUserDefaults objectForKey:ShortDramaRatePreferenceKey]
             ? [NSUserDefaults.standardUserDefaults doubleForKey:ShortDramaRatePreferenceKey] : 1.0;
@@ -767,20 +789,41 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     [railToggleBtn addTarget:self action:@selector(toggleRightRailExpanded) forControlEvents:UIControlEventTouchUpInside];
     self.rightRailToggleButton = railToggleBtn;
 
-    UIStackView *rightRail = [[UIStackView alloc] initWithArrangedSubviews:@[lockBtn, rateBtn, favBtn, shareBtn, subBtn, pipBtn, drawerBtn, railToggleBtn]];
+    UIButton *dlnaBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    dlnaBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    HostStyleVideoOverlayGlassButton(dlnaBtn, 22.0);
+    HostInstallPressFeedback(dlnaBtn);
+    [dlnaBtn setImage:[UIImage systemImageNamed:@"tv.badge.wifi"] forState:UIControlStateNormal];
+    dlnaBtn.accessibilityIdentifier = @"media-drama-dlna";
+    dlnaBtn.accessibilityLabel = @"DLNA 投屏";
+    [dlnaBtn addTarget:self action:@selector(openDLNACastTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.dlnaButton = dlnaBtn;
+
+    UIStackView *rightRail = [[UIStackView alloc] initWithArrangedSubviews:@[lockBtn, rateBtn, favBtn, shareBtn, subBtn, pipBtn, dlnaBtn, drawerBtn, railToggleBtn]];
     rightRail.translatesAutoresizingMaskIntoConstraints = NO;
     rightRail.axis = UILayoutConstraintAxisVertical;
     rightRail.alignment = UIStackViewAlignmentCenter;
     rightRail.spacing = 5;
     [self.view addSubview:rightRail];
 
-    for (UIButton *b in @[closeBtn, gravityBtn, lockBtn, rateBtn, favBtn, shareBtn, subBtn, pipBtn, drawerBtn, railToggleBtn]) {
+    for (UIButton *b in @[closeBtn, gravityBtn, lockBtn, rateBtn, favBtn, shareBtn, subBtn, pipBtn, dlnaBtn, drawerBtn, railToggleBtn]) {
         [b.widthAnchor constraintEqualToConstant:kHostMinTouchTarget].active = YES;
         NSLayoutConstraint *height = [b.heightAnchor constraintEqualToConstant:kHostMinTouchTarget];
         height.priority = 999; // Hidden stack items collapse to zero.
         height.active = YES;
     }
     [self applyRightRailExpanded:YES animated:NO];
+
+    self.hiddenVolumeView = [[MPVolumeView alloc] initWithFrame:CGRectMake(-1000, -1000, 1, 1)];
+    self.hiddenVolumeView.alpha = 0.001;
+    self.hiddenVolumeView.userInteractionEnabled = NO;
+    [self.view addSubview:self.hiddenVolumeView];
+
+    UIPanGestureRecognizer *verticalPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleVerticalFeedbackPan:)];
+    verticalPan.maximumNumberOfTouches = 1;
+    verticalPan.cancelsTouchesInView = NO;
+    verticalPan.delegate = self;
+    [self.view addGestureRecognizer:verticalPan];
 
     [NSLayoutConstraint activateConstraints:@[
         [closeBtn.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:ShortDramaControlInset],
@@ -815,6 +858,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handlePlaybackFailed:) name:AVPlayerItemFailedToPlayToEndTimeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleApplicationDidEnterBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleApplicationWillEnterForeground:) name:UIApplicationWillEnterForegroundNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(trimOffscreenSlotsForMemoryPressure) name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(trimOffscreenSlotsForMemoryPressure) name:HostMemoryBudgetDidTrimNotification object:nil];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -917,14 +962,17 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     if (cell && !cell.completedView.hidden) return;
     if (slot.player.rate > 0) {
         [slot.player pause];
+        [self updateIdleTimerForPlaybackState:NO];
         HostHapticImpactLight();
         [self flashPauseBadgeWithSymbol:@"pause.fill"];
     } else {
         slot.player.defaultRate = self.currentPlaybackRate;
         [slot.player play];
+        [self updateIdleTimerForPlaybackState:YES];
         HostHapticImpactLight();
         [self flashPauseBadgeWithSymbol:@"play.fill"];
     }
+    [self updateNowPlayingInfo];
     // D1: Briefly show elapsed/duration on tap
     [self refreshProgressUIForSlot:slot showTimeBriefly:YES];
 }
@@ -1067,6 +1115,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         self.rateButton.hidden = !showItems;
         self.favoriteButton.hidden = !showItems;
         self.shareButton.hidden = !showItems;
+        self.dlnaButton.hidden = !showItems;
         self.drawerButton.hidden = !showItems;
         self.pipButton.hidden = !showPip;
         if (showItems) {
@@ -1225,11 +1274,161 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 - (void)sessionPlay {
     if (!self.feedActive) return;
     [self prepareSlotForIndex:self.activeIndex autoPlay:YES];
+    [self updateIdleTimerForPlaybackState:YES];
+    [self updateNowPlayingInfo];
 }
 
 - (void)sessionPause {
     ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
     [current.player pause];
+    [current.mpvAdapter pause];
+    [self updateIdleTimerForPlaybackState:NO];
+    [self updateNowPlayingInfo];
+}
+
+- (BOOL)sessionSupportsSkipInterval {
+    return YES;
+}
+
+- (void)sessionSkipByInterval:(NSTimeInterval)interval {
+    ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
+    if (!current || !current.player.currentItem) return;
+    NSTimeInterval pos = CMTimeGetSeconds(current.player.currentTime);
+    NSTimeInterval dur = CMTimeGetSeconds(current.player.currentItem.duration);
+    if (!isfinite(pos)) pos = 0;
+    NSTimeInterval target = MAX(0, pos + interval);
+    if (isfinite(dur) && dur > 0) target = MIN(dur, target);
+    [self sessionSeekToTime:target];
+}
+
+- (void)sessionSeekToTime:(NSTimeInterval)seconds {
+    ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
+    if (!current) return;
+    if (current.mpvAdapter) {
+        [current.mpvAdapter seekToTime:MAX(0, seconds) completion:nil];
+        [self updateNowPlayingInfo];
+        return;
+    }
+    if (!current.player.currentItem) return;
+    __weak typeof(self) weakSelf = self;
+    __weak ShortDramaPlayerSlot *weakSlot = current;
+    [current.player seekToTime:CMTimeMakeWithSeconds(MAX(0, seconds), 600) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(__unused BOOL ok) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ShortDramaVerticalFeedController *o = weakSelf;
+            if (!o) return;
+            [o refreshProgressUIForSlot:weakSlot showTimeBriefly:YES];
+            [o updateNowPlayingInfo];
+        });
+    }];
+}
+
+- (void)sessionSetRate:(double)rate {
+    double clamped = MAX(0.5, MIN(3.0, isfinite(rate) ? rate : 1.0));
+    self.currentPlaybackRate = (float)clamped;
+    ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
+    if (current.mpvAdapter) {
+        [current.mpvAdapter setRate:(float)clamped];
+    } else if (current.player) {
+        current.player.defaultRate = (float)clamped;
+        if (current.player.rate > 0) current.player.rate = (float)clamped;
+    }
+    [self updateNowPlayingInfo];
+}
+
+- (AVPlayer *)acquirePooledAVPlayer {
+    if (self.reusablePlayerPool.count > 0) {
+        AVPlayer *reused = self.reusablePlayerPool.lastObject;
+        [self.reusablePlayerPool removeLastObject];
+        [reused pause];
+        return reused;
+    }
+    return [AVPlayer new];
+}
+
+- (void)recycleAVPlayer:(nullable AVPlayer *)player {
+    if (!player) return;
+    [player pause];
+    [player replaceCurrentItemWithPlayerItem:nil];
+    if (self.reusablePlayerPool.count < 3 && ![self.reusablePlayerPool containsObject:player]) {
+        [self.reusablePlayerPool addObject:player];
+    }
+}
+
+- (void)updateIdleTimerForPlaybackState:(BOOL)playing {
+    BOOL keepAwake = [NSUserDefaults.standardUserDefaults objectForKey:@"cctv.mediaKeepScreenAwake"]
+        ? [NSUserDefaults.standardUserDefaults boolForKey:@"cctv.mediaKeepScreenAwake"] : YES;
+    if (playing && keepAwake) {
+        if (!self.idleTimerSaved) {
+            self.previousIdleTimerDisabled = UIApplication.sharedApplication.idleTimerDisabled;
+            self.idleTimerSaved = YES;
+        }
+        UIApplication.sharedApplication.idleTimerDisabled = YES;
+    } else if (self.idleTimerSaved) {
+        UIApplication.sharedApplication.idleTimerDisabled = self.previousIdleTimerDisabled;
+        self.idleTimerSaved = NO;
+    }
+}
+
+- (void)trimOffscreenSlotsForMemoryPressure {
+    for (NSNumber *key in self.playerPool.allKeys.copy) {
+        if (key.integerValue == self.activeIndex) continue;
+        ShortDramaPlayerSlot *evicted = self.playerPool[key];
+        if (evicted.resolveCancel) { evicted.resolveCancel(); evicted.resolveCancel = nil; }
+        evicted.state = ShortDramaSlotStateCancelled;
+        [evicted.mpvAdapter destroy]; evicted.mpvAdapter = nil;
+        [evicted.playerLayer removeFromSuperlayer];
+        [self recycleAVPlayer:evicted.player];
+        [self.playerPool removeObjectForKey:key];
+    }
+    [self.reusablePlayerPool removeAllObjects];
+}
+
+- (void)openDLNACastTapped {
+    ShortDramaPlayerSlot *slot = self.playerPool[@(self.activeIndex)];
+    NSDictionary *ep = (self.activeIndex >= 0 && self.activeIndex < (NSInteger)self.episodes.count) ? self.episodes[(NSUInteger)self.activeIndex] : nil;
+    NSString *epName = [ep[@"name"] isKindOfClass:NSString.class] ? ep[@"name"] : @"";
+    NSString *title = epName.length ? [NSString stringWithFormat:@"%@ · %@", self.dramaTitle ?: @"短剧", epName] : (self.dramaTitle ?: @"短剧");
+    [HostDLNACastManager presentPickerFrom:self mediaURL:slot.resolvedURL title:title];
+}
+
+- (void)handleVerticalFeedbackPan:(UIPanGestureRecognizer *)pan {
+    if (self.screenLocked) return;
+    CGPoint trans = [pan translationInView:self.view];
+    CGPoint loc = [pan locationInView:self.view];
+    CGSize size = self.view.bounds.size;
+    if (size.width <= 1 || size.height <= 1) return;
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        self.verticalPanMode = 0;
+        UIScreen *screen = self.view.window.windowScene.screen ?: UIScreen.mainScreen;
+        self.verticalPanStartBrightness = screen.brightness;
+        UISlider *slider = nil;
+        for (UIView *sub in self.hiddenVolumeView.subviews) if ([sub isKindOfClass:UISlider.class]) { slider = (UISlider *)sub; break; }
+        self.verticalPanStartVolume = slider ? slider.value : 0.5f;
+    } else if (pan.state == UIGestureRecognizerStateChanged) {
+        if (self.verticalPanMode == 0) {
+            if (fabs(trans.y) < 20 || fabs(trans.x) > fabs(trans.y)) return;
+            CGFloat xRatio = loc.x / size.width;
+            if (xRatio > 0.22 && xRatio < 0.78) return; // Keep center band for vertical paging scroll
+            self.verticalPanMode = (xRatio <= 0.22) ? 1 : 2;
+        }
+        if (self.verticalPanMode == 1) {
+            UIScreen *screen = self.view.window.windowScene.screen ?: UIScreen.mainScreen;
+            CGFloat next = MIN(1.0, MAX(0.0, self.verticalPanStartBrightness - (trans.y / MAX(160.0, size.height * 0.55))));
+            screen.brightness = next;
+            [self showFeedback:[NSString stringWithFormat:@"亮度 %.0f%%", next * 100.0]];
+        } else if (self.verticalPanMode == 2) {
+            UISlider *slider = nil;
+            for (UIView *sub in self.hiddenVolumeView.subviews) if ([sub isKindOfClass:UISlider.class]) { slider = (UISlider *)sub; break; }
+            float next = (float)MIN(1.0, MAX(0.0, self.verticalPanStartVolume - (trans.y / MAX(160.0, size.height * 0.55))));
+            if (slider) {
+                slider.value = next;
+                [slider sendActionsForControlEvents:UIControlEventValueChanged];
+            }
+            [self showFeedback:[NSString stringWithFormat:@"音量 %.0f%%", next * 100.0]];
+        }
+    } else if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) {
+        self.verticalPanMode = 0;
+    }
 }
 
 - (BOOL)sessionStep:(NSInteger)direction {
@@ -1378,10 +1577,14 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     for (ShortDramaPlayerSlot *slot in self.playerPool.allValues) {
         if (slot.resolveCancel) { slot.resolveCancel(); slot.resolveCancel = nil; }
         slot.state = ShortDramaSlotStateCancelled;
+        [slot.mpvAdapter destroy];
+        slot.mpvAdapter = nil;
         [slot.player pause];
         [slot.player replaceCurrentItemWithPlayerItem:nil];
     }
     [self.playerPool removeAllObjects];
+    [self.reusablePlayerPool removeAllObjects];
+    [self updateIdleTimerForPlaybackState:NO];
     [[PlaybackCoordinator shared] releaseSession:(id<PlaybackSession>)self];
 }
 
@@ -1585,9 +1788,9 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
             ShortDramaPlayerSlot *evicted = self.playerPool[key];
             if (evicted.resolveCancel) { evicted.resolveCancel(); evicted.resolveCancel = nil; }
             evicted.state = ShortDramaSlotStateCancelled;
-            [evicted.player pause];
-            [evicted.player replaceCurrentItemWithPlayerItem:nil];
+            [evicted.mpvAdapter destroy]; evicted.mpvAdapter = nil;
             [evicted.playerLayer removeFromSuperlayer];
+            [self recycleAVPlayer:evicted.player];
             [self.playerPool removeObjectForKey:key];
         } else if (key.integerValue != centerIndex) {
             ShortDramaPlayerSlot *neighbor = self.playerPool[key];
@@ -1620,6 +1823,9 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
                 if (autoPlay) {
                     existing.player.currentItem.preferredForwardBufferDuration = 10.0;
                     NSTimeInterval resumePos = !existing.resumeSeekDone ? [self savedResumePositionForIndex:index] : 0;
+                    [self attachPiPControllerToSlot:existing];
+                    [self updateNowPlayingInfo];
+                    [self updateIdleTimerForPlaybackState:YES];
                     if (resumePos > 0) {
                         existing.resumeSeekDone = YES;
                         __weak typeof(self) weakSelf = self;
@@ -1631,6 +1837,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
                                 if (o && s && o.feedActive && index == o.activeIndex) {
                                     s.player.defaultRate = o.currentPlaybackRate;
                                     [s.player play];
+                                    [o updateNowPlayingInfo];
                                 }
                             });
                         }];
@@ -1659,7 +1866,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
     ShortDramaPlayerSlot *slot = [ShortDramaPlayerSlot new];
     slot.episodeIndex = index;
-    slot.player = [AVPlayer new];
+    slot.player = [self acquirePooledAVPlayer];
     slot.player.defaultRate = self.currentPlaybackRate;
     slot.playerLayer = [AVPlayerLayer playerLayerWithPlayer:slot.player];
     slot.playerLayer.videoGravity = [self currentVideoGravity];
@@ -1722,6 +1929,9 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
                 [owner installProgressObserverForSlot:slot];
                 [owner refreshSubtitleButtonVisibilityForSlot:slot];
                 NSTimeInterval resumePos = !slot.resumeSeekDone ? [owner savedResumePositionForIndex:index] : 0;
+                [owner attachPiPControllerToSlot:slot];
+                [owner updateNowPlayingInfo];
+                [owner updateIdleTimerForPlaybackState:YES];
                 if (resumePos > 0) {
                     slot.resumeSeekDone = YES;
                     __weak ShortDramaPlayerSlot *weakSlot = slot;
@@ -1732,15 +1942,16 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
                             if (strongOwner && strongSlot && strongOwner.feedActive && index == strongOwner.activeIndex) {
                                 strongSlot.player.defaultRate = strongOwner.currentPlaybackRate;
                                 [strongSlot.player play];
+                                [strongOwner updateNowPlayingInfo];
                             }
                         });
                     }];
                 } else {
                     slot.player.defaultRate = owner.currentPlaybackRate;
                     [slot.player play];
-                    [owner attachPiPControllerToSlot:slot];
-                    [owner updateNowPlayingInfo];
                 }
+            } else {
+                [slot.player prerollAtRate:1.0 completionHandler:nil];
             }
         });
     };
@@ -1798,10 +2009,26 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     for (NSNumber *key in self.playerPool) {
         ShortDramaPlayerSlot *slot = self.playerPool[key];
         if (slot.player.currentItem == note.object) {
+            ShortDramaFeedCell *cell = (ShortDramaFeedCell *)[self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:key.integerValue inSection:0]];
+            if (!slot.mpvTried && slot.resolvedURL && [MediaPlaybackMPVAdapter isAvailable] && cell) {
+                slot.mpvTried = YES;
+                [slot.player pause];
+                [slot.playerLayer removeFromSuperlayer];
+                MediaPlaybackMPVAdapter *mpv = [[MediaPlaybackMPVAdapter alloc] initWithURL:slot.resolvedURL headers:@{} networkTimeout:15];
+                slot.mpvAdapter = mpv;
+                mpv.playerView.frame = cell.videoHost.bounds;
+                mpv.playerView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+                [cell.videoHost insertSubview:mpv.playerView atIndex:0];
+                [mpv prepare];
+                [mpv start];
+                [cell.spinner stopAnimating];
+                [cell hideFailure];
+                [self updateNowPlayingInfo];
+                break;
+            }
             slot.state = ShortDramaSlotStateFailed;
             NSError *err = note.userInfo[AVPlayerItemFailedToPlayToEndTimeErrorKey];
             slot.failureReason = err.localizedDescription.length ? err.localizedDescription : @"播放中断，请重试或用标准播放器打开";
-            ShortDramaFeedCell *cell = (ShortDramaFeedCell *)[self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:key.integerValue inSection:0]];
             if (cell) {
                 [cell.spinner stopAnimating];
                 [cell showFailureWithReason:slot.failureReason canOpenInStandardPlayer:self.onOpenInStandardPlayer != nil];
@@ -1839,7 +2066,10 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     // D1: Tap-to-seek callback
     __weak typeof(self) weakSelf = self;
     NSInteger itemIndex = indexPath.item;
-    [collectionView.panGestureRecognizer requireGestureRecognizerToFail:cell.seekPan];
+    if (!cell.seekPanLinkedToScrollView) {
+        [collectionView.panGestureRecognizer requireGestureRecognizerToFail:cell.seekPan];
+        cell.seekPanLinkedToScrollView = YES;
+    }
     cell.previewTime = ^NSString *(float ratio) {
         ShortDramaVerticalFeedController *owner = weakSelf;
         if (!owner.feedActive || owner.screenLocked || itemIndex != owner.activeIndex) return nil;
@@ -1861,6 +2091,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         [s.player seekToTime:CMTimeMakeWithSeconds(target, 600) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(__unused BOOL ok) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 [owner refreshProgressUIForSlot:s showTimeBriefly:YES];
+                [owner updateNowPlayingInfo];
             });
         }];
     };

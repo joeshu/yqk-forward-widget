@@ -101,28 +101,88 @@ def _valid_http_url(value):
         return False
 
 
+import http.client
+import threading
+
+_CENC_POOL_LOCK = threading.Lock()
+_CENC_POOL = collections.defaultdict(list)
+
+
 def _fetch_range(url, start, end, headers, timeout=30):
     if not _valid_http_url(url):
         raise ValueError('upstream media must use a valid HTTP or HTTPS URL')
     if start < 0 or end < start or end - start + 1 > MAX_FILE_BYTES:
         raise ValueError('invalid or oversized upstream range')
-    request = urllib.request.Request(url, headers=_request_headers(headers, start, end))
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        status = response.getcode()
-        content_range = response.headers.get('Content-Range', '')
-        match = _CONTENT_RANGE.fullmatch(content_range.strip())
-        if status != 206 or not match:
-            raise ValueError('upstream must honor byte ranges with HTTP 206')
-        actual_start, actual_end, total = map(int, match.groups())
-        if actual_start != start or actual_end != end:
-            raise ValueError('upstream returned a mismatched Content-Range')
-        if total <= 0 or total > MAX_FILE_BYTES or actual_end >= total:
-            raise ValueError('upstream MP4 size is invalid or exceeds the limit')
-        body = response.read(actual_end - actual_start + 2)
-        expected = actual_end - actual_start + 1
-        if len(body) != expected:
-            raise ValueError('upstream range body length does not match Content-Range')
-        return body, total
+    parts = urllib.parse.urlsplit(url)
+    host = parts.netloc
+    scheme = parts.scheme.lower()
+    target = parts.path or '/'
+    if parts.query:
+        target += '?' + parts.query
+    req_headers = _request_headers(headers, start, end)
+    req_headers['Connection'] = 'keep-alive'
+    key = (scheme, host.lower())
+    conn = None
+    with _CENC_POOL_LOCK:
+        bucket = _CENC_POOL.get(key)
+        if bucket:
+            conn = bucket.pop()
+    for attempt in range(2):
+        reused = conn is not None
+        if conn is None:
+            cls = http.client.HTTPSConnection if scheme == 'https' else http.client.HTTPConnection
+            conn = cls(host, timeout=timeout)
+        try:
+            conn.request('GET', target, headers=req_headers)
+            response = conn.getresponse()
+            status = response.status
+            content_range = response.getheader('Content-Range', '') or ''
+            match = _CONTENT_RANGE.fullmatch(content_range.strip())
+            if status in (301, 302, 303, 307, 308):
+                loc = response.getheader('Location')
+                response.read()
+                conn.close()
+                conn = None
+                if not loc:
+                    raise ValueError('upstream redirect missing Location')
+                return _fetch_range(urllib.parse.urljoin(url, loc), start, end, headers, timeout=timeout)
+            if status != 206 or not match:
+                response.read()
+                raise ValueError('upstream must honor byte ranges with HTTP 206')
+            actual_start, actual_end, total = map(int, match.groups())
+            if actual_start != start or actual_end != end:
+                response.read()
+                raise ValueError('upstream returned a mismatched Content-Range')
+            if total <= 0 or total > MAX_FILE_BYTES or actual_end >= total:
+                response.read()
+                raise ValueError('upstream MP4 size is invalid or exceeds the limit')
+            expected = actual_end - actual_start + 1
+            body = response.read(expected + 1)
+            if len(body) != expected:
+                raise ValueError('upstream range body length does not match Content-Range')
+            if (response.getheader('Connection') or '').lower() != 'close' and not response.will_close:
+                with _CENC_POOL_LOCK:
+                    bucket = _CENC_POOL[key]
+                    if len(bucket) < 4:
+                        bucket.append(conn)
+                        conn = None
+            return body, total
+        except (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError, OSError):
+            try:
+                conn.close()
+            except Exception:
+                pass
+            conn = None
+            if reused and attempt == 0:
+                continue
+            raise
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                conn = None
 
 
 def _read_moov(url, headers):
@@ -406,8 +466,14 @@ class CENCSession:
         length = end - start + 1
         if length <= 0 or length > MAX_RESPONSE_BYTES:
             raise ValueError('requested range exceeds the 16 MB response limit')
-        body, _ = _fetch_range(self.url, start, end, self.headers)
-        output = bytearray(body)
+        slice_size = 256 * 1024
+        output = bytearray()
+        pos = start
+        while pos <= end:
+            part_end = min(end, pos + slice_size - 1)
+            part, _ = _fetch_range(self.url, pos, part_end, self.headers)
+            output.extend(part)
+            pos = part_end + 1
         first = max(0, bisect.bisect_right(self.starts, start) - 1)
         for index in range(first, len(self.samples)):
             sample = self.samples[index]

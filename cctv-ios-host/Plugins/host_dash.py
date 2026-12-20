@@ -242,8 +242,21 @@ def parse_mpd(data, url, sidx_fetcher=None, clearkey_keys=None):
                     segment_base = child(node, 'SegmentBase')
             mime, codecs = attrs.get('mimeType', ''), attrs.get('codecs', '')
             kind = attrs.get('contentType') or mime.split('/')[0]
-            if kind not in ('video', 'audio'):
-                kind = 'video' if codecs.startswith(('avc', 'hvc', 'hev')) else 'audio' if codecs.startswith('mp4a') else ''
+            if kind not in ('video', 'audio', 'text'):
+                kind = 'video' if codecs.startswith(('avc', 'hvc', 'hev')) else 'audio' if codecs.startswith('mp4a') else ('text' if mime in ('text/vtt', 'application/ttml+xml') else '')
+            if kind == 'text':
+                sub_url = ''
+                b_rep = child(rep, 'BaseURL')
+                if b_rep is not None and b_rep.text:
+                    sub_url = urllib.parse.urljoin(base, b_rep.text.strip())
+                elif template is not None and template_attrs.get('media'):
+                    sub_url = urllib.parse.urljoin(base, expand(template_attrs.get('media', ''), rep))
+                if sub_url:
+                    tracks.append({'id': str(a_index) + ':' + str(rep.get('id', r_index)), 'kind': 'subtitle',
+                                   'bandwidth': 0, 'codecs': '', 'width': '', 'height': '',
+                                   'language': attrs.get('lang', 'und'), 'mime': mime, 'number': 1,
+                                   'init': sub_url, 'init_range': '', 'segments': [(sub_url, max(1.0, total or 1.0), '')]})
+                continue
             if kind not in ('video', 'audio'):
                 continue
             required_kinds.add(kind)
@@ -280,12 +293,23 @@ def parse_mpd(data, url, sidx_fetcher=None, clearkey_keys=None):
                         window_sec = duration(root.get('timeShiftBufferDepth')) or max(seg_sec * 6.0, 24.0)
                         win_count = max(3, min(MAX_SEGMENTS, int(math.ceil(window_sec / seg_sec))))
                         avail_raw = (root.get('availabilityStartTime') or '').strip()
+                        delay_sec = duration(root.get('suggestedPresentationDelay'))
+                        now_epoch = time.time()
+                        utc_node = child(root, 'UTCTiming')
+                        if utc_node is not None and (utc_node.get('schemeIdUri') or '').endswith('direct:2014'):
+                            try:
+                                import datetime
+                                utc_val = (utc_node.get('value') or '').strip()
+                                if utc_val:
+                                    now_epoch = datetime.datetime.fromisoformat(utc_val.replace('Z', '+00:00')).timestamp()
+                            except Exception:
+                                pass
                         live_end_num = number + win_count - 1
                         if avail_raw:
                             try:
                                 import datetime
                                 avail_dt = datetime.datetime.fromisoformat(avail_raw.replace('Z', '+00:00'))
-                                elapsed = max(0.0, time.time() - avail_dt.timestamp())
+                                elapsed = max(0.0, now_epoch - delay_sec - avail_dt.timestamp())
                                 live_end_num = max(number, number + int(elapsed // seg_sec) - 1)
                             except Exception:
                                 pass
@@ -326,8 +350,6 @@ def parse_mpd(data, url, sidx_fetcher=None, clearkey_keys=None):
             if sum(len(t['segments']) for t in tracks) + len(segments) > MAX_SEGMENTS:
                 raise DashError('dash_segments_exceeded')
             if live:
-                # A sliding timeline's first Number must advance as segments
-                # disappear. Support both $Time$ timelines and fixed-duration $Number$ windows.
                 media_tpl = template_attrs.get('media', '')
                 if template is None or not stamps or ('$Time' not in media_tpl and '$Number' not in media_tpl):
                     raise DashError('dash_live_numbering_unsupported')
@@ -336,9 +358,20 @@ def parse_mpd(data, url, sidx_fetcher=None, clearkey_keys=None):
                     if any(round(length * scale) != step for _, length in stamps):
                         raise DashError('dash_live_variable_timeline_unsupported')
                     number = stamps[0][0] // step
+            frame_rate = attrs.get('frameRate', '')
+            if '/' in frame_rate:
+                try:
+                    num, den = frame_rate.split('/', 1)
+                    frame_rate = f'{float(num) / float(den):.3f}'
+                except Exception:
+                    frame_rate = ''
+            ch_node = child(rep, 'AudioChannelConfiguration') or child(adaptation, 'AudioChannelConfiguration')
+            channels = ch_node.get('value', '') if ch_node is not None else ''
+            video_range = 'PQ' if ('pq' in attrs.get('codecs', '').lower() or 'dvhe' in codecs.lower()) else ('HLG' if 'hlg' in attrs.get('codecs', '').lower() else '')
             tracks.append({'id': str(a_index) + ':' + str(rep.get('id', r_index)), 'kind': kind,
                            'bandwidth': max(1, int(attrs.get('bandwidth', 1000000))),
                            'codecs': codecs, 'width': attrs.get('width', ''), 'height': attrs.get('height', ''),
+                           'frameRate': frame_rate, 'channels': channels, 'videoRange': video_range,
                            'language': attrs.get('lang', 'und'), 'number': number,
                            'init': init, 'init_range': init_range, 'segments': segments})
             if len(tracks) > 32:
@@ -361,12 +394,13 @@ def byte_range(value):
 
 
 class DashSession:
-    def __init__(self, relay, url, headers, diagnostic_id, scope):
+    def __init__(self, relay, url, headers, diagnostic_id, scope, clearkey_keys=None):
         self.relay, self.url, self.headers = relay, http_url(url), dict(headers)
         p = urllib.parse.urlsplit(self.url)
         self.origin = (p.scheme.lower(), p.netloc.lower())
         self.manifest_url = self.url
         self.diagnostic_id, self.scope = diagnostic_id, scope
+        self.clearkey_keys = clearkey_keys
         self.lock, self.tokens, self.snapshot, self.expires = threading.Lock(), {}, None, 0
 
     def load(self):
@@ -374,10 +408,33 @@ class DashSession:
             if self.snapshot and time.monotonic() < self.expires:
                 return self.snapshot
             data, final_url = self.relay.read_dash_manifest(self.url, self.headers, self.diagnostic_id)
+            sidx_cache = {}
             sidx_fetcher = None
             if hasattr(self.relay, 'read_dash_range'):
-                sidx_fetcher = lambda seg_url, span: self.relay.read_dash_range(seg_url, self.headers, span, self.diagnostic_id)
-            snapshot = parse_mpd(data, final_url, sidx_fetcher=sidx_fetcher)
+                def _fetch(seg_url, span):
+                    k = (seg_url, span)
+                    if k not in sidx_cache:
+                        sidx_cache[k] = self.relay.read_dash_range(seg_url, self.headers, span, self.diagnostic_id)
+                    return sidx_cache[k]
+                sidx_fetcher = _fetch
+                try:
+                    root = ET.fromstring(data)
+                    ranges = []
+                    for sb in root.iter():
+                        if sb.tag.rsplit('}', 1)[-1] == 'SegmentBase' and sb.get('indexRange'):
+                            ranges.append((final_url, sb.get('indexRange').strip()))
+                    if len(ranges) > 1:
+                        from concurrent.futures import ThreadPoolExecutor
+                        with ThreadPoolExecutor(max_workers=4) as pool:
+                            futs = {(u, r): pool.submit(self.relay.read_dash_range, u, self.headers, r, self.diagnostic_id) for u, r in set(ranges)}
+                            for k, f in futs.items():
+                                try:
+                                    sidx_cache[k] = f.result()
+                                except Exception:
+                                    pass
+                except Exception:
+                    pass
+            snapshot = parse_mpd(data, final_url, sidx_fetcher=sidx_fetcher, clearkey_keys=self.clearkey_keys)
             self.manifest_url = final_url
             self.snapshot, self.expires = snapshot, time.monotonic() + snapshot['ttl']
             return snapshot
@@ -397,10 +454,16 @@ class DashSession:
             lines = ['#EXTM3U', '#EXT-X-VERSION:7']
             audio = [t for t in tracks if t['kind'] == 'audio']
             video = [t for t in tracks if t['kind'] == 'video']
+            subtitles = [t for t in tracks if t['kind'] == 'subtitle']
             for i, t in enumerate(audio if video else []):
                 uri = self.relay.dash_track_url(self, t['id'], base)
                 language = str(t.get('language') or 'und').replace('"', '').replace('\r', '').replace('\n', '')[:32]
-                lines.append(f'#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="{language} {i+1}",LANGUAGE="{language}",DEFAULT={"YES" if i == 0 else "NO"},AUTOSELECT=YES,URI="{uri}"')
+                ch_attr = f',CHANNELS="{t["channels"]}"' if str(t.get('channels') or '').isdigit() else ''
+                lines.append(f'#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="{language} {i+1}",LANGUAGE="{language}"{ch_attr},DEFAULT={"YES" if i == 0 else "NO"},AUTOSELECT=YES,URI="{uri}"')
+            for i, t in enumerate(subtitles):
+                uri = self.relay.dash_track_url(self, t['id'], base)
+                language = str(t.get('language') or 'und').replace('"', '').replace('\r', '').replace('\n', '')[:32]
+                lines.append(f'#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="{language} {i+1}",LANGUAGE="{language}",DEFAULT={"YES" if i == 0 else "NO"},AUTOSELECT=YES,URI="{uri}"')
             for t in video or audio:
                 attrs = ['BANDWIDTH=' + str(t['bandwidth'] + (max(x['bandwidth'] for x in audio) if video and audio else 0))]
                 codecs = ','.join(dict.fromkeys([t['codecs']] + ([x['codecs'] for x in audio] if video else []))).strip(',')
@@ -410,17 +473,37 @@ class DashSession:
                     attrs.append('CODECS="' + codecs + '"')
                 if str(t['width']).isdigit() and str(t['height']).isdigit():
                     attrs.append('RESOLUTION=' + t['width'] + 'x' + t['height'])
+                if t.get('frameRate'):
+                    attrs.append('FRAME-RATE=' + t['frameRate'])
+                if t.get('videoRange'):
+                    attrs.append('VIDEO-RANGE=' + t['videoRange'])
                 if video and audio:
                     attrs.append('AUDIO="audio"')
+                if subtitles:
+                    attrs.append('SUBTITLES="subs"')
                 lines += ['#EXT-X-STREAM-INF:' + ','.join(attrs), self.relay.dash_track_url(self, t['id'], base)]
             return '\n'.join(lines) + '\n'
         t = next((t for t in tracks if t['id'] == track_id), None)
         if not t:
             raise DashError('dash_track_expired')
+        if t['kind'] == 'subtitle':
+            return '\n'.join(['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-TARGETDURATION:' + str(math.ceil(max(s[1] for s in t['segments']))),
+                              '#EXT-X-MEDIA-SEQUENCE:1', '#EXT-X-PLAYLIST-TYPE:VOD',
+                              '#EXTINF:' + format(t['segments'][0][1], '.6f') + ',',
+                              self.local(t['segments'][0][0], base, 'media'), '#EXT-X-ENDLIST']) + '\n'
         lines = ['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-TARGETDURATION:' + str(math.ceil(max(s[1] for s in t['segments']))),
                  '#EXT-X-MEDIA-SEQUENCE:' + str(t['number'])]
         if not snapshot['live']:
             lines.append('#EXT-X-PLAYLIST-TYPE:VOD')
+        ck = snapshot.get('clearkey')
+        if ck and ck.get('enabled') and hasattr(self.relay, 'register_inline_key'):
+            keys = ck.get('keys') or {}
+            kid = ck.get('default_kid') or ''
+            raw_hex = keys.get(kid) or (next(iter(keys.values())) if keys else '')
+            clean_hex = re.sub(r'[^0-9a-fA-F]', '', str(raw_hex or ''))
+            if len(clean_hex) == 32:
+                key_tok = self.relay.register_inline_key(bytes.fromhex(clean_hex), self.diagnostic_id, self.scope)
+                lines.append(f'#EXT-X-KEY:METHOD=AES-128,URI="{base}/media/{key_tok}"')
         init = '#EXT-X-MAP:URI="' + self.local(t['init'], base, 'map') + '"'
         if t['init_range']:
             init += ',BYTERANGE="' + byte_range(t['init_range']) + '"'

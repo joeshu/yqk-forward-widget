@@ -1,4 +1,35 @@
 #import "RootViewController_Internal.h"
+#import "HostDLNACastManager.h"
+#import "HostLiveOverlayDrawerViewController.h"
+#import "HostPlayerStatsHUDView.h"
+#import "LocalMediaStore.h"
+#import <MediaPlayer/MediaPlayer.h>
+#import <objc/runtime.h>
+
+static const void *kLiveStatsHUDKey = &kLiveStatsHUDKey;
+static const void *kLiveStatsTimerKey = &kLiveStatsTimerKey;
+static const void *kLiveDVRPathKey = &kLiveDVRPathKey;
+static const void *kLiveGestureLockKey = &kLiveGestureLockKey;
+static const void *kLiveFeedbackLabelKey = &kLiveFeedbackLabelKey;
+static const void *kLiveFeedbackGlassKey = &kLiveFeedbackGlassKey;
+static const void *kLiveVolumeViewKey = &kLiveVolumeViewKey;
+static const void *kLivePanStartVolKey = &kLivePanStartVolKey;
+static const void *kLivePanHandledKey = &kLivePanHandledKey;
+static const void *kLiveGesturesInstalledKey = &kLiveGesturesInstalledKey;
+
+@interface RootViewController (LiveEngineWave3Internal)
+- (NSDictionary<NSString *, id> *)liveStatsSnapshot;
+- (void)showLiveFeedbackPill:(NSString *)text;
+- (void)installLiveStatsHUDIfNeeded;
+- (void)installLiveGestureEnhancementsIfNeeded;
+- (void)refreshLiveStatsHUD;
+- (void)toggleLiveStatsHUD;
+- (void)toggleLiveDVRRecording:(BOOL)start;
+- (void)zapLiveChannelByOffset:(NSInteger)offset;
+- (void)presentLiveDLNACastPicker;
+- (void)presentLiveOverlayDrawer;
+- (NSDictionary *)channelOverrideForChannelID:(NSString *)channelID;
+@end
 
 @implementation RootViewController (LiveEngine)
 
@@ -21,7 +52,13 @@
             @"probeURL":self.currentRemoteURL?:@"",@"ts":@(NSDate.date.timeIntervalSince1970)};
         [self reloadActiveCatalogView];
     }
-    [self.spinner stopAnimating];if(self.remoteCatchupActive){self.titleLabel.text=[NSString stringWithFormat:@"%@ · 回看",self.channelName?:@"频道"];self.titleLabel.hidden=NO;self.infoLabel.text=self.activeCatchupProgramTitle.length?[NSString stringWithFormat:@"回看中 · %@（点更多可返回直播）",self.activeCatchupProgramTitle]:@"回看中 · 点更多可返回直播";self.infoLabel.hidden=NO;HostStyleVideoOverlayGlassContainerWithTint(self.infoLabel,kHostRadiusChip,[UIColor.systemOrangeColor colorWithAlphaComponent:0.32]);self.playerTopScrim.hidden=NO;}else{HostClearVideoOverlayGlassContainer(self.infoLabel);self.infoLabel.hidden=YES;self.titleLabel.text=self.channelName;}[self recordStartupStage:@"frame"];[self endPlaybackPriority];[self updateNowPlaying];[self startLiveQualityBadgeTimer];
+    [self.spinner stopAnimating];if(self.remoteCatchupActive){self.titleLabel.text=[NSString stringWithFormat:@"%@ · 回看",self.channelName?:@"频道"];self.titleLabel.hidden=NO;self.infoLabel.text=self.activeCatchupProgramTitle.length?[NSString stringWithFormat:@"回看中 · %@（点更多可返回直播）",self.activeCatchupProgramTitle]:@"回看中 · 点更多可返回直播";self.infoLabel.hidden=NO;HostStyleVideoOverlayGlassContainerWithTint(self.infoLabel,kHostRadiusChip,[UIColor.systemOrangeColor colorWithAlphaComponent:0.32]);self.playerTopScrim.hidden=NO;}else{HostClearVideoOverlayGlassContainer(self.infoLabel);self.infoLabel.hidden=YES;self.titleLabel.text=self.channelName;}
+    NSDictionary *overrideDict=[self channelOverrideForChannelID:self.channelID];
+    NSString *liveGravity=[overrideDict[@"aspect"] isKindOfClass:NSString.class]?overrideDict[@"aspect"]:([NSUserDefaults.standardUserDefaults stringForKey:@"cctv.mediaVideoGravity"]?:AVLayerVideoGravityResizeAspect);
+    if([adapter respondsToSelector:@selector(applyVideoGravity:)])[adapter applyVideoGravity:liveGravity];
+    [self installLiveStatsHUDIfNeeded];
+    [self installLiveGestureEnhancementsIfNeeded];
+    [self recordStartupStage:@"frame"];[self endPlaybackPriority];[self updateNowPlaying];[self startLiveQualityBadgeTimer];
 }
 - (void)cicadaAdapter:(id)adapter didUpdateLoading:(BOOL)loading progress:(float)progress {
     if(adapter!=self.remoteAdapter||!self.firstRender)return;
@@ -31,7 +68,19 @@
     }
     CFTimeInterval now=CACurrentMediaTime();
     if(loading){
-        if(!self.liveBufferBegan)self.liveBufferBegan=now;
+        if(!self.liveBufferBegan){
+            self.liveBufferBegan=now;
+            NSUInteger gen=self.playbackGeneration;
+            __weak typeof(self) weakSelf=self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(18*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+                RootViewController *owner=weakSelf;
+                if(!owner||owner.playbackGeneration!=gen||owner.remoteAdapter!=adapter||!owner.remotePlaybackWanted||owner.livePlaybackSuspendedForNavigation)return;
+                if(owner.liveBufferBegan>0&&(CACurrentMediaTime()-owner.liveBufferBegan)>=17.5){
+                    [RuntimeDiagnostics.shared recordEvent:@"live_freeze_watchdog_triggered" category:@"playback" fields:@{@"playback_attempt_id":owner.currentRemotePlaybackAttemptID?:@"",@"channel_id":owner.channelID?:@""}];
+                    [owner cicadaAdapter:adapter didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:@{NSLocalizedDescriptionKey:@"直播缓冲超时，正在自动重连"}]];
+                }
+            });
+        }
         return;
     }
     if(!self.liveBufferBegan)return;
@@ -40,6 +89,7 @@
     if(wait<0.25)return;
     self.liveStallCount++;
     self.liveBufferTotal+=wait;
+    [HostPerfMetrics.shared recordPlaybackStallDuration:wait engine:([adapter isKindOfClass:MediaPlaybackMPVAdapter.class]?@"mpv":@"cicada")];
     double elapsed=MAX(self.liveBufferTotal,now-self.playStartedAt-self.firstFrameSeconds);
     [RuntimeDiagnostics.shared recordEvent:@"live_transport_rebuffered" category:@"playback" fields:@{
         @"playback_attempt_id":self.currentRemotePlaybackAttemptID?:@"",
@@ -124,4 +174,262 @@
         if(actual.length)descriptor[@"probedContainer"]=actual;
     }
 }
+
+#pragma mark - Wave 3 Live Enhancements
+
+- (NSDictionary *)channelOverrideForChannelID:(NSString *)channelID {
+    if(!channelID.length)return @{};
+    NSDictionary *all=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"cctv.channelOverrides.v1"];
+    id entry=all[channelID];
+    return [entry isKindOfClass:NSDictionary.class]?entry:@{};
+}
+
+- (NSDictionary<NSString *, id> *)liveStatsSnapshot {
+    NSMutableDictionary<NSString *, id> *stats=[NSMutableDictionary dictionary];
+    id adapter=self.remoteAdapter;
+    if(adapter&&[adapter respondsToSelector:@selector(playbackStatsSnapshot)]){
+        NSDictionary *snap=[adapter playbackStatsSnapshot];
+        if([snap isKindOfClass:NSDictionary.class])[stats addEntriesFromDictionary:snap];
+    } else if(adapter&&[adapter respondsToSelector:@selector(playbackStatistics)]){
+        NSDictionary *snap=[adapter playbackStatistics];
+        if([snap isKindOfClass:NSDictionary.class])[stats addEntriesFromDictionary:snap];
+    }
+    if(self.liveBitrateBps>0&&!stats[@"bitrateMbps"])stats[@"bitrateMbps"]=@(self.liveBitrateBps/1e6);
+    if(self.liveVideoSize.width>0&&self.liveVideoSize.height>0&&!stats[@"resolution"]){
+        stats[@"resolution"]=[NSString stringWithFormat:@"%.0fx%.0f",self.liveVideoSize.width,self.liveVideoSize.height];
+    }
+    stats[@"stallCount"]=@(self.liveStallCount);
+    return stats;
+}
+
+- (void)installLiveStatsHUDIfNeeded {
+    if(!self.playerBox)return;
+    HostPlayerStatsHUDView *hud=objc_getAssociatedObject(self, kLiveStatsHUDKey);
+    if(!hud){
+        hud=[HostPlayerStatsHUDView new];
+        hud.translatesAutoresizingMaskIntoConstraints=NO;
+        hud.accessibilityIdentifier=@"live-stats-hud";
+        hud.hidden=YES;
+        objc_setAssociatedObject(self, kLiveStatsHUDKey, hud, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if(hud.superview!=self.playerBox){
+        [hud removeFromSuperview];
+        [self.playerBox addSubview:hud];
+        [NSLayoutConstraint activateConstraints:@[
+            [hud.topAnchor constraintEqualToAnchor:self.playerBox.safeAreaLayoutGuide.topAnchor constant:12.0],
+            [hud.leadingAnchor constraintEqualToAnchor:self.playerBox.safeAreaLayoutGuide.leadingAnchor constant:12.0],
+            [hud.trailingAnchor constraintLessThanOrEqualToAnchor:self.playerBox.safeAreaLayoutGuide.trailingAnchor constant:-12.0]
+        ]];
+    }
+    [self refreshLiveStatsHUD];
+}
+
+- (void)refreshLiveStatsHUD {
+    HostPlayerStatsHUDView *hud=objc_getAssociatedObject(self, kLiveStatsHUDKey);
+    if(!hud)return;
+    BOOL enabled=[NSUserDefaults.standardUserDefaults boolForKey:@"cctv.mediaStatsHUDEnabled.v1"];
+    hud.hidden=!enabled;
+    NSTimer *timer=objc_getAssociatedObject(self, kLiveStatsTimerKey);
+    if(!enabled){
+        [timer invalidate];
+        objc_setAssociatedObject(self, kLiveStatsTimerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    [hud updateWithSnapshot:[self liveStatsSnapshot]];
+    if(!timer||!timer.valid){
+        __weak typeof(self) weakSelf=self;
+        timer=[NSTimer scheduledTimerWithTimeInterval:1.5 repeats:YES block:^(NSTimer *t){
+            RootViewController *owner=weakSelf;
+            if(!owner||!owner.playerBox.window){[t invalidate];return;}
+            HostPlayerStatsHUDView *h=objc_getAssociatedObject(owner, kLiveStatsHUDKey);
+            if(!h||h.hidden){[t invalidate];return;}
+            [h updateWithSnapshot:[owner liveStatsSnapshot]];
+        }];
+        objc_setAssociatedObject(self, kLiveStatsTimerKey, timer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+- (void)toggleLiveStatsHUD {
+    BOOL next=![NSUserDefaults.standardUserDefaults boolForKey:@"cctv.mediaStatsHUDEnabled.v1"];
+    [NSUserDefaults.standardUserDefaults setBool:next forKey:@"cctv.mediaStatsHUDEnabled.v1"];
+    [self installLiveStatsHUDIfNeeded];
+    [self showLiveFeedbackPill:next?@"统计面板已开启":@"统计面板已隐藏"];
+}
+
+- (void)toggleLiveDVRRecording:(BOOL)start {
+    MediaPlaybackMPVAdapter *mpv=[self.remoteAdapter isKindOfClass:MediaPlaybackMPVAdapter.class]?(MediaPlaybackMPVAdapter *)self.remoteAdapter:nil;
+    if(start){
+        if(!mpv){[self showLiveFeedbackPill:@"当前解码引擎不支持直播录制"];return;}
+        NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject?:NSTemporaryDirectory();
+        NSString *safeName=[[self.channelName?:@"live" componentsSeparatedByCharactersInSet:NSCharacterSet.alphanumericCharacterSet.invertedSet] componentsJoinedByString:@"_"];
+        NSString *fileName=[NSString stringWithFormat:@"DVR_%@_%ld.ts",safeName.length?safeName:@"live",(long)NSDate.date.timeIntervalSince1970];
+        NSString *path=[docs stringByAppendingPathComponent:fileName];
+        if([mpv startRecordingToPath:path]){
+            objc_setAssociatedObject(self, kLiveDVRPathKey, path, OBJC_ASSOCIATION_COPY_NONATOMIC);
+            [self showLiveFeedbackPill:@"正在录制直播 (DVR)..."];
+        } else {
+            [self showLiveFeedbackPill:@"启动直播录制失败"];
+        }
+        return;
+    }
+    NSString *path=objc_getAssociatedObject(self, kLiveDVRPathKey);
+    if(mpv)[mpv stopRecording];
+    objc_setAssociatedObject(self, kLiveDVRPathKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    if(path.length&&[NSFileManager.defaultManager fileExistsAtPath:path]){
+        [LocalMediaStore.shared importURLs:@[[NSURL fileURLWithPath:path]] completion:^(NSArray<NSURL *> *imported, NSArray<NSDictionary<NSString *, NSString *> *> *failures){
+            (void)failures;
+            dispatch_async(dispatch_get_main_queue(),^{
+                [self showLiveFeedbackPill:imported.count?@"录制已保存到本地媒体库":@"录制文件保存失败"];
+            });
+        }];
+    } else {
+        [self showLiveFeedbackPill:@"直播录制已停止"];
+    }
+}
+
+- (void)presentLiveDLNACastPicker {
+    NSURL *url=self.currentRemoteURL.length?[NSURL URLWithString:self.currentRemoteURL]:nil;
+    [HostDLNACastManager presentPickerFrom:self mediaURL:url title:self.channelName?:@"直播频道"];
+}
+
+- (void)presentLiveOverlayDrawer {
+    __weak typeof(self) weakSelf=self;
+    [HostLiveOverlayDrawerViewController presentFrom:self configure:^(HostLiveOverlayDrawerViewController *drawer){
+        RootViewController *o=weakSelf;
+        if(!o)return;
+        drawer.channels=o.allChannels?:@[];
+        drawer.currentChannelID=o.channelID;
+        drawer.currentChannelName=o.channelName;
+        drawer.recordingActive=(objc_getAssociatedObject(o, kLiveDVRPathKey)!=nil);
+        drawer.statsHUDEnabled=[NSUserDefaults.standardUserDefaults boolForKey:@"cctv.mediaStatsHUDEnabled.v1"];
+        drawer.timeshiftOffset=o.timeshiftController.behindLiveSeconds;
+        drawer.timeshiftDuration=o.timeshiftController.seekEnd>o.timeshiftController.seekStart?(o.timeshiftController.seekEnd-o.timeshiftController.seekStart):0;
+        drawer.onSelectChannel=^(NSDictionary *ch){[weakSelf playChannel:ch route:nil];};
+        drawer.onJumpChannelNumber=^(NSInteger number){
+            RootViewController *owner=weakSelf;if(!owner)return;
+            NSArray<NSDictionary *> *list=owner.allChannels?:@[];
+            NSInteger idx=number-1;
+            if(idx>=0&&idx<(NSInteger)list.count)[owner playChannel:list[(NSUInteger)idx] route:nil];
+            else [owner showLiveFeedbackPill:[NSString stringWithFormat:@"未找到 %ld 号频道",(long)number]];
+        };
+        drawer.onSeekTimeshift=^(NSTimeInterval offset){
+            RootViewController *owner=weakSelf;if(!owner||!owner.timeshiftController)return;
+            NSTimeInterval now=NSDate.date.timeIntervalSince1970;
+            NSTimeInterval start=MAX(0,now-offset);
+            [owner.timeshiftController requestSeekToStart:start end:now channelID:owner.channelID?:@"" completion:^(__unused BOOL ok, __unused NSError *err){}];
+        };
+        drawer.onToggleRecording=^(BOOL start){[weakSelf toggleLiveDVRRecording:start];};
+        drawer.onToggleStatsHUD=^(__unused BOOL enabled){[weakSelf toggleLiveStatsHUD];};
+        drawer.onOpenDLNACast=^{[weakSelf presentLiveDLNACastPicker];};
+    }];
+}
+
+- (void)zapLiveChannelByOffset:(NSInteger)offset {
+    NSArray<NSDictionary *> *list=self.allChannels?:@[];
+    if(list.count<2||offset==0)return;
+    NSInteger current=-1;
+    for(NSUInteger i=0;i<list.count;i++){
+        if([[list[i][@"id"] description] isEqualToString:self.channelID?:@""]){current=(NSInteger)i;break;}
+    }
+    if(current<0)current=0;
+    NSInteger next=(current+offset+(NSInteger)list.count)%(NSInteger)list.count;
+    [self playChannel:list[(NSUInteger)next] route:nil];
+    [self showLiveFeedbackPill:[NSString stringWithFormat:@"切换至 %@",[list[(NSUInteger)next][@"name"] description]?:@"频道"]];
+}
+
+- (void)showLiveFeedbackPill:(NSString *)text {
+    if(!self.playerBox||!text.length)return;
+    UIVisualEffectView *glass=objc_getAssociatedObject(self, kLiveFeedbackGlassKey);
+    UILabel *label=objc_getAssociatedObject(self, kLiveFeedbackLabelKey);
+    if(!glass){
+        glass=HostMakeLiquidGlassView(YES, NO, [UIColor colorWithWhite:0.06 alpha:0.62], 14.0);
+        glass.translatesAutoresizingMaskIntoConstraints=NO;
+        glass.userInteractionEnabled=NO;
+        objc_setAssociatedObject(self, kLiveFeedbackGlassKey, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        label=[UILabel new];
+        label.translatesAutoresizingMaskIntoConstraints=NO;
+        label.textColor=[UIColor colorWithWhite:1.0 alpha:1.0];
+        label.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+        label.textAlignment=NSTextAlignmentCenter;
+        objc_setAssociatedObject(self, kLiveFeedbackLabelKey, label, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [self.playerBox addSubview:glass];
+        [glass.contentView addSubview:label];
+        [NSLayoutConstraint activateConstraints:@[
+            [glass.centerXAnchor constraintEqualToAnchor:self.playerBox.centerXAnchor],
+            [glass.topAnchor constraintEqualToAnchor:self.playerBox.safeAreaLayoutGuide.topAnchor constant:44.0],
+            [label.topAnchor constraintEqualToAnchor:glass.contentView.topAnchor constant:8.0],
+            [label.bottomAnchor constraintEqualToAnchor:glass.contentView.bottomAnchor constant:-8.0],
+            [label.leadingAnchor constraintEqualToAnchor:glass.contentView.leadingAnchor constant:16.0],
+            [label.trailingAnchor constraintEqualToAnchor:glass.contentView.trailingAnchor constant:-16.0]
+        ]];
+    }
+    label.text=text;
+    glass.hidden=NO;glass.alpha=1.0;
+    [self.playerBox bringSubviewToFront:glass];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1100*NSEC_PER_MSEC)),dispatch_get_main_queue(),^{
+        [UIView animateWithDuration:0.22 animations:^{glass.alpha=0.0;} completion:^(BOOL finished){if(glass.alpha<0.05)glass.hidden=YES;}];
+    });
+}
+
+- (void)installLiveGestureEnhancementsIfNeeded {
+    if(!self.playerBox||[objc_getAssociatedObject(self, kLiveGesturesInstalledKey) boolValue])return;
+    objc_setAssociatedObject(self, kLiveGesturesInstalledKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    MPVolumeView *volView=[[MPVolumeView alloc] initWithFrame:CGRectMake(-1000,-1000,1,1)];
+    volView.alpha=0.001;volView.userInteractionEnabled=NO;
+    [self.playerBox addSubview:volView];
+    objc_setAssociatedObject(self, kLiveVolumeViewKey, volView, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleLiveEnhancementPan:)];
+    pan.maximumNumberOfTouches=1;
+    pan.cancelsTouchesInView=NO;
+    [self.playerBox addGestureRecognizer:pan];
+}
+
+- (void)handleLiveEnhancementPan:(UIPanGestureRecognizer *)pan {
+    if([objc_getAssociatedObject(self, kLiveGestureLockKey) boolValue])return;
+    CGPoint trans=[pan translationInView:self.playerBox];
+    CGPoint loc=[pan locationInView:self.playerBox];
+    CGSize size=self.playerBox.bounds.size;
+    if(size.width<1||size.height<1)return;
+    if(pan.state==UIGestureRecognizerStateBegan){
+        objc_setAssociatedObject(self, kLivePanHandledKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        MPVolumeView *vv=objc_getAssociatedObject(self, kLiveVolumeViewKey);
+        UISlider *slider=nil;
+        for(UIView *s in vv.subviews)if([s isKindOfClass:UISlider.class]){slider=(UISlider *)s;break;}
+        objc_setAssociatedObject(self, kLivePanStartVolKey, @(slider?slider.value:0.5f), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if(pan.state==UIGestureRecognizerStateChanged){
+        if(fabs(trans.y)>fabs(trans.x)&&fabs(trans.y)>12&&loc.x>size.width*0.5){
+            MPVolumeView *vv=objc_getAssociatedObject(self, kLiveVolumeViewKey);
+            UISlider *slider=nil;
+            for(UIView *s in vv.subviews)if([s isKindOfClass:UISlider.class]){slider=(UISlider *)s;break;}
+            float startVol=[objc_getAssociatedObject(self, kLivePanStartVolKey) floatValue];
+            float next=(float)MIN(1.0,MAX(0.0,startVol-(trans.y/MAX(160.0,size.height*0.6))));
+            if(slider){slider.value=next;[slider sendActionsForControlEvents:UIControlEventValueChanged];}
+            [self showLiveFeedbackPill:[NSString stringWithFormat:@"音量 %.0f%%",next*100.0]];
+            objc_setAssociatedObject(self, kLivePanHandledKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    } else if(pan.state==UIGestureRecognizerStateEnded){
+        BOOL handled=[objc_getAssociatedObject(self, kLivePanHandledKey) boolValue];
+        if(!handled&&fabs(trans.x)>64&&fabs(trans.x)>fabs(trans.y)*1.5){
+            [self zapLiveChannelByOffset:(trans.x<0?1:-1)];
+        }
+    }
+}
+
+- (BOOL)canBecomeFirstResponder { return YES; }
+
+- (NSArray<UIKeyCommand *> *)keyCommands {
+    NSMutableArray<UIKeyCommand *> *cmds=[NSMutableArray arrayWithObjects:
+        [UIKeyCommand commandWithTitle:@"上一频道" image:nil action:@selector(liveKeyPrevChannel) input:UIKeyInputUpArrow modifierFlags:0 propertyList:nil],
+        [UIKeyCommand commandWithTitle:@"下一频道" image:nil action:@selector(liveKeyNextChannel) input:UIKeyInputDownArrow modifierFlags:0 propertyList:nil],
+        [UIKeyCommand commandWithTitle:@"播放/暂停" image:nil action:@selector(togglePlayPause) input:@" " modifierFlags:0 propertyList:nil],
+        [UIKeyCommand commandWithTitle:@"全屏" image:nil action:@selector(toggleFullscreen) input:@"f" modifierFlags:0 propertyList:nil],
+        [UIKeyCommand commandWithTitle:@"静音" image:nil action:@selector(toggleMute) input:@"m" modifierFlags:0 propertyList:nil],
+        [UIKeyCommand commandWithTitle:@"统计 HUD" image:nil action:@selector(toggleLiveStatsHUD) input:@"i" modifierFlags:0 propertyList:nil],
+        nil];
+    return cmds;
+}
+
+- (void)liveKeyPrevChannel { [self zapLiveChannelByOffset:-1]; }
+- (void)liveKeyNextChannel { [self zapLiveChannelByOffset:1]; }
+
 @end

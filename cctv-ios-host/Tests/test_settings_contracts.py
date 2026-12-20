@@ -141,7 +141,7 @@ class SettingsContracts(unittest.TestCase):
         self.assertIn('stringPreferenceKeys', self.backup)
         self.assertIn('@\"cctv.mediaVideoGravity\"', self.backup)
         self.assertIn('@\"cctv.themeIdentifier.v1\"', self.backup)
-        self.assertIn('[value doubleValue]<0.5||[value doubleValue]>2.0', self.backup)
+        self.assertIn('[value doubleValue]<0.5||[value doubleValue]>3.0', self.backup)
         self.assertIn('[value integerValue]!=3&&[value integerValue]!=4', self.backup)
         self.assertIn('AVLayerVideoGravityResizeAspectFill', self.backup)
 
