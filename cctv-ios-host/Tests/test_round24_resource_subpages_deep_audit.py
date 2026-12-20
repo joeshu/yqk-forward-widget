@@ -8,7 +8,11 @@ SOURCES = ROOT / "Sources"
 class Round24ResourceSubpagesDeepAuditTests(unittest.TestCase):
     def test_01_config_center_batch_probe_get_fallback_and_context_destructive_actions(self):
         cc = (SOURCES / "ConfigCenterViewController.m").read_text(encoding="utf-8")
-        self.assertGreaterEqual(cc.count("status==405||status==501"), 2)
+        self.assertIn("status==405||status==501", cc)
+        self.assertIn("[self startChecks:@[targetProfile]];", cc)
+        self.assertIn("[self startChecks:self.profiles];", cc)
+        self.assertIn("self.activeChecks.count<4", cc)
+        self.assertIn("return count<2;", cc)
         self.assertGreaterEqual(cc.count("UIMenuElementAttributesDestructive"), 4)
         self.assertIn('[self showResourceToast:@"资源概览摘要已复制"];', cc)
 

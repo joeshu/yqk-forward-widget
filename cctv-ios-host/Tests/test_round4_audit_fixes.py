@@ -59,11 +59,11 @@ class Round4PrincipalArchitectAuditFixesTests(unittest.TestCase):
         cfg_m = (SOURCES / "ConfigCenterViewController.m").read_text(encoding="utf-8")
         svc_m = (SOURCES / "ServicesViewController.m").read_text(encoding="utf-8")
 
-        notify_chunk = cfg_m.split("dispatch_group_notify(group,dispatch_get_main_queue(),^{", 1)[1].split("});", 1)[0]
-        self.assertLess(
-            notify_chunk.index("[session finishTasksAndInvalidate];"),
-            notify_chunk.index("if(!owner)return;"),
-        )
+        probe = cfg_m.split("@implementation ResourceHeaderProbe", 1)[1].split("@end", 1)[0]
+        self.assertIn("[self.session invalidateAndCancel];", probe)
+        self.assertIn("handler(NSURLSessionResponseCancel);", probe)
+        self.assertLess(probe.index("[self cancel];"), probe.index("completion(@{"))
+        self.assertIn("for(ResourceHeaderProbe *probe in self.activeChecks.allValues)[probe cancel];", cfg_m)
 
         probe_chunk = svc_m.split("- (void)probe {", 1)[1].split("\n- (void)restart {", 1)[0]
         self.assertIn("[self.probeSession invalidateAndCancel];self.probeSession=nil;", probe_chunk)

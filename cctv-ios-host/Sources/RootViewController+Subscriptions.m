@@ -16,7 +16,8 @@
     NSString *selectedMedia=[NSUserDefaults.standardUserDefaults stringForKey:@"selectedMediaSource"]?:@"";
     NSString *selectedMediaCatalog=[NSUserDefaults.standardUserDefaults stringForKey:@"selectedMediaCatalogID"]?:@"";
     NSMutableSet<NSString *> *catalogIDs=[NSMutableSet set];for(NSDictionary *catalog in [TVBoxCatalogStore catalogs])if([catalog[@"id"] isKindOfClass:NSString.class])[catalogIDs addObject:catalog[@"id"]];
-    for(NSString *u in [ProfileStore orderedSources:self.subscriptionURLs.allObjects]){NSDictionary *metadata=[ProfileStore metadata:u];NSString *catalogID=[metadata[@"tvboxCatalogID"] isKindOfClass:NSString.class]?metadata[@"tvboxCatalogID"]:@"";if(catalogID.length&&[catalogIDs containsObject:catalogID])continue;NSMutableDictionary *row=[@{@"name":metadata[@"name"]?:[NSURL URLWithString:u].host?:@"本地播放列表",@"status":metadata[@"status"]?:@"等待刷新",@"resourceKind":@"live",@"current":@([self.activeSource isEqual:u]),@"epgStatus":(metadata[@"epgURL"]?:metadata[@"detectedEPGURL"])?@"已配置":@"自动匹配",@"source":u,@"count":counts[u]?:@0,@"enabled":@(![disabled containsObject:u]),@"showChannelLogo":@([ProfileStore isChannelLogoEnabledForSource:u]),@"showPlayerCornerLogo":@([ProfileStore isPlayerCornerLogoEnabledForSource:u]),@"showChannelPreview":@([ProfileStore isChannelPreviewEnabledForSource:u]),@"showChannelTelemetry":@([ProfileStore isChannelTelemetryEnabledForSource:u])} mutableCopy];if(metadata[@"updatedAt"])row[@"updatedAt"]=metadata[@"updatedAt"];if(metadata[@"importSourceFilename"])row[@"sourceFilename"]=metadata[@"importSourceFilename"];if(metadata[@"importFingerprint"])row[@"fingerprint"]=metadata[@"importFingerprint"];[rows addObject:row];}
+    NSArray *playingSources=self.channelID.length?CCTVStringArrayValue([self channelWithID:self.channelID][@"subscriptionSources"]):@[];
+    for(NSString *u in [ProfileStore orderedSources:self.subscriptionURLs.allObjects]){NSDictionary *metadata=[ProfileStore metadata:u];NSString *catalogID=[metadata[@"tvboxCatalogID"] isKindOfClass:NSString.class]?metadata[@"tvboxCatalogID"]:@"";if(catalogID.length&&[catalogIDs containsObject:catalogID])continue;NSMutableDictionary *row=[@{@"name":metadata[@"name"]?:[NSURL URLWithString:u].host?:@"本地播放列表",@"status":metadata[@"status"]?:@"等待刷新",@"resourceKind":@"live",@"current":@([self.activeSource isEqual:u]||[playingSources containsObject:u]),@"epgStatus":(metadata[@"epgURL"]?:metadata[@"detectedEPGURL"])?@"已配置":@"自动匹配",@"source":u,@"count":counts[u]?:@0,@"enabled":@(![disabled containsObject:u]),@"showChannelLogo":@([ProfileStore isChannelLogoEnabledForSource:u]),@"showPlayerCornerLogo":@([ProfileStore isPlayerCornerLogoEnabledForSource:u]),@"showChannelPreview":@([ProfileStore isChannelPreviewEnabledForSource:u]),@"showChannelTelemetry":@([ProfileStore isChannelTelemetryEnabledForSource:u])} mutableCopy];if(metadata[@"updatedAt"])row[@"updatedAt"]=metadata[@"updatedAt"];if(metadata[@"importSourceFilename"])row[@"sourceFilename"]=metadata[@"importSourceFilename"];if(metadata[@"importFingerprint"])row[@"fingerprint"]=metadata[@"importFingerprint"];[rows addObject:row];}
     for(NSDictionary *service in [ServiceStore services])if(![service[@"builtin"] boolValue]){
         NSString *catalogID=[service[@"tvboxCatalogID"] isKindOfClass:NSString.class]?service[@"tvboxCatalogID"]:@"";if(catalogID.length&&[catalogIDs containsObject:catalogID])continue;
         BOOL enabled=[PyHost isRunningServiceIdentifier:service[@"id"]];NSArray *caps=[service[@"capabilities"] isKindOfClass:NSArray.class]?service[@"capabilities"]:@[];
@@ -151,10 +152,11 @@
 }
 - (void)deleteSubscription:(NSString *)source {
     if(![source isKindOfClass:NSString.class]||!source.length)return;
+    [self.playlistHistory removeObjectForKey:source];
     [self.subscriptionTasks[source] cancel];[self.subscriptionTasks removeObjectForKey:source];[self.subscriptionTraceIDs removeObjectForKey:source];[ProfileStore remove:source];
     if([self.activeSource isEqual:source])self.activeSource=nil;
     NSMutableArray *disabledSources=[[NSUserDefaults.standardUserDefaults arrayForKey:@"disabledSubscriptions"]?:@[] mutableCopy];if([disabledSources containsObject:source]){[disabledSources removeObject:source];[NSUserDefaults.standardUserDefaults setObject:disabledSources forKey:@"disabledSubscriptions"];}
-    [self.subscriptionURLs removeObject:source];self.subscriptionRequestVersions[source]=@([self.subscriptionRequestVersions[source] unsignedIntegerValue]+1);[self removeSubscriptionSource:source];[NSUserDefaults.standardUserDefaults setObject:self.subscriptionURLs.allObjects forKey:@"subscriptions"];
+    [self.pendingResourceRefresh removeObject:source];[self.subscriptionURLs removeObject:source];self.subscriptionRequestVersions[source]=@([self.subscriptionRequestVersions[source] unsignedIntegerValue]+1);[self removeSubscriptionSource:source];[NSUserDefaults.standardUserDefaults setObject:self.subscriptionURLs.allObjects forKey:@"subscriptions"];
 }
 
 #pragma mark - 订阅管理
@@ -362,6 +364,31 @@
     [self applyFilter];
 }
 
+// Main queue only. A non-nil queue owns exactly one chain of wakeups.
+- (void)pumpResourceRefresh {
+    while(self.pendingResourceRefresh.count && CACurrentMediaTime()>=self.playbackPriorityUntil &&
+          self.subscriptionTasks.count+self.subscriptionReadiness.count<2) {
+        NSString *key=self.pendingResourceRefresh.firstObject;
+        [self.pendingResourceRefresh removeObjectAtIndex:0];
+        if([self.subscriptionURLs containsObject:key] && !self.subscriptionTasks[key] && !self.subscriptionReadiness[key])
+            [self fetchSubscription:key silent:YES];
+    }
+    if(!self.pendingResourceRefresh.count){self.pendingResourceRefresh=nil;return;}
+    __weak typeof(self) weakSelf=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,400*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        [weakSelf pumpResourceRefresh];
+    });
+}
+
+- (void)queueResourceRefresh:(NSArray<NSString *> *)sources {
+    BOOL start=!self.pendingResourceRefresh;
+    if(start)self.pendingResourceRefresh=[NSMutableOrderedSet orderedSet];
+    for(NSString *key in sources)
+        if(!self.subscriptionTasks[key] && !self.subscriptionReadiness[key])
+            [self.pendingResourceRefresh addObject:key];
+    if(start)[self pumpResourceRefresh];
+}
+
 - (void)fetchSubscription:(NSString *)urlString silent:(BOOL)silent {
     NSString *inlinePlaylist=[ProfileStore metadata:urlString][@"inlinePlaylist"];
     if([inlinePlaylist isKindOfClass:NSString.class]&&inlinePlaylist.length){[self applyPlaylistText:inlinePlaylist source:urlString];return;}
@@ -426,7 +453,7 @@
             if ([weakSelf.subscriptionRequestVersions[sourceKey] unsignedIntegerValue] != requestVersion) return;
             [weakSelf.subscriptionTasks removeObjectForKey:sourceKey];
             [weakSelf refreshSubscriptionsWhenIdle];
-            if (!list.count) {
+            if (err||!list.count) {
                 NSString *failureStage=err?@"network_or_timeout":(parseError?@"parse_limit":((status<200||status>=300)?@"http_status":(receivedBytes>10*1024*1024?@"response_too_large":(receivedBytes==0?@"empty_response":(text.length?@"no_valid_channels":@"invalid_utf8")))));
                 NSMutableDictionary *fields=[@{@"source_type":@"http", @"correlation_id":traceID?:@"", @"trigger":silent?@"automatic":@"user", @"http_status":@(status), @"response_mime_type":mimeType, @"elapsed_ms":@((NSInteger)((CACurrentMediaTime()-requestStartedAt)*1000)), @"error_domain":err.domain?:@"", @"error_code":@(err.code), @"error_message":err.localizedDescription?:@"", @"received_bytes":@(receivedBytes), @"failure_stage":failureStage} mutableCopy];
                 [fields addEntriesFromDictionary:CCTVDiagnosticURLFields(url)];
@@ -542,6 +569,9 @@
         NSArray *lives=[fresh[@"lives"] isKindOfClass:NSArray.class]?fresh[@"lives"]:@[];
         if(!sites.count&&!lives.count){[owner showServiceError:@"重新下载的合集为空，已保留原合集"];return;}
         if(![TVBoxCatalogStore catalogForID:identifier])return;
+        if(![[TVBoxCatalogStore catalogForID:identifier] isEqual:catalog]){
+            [owner showServiceError:@"刷新期间合集已修改，已保留最新配置"];return;
+        }
         NSMutableDictionary *updated=[fresh mutableCopy];updated[@"id"]=identifier;
         // The downloader uses the effective URL to resolve relative entries.
         // Keep the configured address for the next refresh, including after short-lived redirects.
@@ -619,8 +649,25 @@
             }
             if(merged.count>20000){NSString *message=@"合并后频道数量超过 20000 条安全上限，已保留上次有效订阅";[ProfileStore update:sourceKey values:@{@"status":message}];[NSNotificationCenter.defaultCenter postNotificationName:ProfileStoreMetadataDidChangeNotification object:sourceKey];[RuntimeDiagnostics.shared recordEvent:@"subscription_refresh_failed" category:@"subscription" fields:@{@"source_type":@"playlist",@"failure_stage":@"merged_channel_limit",@"channel_count":@(merged.count)}];[self refreshConfigurationPage];[self log:@"%@",message];return NO;}
             NSArray *owned=[merged filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *c,NSDictionary *b){return [CCTVStringArrayValue(c[@"subscriptionSources"]) containsObject:sourceKey];}]];
+            if(!owned.count){
+                [self log:@"未找到有效的频道地址，保留上次清单"];
+                [ProfileStore update:sourceKey values:@{@"status":@"无有效频道 · 已保留原清单"}];
+                [self refreshConfigurationPage];return NO;
+            }
             NSData *snapshot=[NSJSONSerialization dataWithJSONObject:owned options:0 error:NULL];
             if(!snapshot.length||snapshot.length>4*1024*1024){NSString *message=@"频道快照超过 4 MiB 安全上限，已保留上次有效订阅";[ProfileStore update:sourceKey values:@{@"status":message}];[NSNotificationCenter.defaultCenter postNotificationName:ProfileStoreMetadataDidChangeNotification object:sourceKey];[RuntimeDiagnostics.shared recordEvent:@"subscription_refresh_failed" category:@"subscription" fields:@{@"source_type":@"playlist",@"failure_stage":@"snapshot_size_limit",@"snapshot_bytes":@(snapshot.length)}];[self refreshConfigurationPage];[self log:@"%@",message];return NO;}
+            if(!managedService&&[ProfileStore isHTTP:sourceKey]){
+                NSArray *prior=[ProfileStore metadata:sourceKey][@"cachedChannels"];
+                if([prior isKindOfClass:NSArray.class]&&prior.count&&![prior isEqual:owned]&&[NSJSONSerialization isValidJSONObject:prior]){
+                    NSData *backup=[NSJSONSerialization dataWithJSONObject:prior options:0 error:NULL];
+                    if(!self.playlistHistory){
+                        self.playlistHistory=[NSCache new];self.playlistHistory.countLimit=12;
+                        self.playlistHistory.totalCostLimit=12*1024*1024;
+                    }
+                    if(backup.length&&backup.length<=4*1024*1024)[self.playlistHistory setObject:backup forKey:sourceKey cost:backup.length];
+                    else [self.playlistHistory removeObjectForKey:sourceKey];
+                }
+            }
             NSArray *disabledBefore=[NSUserDefaults.standardUserDefaults arrayForKey:@"disabledSubscriptions"]?:@[];BOOL migratedDisabled=NO;NSMutableArray *profileOrder=[[NSUserDefaults.standardUserDefaults arrayForKey:@"profileOrder"]?:@[] mutableCopy];NSUInteger replacementOrderIndex=NSNotFound;
             for(NSString *retiredSource in retiredManagedSources){if([disabledBefore containsObject:retiredSource])migratedDisabled=YES;NSUInteger position=[profileOrder indexOfObject:retiredSource];if(position!=NSNotFound&&position<replacementOrderIndex)replacementOrderIndex=position;[profileOrder removeObject:retiredSource];}
             if(replacementOrderIndex!=NSNotFound){[profileOrder removeObject:sourceKey];[profileOrder insertObject:sourceKey atIndex:MIN(replacementOrderIndex,profileOrder.count)];[NSUserDefaults.standardUserDefaults setObject:profileOrder forKey:@"profileOrder"];}
@@ -647,6 +694,31 @@
             if (skippedInvalidURLs) [self log:@"订阅跳过 %lu 条无效地址（仅允许有效 HTTP/HTTPS URL）", (unsigned long)skippedInvalidURLs];
             [self log:@"订阅 %@ 新增 %lu 个频道（共 %lu）", CCTVServiceLogAddress(sourceKey), (unsigned long)added, (unsigned long)list.count];
     return YES;
+}
+- (void)offerPlaylistRestore:(NSString *)source {
+    NSData *backup=[self.playlistHistory objectForKey:source];
+    NSArray *entries=backup?[NSJSONSerialization JSONObjectWithData:backup options:0 error:NULL]:nil;
+    if(!entries.count){[self showServiceError:@"上次快照已释放"];return;}
+    NSString *summary=[NSString stringWithFormat:@"将使用上次的 %lu 个频道，订阅地址不变。",(unsigned long)entries.count];
+    UIAlertController *prompt=[UIAlertController alertControllerWithTitle:@"恢复频道列表" message:summary preferredStyle:UIAlertControllerStyleAlert];
+    [prompt addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [prompt addAction:[UIAlertAction actionWithTitle:@"恢复" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+        if([self.playlistHistory objectForKey:source]!=backup||![self.subscriptionURLs containsObject:source]||[self.pendingResourceRefresh containsObject:source]||self.subscriptionTasks[source]||self.subscriptionReadiness[source]){
+            [self showServiceError:@"资源已变更或正在刷新，请重新选择"];return;
+        }
+        NSMutableArray *channels=[NSMutableArray array];
+        for(NSDictionary *row in entries){
+            M3UChannel *item=[M3UChannel new];
+            item.name=row[@"name"];item.url=row[@"remoteURL"];item.group=row[@"group"];
+            item.epgID=row[@"epgID"];item.logo=row[@"logo"];item.tvgName=row[@"tvgName"];
+            item.catchupSource=row[@"catchupSource"];item.catchupMode=row[@"catchupMode"];
+            item.catchupDays=[row[@"catchupDays"] doubleValue];item.tvgShift=[row[@"tvgShift"] doubleValue];
+            item.headers=row[@"headers"]?:@{};
+            [channels addObject:item];
+        }
+        [self installPlaylist:channels source:source];
+    }]];
+    [self presentViewController:prompt animated:YES completion:nil];
 }
 - (void)applyPlaylistText:(NSString *)text source:(NSString *)sourceKey {
     NSString *traceID=NSUUID.UUID.UUIDString.lowercaseString;

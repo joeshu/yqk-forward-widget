@@ -10,11 +10,15 @@
 - (void)probeSingleProfile:(NSString *)source;
 - (void)copyResourceDiagnosticSummary;
 @property(nonatomic, copy) NSArray<NSDictionary *> * (^profilesProvider)(void);
+@property(nonatomic, copy) void (^onBatchRefresh)(NSArray<NSString *> *sources);
+@property(nonatomic, copy) BOOL (^playbackBusy)(void);
 @property(nonatomic, copy) dispatch_block_t onServices;
 @property(nonatomic, copy) dispatch_block_t onAdd;
 @property(nonatomic, copy) NSString * (^importTaskSummaryProvider)(void);
 @property(nonatomic, copy) dispatch_block_t onRefresh;
 @property(nonatomic, copy) dispatch_block_t onRefreshMediaHome;
+@property(nonatomic, copy) BOOL (^hasPreviousPlaylist)(NSString *);
+@property(nonatomic, copy) void (^restorePreviousPlaylist)(NSString *);
 @property(nonatomic, copy) void (^onRefreshProfile)(NSString *source);
 @property(nonatomic, copy) void (^onOpenSubscription)(NSString *source);
 @property(nonatomic, copy) void (^onRecheckProfile)(NSString *source);

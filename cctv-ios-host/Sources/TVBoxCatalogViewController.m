@@ -66,9 +66,9 @@ static BOOL TVBoxCatalogSiteIsNativeAPI(NSDictionary *row) {
         NSArray *cur=rows;
         if(scope==3)cur=[cur filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *row,NSDictionary *bindings){return ![row[@"supported"] boolValue];}]];
         if(!query.length)return cur;
-        NSArray *keys=section==0?@[@"name",@"status",@"api",@"key"]:@[@"name",@"url"];
+        NSArray *keys=section==0?@[@"name",@"status",@"api",@"key",@"type",@"group"]:@[@"name",@"url",@"group",@"type"];
         return [cur filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *row,NSDictionary *bindings){
-            for(NSString *key in keys){id value=row[key];if([value isKindOfClass:NSString.class]&&[[(NSString *)value lowercaseString] containsString:query])return YES;}
+            for(NSString *key in keys){id value=row[key];if([value isKindOfClass:NSNumber.class])value=[value stringValue];if([value isKindOfClass:NSString.class]&&[[(NSString *)value lowercaseString] containsString:query])return YES;}
             return NO;
         }]];
     };

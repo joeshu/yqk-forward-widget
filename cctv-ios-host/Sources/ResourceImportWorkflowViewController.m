@@ -1469,8 +1469,31 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
         if(scoped)[root stopAccessingSecurityScopedResource];dispatch_async(dispatch_get_main_queue(),^{ResourceImportWorkflowViewController *owner=weakSelf;if(!owner||owner.generation!=generation){for(NSDictionary *row in rows)if(row[@"service"])[ServiceStore remove:row[@"service"][@"id"]];return;}if(retryIndex!=NSNotFound&&retryIndex>=0&&(NSUInteger)retryIndex<owner.candidates.count){NSMutableDictionary *prior=owner.candidates[(NSUInteger)retryIndex];NSMutableDictionary *replacement=rows.firstObject;if(replacement&&!replacement[@"error"]){replacement[@"selected"]=@YES;[owner.candidates replaceObjectAtIndex:(NSUInteger)retryIndex withObject:replacement];owner.stage=@"单项识别成功 · 已更新预览";}else{if(replacement)prior[@"error"]=replacement[@"error"]?:@"重新识别失败";prior[@"retryFileName"]=urls.firstObject.lastPathComponent?:prior[@"retryFileName"]?:@"";NSData *bookmark=[urls.firstObject bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:NULL];if(bookmark)prior[@"retryBookmark"]=bookmark;owner.stage=@"单项重试失败 · 可再次重试";}}else{[owner.candidates addObjectsFromArray:rows];owner.stage=truncated?@"扫描达到数量上限 · 部分文件未处理":(rows.count?@"本地文件识别完成 · 尚未保存":@"未发现支持的资源文件");}owner.busy=NO;[owner updateView];if(owner.batchRetrying&&retryIndex!=NSNotFound)[owner advanceBatchRetry];});
     }});
 }
-- (void)saveSelected {if(self.busy||!self.onSaveCandidate)return;self.activateAfterSaveRequested=NO;self.taskKind=@"save";self.busy=YES;self.stage=@"正在保存资源…";NSUInteger generation=++self.generation;[self updateView];[self saveNext:0 generation:generation];}
-- (void)saveAndActivateSelected {if(self.busy||!self.onSaveCandidate)return;self.activateAfterSaveRequested=YES;self.taskKind=@"save";self.busy=YES;self.stage=@"正在保存并启用资源…";NSUInteger generation=++self.generation;[self updateView];[self saveNext:0 generation:generation];}
+- (BOOL)hasConflictingSelections {
+    if(self.duplicatePolicy.selectedSegmentIndex!=0)return NO;
+    NSMutableSet *seen=[NSMutableSet set];
+    for(NSDictionary *row in self.candidates){
+        if(![row[@"selected"] boolValue]||[row[@"saved"] boolValue]||row[@"error"]||[row[@"unsupportedOnly"] boolValue])continue;
+        NSDictionary *catalog=[row[@"catalog"] isKindOfClass:NSDictionary.class]?row[@"catalog"]:nil;
+        NSDictionary *service=[row[@"service"] isKindOfClass:NSDictionary.class]?row[@"service"]:nil;
+        NSString *key=row[@"existingResourceID"]?:row[@"existingCatalogID"];
+        NSString *url=catalog[@"url"]?:service[@"url"]?:row[@"origin"];
+        NSString *fingerprint=catalog[@"importFingerprint"]?:service[@"importFingerprint"]?:row[@"importFingerprint"];
+        for(NSString *field in @[@"target",@"url",@"fingerprint"]){
+            NSString *value=[field isEqual:@"target"]?key:([field isEqual:@"url"]?url:fingerprint);
+            if(![value isKindOfClass:NSString.class]||!value.length)continue;
+            NSString *identity=[NSString stringWithFormat:@"%@|%@|%@",row[@"kind"],field,value];
+            if([seen containsObject:identity]){
+                self.stage=@"选中项存在重复地址、内容或更新目标，请取消重复选择或改为保存副本";
+                [self updateView];return YES;
+            }
+            [seen addObject:identity];
+        }
+    }
+    return NO;
+}
+- (void)saveSelected {if(self.busy||!self.onSaveCandidate)return;if([self hasConflictingSelections])return;self.activateAfterSaveRequested=NO;self.taskKind=@"save";self.busy=YES;self.stage=@"正在保存资源…";NSUInteger generation=++self.generation;[self updateView];[self saveNext:0 generation:generation];}
+- (void)saveAndActivateSelected {if(self.busy||!self.onSaveCandidate)return;if([self hasConflictingSelections])return;self.activateAfterSaveRequested=YES;self.taskKind=@"save";self.busy=YES;self.stage=@"正在保存并启用资源…";NSUInteger generation=++self.generation;[self updateView];[self saveNext:0 generation:generation];}
 - (void)saveNext:(NSUInteger)index generation:(NSUInteger)generation {
     if(self.generation!=generation)return;
     if(index>=self.candidates.count){

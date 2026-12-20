@@ -823,6 +823,8 @@ static UIImage *ServiceListBadge(NSDictionary *service, UIColor *dot) {
     }] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
 }
 @interface ServicesViewController () <UITableViewDataSource, UITableViewDelegate, UISearchResultsUpdating>
+@property(nonatomic) NSUInteger serviceSearchRevision;
+@property(nonatomic,copy) NSSet<NSNumber *> *sharedPorts;
 @property(nonatomic,strong) NSMutableSet<NSString *> *changingServiceIDs;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSNumber *> *changingServiceTargets;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSNumber *> *changingServiceGenerations;
@@ -972,6 +974,15 @@ static UIImage *ServiceListBadge(NSDictionary *service, UIColor *dot) {
     NSMutableArray *statuses=[NSMutableArray array];for(NSDictionary *service in filtered)[statuses addObject:[PyHost runtimeStatusDescriptionForServiceIdentifier:service[@"id"]]];
     NSString *runtimeStatus=[statuses componentsJoinedByString:@" · "];
     if(filtered.count && [self.services isEqualToArray:filtered] && [self.displayedRunningID isEqualToString:runningID] && [self.displayedRuntimeStatus isEqualToString:runtimeStatus])return;
+    NSCountedSet *ports=[NSCountedSet set];
+    NSMutableSet *duplicates=[NSMutableSet set];
+    for(NSDictionary *service in all){
+        NSInteger port=[service[@"port"] integerValue];
+        if(port<1||port>65535)continue;
+        [ports addObject:@(port)];
+        if([ports countForObject:@(port)]>1)[duplicates addObject:@(port)];
+    }
+    self.sharedPorts=duplicates;
     self.services=filtered;self.displayedRunningID=runningID;self.displayedRuntimeStatus=runtimeStatus;
     NSMutableArray *running=[NSMutableArray array], *pending=[NSMutableArray array], *stopped=[NSMutableArray array];
     for(NSDictionary *service in filtered){NSString *identifier=service[@"id"];NSMutableArray *target=([PyHost isStartingServiceIdentifier:identifier]||[PyHost hasUncertainSessionForServiceIdentifier:identifier])?pending:([PyHost isRunningServiceIdentifier:identifier]?running:([PyHost isManagedServiceIdentifier:identifier]?pending:stopped));[target addObject:service];}
@@ -997,8 +1008,13 @@ static UIImage *ServiceListBadge(NSDictionary *service, UIColor *dot) {
     if(preserve){[self.table layoutIfNeeded];offset.y=MAX(0,MIN(offset.y,self.table.contentSize.height-self.table.bounds.size.height));self.table.contentOffset=offset;}
 }
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
+    NSUInteger revision=++self.serviceSearchRevision;
     if(searchController.searchBar.searchTextField.markedTextRange)return;
-    [self refresh];
+    if(!searchController.searchBar.text.length){[self refresh];return;}
+    __weak typeof(self) weakSelf=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        if(weakSelf.serviceSearchRevision==revision)[weakSelf refresh];
+    });
 }
 - (void)add {
     if(self.onImportResource){
@@ -1056,6 +1072,8 @@ static UIImage *ServiceListBadge(NSDictionary *service, UIColor *dot) {
     if([status isEqual:@"已停止 · HTTP 健康状态未知"])state=@"已停止";
     if([status hasPrefix:@"启动异常"])state=@"启动异常 · 查看详情";
     NSString *source=[s[@"builtin"] boolValue]?@"内置服务":@"本地脚本";
+    NSInteger port=[s[@"port"] integerValue];
+    if([self.sharedPorts containsObject:@(port)])source=[source stringByAppendingFormat:@" · 端口 %ld 重复",(long)port];
     c.detailTextLabel.text=[state isEqual:@"已停止"]?source:[NSString stringWithFormat:@"%@ · %@",source,state];
     c.detailTextLabel.numberOfLines = 0;c.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
     c.detailTextLabel.adjustsFontForContentSizeCategory=YES;

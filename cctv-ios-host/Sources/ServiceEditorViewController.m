@@ -6,7 +6,17 @@
 #import <JavaScriptCore/JavaScriptCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+// Keep sensitive source out of preferences and exports. Evict on memory pressure.
+static NSCache<NSString *,NSString *> *ServicePreviousCode(void) {
+    static NSCache *versions;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        versions=[NSCache new];versions.countLimit=5;versions.totalCostLimit=4*1024*1024;
+    });
+    return versions;
+}
 @interface ServiceCodeViewController () <UITextViewDelegate>
+- (void)showTemporaryPrompt:(NSString *)prompt;
 @property(nonatomic, strong) UILabel *codeStatusLabel;
 @property(nonatomic, copy) NSString *initialCodeText;
 @property(nonatomic, copy) NSString *lastSearchQuery;
@@ -212,6 +222,20 @@
     UIAction *copyCodeAction = [UIAction actionWithTitle:@"复制全部代码" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(__unused UIAction *a){ [weakSelf copyAllCode]; }];
     NSMutableArray<UIMenuElement *> *toolActions = [NSMutableArray arrayWithObjects:findAction, goToLineAction, validateSyntaxAction, formatJSONAction, copyCodeAction, nil];
     if (!self.readOnly) {
+        if(self.path.length&&[ServicePreviousCode() objectForKey:self.path]){
+            [toolActions addObject:[UIAction actionWithTitle:@"载入上次保存前的代码" image:[UIImage systemImageNamed:@"clock.arrow.circlepath"] identifier:nil handler:^(UIAction *action){
+                ServiceCodeViewController *owner=weakSelf;
+                if(!owner||!owner->_editor.editable)return;
+                NSString *prior=[ServicePreviousCode() objectForKey:owner.path];
+                if(!prior){[owner showTemporaryPrompt:@"快照已释放"];return;}
+                UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"恢复到编辑区" message:@"将替换当前草稿，保存后才写入文件。" preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+                [alert addAction:[UIAlertAction actionWithTitle:@"载入" style:UIAlertActionStyleDefault handler:^(UIAlertAction *choice){
+                    owner->_editor.text=prior;[owner updateCodeStatusBar];
+                }]];
+                [owner presentViewController:alert animated:YES completion:nil];
+            }]];
+        }
         UIAction *replaceAction = [UIAction actionWithTitle:@"查找并替换代码" image:[UIImage systemImageNamed:@"arrow.left.arrow.right"] identifier:nil handler:^(__unused UIAction *a){ [weakSelf promptReplaceInCode]; }];
         [toolActions insertObject:replaceAction atIndex:1];
         UIAction *pasteCodeAction = [UIAction actionWithTitle:@"粘贴剪贴板替换代码" image:[UIImage systemImageNamed:@"doc.on.clipboard"] identifier:nil handler:^(__unused UIAction *a){ [weakSelf pasteReplaceCode]; }];
@@ -653,6 +677,9 @@
     NSError *error = nil;
     BOOL ok = [_editor.text writeToFile:self.path atomically:YES encoding:NSUTF8StringEncoding error:&error];
     if (ok) {
+        if(self.path.length&&self.initialCodeText&&![self.initialCodeText isEqual:_editor.text]){
+            [ServicePreviousCode() setObject:self.initialCodeText forKey:self.path cost:self.initialCodeText.length*2];
+        }
         self.initialCodeText = [_editor.text copy];
         self.onCloseCode = nil;
         if (self.onSaveCode) self.onSaveCode();

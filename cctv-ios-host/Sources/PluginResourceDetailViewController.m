@@ -588,7 +588,10 @@ static NSString *PluginResourceFormattedTimestamp(NSTimeInterval ts) {
                 owner.probeStatus=[NSString stringWithFormat:@"接口未响应：%@",err.localizedDescription?:@"连接失败"];
                 [owner showNotice:owner.probeStatus];
             }else{
-                owner.probeStatus=[NSString stringWithFormat:@"HTTP %ld · /health 未确认就绪",(long)status];
+                if(status==401||status==403)owner.probeStatus=@"接口拒绝访问，请检查授权配置";
+                else if(status==429)owner.probeStatus=@"请求过于频繁，请稍后重试";
+                else if(status==404)owner.probeStatus=@"服务没有提供 /health，请检查内容接口";
+                else owner.probeStatus=[NSString stringWithFormat:@"HTTP %ld · /health 未确认就绪",(long)status];
                 [owner showNotice:owner.probeStatus];
             }
             [ServiceStore recordHealthSnapshot:@{@"status":ok?@"reachable":@"failed",@"result":owner.probeStatus,@"httpStatus":@(status),@"checkedAt":@(NSDate.date.timeIntervalSince1970),@"path":@"/health"} forServiceIdentifier:owner.service[@"id"]?:@""];

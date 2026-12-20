@@ -70,7 +70,7 @@ class ResourcePagePolish20261201Tests(unittest.TestCase):
         self.assertNotIn("⚡", self.cc)
         self.assertIn('@"icon":@"terminal.fill"', self.cc)
         self.assertIn('@"icon":@"bolt.fill"', self.cc)
-        self.assertIn('self.probingResources?@"测速中…":@"一键测速"', self.cc)
+        self.assertIn('self.probingResources?@"停止测速":@"一键测速"', self.cc)
 
     def test_04_p08_p23_monotonic_surface_hierarchy_and_daylight_border(self):
         # P-08: dashboardCard uses HostCard() + subtle shadow; tiles HostNeutralSurface(); quick buttons HostRaisedSurface()

@@ -525,6 +525,10 @@
                 cell.detailTextLabel.text=self.source.length?@"尚无成功刷新时间记录":@"内置官方频道 · 实时同步";
             }
             BOOL hasWarn=([statusText containsString:@"失败"]||[statusText containsString:@"异常"]||[statusText containsString:@"超时"]);
+            if(hasWarn&&updated>0){
+                cell.detailTextLabel.numberOfLines=0;
+                cell.detailTextLabel.text=[cell.detailTextLabel.text stringByAppendingString:@"\n请检查订阅地址和网络，再下拉刷新"];
+            }
             cell.imageView.image=[UIImage systemImageNamed:hasWarn?@"exclamationmark.triangle.fill":@"checkmark.shield"];
             cell.imageView.tintColor=hasWarn?UIColor.systemOrangeColor:UIColor.systemGreenColor;
             cell.selectionStyle=UITableViewCellSelectionStyleNone;

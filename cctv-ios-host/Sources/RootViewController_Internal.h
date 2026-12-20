@@ -479,6 +479,7 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 @property(nonatomic) BOOL bundledMediaSeedInProgress;
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *subscriptions;
 @property (nonatomic, strong) NSMutableSet<NSString *> *subscriptionURLs;
+@property (nonatomic, strong) NSCache<NSString *, NSData *> *playlistHistory;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *subscriptionRequestVersions;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *subscriptionTraceIDs;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *epgCache;
@@ -616,6 +617,7 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 @property (nonatomic, assign) BOOL recentsOnly;
 @property (nonatomic, strong) UIButton *moreBtn;
 @property (nonatomic, copy) NSString *epgChannel;
+@property(nonatomic,strong) NSMutableOrderedSet<NSString *> *pendingResourceRefresh;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSURLSessionDataTask *> *subscriptionTasks;
 @property(nonatomic,strong) NSMutableSet<NSString *> *remoteAttemptedURLs;
 @property(nonatomic) NSUInteger catalogSearchGeneration;
@@ -979,7 +981,9 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 - (void)saveImportCandidate:(NSDictionary *)candidate update:(BOOL)update completion:(void (^)(NSError *error))completion;
 - (NSString *)stableURLKey:(id)value;
 - (void)removeSubscriptionSource:(NSString *)sourceKey;
+- (void)queueResourceRefresh:(NSArray<NSString *> *)sources;
 - (void)fetchSubscription:(NSString *)urlString silent:(BOOL)silent;
+- (void)offerPlaylistRestore:(NSString *)source;
 - (void)refreshSubscriptionForProfile:(NSString *)source;
 - (void)recheckProfileHealth:(NSString *)source;
 - (void)rematchEPGForProfile:(NSString *)source;

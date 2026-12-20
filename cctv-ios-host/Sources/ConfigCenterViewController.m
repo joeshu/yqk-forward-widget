@@ -229,6 +229,121 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     return formatter;
 }
 
+@interface ResourceBatchPicker : UITableViewController
+@property(nonatomic,copy) NSArray<NSDictionary *> *rows;
+@property(nonatomic,strong) NSMutableIndexSet *picked;
+@property(nonatomic,copy) void (^performAction)(NSString *,NSArray *);
+- (void)updateCount;
+- (void)closePicker;
+- (void)selectAllRows;
+- (void)chooseAction;
+@end
+@implementation ResourceBatchPicker
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.picked=[NSMutableIndexSet indexSet];
+    self.tableView.backgroundColor=HostBackground();
+    self.tableView.rowHeight=UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight=64;
+    self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(closePicker)];
+    self.navigationItem.rightBarButtonItems=@[
+        [[UIBarButtonItem alloc] initWithTitle:@"操作" style:UIBarButtonItemStyleDone target:self action:@selector(chooseAction)],
+        [[UIBarButtonItem alloc] initWithTitle:@"全选" style:UIBarButtonItemStylePlain target:self action:@selector(selectAllRows)]];
+    [self updateCount];
+}
+- (void)closePicker {[self dismissViewControllerAnimated:YES completion:nil];}
+- (void)updateCount {
+    self.title=[NSString stringWithFormat:@"已选 %lu",(unsigned long)self.picked.count];
+    self.navigationItem.rightBarButtonItems.firstObject.enabled=self.picked.count>0;
+    self.navigationItem.rightBarButtonItems.lastObject.title=self.picked.count==self.rows.count?@"清空":@"全选";
+}
+- (void)selectAllRows {
+    if(self.picked.count==self.rows.count)[self.picked removeAllIndexes];
+    else [self.picked addIndexesInRange:NSMakeRange(0,self.rows.count)];
+    [self updateCount];[self.tableView reloadData];
+}
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {return self.rows.count;}
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell=[table dequeueReusableCellWithIdentifier:@"batch"];
+    if(!cell)cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"batch"];
+    NSDictionary *row=self.rows[path.row];
+    cell.textLabel.text=row[@"name"]?:@"资源";
+    cell.textLabel.numberOfLines=0;
+    cell.detailTextLabel.text=[row[@"current"] boolValue]?@"当前使用 · 受保护":row[@"status"];
+    cell.detailTextLabel.numberOfLines=2;
+    cell.tintColor=HostAccent();
+    cell.backgroundColor=HostCard();
+    cell.accessoryType=[self.picked containsIndex:path.row]?UITableViewCellAccessoryCheckmark:UITableViewCellAccessoryNone;
+    return cell;
+}
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [table deselectRowAtIndexPath:path animated:NO];
+    if([self.picked containsIndex:path.row])[self.picked removeIndex:path.row];else [self.picked addIndex:path.row];
+    [self updateCount];[table reloadRowsAtIndexPaths:@[path] withRowAnimation:UITableViewRowAnimationNone];
+}
+- (void)chooseAction {
+    NSArray *rows=[self.rows objectsAtIndexes:self.picked];
+    __weak typeof(self) weakSelf=self;
+    NSMutableArray *actions=[NSMutableArray array];
+    for(NSString *name in @[@"检测连接",@"刷新网络订阅",@"导出诊断摘要",@"启用订阅",@"停用订阅",@"移除订阅"]){
+        [actions addObject:[HostGlassSheetAction actionWithTitle:name subtitle:nil value:nil icon:@"checklist" tint:HostAccent() destructive:[name isEqual:@"移除订阅"] selected:NO handler:^{
+            ResourceBatchPicker *picker=weakSelf;
+            void (^perform)(NSString *,NSArray *)=picker.performAction;
+            [picker dismissViewControllerAnimated:YES completion:^{if(perform)perform(name,rows);}];
+        }]];
+    }
+    [HostGlassActionSheetViewController presentOn:self title:self.title subtitle:@"启停、移除仅适用于未在使用的独立直播订阅" badgeText:nil badgeColor:HostAccent() sections:@[[HostGlassSheetSection sectionWithTitle:@"批量操作" actions:actions]] sourceView:self.view];
+}
+@end
+
+// Connectivity only. Stop at response headers even if the origin ignores Range.
+@interface ResourceHeaderProbe : NSObject <NSURLSessionDataDelegate>
+@property(nonatomic,strong) NSURLSession *session;
+@property(nonatomic,copy) void (^finish)(NSDictionary *);
+@property(nonatomic) CFTimeInterval started;
+@property(nonatomic) NSInteger httpStatus;
+@property(nonatomic,copy) NSURL *url;
+- (void)start;
+- (void)cancel;
+@end
+@implementation ResourceHeaderProbe
+- (void)start {
+    NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    config.timeoutIntervalForRequest=4;
+    config.timeoutIntervalForResource=6;
+    self.session=[NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:NSOperationQueue.mainQueue];
+    NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:self.url];
+    request.HTTPMethod=@"HEAD";
+    self.started=CACurrentMediaTime();
+    [[self.session dataTaskWithRequest:request] resume];
+}
+- (void)cancel {
+    self.finish=nil;
+    [self.session invalidateAndCancel];
+    self.session=nil;
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))handler {
+    self.httpStatus=[response isKindOfClass:NSHTTPURLResponse.class]?[(NSHTTPURLResponse *)response statusCode]:0;
+    handler(NSURLSessionResponseCancel);
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+    if(!self.finish)return;
+    NSInteger status=self.httpStatus;
+    self.httpStatus=0;
+    if((status==405||status==501)&&[task.originalRequest.HTTPMethod isEqual:@"HEAD"]){
+        NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:self.url];
+        [request setValue:@"bytes=0-0" forHTTPHeaderField:@"Range"];
+        [[session dataTaskWithRequest:request] resume];
+        return;
+    }
+    BOOL ok=status>=200&&status<300&&(!error||error.code==NSURLErrorCancelled);
+    void (^completion)(NSDictionary *)=self.finish;
+    [self cancel];
+    completion(@{@"ok":@(ok),@"milliseconds":@((CACurrentMediaTime()-self.started)*1000),
+        @"status":@(status),@"error":@(status?0:error.code),@"checkedAt":@(NSDate.date.timeIntervalSince1970)});
+}
+@end
+
 @interface ConfigCenterViewController () <UITextFieldDelegate, UITableViewDragDelegate, UITableViewDropDelegate>
 - (void)promptUdpxyConfiguration;
 - (NSURL *)probeURLForProfile:(NSDictionary *)profile;
@@ -260,6 +375,19 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 @property(nonatomic, strong) UIButton *emptyActionButton;
 @property(nonatomic, strong) UILabel *toastLabel;
 @property(nonatomic, assign) NSUInteger searchGeneration;
+@property(nonatomic,strong) NSMutableDictionary<NSString *,NSString *> *searchIndex;
+@property(nonatomic,strong) NSMutableDictionary<NSString *,ResourceHeaderProbe *> *activeChecks;
+@property(nonatomic,strong) NSMutableArray<NSDictionary *> *pendingChecks;
+@property(nonatomic) BOOL failuresOnly;
+@property(nonatomic) BOOL checkDeferred;
+- (void)openBatchPicker;
+- (void)performBatchAction:(NSString *)name rows:(NSArray *)rows;
+- (void)cancelResourceChecks;
+- (void)applyResourceFilters;
+- (void)renderResourceRows:(BOOL)force;
+- (void)filterSnapshot:(BOOL)force;
+- (void)startChecks:(NSArray *)rows;
+- (void)pumpChecks;
 @property(nonatomic, assign) NSUInteger probeGeneration;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSDictionary *> *latencyResults;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSString *> *detailSummaryCache;
@@ -502,6 +630,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     [self.tableView setContentOffset:CGPointMake(0,minY) animated:YES];
 }
 - (void)handleEmptyActionTap {
+    if(self.failuresOnly){self.failuresOnly=NO;[self applyResourceFilters];return;}
     if(self.searchQuery.length){
         self.resourceSearchField.text=@"";
         self.searchQuery=@"";
@@ -550,7 +679,11 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 }
 - (void)reloadVisibleRowForSource:(NSString *)source {
     if(!source.length||!self.isViewLoaded)return;
-    NSUInteger row=[self.profiles indexOfObjectPassingTest:^BOOL(NSDictionary *profile,NSUInteger index,BOOL *stop){return [profile[@"source"] isEqual:source];}];
+    if(self.tableView.hasUncommittedUpdates)return;
+    NSUInteger row=NSNotFound;
+    for(NSIndexPath *visible in self.tableView.indexPathsForVisibleRows){
+        if(visible.row<self.profiles.count&&[self.profiles[visible.row][@"source"] isEqual:source]){row=visible.row;break;}
+    }
     if(row!=NSNotFound){
         NSIndexPath *path=[NSIndexPath indexPathForRow:(NSInteger)row inSection:0];
         if([self.tableView.indexPathsForVisibleRows containsObject:path]){
@@ -571,7 +704,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(runtimeStateDidChange) name:PyHostRuntimeStateDidChangeNotification object:nil];
 }
 - (void)viewDidDisappear:(BOOL)animated {[super viewDidDisappear:animated];[NSNotificationCenter.defaultCenter removeObserver:self name:PyHostRuntimeStateDidChangeNotification object:nil];}
-- (void)dealloc {[NSNotificationCenter.defaultCenter removeObserver:self];}
+- (void)dealloc {for(ResourceHeaderProbe *probe in _activeChecks.allValues)[probe cancel];[NSNotificationCenter.defaultCenter removeObserver:self];}
 - (void)runtimeStateDidChange {if(!NSThread.isMainThread){__weak typeof(self) weakSelf=self;dispatch_async(dispatch_get_main_queue(),^{[weakSelf runtimeStateDidChange];});return;}if(!self.isViewLoaded)return;[self reloadProfiles];}
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
@@ -958,7 +1091,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     NSString *targetKind=kinds[(NSUInteger)sender.tag];
     self.selectedKind=([self.selectedKind isEqualToString:targetKind]&&![targetKind isEqualToString:@"all"])?@"all":targetKind;
     HostAnimateSelection(sender);
-    [self reloadProfiles];
+    [self applyResourceFilters];
 }
 
 - (void)updateDashboardCard {
@@ -1016,6 +1149,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     NSMutableAttributedString *summaryAttr;
     if(compact){
         NSString *summary=probeable&&!probed?[NSString stringWithFormat:@"%lu 个资源",(unsigned long)total]:probeable?[NSString stringWithFormat:@"已检测 %lu/%lu",(unsigned long)probed,(unsigned long)probeable]:@"资源概览";
+        if(failed>0)summary=[NSString stringWithFormat:@"连接成功 %lu · 异常 %lu",(unsigned long)latencySamples,(unsigned long)failed];
         summaryAttr=[[NSMutableAttributedString alloc] initWithString:summary attributes:@{NSFontAttributeName:titleFont,NSForegroundColorAttributeName:HostText()}];
     }else{
         summaryAttr=[[NSMutableAttributedString alloc] initWithString:@"资源概览\n" attributes:@{NSFontAttributeName:titleFont,NSForegroundColorAttributeName:HostText(),NSParagraphStyleAttributeName:summaryPara}];
@@ -1030,8 +1164,8 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     UIFont *healthFont=self.dashboardHealthBadge.font;
     if(self.probingResources){
         UIColor *c=UIColor.systemOrangeColor;
-        self.dashboardHealthBadge.attributedText=CCTVResourceSymbolBadgeText(@"bolt.fill",@"测速中…",c,healthFont);
-        self.dashboardHealthBadge.accessibilityLabel=@"测速中";
+        self.dashboardHealthBadge.attributedText=CCTVResourceSymbolBadgeText(@"bolt.fill",[NSString stringWithFormat:@"剩余 %lu",(unsigned long)(self.pendingChecks.count+self.activeChecks.count)],c,healthFont);
+        self.dashboardHealthBadge.accessibilityLabel=@"测速中，点击停止测速可取消";
         self.dashboardHealthBadge.backgroundColor=[c colorWithAlphaComponent:0.14];
         HostSetLayerBorderColor(self.dashboardHealthBadge,[c colorWithAlphaComponent:0.35]);
     }else if(attention>0){
@@ -1081,7 +1215,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.dashboardActionsStack.axis=UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)?UILayoutConstraintAxisVertical:UILayoutConstraintAxisHorizontal;
     if(self.dashboardQuickActionButtons.count>0){
         UIButton *probeBtn=self.dashboardQuickActionButtons.lastObject;
-        [probeBtn setTitle:self.probingResources?@"测速中…":@"一键测速" forState:UIControlStateNormal];
+        [probeBtn setTitle:self.probingResources?@"停止测速":@"一键测速" forState:UIControlStateNormal];
     }
 }
 
@@ -1160,8 +1294,17 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         action.state=[identifier isEqual:self.sortMode]?UIMenuElementStateOn:UIMenuElementStateOff;
         [children addObject:action];
     }
+    UIAction *batch=[UIAction actionWithTitle:@"批量管理" image:[UIImage systemImageNamed:@"checklist"] identifier:nil handler:^(UIAction *action){[weakSelf openBatchPicker];}];
+    UIAction *failures=[UIAction actionWithTitle:self.failuresOnly?@"显示全部检测状态":@"仅看连接异常" image:[UIImage systemImageNamed:@"exclamationmark.circle"] identifier:nil handler:^(UIAction *action){
+        weakSelf.failuresOnly=!weakSelf.failuresOnly;[weakSelf applyResourceFilters];
+    }];
+    UIAction *retry=[UIAction actionWithTitle:@"重测异常资源" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(UIAction *action){
+        NSMutableArray *rows=[NSMutableArray array];
+        for(NSDictionary *row in weakSelf.profiles)if([weakSelf.latencyResults[row[@"source"]?:@""][@"ok"] isEqual:@NO])[rows addObject:row];
+        [weakSelf startChecks:rows];
+    }];
     UIAction *moreFilter=[UIAction actionWithTitle:@"筛选与诊断摘要…" image:[UIImage systemImageNamed:@"line.3.horizontal.decrease.circle"] identifier:nil handler:^(__unused UIAction *a){[weakSelf showResourceFilters];}];
-    [children addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[moreFilter]]];
+    [children addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[batch,failures,retry,moreFilter]]];
     self.sortFilterButton.menu=[UIMenu menuWithTitle:@"资源排序方式" children:children];
 }
 - (NSString *)statusBadgeTextForProfile:(NSDictionary *)profile symbolName:(NSString * __autoreleasing *)symbolOut textColor:(UIColor * __autoreleasing *)textColorOut backgroundColor:(UIColor * __autoreleasing *)bgColorOut borderColor:(UIColor * __autoreleasing *)borderColorOut {
@@ -1227,6 +1370,62 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     if(borderColorOut)*borderColorOut=borderColor;
     return text;
 }
+- (void)openBatchPicker {
+    if(!self.profiles.count){[self showResourceToast:@"当前筛选下没有资源"];return;}
+    ResourceBatchPicker *picker=[[ResourceBatchPicker alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    picker.rows=self.profiles;
+    __weak typeof(self) weakSelf=self;
+    picker.performAction=^(NSString *name,NSArray *rows){[weakSelf performBatchAction:name rows:rows];};
+    [self presentViewController:[[UINavigationController alloc] initWithRootViewController:picker] animated:YES completion:nil];
+}
+- (void)performBatchAction:(NSString *)name rows:(NSArray *)rows {
+    [self reloadProfiles];
+    NSMutableDictionary *current=[NSMutableDictionary dictionary];
+    for(NSDictionary *row in self.allProfiles)if(row[@"source"])current[row[@"source"]]=row;
+    NSMutableArray *eligible=[NSMutableArray array],*report=[NSMutableArray array];
+    BOOL probe=[name isEqual:@"检测连接"],share=[name isEqual:@"导出诊断摘要"],refresh=[name isEqual:@"刷新网络订阅"];
+    for(NSDictionary *row in rows){
+        NSString *source=row[@"source"]?:@"";
+        NSDictionary *live=current[source];
+        if(!live||![live isEqual:row])continue;
+        if(share){
+            NSString *title=[HostLogRedactor redactText:[self resourceTitleForProfile:live]?:@"资源"];
+            [report addObject:[NSString stringWithFormat:@"%@ · %@",title,[self latencyTextForProfile:live color:NULL]]];
+        }
+        if(probe){[eligible addObject:live];continue;}
+        if(!source.length||[live[@"native"] boolValue]||[live[@"current"] boolValue]||
+           [live[@"type"] isEqual:@"plugin"]||[live[@"type"] isEqual:@"tvbox"])continue;
+        if(refresh&&![ProfileStore isHTTP:source])continue;
+        [eligible addObject:live];
+    }
+    if(share&&report.count){
+        UIActivityViewController *activity=[[UIActivityViewController alloc] initWithActivityItems:@[[report componentsJoinedByString:@"\n"]] applicationActivities:nil];
+        activity.popoverPresentationController.sourceView=self.sortFilterButton;
+        activity.popoverPresentationController.sourceRect=self.sortFilterButton.bounds;
+        [self presentViewController:activity animated:YES completion:nil];return;
+    }
+    if(!eligible.count||share){[self showResourceToast:@"没有符合条件的资源，请重新选择"];return;}
+    if(probe){[self startChecks:eligible];return;}
+    BOOL remove=[name isEqual:@"移除订阅"];
+    NSString *summary=[NSString stringWithFormat:@"处理 %lu 项，跳过 %lu 项。%@",(unsigned long)eligible.count,(unsigned long)(rows.count-eligible.count),remove?@"移除后需重新导入。":@""];
+    UIAlertController *confirm=[UIAlertController alertControllerWithTitle:name message:summary preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"确认" style:remove?UIAlertActionStyleDestructive:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+        NSArray *latest=self.profilesProvider?self.profilesProvider():@[];
+        NSSet *unchanged=[NSSet setWithArray:latest];
+        NSMutableArray *pending=[NSMutableArray array];
+        for(NSDictionary *row in eligible){
+            if(![unchanged containsObject:row])continue;
+            NSString *source=row[@"source"];
+            if(remove){if(self.onDeleteProfile)self.onDeleteProfile(source);}
+            else if(refresh){[pending addObject:source];}
+            else if(self.onToggleProfile)self.onToggleProfile(source,[name isEqual:@"启用订阅"]);
+        }
+        if(pending.count&&self.onBatchRefresh)self.onBatchRefresh(pending);
+        [self reloadProfiles];
+    }]];
+    [self presentViewController:confirm animated:YES completion:nil];
+}
 - (void)showResourceFilters {
     NSString *sortName=@{@"manual":@"手动顺序",@"name":@"名称 A–Z",@"recent":@"最近更新",@"attention":@"待处理优先",@"latency":@"测速最快优先"}[self.sortMode]?:@"手动顺序";
     NSArray *sortOptions=@[@{@"id":@"manual",@"name":@"手动顺序",@"icon":@"line.3.horizontal"},@{@"id":@"name",@"name":@"名称 A–Z",@"icon":@"textformat.abc"},@{@"id":@"recent",@"name":@"最近更新",@"icon":@"clock"},@{@"id":@"attention",@"name":@"待处理优先",@"icon":@"exclamationmark.triangle"},@{@"id":@"latency",@"name":@"测速最快优先",@"icon":@"gauge.with.needle"}];
@@ -1236,7 +1435,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         NSString *identifier=option[@"id"],*name=option[@"name"],*icon=option[@"icon"];
         [sortActions addObject:[HostGlassSheetAction actionWithTitle:name subtitle:nil value:nil icon:icon tint:HostAccent() destructive:NO selected:[identifier isEqual:self.sortMode] handler:^{
             ConfigCenterViewController *owner=weakSelf;if(!owner)return;
-            owner.sortMode=identifier;[NSUserDefaults.standardUserDefaults setObject:identifier forKey:@"resourceListSortMode"];[owner reloadProfiles];
+            owner.sortMode=identifier;[NSUserDefaults.standardUserDefaults setObject:identifier forKey:@"resourceListSortMode"];[owner applyResourceFilters];
         }]];
     }
     NSMutableArray *options=[NSMutableArray arrayWithArray:@[@{@"id":@"all",@"name":@"全部来源",@"icon":@"tray.full"},@{@"id":@"enabled",@"name":@"仅已启用资源",@"icon":@"checkmark.circle"},@{@"id":@"script",@"name":@"脚本资源",@"icon":@"terminal"}]];
@@ -1246,7 +1445,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         NSString *identifier=option[@"id"],*name=option[@"name"],*icon=option[@"icon"];
         [sourceActions addObject:[HostGlassSheetAction actionWithTitle:name subtitle:nil value:nil icon:icon tint:UIColor.systemBlueColor destructive:NO selected:[identifier isEqual:self.selectedKind] handler:^{
             ConfigCenterViewController *owner=weakSelf;if(!owner)return;
-            owner.selectedKind=identifier;[owner reloadProfiles];
+            owner.selectedKind=identifier;[owner applyResourceFilters];
         }]];
     }
     NSMutableArray<HostGlassSheetAction *> *toolActions=[NSMutableArray arrayWithObject:[HostGlassSheetAction actionWithTitle:@"复制资源概览摘要" subtitle:@"复制当前合集、订阅与运行态统计" value:nil icon:@"doc.on.doc" tint:UIColor.systemTealColor destructive:NO selected:NO handler:^{
@@ -1259,8 +1458,8 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     if(self.latencyResults.count){
         [toolActions addObject:[HostGlassSheetAction actionWithTitle:@"清除连接测速结果" subtitle:@"重置所有节点的响应延迟记录" value:nil icon:@"arrow.counterclockwise" tint:UIColor.systemOrangeColor destructive:NO selected:NO handler:^{
             ConfigCenterViewController *owner=weakSelf;if(!owner)return;
-            owner.probeGeneration++;owner.probingResources=NO;
-            [owner.latencyResults removeAllObjects];[owner updateDashboardCard];[owner.tableView reloadData];[owner showResourceToast:@"已清除连接测速结果"];
+            [owner cancelResourceChecks];owner.probeGeneration++;owner.probingResources=NO;
+            [owner.latencyResults removeAllObjects];owner.failuresOnly=NO;[owner applyResourceFilters];[owner.tableView reloadData];[owner showResourceToast:@"已清除连接测速结果"];
         }]];
     }
     NSArray<HostGlassSheetSection *> *sections=@[
@@ -1304,21 +1503,24 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 - (void)selectKind:(UIButton *)sender {NSString *kind=[sender.accessibilityIdentifier stringByReplacingOccurrencesOfString:@"resource-filter-" withString:@""];if(!kind.length||[kind isEqual:self.selectedKind])return;HostHapticSelection();
     [self.resourceSearchField resignFirstResponder];
     self.selectedKind=kind;
-    [self reloadProfiles];
+    [self applyResourceFilters];
     [self.kindScroll layoutIfNeeded];
     HostRevealStripItem(self.kindScroll,self.activeKindButton,YES);
 }
 - (BOOL)profile:(NSDictionary *)profile matchesSearchQuery:(NSString *)query {
     if(!query.length)return YES;
-    NSString *title=[[self resourceTitleForProfile:profile] lowercaseString]?:@"";
-    if([title containsString:query])return YES;
-    NSString *detail=[[self resourceDetailForProfile:profile] lowercaseString]?:@"";
-    if([detail containsString:query])return YES;
-    for(NSString *key in @[@"name",@"source",@"url",@"runtime",@"protocol",@"subscriptionStatus",@"status",@"healthResult"]){
-        id val=profile[key];
-        if([val isKindOfClass:NSString.class]&&[[(NSString *)val lowercaseString] containsString:query])return YES;
+    NSString *key=profile[@"source"]?:@"";
+    NSString *index=self.searchIndex[key];
+    if(!index){
+        NSMutableArray *parts=[NSMutableArray arrayWithObjects:[self resourceTitleForProfile:profile]?:@"",[self resourceDetailForProfile:profile]?:@"",nil];
+        for(NSString *field in @[@"name",@"source",@"url",@"runtime",@"protocol",@"subscriptionStatus",@"status",@"healthResult",@"port",@"resourceKind",@"type"]){
+            id value=profile[field];
+            if([value isKindOfClass:NSString.class]||[value isKindOfClass:NSNumber.class])[parts addObject:[value description]];
+        }
+        index=[parts componentsJoinedByString:@" "].lowercaseString;
+        self.searchIndex[key]=index;
     }
-    return [[profile description].lowercaseString containsString:query];
+    return [index containsString:query];
 }
 - (void)reloadProfiles {
     [self reloadProfilesForcingTableReload:NO];
@@ -1344,12 +1546,44 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
             return NSOrderedSame;
         }];
     }
+    if(![self.allProfiles isEqualToArray:all]){
+        BOOL cancel=NO;
+        NSMutableDictionary *old=[NSMutableDictionary dictionary];
+        for(NSDictionary *row in self.allProfiles)if(row[@"source"])old[row[@"source"]]=row;
+        for(NSDictionary *row in all){
+            NSString *key=row[@"source"];
+            if(!key)continue;
+            if(![old[key] isEqual:row]){
+                NSURL *prior=[self probeURLForProfile:old[key]],*next=[self probeURLForProfile:row];
+                if(prior!=next&&![prior isEqual:next]){
+                    [self.latencyResults removeObjectForKey:key];cancel=YES;
+                }
+            }
+            [old removeObjectForKey:key];
+        }
+        [self.latencyResults removeObjectsForKeys:old.allKeys];
+        if(self.probingResources&&(old.count||cancel))[self cancelResourceChecks];
+    }
+    self.searchIndex=[NSMutableDictionary dictionary];
     self.allProfiles=all.copy;
+    [self renderResourceRows:force];
+}
+- (void)applyResourceFilters {
+    [self renderResourceRows:NO];
+}
+- (void)renderResourceRows:(BOOL)force {
     [self updateDashboardCard];
     [self updateSortPillButton];
     [self updateKindFilters];
+    [self filterSnapshot:force];
+}
+- (void)filterSnapshot:(BOOL)force {
     NSArray *matchedProfiles=[self.allProfiles filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *p,NSDictionary *bindings){
         NSString *source=[p[@"source"] isKindOfClass:NSString.class]?p[@"source"]:@"";
+        if(self.failuresOnly){
+            NSDictionary *check=self.latencyResults[source];
+            if(![(check[@"previous"]?:check)[@"ok"] isEqual:@NO])return NO;
+        }
         if(![self profile:p matchesKind:self.selectedKind?:@"all"])return NO;
         NSString *query=self.searchQuery?:@"";if(query.length&&![self profile:p matchesSearchQuery:query])return NO;
         return [p[@"type"] isEqual:@"plugin"]||[p[@"type"] isEqual:@"tvbox"]||source.length>0||[p[@"native"] boolValue];
@@ -1357,7 +1591,14 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     NSArray *profiles=matchedProfiles;
     if([self.sortMode isEqual:@"name"]){profiles=[matchedProfiles sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){return [[self resourceTitleForProfile:a] localizedStandardCompare:[self resourceTitleForProfile:b]];}];}
     else if([self.sortMode isEqual:@"recent"]){profiles=[matchedProfiles sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){NSTimeInterval at=MAX([a[@"updatedAt"] doubleValue],[a[@"playlistUpdatedAt"] doubleValue]),bt=MAX([b[@"updatedAt"] doubleValue],[b[@"playlistUpdatedAt"] doubleValue]);if(at>bt)return NSOrderedAscending;if(at<bt)return NSOrderedDescending;return [[self resourceTitleForProfile:a] localizedStandardCompare:[self resourceTitleForProfile:b]];}];}
-    else if([self.sortMode isEqual:@"attention"]){profiles=[matchedProfiles sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){BOOL aa=[self profile:a matchesKind:@"attention"],ba=[self profile:b matchesKind:@"attention"];if(aa!=ba)return aa?NSOrderedAscending:NSOrderedDescending;NSUInteger ai=[matchedProfiles indexOfObjectIdenticalTo:a],bi=[matchedProfiles indexOfObjectIdenticalTo:b];return ai<bi?NSOrderedAscending:(ai>bi?NSOrderedDescending:NSOrderedSame);}];}
+    else if([self.sortMode isEqual:@"attention"]){
+        NSMutableArray *issues=[NSMutableArray array],*remaining=[NSMutableArray array];
+        for(NSDictionary *item in matchedProfiles){
+            BOOL failed=[self.latencyResults[item[@"source"]?:@""][@"ok"] isEqual:@NO];
+            [(failed||[self profile:item matchesKind:@"attention"]?issues:remaining) addObject:item];
+        }
+        profiles=[issues arrayByAddingObjectsFromArray:remaining];
+    }
     else if([self.sortMode isEqual:@"latency"]){profiles=[matchedProfiles sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){
         NSString *sa=[a[@"source"] isKindOfClass:NSString.class]?a[@"source"]:@"",*sb=[b[@"source"] isKindOfClass:NSString.class]?b[@"source"]:@"";
         NSDictionary *ra=self.latencyResults[sa],*rb=self.latencyResults[sb];
@@ -1368,13 +1609,14 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     }];}
     BOOL isEmpty=profiles.count==0;
     NSString *emptyText=!isEmpty?@"":(self.searchQuery.length?@"没有找到匹配的导入资源，请尝试其他搜索词":(![self.selectedKind isEqual:@"all"]?@"当前筛选分类下暂无资源\n可切换顶部筛选胶囊查看全部":@"还没有导入资源\n点顶部“添加”导入影视脚本、直播服务或订阅列表"));
+    if(isEmpty&&self.failuresOnly)emptyText=@"当前范围内没有已检测的异常连接";
     self.emptyContainerView.hidden=!isEmpty;
     self.emptyLabel.text=emptyText;
     if(isEmpty){
         NSString *iconName=self.searchQuery.length?@"magnifyingglass":(![self.selectedKind isEqual:@"all"]?@"line.3.horizontal.decrease.circle":@"tray");
         self.emptyIconView.image=[UIImage systemImageNamed:iconName withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:30 weight:UIImageSymbolWeightLight]];
         NSString *btnTitle=self.searchQuery.length?@"清除搜索":(![self.selectedKind isEqual:@"all"]?@"查看全部资源":@"添加资源");
-        [self.emptyActionButton setTitle:btnTitle forState:UIControlStateNormal];
+        [self.emptyActionButton setTitle:self.failuresOnly?@"显示全部状态":btnTitle forState:UIControlStateNormal];
         self.emptyActionButton.hidden=NO;
     }
     if(!force&&[self.profiles isEqualToArray:profiles]){
@@ -1410,11 +1652,11 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     if([trimmed isEqualToString:self.searchQuery?:@""])return;
     self.searchQuery=trimmed;
     NSUInteger gen=++self.searchGeneration;
-    if(!trimmed.length){[self reloadProfiles];return;}
+    if(!trimmed.length){[self filterSnapshot:NO];return;}
     __weak typeof(self) weakSelf=self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(80*NSEC_PER_MSEC)),dispatch_get_main_queue(),^{
         ConfigCenterViewController *owner=weakSelf;
-        if(owner&&gen==owner.searchGeneration)[owner reloadProfiles];
+        if(owner&&gen==owner.searchGeneration)[owner filterSnapshot:NO];
     });
 }
 - (NSString *)resourceTitleForProfile:(NSDictionary *)profile {
@@ -1498,7 +1740,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     NSString *source=[profile[@"source"] isKindOfClass:NSString.class]?profile[@"source"]:@"";NSDictionary *result=self.latencyResults[source];UIColor *color=HostSecondaryText();NSString *text=@"未检测";
     if([result[@"probing"] boolValue]){text=@"检测中…";color=UIColor.systemOrangeColor;}
     else if([result[@"notProbeable"] boolValue])text=@"本机";
-    else if(result){if(![result[@"ok"] boolValue]){NSInteger status=[result[@"status"] integerValue];text=(status==401||status==403)?@"需授权":(status==405?@"不支持检测":@"连接失败");color=status==405?HostSecondaryText():((status==401||status==403)?UIColor.systemOrangeColor:[UIColor colorWithRed:1 green:.27 blue:.23 alpha:1]);}else{double ms=[result[@"milliseconds"] doubleValue];text=ms>=1000?[NSString stringWithFormat:@"%.1fs",ms/1000.0]:[NSString stringWithFormat:@"%.0fms",ms];color=ms<300?[UIColor colorWithRed:.19 green:.82 blue:.35 alpha:1]:(ms<1000?[UIColor colorWithRed:1 green:.62 blue:.04 alpha:1]:[UIColor colorWithRed:1 green:.27 blue:.23 alpha:1]);}}
+    else if(result){if(![result[@"ok"] boolValue]){NSInteger status=[result[@"status"] integerValue];text=(status==401||status==403)?@"需授权":(status==405?@"不支持检测":status==429?@"请求过频":status>=500?@"服务异常":[result[@"error"] integerValue]==NSURLErrorTimedOut?@"超时":[result[@"error"] integerValue]==NSURLErrorNotConnectedToInternet?@"网络离线":@"连接失败");color=status==405?HostSecondaryText():((status==401||status==403)?UIColor.systemOrangeColor:[UIColor colorWithRed:1 green:.27 blue:.23 alpha:1]);}else{double ms=[result[@"milliseconds"] doubleValue];text=ms>=1000?[NSString stringWithFormat:@"%.1fs",ms/1000.0]:[NSString stringWithFormat:@"%.0fms",ms];color=ms<300?[UIColor colorWithRed:.19 green:.82 blue:.35 alpha:1]:(ms<1000?[UIColor colorWithRed:1 green:.62 blue:.04 alpha:1]:[UIColor colorWithRed:1 green:.27 blue:.23 alpha:1]);}}
     if(colorOut)*colorOut=color;return text;
 }
 - (NSURL *)probeURLForProfile:(NSDictionary *)profile {
@@ -1510,46 +1752,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     NSDictionary *targetProfile=nil;
     for(NSDictionary *p in self.allProfiles)if([p[@"source"] isEqual:source]){targetProfile=p;break;}
     if(!targetProfile)return;
-    NSURL *url=[self probeURLForProfile:targetProfile];
-    if(!url){self.latencyResults[source]=@{@"notProbeable":@YES};[self reloadVisibleRowForSource:source];return;}
-    self.latencyResults[source]=@{@"probing":@YES};
-    [self reloadVisibleRowForSource:source];
-    NSUInteger probeGen=self.probeGeneration;
-    __weak typeof(self) weakSelf=self;
-    NSURLSessionConfiguration *configuration=[NSURLSessionConfiguration ephemeralSessionConfiguration];configuration.timeoutIntervalForRequest=4;configuration.timeoutIntervalForResource=5;configuration.requestCachePolicy=NSURLRequestReloadIgnoringLocalCacheData;
-    NSURLSession *session=[NSURLSession sessionWithConfiguration:configuration];
-    void (^finishProbe)(NSDictionary *) = ^(NSDictionary *result){
-        [session finishTasksAndInvalidate];
-        dispatch_async(dispatch_get_main_queue(),^{
-            ConfigCenterViewController *owner=weakSelf;if(!owner||probeGen!=owner.probeGeneration)return;
-            NSMutableDictionary *dated=[result mutableCopy];dated[@"checkedAt"]=@(NSDate.date.timeIntervalSince1970);owner.latencyResults[source]=dated;
-            [owner updateDashboardCard];
-            if([owner.sortMode isEqual:@"latency"])[owner reloadProfilesForcingTableReload:YES];
-            else [owner reloadVisibleRowForSource:source];
-        });
-    };
-    NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:4];request.HTTPMethod=@"HEAD";
-    NSDate *start=[NSDate date];
-    NSURLSessionDataTask *task=[session dataTaskWithRequest:request completionHandler:^(NSData *data,NSURLResponse *rawResponse,NSError *error){
-        double elapsed=[[NSDate date] timeIntervalSinceDate:start]*1000.0;
-        NSHTTPURLResponse *response=[rawResponse isKindOfClass:NSHTTPURLResponse.class]?(id)rawResponse:nil;
-        NSInteger status=response.statusCode;
-        if(!error&&(status==405||status==501)){
-            NSMutableURLRequest *getReq=[NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:4];
-            getReq.HTTPMethod=@"GET";[getReq setValue:@"bytes=0-0" forHTTPHeaderField:@"Range"];
-            NSDate *getStart=[NSDate date];
-            [[session dataTaskWithRequest:getReq completionHandler:^(__unused NSData *gd,NSURLResponse *gr,NSError *ge){
-                double getElapsed=[[NSDate date] timeIntervalSinceDate:getStart]*1000.0;
-                NSHTTPURLResponse *gResp=[gr isKindOfClass:NSHTTPURLResponse.class]?(id)gr:nil;
-                NSInteger gStatus=gResp.statusCode;BOOL gOk=!ge&&gStatus>=200&&gStatus<300;
-                finishProbe(@{@"ok":@(gOk),@"milliseconds":@(MAX(0,getElapsed)),@"status":@(gStatus)});
-            }] resume];
-            return;
-        }
-        BOOL ok=!error&&status>=200&&status<300;
-        finishProbe(@{@"ok":@(ok),@"milliseconds":@(MAX(0,elapsed)),@"status":@(status)});
-    }];
-    [task resume];
+    [self startChecks:@[targetProfile]];
 }
 - (void)openAdaptationMonitor {
     MediaAdaptationMonitorViewController *monitor=[[MediaAdaptationMonitorViewController alloc] initWithContext:nil];
@@ -1557,61 +1760,90 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     else{UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:monitor];[self presentViewController:nav animated:YES completion:nil];}
 }
 - (void)probeResources {
-    if(self.probingResources)return;
+    if(self.probingResources){[self cancelResourceChecks];[self renderResourceRows:YES];return;}
+    [self startChecks:self.profiles];
+}
+- (void)cancelResourceChecks {
+    self.probeGeneration++;
+    self.checkDeferred=NO;
+    for(ResourceHeaderProbe *probe in self.activeChecks.allValues)[probe cancel];
+    [self.activeChecks removeAllObjects];
+    [self.pendingChecks removeAllObjects];
+    for(NSString *key in self.latencyResults.allKeys){
+        NSDictionary *r=self.latencyResults[key];
+        if([r[@"probing"] boolValue])self.latencyResults[key]=r[@"previous"];
+    }
+    self.probingResources=NO;
+}
+- (void)startChecks:(NSArray *)rows {
+    if(!self.probingResources){self.probeGeneration++;self.checkDeferred=NO;}
+    if(!self.pendingChecks)self.pendingChecks=[NSMutableArray array];
+    if(!self.activeChecks)self.activeChecks=[NSMutableDictionary dictionary];
+    for(NSDictionary *row in rows){
+        NSString *source=row[@"source"];
+        NSURL *url=[self probeURLForProfile:row];
+        if(!source.length||!url.host.length||[self.latencyResults[source][@"probing"] boolValue])continue;
+        NSDictionary *last=self.latencyResults[source];
+        self.latencyResults[source]=last?@{@"probing":@YES,@"previous":last}:@{@"probing":@YES};
+        [self.pendingChecks addObject:@{@"source":source,@"url":url}];
+    }
+    if(!self.pendingChecks.count){[self showResourceToast:@"没有待检测的网络地址"];return;}
     self.probingResources=YES;
-    NSUInteger probeGen=self.probeGeneration;
-    NSArray<NSDictionary *> *profiles=[self.allProfiles isKindOfClass:NSArray.class]?self.allProfiles:@[];
-    if(!profiles.count){self.probingResources=NO;return;}
-    dispatch_group_t group=dispatch_group_create();
-    NSURLSessionConfiguration *configuration=[NSURLSessionConfiguration ephemeralSessionConfiguration];configuration.timeoutIntervalForRequest=4;configuration.timeoutIntervalForResource=5;configuration.HTTPMaximumConnectionsPerHost=4;configuration.requestCachePolicy=NSURLRequestReloadIgnoringLocalCacheData;
-    NSURLSession *session=[NSURLSession sessionWithConfiguration:configuration];__weak typeof(self) weakSelf=self;
-    NSMutableArray<NSDictionary *> *targets=[NSMutableArray array];
-    for(NSDictionary *profile in profiles){
-        NSString *source=[profile[@"source"] isKindOfClass:NSString.class]?profile[@"source"]:@"";NSURL *url=[self probeURLForProfile:profile];
-        if(!url){if(source.length)self.latencyResults[source]=@{@"notProbeable":@YES};continue;}
-        if(source.length)self.latencyResults[source]=@{@"probing":@YES};
-        [targets addObject:@{@"source":source,@"url":url}];
-    }
     [self updateDashboardCard];
-    [self.tableView reloadData];
-    for(NSDictionary *target in targets){
-        dispatch_group_enter(group);
-        NSURL *url=target[@"url"];NSString *source=target[@"source"];
-        NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:4];request.HTTPMethod=@"HEAD";
-        NSDate *start=[NSDate date];
-        void (^recordResult)(NSDictionary *) = ^(NSDictionary *result){
-            dispatch_async(dispatch_get_main_queue(),^{
-                ConfigCenterViewController *owner=weakSelf;if(!owner||!source.length||probeGen!=owner.probeGeneration)return;NSMutableDictionary *dated=[result mutableCopy];dated[@"checkedAt"]=@(NSDate.date.timeIntervalSince1970);owner.latencyResults[source]=dated;
-                [owner reloadVisibleRowForSource:source];
-            });
-            dispatch_group_leave(group);
-        };
-        NSURLSessionDataTask *task=[session dataTaskWithRequest:request completionHandler:^(__unused NSData *data,NSURLResponse *rawResponse,NSError *error){
-            NSHTTPURLResponse *response=[rawResponse isKindOfClass:NSHTTPURLResponse.class]?(id)rawResponse:nil;
-            double elapsed=[[NSDate date] timeIntervalSinceDate:start]*1000.0;NSInteger status=response.statusCode;
-            if(!error&&(status==405||status==501)){
-                NSMutableURLRequest *getReq=[NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:4];
-                getReq.HTTPMethod=@"GET";[getReq setValue:@"bytes=0-0" forHTTPHeaderField:@"Range"];
-                NSDate *getStart=[NSDate date];
-                [[session dataTaskWithRequest:getReq completionHandler:^(__unused NSData *gd,NSURLResponse *gr,NSError *ge){
-                    double getElapsed=[[NSDate date] timeIntervalSinceDate:getStart]*1000.0;
-                    NSHTTPURLResponse *gResp=[gr isKindOfClass:NSHTTPURLResponse.class]?(id)gr:nil;
-                    NSInteger gStatus=gResp.statusCode;BOOL gOk=!ge&&gStatus>=200&&gStatus<300;
-                    recordResult(@{@"ok":@(gOk),@"milliseconds":@(MAX(0,getElapsed)),@"status":@(gStatus)});
-                }] resume];
-                return;
-            }
-            BOOL ok=!error&&status>=200&&status<300;
-            recordResult(@{@"ok":@(ok),@"milliseconds":@(MAX(0,elapsed)),@"status":@(status)});
-        }];
-        [task resume];
+    if(rows.count==1)[self reloadVisibleRowForSource:rows.firstObject[@"source"]];else [self.tableView reloadData];
+    [self pumpChecks];
+}
+- (void)pumpChecks {
+    NSUInteger generation=self.probeGeneration;
+    __weak typeof(self) weakSelf=self;
+    if(!self.pendingChecks.count&&!self.activeChecks.count){
+        self.checkDeferred=NO;
+        self.probingResources=NO;
+        [self.searchIndex removeAllObjects];
+        [self applyResourceFilters];
+        return;
     }
-    dispatch_group_notify(group,dispatch_get_main_queue(),^{
-        [session finishTasksAndInvalidate];
-        ConfigCenterViewController *owner=weakSelf;if(!owner)return;if(probeGen!=owner.probeGeneration)return;owner.probingResources=NO;[owner updateDashboardCard];
-        if([owner.sortMode isEqual:@"latency"])[owner reloadProfilesForcingTableReload:YES];
-        else [UIView transitionWithView:owner.tableView duration:.18 options:UIViewAnimationOptionTransitionCrossDissolve animations:^{[owner.tableView reloadData];} completion:nil];
-    });
+    if(self.pendingChecks.count && self.playbackBusy && self.playbackBusy()){
+        if(!self.checkDeferred){
+            self.checkDeferred=YES;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
+                ConfigCenterViewController *owner=weakSelf;
+                if(!owner||generation!=owner.probeGeneration)return;
+                owner.checkDeferred=NO;
+                [owner pumpChecks];
+            });
+        }
+        return;
+    }
+    while(self.pendingChecks.count&&self.activeChecks.count<4){
+        NSUInteger index=[self.pendingChecks indexOfObjectPassingTest:^BOOL(NSDictionary *entry,NSUInteger i,BOOL *stop){
+            NSUInteger count=0;
+            for(ResourceHeaderProbe *p in self.activeChecks.allValues)
+                if([p.url.host.lowercaseString isEqual:((NSURL *)entry[@"url"]).host.lowercaseString])count++;
+            return count<2;
+        }];
+        if(index==NSNotFound)return;
+        NSDictionary *entry=self.pendingChecks[index];
+        [self.pendingChecks removeObjectAtIndex:index];
+        NSString *source=entry[@"source"];
+        ResourceHeaderProbe *probe=[ResourceHeaderProbe new];
+        probe.url=entry[@"url"];
+        self.activeChecks[source]=probe;
+        probe.finish=^(NSDictionary *result){
+            ConfigCenterViewController *owner=weakSelf;
+            if(!owner||generation!=owner.probeGeneration)return;
+            [owner.activeChecks removeObjectForKey:source];
+            owner.latencyResults[source]=result;
+            [owner reloadVisibleRowForSource:source];
+            NSUInteger left=owner.pendingChecks.count+owner.activeChecks.count;
+            if(left&&(left<10||left%10==0)){
+                owner.dashboardHealthBadge.text=[NSString stringWithFormat:@"剩余 %lu",(unsigned long)left];
+                owner.dashboardHealthBadge.accessibilityLabel=owner.dashboardHealthBadge.text;
+            }
+            [owner pumpChecks];
+        };
+        [probe start];
+    }
 }
 - (UISwitch *)compactSwitchForRow:(NSInteger)row enabled:(BOOL)enabled label:(NSString *)label source:(NSString *)source {
     // 开关用 tag=row 定位配置：筛选/排序后行号会指向另一条配置，静默误操作。
@@ -1914,6 +2146,11 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
                 NSURL *catalogURLObject=[NSURL URLWithString:catalogURL];
                 if(catalogURLObject&&[@[@"http",@"https"] containsObject:catalogURLObject.scheme.lowercaseString])[maintActions addObject:[UIAction actionWithTitle:@"刷新合集" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(UIAction *a){if(weakSelf.onRefreshCatalogProfile)weakSelf.onRefreshCatalogProfile(source);}]];
             }
+            if(!plugin&&!tvbox&&source.length&&self.hasPreviousPlaylist&&self.hasPreviousPlaylist(source)){
+                [maintActions addObject:[UIAction actionWithTitle:@"恢复上次频道列表" image:[UIImage systemImageNamed:@"arrow.uturn.backward"] identifier:nil handler:^(UIAction *a){
+                    if(weakSelf.restorePreviousPlaylist)weakSelf.restorePreviousPlaylist(source);
+                }]];
+            }
             if([self probeURLForProfile:p]){
                 [maintActions addObject:[UIAction actionWithTitle:@"测试连接" image:[UIImage systemImageNamed:@"network"] identifier:nil handler:^(UIAction *a){[weakSelf probeSingleProfile:source];}]];
             }
@@ -2010,6 +2247,9 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         if(self.onSelectProfile)[primaryActions addObject:[HostGlassSheetAction actionWithTitle:@"打开频道" subtitle:@"在频道页仅查看此订阅源" value:nil icon:@"tv" tint:HostAccent() destructive:NO selected:NO handler:^{self.onSelectProfile(source);}]];
         if(source.length&&self.onEditProfile)[primaryActions addObject:[HostGlassSheetAction actionWithTitle:@"编辑订阅与节目单" subtitle:@"修改名称、地址、请求头与 EPG" value:nil icon:@"slider.horizontal.3" tint:UIColor.systemBlueColor destructive:NO selected:NO handler:^{self.onEditProfile(source);}]];
         NSMutableArray<HostGlassSheetAction *> *maintActions=[NSMutableArray array];
+        if(source.length&&self.hasPreviousPlaylist&&self.hasPreviousPlaylist(source)&&self.restorePreviousPlaylist){
+            [maintActions addObject:[HostGlassSheetAction actionWithTitle:@"恢复上次频道列表" subtitle:@"仅恢复本次运行中保留的频道快照" value:nil icon:@"arrow.uturn.backward" tint:HostAccent() destructive:NO selected:NO handler:^{self.restorePreviousPlaylist(source);}]];
+        }
         if(source.length&&self.onRefreshProfile)[maintActions addObject:[HostGlassSheetAction actionWithTitle:failed?@"重试刷新":@"刷新此订阅" subtitle:failed?@"上次刷新失败，重新拉取最新频道列表":@"重新拉取最新频道列表" value:nil icon:@"arrow.clockwise" tint:failed?UIColor.systemOrangeColor:HostAccent() destructive:NO selected:NO handler:^{self.onRefreshProfile(source);}]];
         if(source.length&&self.onRecheckProfile)[maintActions addObject:[HostGlassSheetAction actionWithTitle:@"重新检测健康" subtitle:@"检测源站可达性与响应状态" value:nil icon:@"waveform.path.ecg" tint:UIColor.systemTealColor destructive:NO selected:NO handler:^{self.onRecheckProfile(source);}]];
         if(source.length&&self.onRematchEPGProfile)[maintActions addObject:[HostGlassSheetAction actionWithTitle:@"重新匹配节目单（EPG）" subtitle:@"自动关联官方台标与节目预告" value:nil icon:@"calendar.badge.clock" tint:UIColor.systemOrangeColor destructive:NO selected:NO handler:^{self.onRematchEPGProfile(source);}]];
