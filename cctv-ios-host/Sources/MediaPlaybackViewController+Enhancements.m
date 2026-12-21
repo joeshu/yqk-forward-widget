@@ -2,6 +2,7 @@
 #import "HostDLNACastManager.h"
 #import "HostVODFullscreenDrawerViewController.h"
 #import "HostPlaybackStallRecovery.h"
+#import "HostPictureInPictureCoordinator.h"
 #import "HostPlayerStatsHUDView.h"
 #import "MediaPlaybackFullscreenHost.h"
 #import "MediaPlaybackCicadaAdapter.h"
@@ -43,6 +44,7 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
 - (void)pauseActiveEngine;
 - (void)playActiveEngine;
 - (void)resolveAndPlay;
+- (void)playResult:(NSDictionary *)result;
 - (void)showGestureFeedback:(NSString *)text;
 - (void)toggleCicadaFullscreen;
 - (void)configureMediaSleepTimerMinutes:(NSInteger)minutes;
@@ -558,6 +560,25 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
     NSString *nextTitle = [nextEp[@"name"] isKindOfClass:NSString.class] ? nextEp[@"name"] : [NSString stringWithFormat:@"第 %ld 集", (long)(idx + 2)];
     [host showAutoNextCountdownWithTitle:nextTitle seconds:5 onConfirm:onConfirm onCancel:nil];
     return YES;
+}
+
+- (void)handleMPVPictureInPictureFailureNotification:(NSNotification *)notification {
+    if (![notification.userInfo[@"failed"] boolValue]) return;
+    id adapter = EnhGetValue(self, @"cicadaAdapter");
+    if ([adapter isKindOfClass:MediaPlaybackMPVAdapter.class] && [HostPictureInPictureCoordinator resultSupportsAVPlayerForPiP:self.result]) {
+        double pos = [(MediaPlaybackMPVAdapter *)adapter currentPosition];
+        if (isfinite(pos) && pos > 0) EnhSetValue(self, @"pendingQualitySeekTime", @(pos));
+        [HostPictureInPictureCoordinator markPendingPiPAfterSwitchForOwner:self];
+        NSMutableDictionary *av = [self.result mutableCopy] ?: [NSMutableDictionary dictionary];
+        av[@"playbackEngine"] = @"avplayer";
+        av[@"requiresWebPlayback"] = @NO;
+        av[@"parse"] = @0;
+        av[@"jx"] = @0;
+        self.status.text = @"正在切换系统播放器以开启画中画…";
+        [self playResult:av.copy];
+        return;
+    }
+    [self showGestureFeedback:@"当前视频暂不支持画中画"];
 }
 
 @end

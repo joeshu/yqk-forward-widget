@@ -6,6 +6,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// 外部播放引擎（MPV）画中画开始通知（object 为引擎适配器实例），供宿主 VC 同步 PiP 状态与控件。
+FOUNDATION_EXPORT NSNotificationName const HostEnginePictureInPictureDidStartNotification;
 /// F2：外部播放引擎（MPV）画中画停止通知（object 为引擎适配器实例），供宿主 VC 执行挂起清理。
 FOUNDATION_EXPORT NSNotificationName const HostEnginePictureInPictureDidStopNotification;
 

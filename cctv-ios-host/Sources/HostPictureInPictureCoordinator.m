@@ -5,6 +5,7 @@
 #import <MediaPlayer/MediaPlayer.h>
 #import <objc/runtime.h>
 
+NSNotificationName const HostEnginePictureInPictureDidStartNotification = @"CCTVHostEnginePictureInPictureDidStartNotification";
 NSNotificationName const HostEnginePictureInPictureDidStopNotification = @"CCTVHostEnginePictureInPictureDidStopNotification";
 
 static const void *kHostAuxPiPControllerKey = &kHostAuxPiPControllerKey;
@@ -14,6 +15,10 @@ static const void *kHostPlayerControllerPiPActiveKey = &kHostPlayerControllerPiP
 @interface HostPictureInPictureCoordinator ()
 + (nullable AVPictureInPictureController *)auxiliaryPiPControllerForOwner:(id)owner;
 + (void)setAuxiliaryPiPController:(nullable AVPictureInPictureController *)controller forOwner:(id)owner;
++ (void)startAuxiliaryPiPWhenPossible:(AVPictureInPictureController *)aux
+                                owner:(id)owner
+                             deadline:(CFTimeInterval)deadline
+                        onUnsupported:(nullable void (^)(NSString *message))onUnsupported;
 @end
 
 @implementation HostPictureInPictureCoordinator
@@ -164,6 +169,9 @@ static const void *kHostPlayerControllerPiPActiveKey = &kHostPlayerControllerPiP
     }
 
     // 3. AVPlayer 路径（A1 / A2）
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:nil];
+    [session setActive:YES error:nil];
     AVPictureInPictureController *aux = [self auxiliaryPiPControllerForOwner:owner];
     if (aux.isPictureInPictureActive) {
         [aux stopPictureInPicture];
@@ -185,8 +193,32 @@ static const void *kHostPlayerControllerPiPActiveKey = &kHostPlayerControllerPiP
         if (onUnsupported) onUnsupported(@"无法初始化系统画中画");
         return NO;
     }
-    [aux startPictureInPicture];
+    [self startAuxiliaryPiPWhenPossible:aux owner:owner deadline:(CACurrentMediaTime() + 1.5) onUnsupported:onUnsupported];
     return YES;
+}
+
++ (void)startAuxiliaryPiPWhenPossible:(AVPictureInPictureController *)aux
+                                owner:(id)owner
+                             deadline:(CFTimeInterval)deadline
+                        onUnsupported:(nullable void (^)(NSString *message))onUnsupported {
+    if (!aux || !owner || [self auxiliaryPiPControllerForOwner:owner] != aux) return;
+    if (aux.isPictureInPictureActive) return;
+    if (aux.isPictureInPicturePossible) {
+        [aux startPictureInPicture];
+        return;
+    }
+    if (CACurrentMediaTime() >= deadline) {
+        if (onUnsupported) onUnsupported(@"画面尚未就绪，请稍后再试画中画");
+        return;
+    }
+    __weak id weakOwner = owner;
+    __weak AVPictureInPictureController *weakAux = aux;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(80 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+        id strongOwner = weakOwner;
+        AVPictureInPictureController *strongAux = weakAux;
+        if (!strongOwner || !strongAux) return;
+        [self startAuxiliaryPiPWhenPossible:strongAux owner:strongOwner deadline:deadline onUnsupported:onUnsupported];
+    });
 }
 
 + (void)stopAuxiliaryPictureInPictureForOwner:(id)owner {

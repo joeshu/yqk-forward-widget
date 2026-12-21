@@ -19,6 +19,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)configureFullscreenHostEnhancements:(MediaPlaybackFullscreenHost *)host;
 - (void)reportRemotePlaybackProgress:(NSTimeInterval)position duration:(NSTimeInterval)duration paused:(BOOL)paused completed:(BOOL)completed;
 - (BOOL)presentFullscreenAutoNextCountdownIfPossibleWithConfirm:(dispatch_block_t)onConfirm;
+- (void)handleMPVPictureInPictureFailureNotification:(NSNotification *)notification;
 
 @end
 

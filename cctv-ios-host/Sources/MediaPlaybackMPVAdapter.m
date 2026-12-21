@@ -131,6 +131,7 @@ typedef struct {
 } cctv_mpv_render_param;
 static const int CCTV_MPV_RENDER_PARAM_INVALID    = 0;
 static const int CCTV_MPV_RENDER_PARAM_API_TYPE   = 1;
+static const int CCTV_MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME = 12;
 static const int CCTV_MPV_RENDER_PARAM_SW_SIZE    = 17;
 static const int CCTV_MPV_RENDER_PARAM_SW_FORMAT  = 18;
 static const int CCTV_MPV_RENDER_PARAM_SW_STRIDE  = 19;
@@ -303,6 +304,23 @@ static const CCTVMPVSymbolTable *CCTVMPVLoadSymbols(void) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self syncMetalDrawableMetrics];
+    CGRect bounds = self.bounds;
+    BOOL needsUpdate = NO;
+    for (CALayer *sublayer in self.layer.sublayers) {
+        if ([sublayer isKindOfClass:AVSampleBufferDisplayLayer.class] && !CGRectEqualToRect(sublayer.frame, bounds)) {
+            needsUpdate = YES;
+            break;
+        }
+    }
+    if (!needsUpdate) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (CALayer *sublayer in self.layer.sublayers) {
+        if ([sublayer isKindOfClass:AVSampleBufferDisplayLayer.class] && !CGRectEqualToRect(sublayer.frame, bounds)) {
+            sublayer.frame = bounds;
+        }
+    }
+    [CATransaction commit];
 }
 @end
 
@@ -351,6 +369,11 @@ enum {
 @property (nonatomic) int pipPoolHeight;
 @property (nonatomic) BOOL pipUsingSoftwareRenderContext;
 @property (nonatomic) BOOL pipFirstFramePending;
+@property (nonatomic) BOOL pipStartRequested;
+@property (nonatomic) BOOL pipStarting;
+@property (nonatomic) BOOL pipFirstFrameEnqueued;
+@property (nonatomic) NSUInteger pipStartGeneration;
+@property (nonatomic, copy, nullable) NSString *savedVidBeforePiP;
 @property (nonatomic) MediaPlaybackCicadaAdapterState state;
 @property (nonatomic) NSTimeInterval currentPosition;
 @property (nonatomic) NSTimeInterval duration;
@@ -472,6 +495,11 @@ enum {
 - (int)mpvSetOptionString:(mpv_handle *)ctx name:(const char *)name value:(const char *)value;
 - (int)mpvSetOptionInt:(mpv_handle *)ctx name:(const char *)name value:(int64_t)value;
 - (int)mpvRunCommand:(mpv_handle *)ctx args:(const char **)args recordFailureAs:(NSString *)failureName;
+- (void)ensurePiPDisplayLayerAndControllerOnMain;
+- (void)syncPiPTimebase;
+- (void)activateSoftwareRenderContextForPiPWithGeneration:(NSUInteger)generation triggerManualStart:(BOOL)triggerManualStart;
+- (void)attemptStartPiPIfReadyForGeneration:(NSUInteger)generation deadline:(CFTimeInterval)deadline;
+- (void)handlePiPStartFailureWithReason:(NSString *)reason;
 - (void)startPiPFramePump;
 - (void)pumpSinglePiPFrameOnRenderQueue;
 - (void)teardownPictureInPictureResourcesRestoringMetal:(BOOL)restoreMetal;
@@ -610,7 +638,7 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         [self cancelFirstFrameWatchdog];
     }
     if (self.pipUsingSoftwareRenderContext &&
-        (self.pipController.isPictureInPictureActive || [note.name isEqualToString:UIApplicationWillResignActiveNotification])) {
+        (self.pipController.isPictureInPictureActive || self.pipStarting || self.pipStartRequested || [note.name isEqualToString:UIApplicationWillResignActiveNotification])) {
         return;
     }
     self.videoDisabledForBackground = YES;
@@ -1209,6 +1237,7 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     if (handleLive && (self.state == MediaPlaybackCicadaAdapterStatePaused || self.preparedNotified)) {
         self.state = MediaPlaybackCicadaAdapterStatePlaying;
     }
+    [self syncPiPTimebase];
     [self.pipController invalidatePlaybackState];
     __weak typeof(self) weakSelf = self;
     [self runOnCommandQueue:^{
@@ -1240,6 +1269,7 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     if (handleLive && self.state == MediaPlaybackCicadaAdapterStatePlaying) {
         self.state = MediaPlaybackCicadaAdapterStatePaused;
     }
+    [self syncPiPTimebase];
     [self.pipController invalidatePlaybackState];
     __weak typeof(self) weakSelf = self;
     [self runOnCommandQueue:^{
@@ -1431,6 +1461,8 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
 - (void)setRate:(float)rate {
     float clamped = MIN(3.0f, MAX(0.5f, isfinite(rate) ? rate : 1.0f));
     _rate = clamped;
+    [self syncPiPTimebase];
+    [self.pipController invalidatePlaybackState];
     if (!host_mpv_lifecycle_command_allowed(_lifecycle)) return;
     __weak typeof(self) weakSelf = self;
     [self runOnCommandQueue:^{
@@ -2175,21 +2207,9 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     [self cancelFirstFrameWatchdog];
     if (self.wantStartAfterPrepare) self.state = MediaPlaybackCicadaAdapterStatePlaying;
     if ([HostPictureInPictureCoordinator autoPictureInPictureEnabled] && [self isPictureInPictureSupported] && !self.pipController) {
-        if (!self.pipDisplayLayer) {
-            AVSampleBufferDisplayLayer *layer = [AVSampleBufferDisplayLayer layer];
-            layer.frame = self.metalView.bounds;
-            layer.videoGravity = AVLayerVideoGravityResizeAspect;
-            layer.backgroundColor = UIColor.clearColor.CGColor;
-            [self.metalView.layer addSublayer:layer];
-            self.pipDisplayLayer = layer;
-        }
-        AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc]
-            initWithSampleBufferDisplayLayer:self.pipDisplayLayer playbackDelegate:self];
-        AVPictureInPictureController *pip = [[AVPictureInPictureController alloc] initWithContentSource:source];
-        pip.delegate = self;
-        pip.canStartPictureInPictureAutomaticallyFromInline = YES;
-        self.pipController = pip;
+        [self ensurePiPDisplayLayerAndControllerOnMain];
     }
+    [self syncPiPTimebase];
     [self.pipController invalidatePlaybackState];
     id<MediaPlaybackCicadaAdapterDelegate> d = self.delegate;
     if ([d respondsToSelector:@selector(cicadaAdapterDidShowFirstFrame:)]) {
@@ -2348,6 +2368,7 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     void (^cb)(BOOL) = self.pendingSeekCompletion;
     self.pendingSeekCompletion = nil;
     if (cb) cb(finished);
+    [self syncPiPTimebase];
     [self.pipController invalidatePlaybackState];
     if (finished) {
         id<MediaPlaybackCicadaAdapterDelegate> d = self.delegate;
@@ -2372,7 +2393,60 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
 }
 
 - (BOOL)isPictureInPictureActive {
-    return self.pipController.isPictureInPictureActive;
+    return self.pipController.isPictureInPictureActive || self.pipStarting || self.pipStartRequested;
+}
+
+- (void)syncPiPTimebase {
+    if (!NSThread.isMainThread) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf syncPiPTimebase]; });
+        return;
+    }
+    AVSampleBufferDisplayLayer *layer = self.pipDisplayLayer;
+    if (!layer) return;
+    CMTimebaseRef tb = layer.controlTimebase;
+    if (!tb) return;
+    double pos = isfinite(self.currentPosition) && self.currentPosition > 0.0 ? self.currentPosition : 0.0;
+    CMTimebaseSetTime(tb, CMTimeMakeWithSeconds(pos, 600));
+    BOOL playing = (self.state == MediaPlaybackCicadaAdapterStatePlaying);
+    double targetRate = playing ? (isfinite(self.rate) && self.rate > 0.0f ? (double)self.rate : 1.0) : 0.0;
+    CMTimebaseSetRate(tb, targetRate);
+}
+
+- (void)ensurePiPDisplayLayerAndControllerOnMain {
+    if (!NSThread.isMainThread) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf ensurePiPDisplayLayerAndControllerOnMain]; });
+        return;
+    }
+    if (!self.pipDisplayLayer) {
+        AVSampleBufferDisplayLayer *layer = [AVSampleBufferDisplayLayer layer];
+        layer.frame = self.metalView.bounds;
+        layer.videoGravity = AVLayerVideoGravityResizeAspect;
+        layer.backgroundColor = UIColor.clearColor.CGColor;
+        CMTimebaseRef tb = NULL;
+        if (CMTimebaseCreateWithSourceClock(kCFAllocatorDefault, CMClockGetHostTimeClock(), &tb) == noErr && tb) {
+            double pos = isfinite(self.currentPosition) && self.currentPosition > 0.0 ? self.currentPosition : 0.0;
+            CMTimebaseSetTime(tb, CMTimeMakeWithSeconds(pos, 600));
+            BOOL playing = (self.state == MediaPlaybackCicadaAdapterStatePlaying);
+            CMTimebaseSetRate(tb, playing ? (isfinite(self.rate) && self.rate > 0.0f ? (double)self.rate : 1.0) : 0.0);
+            layer.controlTimebase = tb;
+            CFRelease(tb);
+        }
+        [self.metalView.layer addSublayer:layer];
+        self.pipDisplayLayer = layer;
+    }
+    if (!self.pipController && self.pipDisplayLayer) {
+        AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc]
+            initWithSampleBufferDisplayLayer:self.pipDisplayLayer
+                            playbackDelegate:self];
+        AVPictureInPictureController *pip = [[AVPictureInPictureController alloc] initWithContentSource:source];
+        pip.delegate = self;
+        if (@available(iOS 14.2, *)) {
+            pip.canStartPictureInPictureAutomaticallyFromInline = [HostPictureInPictureCoordinator autoPictureInPictureEnabled];
+        }
+        self.pipController = pip;
+    }
 }
 
 - (void)startPictureInPicture {
@@ -2383,19 +2457,27 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     if (![self isPictureInPictureSupported]) return;
     if (self.pipController.isPictureInPictureActive) return;
 
-    if (!self.pipDisplayLayer) {
-        AVSampleBufferDisplayLayer *layer = [AVSampleBufferDisplayLayer layer];
-        layer.frame = self.metalView.bounds;
-        layer.videoGravity = AVLayerVideoGravityResizeAspect;
-        layer.backgroundColor = UIColor.blackColor.CGColor;
-        [self.metalView.layer addSublayer:layer];
-        self.pipDisplayLayer = layer;
-    }
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:nil];
+    [session setActive:YES error:nil];
+
+    self.pipStartRequested = YES;
+    self.pipFirstFrameEnqueued = NO;
+    NSUInteger generation = ++self.pipStartGeneration;
+
+    [self ensurePiPDisplayLayerAndControllerOnMain];
     if (!self.pipRenderQueue) {
         self.pipRenderQueue = dispatch_queue_create("com.cctvhost.mpv.pip.render", DISPATCH_QUEUE_SERIAL);
         dispatch_queue_set_specific(self.pipRenderQueue, kMediaPlaybackMPVPiPRenderQueueKey, (void *)kMediaPlaybackMPVPiPRenderQueueKey, NULL);
     }
+    [self activateSoftwareRenderContextForPiPWithGeneration:generation triggerManualStart:YES];
+}
 
+- (void)activateSoftwareRenderContextForPiPWithGeneration:(NSUInteger)generation triggerManualStart:(BOOL)triggerManualStart {
+    if (!self.pipRenderQueue) {
+        self.pipRenderQueue = dispatch_queue_create("com.cctvhost.mpv.pip.render", DISPATCH_QUEUE_SERIAL);
+        dispatch_queue_set_specific(self.pipRenderQueue, kMediaPlaybackMPVPiPRenderQueueKey, (void *)kMediaPlaybackMPVPiPRenderQueueKey, NULL);
+    }
     __weak typeof(self) weakSelf = self;
     [self runOnCommandQueue:^{
         MediaPlaybackMPVAdapter *strongSelf = weakSelf;
@@ -2410,26 +2492,36 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
                 strongSelf.savedHwdecBeforePiP = [NSString stringWithUTF8String:curHwdec];
                 syms->free_mem(curHwdec);
             }
-            if ([strongSelf.savedHwdecBeforePiP isEqualToString:@"videotoolbox"]) {
-                [strongSelf mpvSetPropertyString:ctx name:"hwdec" value:"videotoolbox-copy" operation:@"pipStartHWCopy"];
+            char *curVid = syms->get_property_string(ctx, "vid");
+            if (curVid) {
+                strongSelf.savedVidBeforePiP = [NSString stringWithUTF8String:curVid];
+                syms->free_mem(curVid);
             }
-            // 切离 gpu-next/moltenvk 到 libmpv，确保 PiP 期间（含后台）零 Metal GPU 提交。
-            [strongSelf mpvSetPropertyString:ctx name:"vo" value:"libmpv" operation:@"pipStartSW"];
+            // 先创建 mpv_render_context（MPV_RENDER_API_TYPE_SW），再将 vo 切换为 libmpv，
+            // 否则 vo_libmpv 在缺少 render_context 时会初始化失败并关闭视频轨道。
             cctv_mpv_render_param params[] = {
                 { CCTV_MPV_RENDER_PARAM_API_TYPE, (void *)"sw" },
                 { CCTV_MPV_RENDER_PARAM_INVALID, NULL }
             };
-            if (syms->render_context_create(&renderCtx, ctx, params) == 0 && renderCtx != NULL) {
+            int createRC = syms->render_context_create(&renderCtx, ctx, params);
+            if (createRC == 0 && renderCtx != NULL) {
                 strongSelf.pipRenderContext = renderCtx;
                 strongSelf.pipUsingSoftwareRenderContext = YES;
                 strongSelf.pipFirstFramePending = YES;
-            } else {
-                // 创建软件渲染上下文失败，立刻回退到 Metal vo 与原 hwdec
-                if (strongSelf.savedHwdecBeforePiP.length) {
-                    [strongSelf mpvSetPropertyString:ctx name:"hwdec" value:strongSelf.savedHwdecBeforePiP.UTF8String operation:@"pipFallbackHW"];
-                    strongSelf.savedHwdecBeforePiP = nil;
+                if ([strongSelf.savedHwdecBeforePiP isEqualToString:@"videotoolbox"] ||
+                    [strongSelf.savedHwdecBeforePiP isEqualToString:@"auto"] ||
+                    [strongSelf.savedHwdecBeforePiP isEqualToString:@"auto-safe"]) {
+                    [strongSelf mpvSetPropertyString:ctx name:"hwdec" value:"videotoolbox-copy" operation:@"pipStartHWCopy"];
                 }
-                [strongSelf mpvSetPropertyString:ctx name:"vo" value:"gpu-next" operation:@"pipFallbackMetal"];
+                // 切离 gpu-next/moltenvk 到 libmpv，确保 PiP 期间（含后台）零 Metal GPU 提交。
+                [strongSelf mpvSetPropertyString:ctx name:"vo" value:"libmpv" operation:@"pipStartSW"];
+                if (!strongSelf.savedVidBeforePiP.length || [strongSelf.savedVidBeforePiP isEqualToString:@"no"]) {
+                    [strongSelf mpvSetPropertyString:ctx name:"vid" value:"auto" operation:@"pipStartVidAuto"];
+                }
+                if (strongSelf.state != MediaPlaybackCicadaAdapterStatePlaying) {
+                    const char *seekArgs[] = {"seek", "0", "relative+exact", NULL};
+                    [strongSelf mpvRunCommand:ctx args:seekArgs recordFailureAs:@"pipStartRefreshFrame"];
+                }
             }
         }
         BOOL readyForPiP = (strongSelf.pipRenderContext != NULL && strongSelf.pipUsingSoftwareRenderContext);
@@ -2438,32 +2530,74 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         dispatch_async(dispatch_get_main_queue(), ^{
             MediaPlaybackMPVAdapter *owner = weakSelf;
             if (!owner || owner.destroyed) return;
+            if (triggerManualStart && owner.pipStartGeneration != generation) return;
             if (!readyForPiP) {
-                [owner teardownPictureInPictureResourcesRestoringMetal:NO];
+                [owner handlePiPStartFailureWithReason:@"sw_render_context_create_failed"];
                 return;
             }
+            [owner ensurePiPDisplayLayerAndControllerOnMain];
+            [owner syncPiPTimebase];
             [owner startPiPFramePump];
-            if (!owner.pipController && owner.pipDisplayLayer) {
-                AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc]
-                    initWithSampleBufferDisplayLayer:owner.pipDisplayLayer
-                                    playbackDelegate:owner];
-                AVPictureInPictureController *pip = [[AVPictureInPictureController alloc] initWithContentSource:source];
-                pip.delegate = owner;
-                if (@available(iOS 14.2, *)) {
-                    pip.canStartPictureInPictureAutomaticallyFromInline = [HostPictureInPictureCoordinator autoPictureInPictureEnabled];
-                }
-                owner.pipController = pip;
+            if (triggerManualStart) {
+                [owner attemptStartPiPIfReadyForGeneration:generation deadline:(CACurrentMediaTime() + 2.5)];
             }
-            [owner.pipController invalidatePlaybackState];
-            [owner.pipController startPictureInPicture];
         });
+    }];
+}
+
+- (void)attemptStartPiPIfReadyForGeneration:(NSUInteger)generation deadline:(CFTimeInterval)deadline {
+    if (!NSThread.isMainThread) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf attemptStartPiPIfReadyForGeneration:generation deadline:deadline]; });
+        return;
+    }
+    if (self.destroyed || generation != self.pipStartGeneration || !self.pipStartRequested || self.pipController.isPictureInPictureActive) {
+        return;
+    }
+    if (self.pipFirstFrameEnqueued && self.pipController.isPictureInPicturePossible) {
+        self.pipStarting = YES;
+        self.pipStartRequested = NO;
+        [self syncPiPTimebase];
+        [self.pipController invalidatePlaybackState];
+        [self.pipController startPictureInPicture];
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            MediaPlaybackMPVAdapter *owner = weakSelf;
+            if (owner && owner.pipStartGeneration == generation && owner.pipStarting && !owner.pipController.isPictureInPictureActive) {
+                [owner handlePiPStartFailureWithReason:@"system_pip_start_stalled"];
+            }
+        });
+        return;
+    }
+    if (CACurrentMediaTime() >= deadline) {
+        [self handlePiPStartFailureWithReason:(self.pipFirstFrameEnqueued ? @"pip_not_possible_timeout" : @"sw_first_frame_timeout")];
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(80 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+        MediaPlaybackMPVAdapter *owner = weakSelf;
+        if (!owner) return;
+        [owner attemptStartPiPIfReadyForGeneration:generation deadline:deadline];
+    });
+}
+
+- (void)handlePiPStartFailureWithReason:(NSString *)reason {
+    [RuntimeDiagnostics.shared recordEvent:@"mpv_pip_failed" category:@"playback" fields:@{@"reason": reason ?: @"unknown"}];
+    self.pipStartRequested = NO;
+    self.pipStarting = NO;
+    self.pipFirstFrameEnqueued = NO;
+    [self teardownPictureInPictureResourcesRestoringMetal:YES];
+    [self runOnMain:^{
+        [NSNotificationCenter.defaultCenter postNotificationName:HostEnginePictureInPictureDidStopNotification
+                                                        object:self
+                                                      userInfo:@{@"failed": @YES, @"reason": reason ?: @"unknown"}];
     }];
 }
 
 - (void)stopPictureInPicture {
     if (self.pipController.isPictureInPictureActive) {
         [self.pipController stopPictureInPicture];
-    } else if (self.pipUsingSoftwareRenderContext) {
+    } else if (self.pipUsingSoftwareRenderContext || self.pipStartRequested || self.pipStarting) {
         [self teardownPictureInPictureResourcesRestoringMetal:YES];
     }
 }
@@ -2490,13 +2624,12 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     mpv_render_context *renderCtx = self.pipRenderContext;
     const CCTVMPVSymbolTable *syms = self.syms;
     CGSize srcSize = self.lastVideoSize;
-    BOOL forceFirst = self.pipFirstFramePending;
     [self.mpvLock unlock];
 
     // Teardown drains pipRenderQueue synchronously before calling render_context_free,
     // so invoking render_context_update/render here without mpvLock avoids deadlock.
     if (!renderCtx || !syms || !syms->render_context_render) return;
-    if (!forceFirst && syms->render_context_update) {
+    if (syms->render_context_update) {
         uint64_t flags = syms->render_context_update(renderCtx);
         if ((flags & CCTV_MPV_RENDER_UPDATE_FRAME) == 0) return;
     }
@@ -2543,14 +2676,24 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     void *baseAddr = CVPixelBufferGetBaseAddress(pixelBuffer);
     size_t stride = CVPixelBufferGetBytesPerRow(pixelBuffer);
     int swSize[2] = { targetW, targetH };
+    int noBlock = 0;
     cctv_mpv_render_param renderParams[] = {
         { CCTV_MPV_RENDER_PARAM_SW_SIZE, swSize },
-        { CCTV_MPV_RENDER_PARAM_SW_FORMAT, (void *)"bgra" },
+        { CCTV_MPV_RENDER_PARAM_SW_FORMAT, (void *)"bgr0" },
         { CCTV_MPV_RENDER_PARAM_SW_STRIDE, &stride },
         { CCTV_MPV_RENDER_PARAM_SW_POINTER, baseAddr },
+        { CCTV_MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &noBlock },
         { CCTV_MPV_RENDER_PARAM_INVALID, NULL }
     };
     int rc = syms->render_context_render(renderCtx, renderParams);
+    if (rc >= 0 && baseAddr) {
+        for (int y = 0; y < targetH; y++) {
+            uint32_t *row = (uint32_t *)((uint8_t *)baseAddr + (size_t)y * stride);
+            for (int x = 0; x < targetW; x++) {
+                row[x] |= 0xFF000000u;
+            }
+        }
+    }
     [self.mpvLock lock];
     self.pipFirstFramePending = NO;
     [self.mpvLock unlock];
@@ -2567,7 +2710,8 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         return;
     }
     CMSampleTimingInfo timing = kCMTimingInfoInvalid;
-    timing.presentationTimeStamp = CMTimeMakeWithSeconds(CACurrentMediaTime(), 600);
+    timing.duration = CMTimeMake(1, 30);
+    timing.presentationTimeStamp = layer.controlTimebase ? CMTimebaseGetTime(layer.controlTimebase) : CMTimeMakeWithSeconds(MAX(0.0, self.currentPosition), 600);
     CMSampleBufferRef sampleBuffer = NULL;
     OSStatus sbStatus = CMSampleBufferCreateReadyWithImageBuffer(kCFAllocatorDefault, pixelBuffer, formatDesc, &timing, &sampleBuffer);
     CFRelease(formatDesc);
@@ -2585,6 +2729,17 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     }
     [layer enqueueSampleBuffer:sampleBuffer];
     CFRelease(sampleBuffer);
+
+    if (!self.pipFirstFrameEnqueued) {
+        self.pipFirstFrameEnqueued = YES;
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            MediaPlaybackMPVAdapter *owner = weakSelf;
+            if (owner && owner.pipStartRequested) {
+                [owner attemptStartPiPIfReadyForGeneration:owner.pipStartGeneration deadline:(CACurrentMediaTime() + 2.0)];
+            }
+        });
+    }
 }
 
 - (void)teardownPictureInPictureResourcesRestoringMetal:(BOOL)restoreMetal {
@@ -2595,10 +2750,16 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     [self.mpvLock lock];
     mpv_render_context *renderCtx = self.pipRenderContext;
     self.pipRenderContext = NULL;
+    self.pipStartGeneration++;
+    self.pipStartRequested = NO;
+    self.pipStarting = NO;
+    self.pipFirstFrameEnqueued = NO;
     self.pipUsingSoftwareRenderContext = NO;
     self.pipFirstFramePending = NO;
     NSString *savedHwdec = self.savedHwdecBeforePiP;
     self.savedHwdecBeforePiP = nil;
+    NSString *savedVid = self.savedVidBeforePiP;
+    self.savedVidBeforePiP = nil;
     const CCTVMPVSymbolTable *syms = self.syms;
     mpv_handle *ctx = self.mpvHandle;
     [self.mpvLock unlock];
@@ -2609,9 +2770,6 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         dispatch_sync(renderQueue, ^{});
     }
 
-    if (renderCtx && syms && syms->render_context_free) {
-        syms->render_context_free(renderCtx);
-    }
     if (self.pipPixelBufferPool) {
         CVPixelBufferPoolRelease(self.pipPixelBufferPool);
         self.pipPixelBufferPool = NULL;
@@ -2629,32 +2787,82 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         if (NSThread.isMainThread) cleanLayer(); else dispatch_async(dispatch_get_main_queue(), cleanLayer);
     }
 
-    if (restoreMetal && ctx && syms && !self.destroyed && host_mpv_lifecycle_command_allowed(_lifecycle)) {
+    if (ctx && syms && !self.destroyed && host_mpv_lifecycle_command_allowed(_lifecycle)) {
         BOOL inBackground = (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground);
         __weak typeof(self) weakSelf = self;
         [self runOnCommandQueue:^{
             MediaPlaybackMPVAdapter *strongSelf = weakSelf;
-            if (!strongSelf || strongSelf.destroyed || !host_mpv_lifecycle_command_allowed(strongSelf->_lifecycle)) return;
-            [strongSelf.mpvLock lock];
-            mpv_handle *h = strongSelf.mpvHandle;
-            if (h) {
-                // 若关闭 PiP 时应用仍在后台，切回 gpu-next 前先设 vid=no，避免后台提交 Metal。
-                if (inBackground) {
-                    strongSelf.videoDisabledForBackground = YES;
-                    [strongSelf mpvSetPropertyString:h name:"vid" value:"no" operation:@"pipStopBackgroundGuard"];
+            if (strongSelf && !strongSelf.destroyed && host_mpv_lifecycle_command_allowed(strongSelf->_lifecycle)) {
+                [strongSelf.mpvLock lock];
+                mpv_handle *h = strongSelf.mpvHandle;
+                if (h) {
+                    // 先把 vo 切离 libmpv，再调用 render_context_free，避免 libmpv 丢弃视频轨道。
+                    if (restoreMetal && !inBackground) {
+                        if (savedHwdec.length) {
+                            [strongSelf mpvSetPropertyString:h name:"hwdec" value:savedHwdec.UTF8String operation:@"pipStopRestoreHW"];
+                        }
+                        if (strongSelf.metalLayer) {
+                            int64_t wid = (int64_t)(uintptr_t)(__bridge void *)strongSelf.metalLayer;
+                            [strongSelf mpvSetProperty:h name:"wid" format:MPV_FORMAT_INT64 value:&wid operation:@"pipStopRestoreWID"];
+                        }
+                        [strongSelf mpvSetPropertyString:h name:"vo" value:"gpu-next" operation:@"pipStopRestoreMetal"];
+                        NSString *restoreVid = (savedVid.length && ![savedVid isEqualToString:@"no"]) ? savedVid : @"auto";
+                        [strongSelf mpvSetPropertyString:h name:"vid" value:restoreVid.UTF8String operation:@"pipStopRestoreVid"];
+                    } else {
+                        if (inBackground) {
+                            strongSelf.videoDisabledForBackground = YES;
+                            [strongSelf mpvSetPropertyString:h name:"vid" value:"no" operation:@"pipStopBackgroundGuard"];
+                        }
+                        [strongSelf mpvSetPropertyString:h name:"vo" value:"null" operation:@"pipStopNullVO"];
+                        if (savedHwdec.length) {
+                            [strongSelf mpvSetPropertyString:h name:"hwdec" value:savedHwdec.UTF8String operation:@"pipStopRestoreHW"];
+                        }
+                    }
                 }
-                if (savedHwdec.length) {
-                    [strongSelf mpvSetPropertyString:h name:"hwdec" value:savedHwdec.UTF8String operation:@"pipStopRestoreHW"];
+                [strongSelf.mpvLock unlock];
+                if (renderCtx && syms->render_context_free) {
+                    syms->render_context_free(renderCtx);
                 }
-                [strongSelf mpvSetPropertyString:h name:"vo" value:"gpu-next" operation:@"pipStopRestoreMetal"];
+                if (restoreMetal && !inBackground) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        MediaPlaybackMPVAdapter *owner = weakSelf;
+                        if (!owner || owner.destroyed) return;
+                        [owner.metalView syncMetalDrawableMetrics];
+                        [owner syncRenderSurfaceGeometry];
+                    });
+                }
+            } else if (renderCtx && syms->render_context_free) {
+                syms->render_context_free(renderCtx);
             }
-            [strongSelf.mpvLock unlock];
         }];
+    } else if (renderCtx && syms && syms->render_context_free) {
+        syms->render_context_free(renderCtx);
     }
+}
+
+- (void)pictureInPictureControllerWillStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
+    (void)pictureInPictureController;
+    self.pipStarting = YES;
+    if (!self.pipUsingSoftwareRenderContext) {
+        [self activateSoftwareRenderContextForPiPWithGeneration:++self.pipStartGeneration triggerManualStart:NO];
+    }
+}
+
+- (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
+    (void)pictureInPictureController;
+    self.pipStarting = NO;
+    self.pipStartRequested = NO;
+    [self syncPiPTimebase];
+    [self.pipController invalidatePlaybackState];
+    [self runOnMain:^{
+        [NSNotificationCenter.defaultCenter postNotificationName:HostEnginePictureInPictureDidStartNotification object:self];
+    }];
 }
 
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
     (void)pictureInPictureController;
+    self.pipStarting = NO;
+    self.pipStartRequested = NO;
     [self teardownPictureInPictureResourcesRestoringMetal:YES];
     [self runOnMain:^{
         [NSNotificationCenter.defaultCenter postNotificationName:HostEnginePictureInPictureDidStopNotification object:self];
@@ -2663,11 +2871,7 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController failedToStartPictureInPictureWithError:(NSError *)error {
     (void)pictureInPictureController;
-    (void)error;
-    [self teardownPictureInPictureResourcesRestoringMetal:YES];
-    [self runOnMain:^{
-        [NSNotificationCenter.defaultCenter postNotificationName:HostEnginePictureInPictureDidStopNotification object:self];
-    }];
+    [self handlePiPStartFailureWithReason:(error.localizedDescription ?: @"pip_start_error")];
 }
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController setPlaying:(BOOL)playing {

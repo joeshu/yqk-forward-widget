@@ -14,6 +14,7 @@
 @end
 
 // This fixture exercises the render view and HTTP errors without entering PiP.
+NSNotificationName const HostEnginePictureInPictureDidStartNotification = @"CCTVHostEnginePictureInPictureDidStartNotification";
 NSNotificationName const HostEnginePictureInPictureDidStopNotification = @"CCTVHostEnginePictureInPictureDidStopNotification";
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wincomplete-implementation"
