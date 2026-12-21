@@ -2020,6 +2020,7 @@ typedef NS_ENUM(NSInteger, MediaContentMode) { MediaContentModeFeatured, MediaCo
 @property(nonatomic) BOOL siteSwitchInFlight;
 - (NSString *)effectiveProviderID;
 - (BOOL)isCurrentFeedSection:(NSDictionary *)section;
+- (CGFloat)categoryBarTargetHeight;
 - (void)recordPreviousSiteForRollback;
 - (void)updateSiteSwitchBannerTitle:(nullable NSString *)title loading:(BOOL)loading showRollback:(BOOL)showRollback;
 - (void)rollbackToPreviousSite;
@@ -2035,6 +2036,9 @@ typedef NS_ENUM(NSInteger, MediaContentMode) { MediaContentModeFeatured, MediaCo
 -  (void)chooseProvider;
 @end
 @implementation MediaBrowserViewController
+- (CGFloat)categoryBarTargetHeight {
+    return UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory) ? 52.0 : 44.0;
+}
 - (NSString *)effectiveProviderID {
     if([self.provider isKindOfClass:NSString.class]&&self.provider.length)return self.provider;
     if([self.homeResultProvider isKindOfClass:NSString.class]&&self.homeResultProvider.length)return self.homeResultProvider;
@@ -2153,7 +2157,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     CGFloat navInflation=MAX(0.0,self.view.safeAreaInsets.top-stableTop);
     CGFloat rawCategoryBottom=CGRectGetMaxY(self.categoryScroll.frame);
     if(navInflation>0.5&&rawCategoryBottom>stableTop+108.0)rawCategoryBottom-=navInflation;
-    CGFloat deterministicCategoryBottom=self.categoryScroll.hidden?(stableTop+48.0):(stableTop+4.0+44.0+6.0+MAX(44.0,CGRectGetHeight(self.categoryScroll.bounds)));
+    CGFloat deterministicCategoryBottom=self.categoryScroll.hidden?(stableTop+48.0):(stableTop+4.0+44.0+6.0+MIN(60.0,MAX(44.0,CGRectGetHeight(self.categoryScroll.bounds))));
     CGFloat effectiveCategoryBottom=rawCategoryBottom>0?MIN(rawCategoryBottom,deterministicCategoryBottom):deterministicCategoryBottom;
     CGFloat overlay=MAX(self.view.safeAreaInsets.top+54,CGRectGetMaxY(self.categoryScroll.frame)+6);
     overlay=MAX(stableTop+54,effectiveCategoryBottom+6);
@@ -2284,6 +2288,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     }
     if(previousTraitCollection && ![previousTraitCollection.preferredContentSizeCategory isEqualToString:self.traitCollection.preferredContentSizeCategory]){
         for(UIButton *button in self.categories.arrangedSubviews)MediaBrowserApplyScaledPillFont(button);
+        self.categoryScrollHeightConstraint.constant=self.categoryScroll.hidden?0:[self categoryBarTargetHeight];
         [self updateHomeGridLayout];
     }
 }
@@ -2326,8 +2331,10 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     self.sourceSelectButton=[self selectionButtonWithSymbol:@"square.stack.3d.up" identifier:@"media-source-selector" action:@selector(chooseResource)];self.providerSelectButton=[self selectionButtonWithSymbol:@"globe" identifier:@"media-provider-selector" action:@selector(chooseProvider)];
     [self.selectionRow addArrangedSubview:self.sourceSelectButton];[self.selectionRow addArrangedSubview:self.providerSelectButton];
     self.homeMenuButton=[self homeToolbarButtonWithSymbol:@"person.crop.circle" identifier:@"media-my-button" label:@"我的收藏、历史与本地媒体" action:NULL];self.homeMenuButton.menu=[self homeActionsMenu];self.homeMenuButton.showsMenuAsPrimaryAction=YES;[self.selectionRow addArrangedSubview:self.homeMenuButton];
-    self.categoryScroll=[UIScrollView new];self.categoryScroll.translatesAutoresizingMaskIntoConstraints=NO;self.categoryScroll.showsHorizontalScrollIndicator=NO;self.categoryScroll.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.categoryScroll.contentInset=UIEdgeInsetsMake(0,0,0,14);[self.view addSubview:self.categoryScroll];
-    self.categories=[UIStackView new];self.categories.translatesAutoresizingMaskIntoConstraints=NO;self.categories.axis=UILayoutConstraintAxisHorizontal;self.categories.alignment=UIStackViewAlignmentCenter;self.categories.spacing=8;[self.categoryScroll addSubview:self.categories];self.categoryScrollHeightConstraint=[self.categoryScroll.heightAnchor constraintGreaterThanOrEqualToConstant:0];
+    self.categoryScroll=[UIScrollView new];self.categoryScroll.translatesAutoresizingMaskIntoConstraints=NO;self.categoryScroll.showsHorizontalScrollIndicator=NO;self.categoryScroll.clipsToBounds=YES;self.categoryScroll.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.categoryScroll.contentInset=UIEdgeInsetsMake(0,0,0,14);[self.view addSubview:self.categoryScroll];
+    self.categories=[UIStackView new];self.categories.translatesAutoresizingMaskIntoConstraints=NO;self.categories.axis=UILayoutConstraintAxisHorizontal;self.categories.alignment=UIStackViewAlignmentCenter;self.categories.spacing=8;[self.categoryScroll addSubview:self.categories];self.categoryScrollHeightConstraint=[self.categoryScroll.heightAnchor constraintEqualToConstant:0];
+    NSLayoutConstraint *categoryContentHeight=[self.categoryScroll.contentLayoutGuide.heightAnchor constraintEqualToAnchor:self.categoryScroll.frameLayoutGuide.heightAnchor];
+    categoryContentHeight.priority=UILayoutPriorityDefaultHigh;
     self.floatingHomeSearchButton=[self floatingButtonWithSymbol:@"magnifyingglass" identifier:@"media-home-floating-search" action:@selector(openGlobalSearch)];self.floatingHomeSearchButton.accessibilityLabel=@"搜索影视";self.floatingHomeSearchButton.backgroundColor=UIColor.clearColor;
     self.floatingHomeSearchButton.tintColor=HostAccent();
     self.floatingHomeSearchButton.layer.borderWidth=0;
@@ -2354,7 +2361,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
         [feed.topAnchor constraintEqualToAnchor:self.view.topAnchor],[feed.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],[feed.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],[feed.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         (self.selectionRowTopConstraint=[self.selectionRow.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:4]),[self.selectionRow.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:14],[self.selectionRow.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-14],[self.selectionRow.heightAnchor constraintEqualToConstant:44],
         [self.sourceSelectButton.widthAnchor constraintEqualToAnchor:self.providerSelectButton.widthAnchor multiplier:1.15],[self.sourceSelectButton.heightAnchor constraintEqualToConstant:44],[self.providerSelectButton.heightAnchor constraintEqualToConstant:44],[self.homeMenuButton.widthAnchor constraintEqualToConstant:44],[self.homeMenuButton.heightAnchor constraintEqualToConstant:44],
-        [self.categoryScroll.topAnchor constraintEqualToAnchor:self.selectionRow.bottomAnchor constant:6],[self.categoryScroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],[self.categoryScroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],self.categoryScrollHeightConstraint,
+        [self.categoryScroll.topAnchor constraintEqualToAnchor:self.selectionRow.bottomAnchor constant:6],[self.categoryScroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],[self.categoryScroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],self.categoryScrollHeightConstraint,categoryContentHeight,
         [self.categories.leadingAnchor constraintEqualToAnchor:self.categoryScroll.contentLayoutGuide.leadingAnchor constant:14],[self.categories.trailingAnchor constraintEqualToAnchor:self.categoryScroll.contentLayoutGuide.trailingAnchor constant:-14],[self.categories.topAnchor constraintEqualToAnchor:self.categoryScroll.contentLayoutGuide.topAnchor],[self.categories.bottomAnchor constraintEqualToAnchor:self.categoryScroll.contentLayoutGuide.bottomAnchor],[self.categories.heightAnchor constraintGreaterThanOrEqualToConstant:44],
         [quickBar.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],
         self.floatingSearchBottomConstraint,[quickBar.heightAnchor constraintEqualToConstant:48],
@@ -2454,7 +2461,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
 - (BOOL)isHomeMode {return self.contentMode==MediaContentModeFeatured;}
 - (void)setHomeMode:(BOOL)homeMode {self.contentMode=homeMode?MediaContentModeFeatured:MediaContentModeCategory;}
 - (void)setBrowseControlsHidden:(BOOL)hidden {
-    self.navigationItem.searchController=nil;self.navigationItem.rightBarButtonItems=nil;self.navigationItem.prompt=nil;self.grid.hidden=NO;self.categoryScroll.hidden=self.categories.arrangedSubviews.count==0;self.categoryScrollHeightConstraint.constant=self.categoryScroll.hidden?0:44;[self updateMediaFeedInsets];[self.grid reloadData];
+    self.navigationItem.searchController=nil;self.navigationItem.rightBarButtonItems=nil;self.navigationItem.prompt=nil;self.grid.hidden=NO;self.categoryScroll.hidden=self.categories.arrangedSubviews.count==0;self.categoryScrollHeightConstraint.constant=self.categoryScroll.hidden?0:[self categoryBarTargetHeight];[self updateMediaFeedInsets];[self.grid reloadData];
 }
 - (void)toggleHomeBrowse {[self showHome:YES];}
 - (void)notifyDisplayModeChanged {if(self.onDisplayModeChanged)self.onDisplayModeChanged(self.homeMode);}
@@ -3178,7 +3185,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
             button.accessibilityHint=@"选中后再次轻点可筛选";
         }
         [button addTarget:self action:@selector(selectCategory:) forControlEvents:UIControlEventTouchUpInside];[self.categories addArrangedSubview:button];}
-    BOOL hasCategories=self.categories.arrangedSubviews.count>0&&[MediaHomeEnabledModules() containsObject:@"catalog"];self.categoryScrollHeightConstraint.constant=hasCategories?44:0;self.categoryScroll.hidden=!hasCategories;
+    BOOL hasCategories=self.categories.arrangedSubviews.count>0&&[MediaHomeEnabledModules() containsObject:@"catalog"];self.categoryScrollHeightConstraint.constant=hasCategories?[self categoryBarTargetHeight]:0;self.categoryScroll.hidden=!hasCategories;
     for(UIButton *button in self.categories.arrangedSubviews){BOOL selected=[button.accessibilityIdentifier isEqual:@"__featured__"]?!self.category.length:[button.accessibilityIdentifier isEqual:self.category];[button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;HostStylePillButton(button,selected);HostRefineChoice(button,selected,NO);MediaBrowserApplyScaledPillFont(button);button.layer.cornerRadius=17;[button setTitleColor:selected?HostOnAccent():HostSecondaryText() forState:UIControlStateNormal];if(selected){button.backgroundColor=HostAccent();HostSetLayerBorderColor(button,HostAccent());}button.accessibilityTraits=UIAccessibilityTraitButton|(selected?UIAccessibilityTraitSelected:0);}
     NSMutableArray<NSString *> *prefetchPosters=[NSMutableArray arrayWithCapacity:6];
     for(NSDictionary *row in self.items){if(prefetchPosters.count>=6)break;NSString *p=[row[@"poster"] isKindOfClass:NSString.class]?row[@"poster"]:([row[@"vod_pic"] isKindOfClass:NSString.class]?row[@"vod_pic"]:@"");if(p.length)[prefetchPosters addObject:p];}

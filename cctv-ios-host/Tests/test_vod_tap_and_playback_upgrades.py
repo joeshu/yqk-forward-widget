@@ -78,6 +78,23 @@ class VODTapAndPlaybackUpgradesTests(unittest.TestCase):
         self.assertIn('[self showPersistentFeedback:@"▶▶ 2.0× 倍速播放中"];', drama)
         self.assertIn('下集已预载', drama)
 
+    def test_category_scroll_uses_exact_height_constraint_never_covering_feed(self):
+        browser = read_source("MediaBrowserViewController.m")
+        self.assertIn(
+            "self.categoryScrollHeightConstraint=[self.categoryScroll.heightAnchor constraintEqualToConstant:0];",
+            browser,
+        )
+        self.assertNotIn(
+            "self.categoryScroll.heightAnchor constraintGreaterThanOrEqualToConstant:",
+            browser,
+        )
+        self.assertIn("self.categoryScroll.clipsToBounds=YES;", browser)
+        self.assertIn("- (CGFloat)categoryBarTargetHeight {", browser)
+        self.assertIn(
+            "self.categoryScroll.contentLayoutGuide.heightAnchor constraintEqualToAnchor:self.categoryScroll.frameLayoutGuide.heightAnchor",
+            browser,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
