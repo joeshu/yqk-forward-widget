@@ -1,5 +1,6 @@
 #import "MediaGlobalSearchViewController.h"
 #import "HostEmptyStateView.h"
+#import "HostSkeletonView.h"
 #import "MediaAPIClient.h"
 #import "LocalServiceReadiness.h"
 #import "HostTheme.h"
@@ -119,6 +120,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
 @property(nonatomic) BOOL resultLimitReached;
 @property(nonatomic,copy) NSString *keyword;
 @property(nonatomic,copy) NSArray<NSString *> *searchHistory;
+@property(nonatomic,strong) HostSkeletonView *searchSkeletonView;
 - (void)updateFilters;
 - (NSArray *)visibleEntriesForSection:(NSInteger)section;
 - (void)restoreOffset:(CGPoint)offset;
@@ -127,6 +129,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
 - (void)sortPendingSectionsByHealth;
 - (void)showSearchHistory;
 - (void)updateEmptyState;
+- (void)updateSearchBackdropState;
 - (void)rememberSearchKeyword:(NSString *)keyword;
 - (void)changeSearchScope:(UISegmentedControl *)sender;
 - (void)updateSearchScopePresentation;
@@ -266,6 +269,26 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
 - (void)updateEmptyState {
     if(self.sources.count){self.tableView.backgroundView=nil;return;}
     self.tableView.backgroundView=[HostEmptyStateView emptyStateViewWithTitle:@"尚未导入影视资源" subtitle:@"请先到资源页导入影视包，再回来搜索" symbol:@"tray"];((HostEmptyStateView *)self.tableView.backgroundView).accessibilityIdentifier=@"media-global-search-empty";
+}
+
+- (void)updateSearchBackdropState {
+    if(!self.sources.count){[self.searchSkeletonView stopAnimating];[self updateEmptyState];return;}
+    if(self.searching&&self.resultCount==0&&!self.rows.count){
+        if(!self.searchSkeletonView){
+            self.searchSkeletonView=[[HostSkeletonView alloc] initWithStyle:HostSkeletonStyleList];
+            self.searchSkeletonView.accessibilityIdentifier=@"media-global-search-skeleton";
+        }
+        self.tableView.backgroundView=self.searchSkeletonView;
+        [self.searchSkeletonView startAnimating];
+        return;
+    }
+    [self.searchSkeletonView stopAnimating];
+    if(!self.searching&&self.keyword.length&&self.resultCount==0&&self.scheduledCount>0&&self.completedCount>=self.scheduledCount){
+        self.tableView.backgroundView=[HostEmptyStateView emptyStateViewWithTitle:@"未找到相关影片" subtitle:@"可尝试更换关键词或切换至「可用来源」扩大搜索范围" symbol:@"magnifyingglass"];
+        ((HostEmptyStateView *)self.tableView.backgroundView).accessibilityIdentifier=@"media-global-search-no-results";
+        return;
+    }
+    self.tableView.backgroundView=nil;
 }
 
 - (void)viewDidLayoutSubviews {
@@ -885,6 +908,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
     NSString *mode = self.retrySections.count ? @"重试失败来源 · " : @"";
     self.progressLabel.text = [NSString stringWithFormat:@"%@已完成 %lu / %lu 个资源 · 同时搜索 %lu 个 · 排队 %lu 个 · 找到 %lu 条", mode, (unsigned long)self.completedCount, (unsigned long)denominator, (unsigned long)active, (unsigned long)queued, (unsigned long)self.resultCount];
     if(stations)self.progressLabel.text=[self.progressLabel.text stringByAppendingFormat:@" · 站点 %lu / %lu",(unsigned long)finishedStations,(unsigned long)stations];
+    [self updateSearchBackdropState];
 }
 
 - (void)reloadSection:(NSUInteger)section {

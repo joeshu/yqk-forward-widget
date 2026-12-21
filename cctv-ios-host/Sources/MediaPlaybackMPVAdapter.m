@@ -373,6 +373,8 @@ enum {
 @property (nonatomic) BOOL pipStarting;
 @property (nonatomic) BOOL pipFirstFrameEnqueued;
 @property (nonatomic) NSUInteger pipStartGeneration;
+@property (atomic) BOOL pipBackgroundPowerSaving;
+@property (nonatomic) NSUInteger pipFrameTickCount;
 @property (nonatomic, copy, nullable) NSString *savedVidBeforePiP;
 @property (nonatomic) MediaPlaybackCicadaAdapterState state;
 @property (nonatomic) NSTimeInterval currentPosition;
@@ -639,6 +641,9 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     }
     if (self.pipUsingSoftwareRenderContext &&
         (self.pipController.isPictureInPictureActive || self.pipStarting || self.pipStartRequested || [note.name isEqualToString:UIApplicationWillResignActiveNotification])) {
+        if ([note.name isEqualToString:UIApplicationDidEnterBackgroundNotification]) {
+            self.pipBackgroundPowerSaving = YES;
+        }
         return;
     }
     self.videoDisabledForBackground = YES;
@@ -676,6 +681,7 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
 
 - (void)handleApplicationDidBecomeActive:(NSNotification *)note {
     (void)note;
+    self.pipBackgroundPowerSaving = NO;
     if (self.destroyed || !self.videoDisabledForBackground) return;
     self.videoDisabledForBackground = NO;
     if (!host_mpv_lifecycle_command_allowed(_lifecycle)) return;
@@ -2620,6 +2626,12 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     AVSampleBufferDisplayLayer *layer = self.pipDisplayLayer;
     if (!layer || !layer.isReadyForMoreMediaData) return;
 
+    BOOL powerSave = self.pipBackgroundPowerSaving;
+    self.pipFrameTickCount++;
+    if (powerSave && !self.pipFirstFramePending && (self.pipFrameTickCount % 4 == 0)) {
+        return;
+    }
+
     [self.mpvLock lock];
     mpv_render_context *renderCtx = self.pipRenderContext;
     const CCTVMPVSymbolTable *syms = self.syms;
@@ -2634,15 +2646,17 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         if ((flags & CCTV_MPV_RENDER_UPDATE_FRAME) == 0) return;
     }
 
+    int maxW = powerSave ? 854 : 1280;
+    int maxH = powerSave ? 480 : 720;
     int targetW = (int)llround(srcSize.width > 0 ? srcSize.width : 640);
     int targetH = (int)llround(srcSize.height > 0 ? srcSize.height : 360);
-    if (targetW > 1280) {
-        targetH = (int)llround((double)targetH * (1280.0 / (double)targetW));
-        targetW = 1280;
+    if (targetW > maxW) {
+        targetH = (int)llround((double)targetH * ((double)maxW / (double)targetW));
+        targetW = maxW;
     }
-    if (targetH > 720) {
-        targetW = (int)llround((double)targetW * (720.0 / (double)targetH));
-        targetH = 720;
+    if (targetH > maxH) {
+        targetW = (int)llround((double)targetW * ((double)maxH / (double)targetH));
+        targetH = maxH;
     }
     targetW = MAX(64, (targetW & ~1));
     targetH = MAX(64, (targetH & ~1));

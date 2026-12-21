@@ -33,6 +33,11 @@ static const void *kHostPlayerControllerPiPActiveKey = &kHostPlayerControllerPiP
     return [defaults objectForKey:@"autoPiP"] ? [defaults boolForKey:@"autoPiP"] : NO;
 }
 
++ (BOOL)preferLowPowerAVPlayerPiPEnabled {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    return [defaults boolForKey:@"cctv.preferLowPowerAVPlayerPiP.v1"];
+}
+
 + (void)configureAutoPictureInPictureForPlayerController:(nullable AVPlayerViewController *)playerController {
     if (!playerController) return;
     playerController.allowsPictureInPicturePlayback = YES;
@@ -147,6 +152,14 @@ static const void *kHostPlayerControllerPiPActiveKey = &kHostPlayerControllerPiP
         if ([engine respondsToSelector:@selector(isPictureInPictureSupported)] && [engine isPictureInPictureSupported]) {
             if ([engine respondsToSelector:@selector(isPictureInPictureActive)] && [engine isPictureInPictureActive]) {
                 if ([engine respondsToSelector:@selector(stopPictureInPicture)]) [engine stopPictureInPicture];
+                return YES;
+            }
+            if ([engine isKindOfClass:MediaPlaybackMPVAdapter.class] &&
+                [self preferLowPowerAVPlayerPiPEnabled] &&
+                [self resultSupportsAVPlayerForPiP:result] &&
+                onCicadaFallback) {
+                [self markPendingPiPAfterSwitchForOwner:owner];
+                onCicadaFallback();
                 return YES;
             }
             if ([engine respondsToSelector:@selector(startPictureInPicture)]) {

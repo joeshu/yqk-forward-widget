@@ -16,6 +16,8 @@ static const void *kLiveVolumeViewKey = &kLiveVolumeViewKey;
 static const void *kLivePanStartVolKey = &kLivePanStartVolKey;
 static const void *kLivePanHandledKey = &kLivePanHandledKey;
 static const void *kLiveGesturesInstalledKey = &kLiveGesturesInstalledKey;
+static const void *kLiveFailedChannelTimesKey = &kLiveFailedChannelTimesKey;
+static const void *kLiveZapSnapshotViewKey = &kLiveZapSnapshotViewKey;
 
 @interface RootViewController (LiveEngineWave3Internal)
 - (NSDictionary<NSString *, id> *)liveStatsSnapshot;
@@ -28,6 +30,12 @@ static const void *kLiveGesturesInstalledKey = &kLiveGesturesInstalledKey;
 - (void)zapLiveChannelByOffset:(NSInteger)offset;
 - (void)presentLiveDLNACastPicker;
 - (NSDictionary *)channelOverrideForChannelID:(NSString *)channelID;
+- (NSMutableDictionary<NSString *, NSNumber *> *)liveFailedChannelTimestamps;
+- (void)recordLiveChannelFailureForID:(nullable NSString *)channelID;
+- (void)clearLiveChannelFailureForID:(nullable NSString *)channelID;
+- (BOOL)isRecentlyFailedLiveChannelID:(nullable NSString *)channelID;
+- (void)captureLiveZapSnapshotIfPossible;
+- (void)dismissLiveZapSnapshotAnimated:(BOOL)animated;
 @end
 
 @implementation RootViewController (LiveEngine)
@@ -57,6 +65,8 @@ static const void *kLiveGesturesInstalledKey = &kLiveGesturesInstalledKey;
     if([adapter respondsToSelector:@selector(applyVideoGravity:)])[adapter applyVideoGravity:liveGravity];
     [self installLiveStatsHUDIfNeeded];
     [self installLiveGestureEnhancementsIfNeeded];
+    [self clearLiveChannelFailureForID:self.channelID];
+    [self dismissLiveZapSnapshotAnimated:YES];
     [self recordStartupStage:@"frame"];[self endPlaybackPriority];[self updateNowPlaying];[self startLiveQualityBadgeTimer];
 }
 - (void)cicadaAdapter:(id)adapter didUpdateLoading:(BOOL)loading progress:(float)progress {
@@ -108,6 +118,8 @@ static const void *kLiveGesturesInstalledKey = &kLiveGesturesInstalledKey;
 }
 - (void)cicadaAdapter:(id)adapter didFailWithError:(NSError *)error {
     if(adapter!=self.remoteAdapter)return;
+    if(!self.remoteCatchupActive)[self recordLiveChannelFailureForID:self.channelID];
+    [self dismissLiveZapSnapshotAnimated:NO];
     BOOL reconnect=self.remotePlaybackWanted && [adapter isKindOfClass:MediaPlaybackMPVAdapter.class];
     if(reconnect && (!self.liveRecoveryBegan||![self.liveRecoveryTrace isEqual:self.currentPlaybackTraceID])){
         self.liveRecoveryBegan=CACurrentMediaTime();
@@ -329,6 +341,67 @@ static const void *kLiveGesturesInstalledKey = &kLiveGesturesInstalledKey;
     }];
 }
 
+- (NSMutableDictionary<NSString *, NSNumber *> *)liveFailedChannelTimestamps {
+    NSMutableDictionary<NSString *, NSNumber *> *dict=objc_getAssociatedObject(self, kLiveFailedChannelTimesKey);
+    if(!dict){
+        dict=[NSMutableDictionary dictionary];
+        objc_setAssociatedObject(self, kLiveFailedChannelTimesKey, dict, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return dict;
+}
+
+- (void)recordLiveChannelFailureForID:(nullable NSString *)channelID {
+    if(!channelID.length)return;
+    [self liveFailedChannelTimestamps][channelID]=@(CACurrentMediaTime());
+}
+
+- (void)clearLiveChannelFailureForID:(nullable NSString *)channelID {
+    if(!channelID.length)return;
+    [[self liveFailedChannelTimestamps] removeObjectForKey:channelID];
+}
+
+- (BOOL)isRecentlyFailedLiveChannelID:(nullable NSString *)channelID {
+    if(!channelID.length)return NO;
+    NSNumber *ts=[self liveFailedChannelTimestamps][channelID];
+    if(!ts)return NO;
+    if(CACurrentMediaTime()-ts.doubleValue>45.0){
+        [[self liveFailedChannelTimestamps] removeObjectForKey:channelID];
+        return NO;
+    }
+    return YES;
+}
+
+- (void)captureLiveZapSnapshotIfPossible {
+    if(!self.playerBox||!self.playerBox.window||!self.firstRender||UIAccessibilityIsReduceMotionEnabled())return;
+    [self dismissLiveZapSnapshotAnimated:NO];
+    UIView *snap=[self.playerBox snapshotViewAfterScreenUpdates:NO];
+    if(!snap)return;
+    snap.frame=self.playerBox.bounds;
+    snap.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    snap.userInteractionEnabled=NO;
+    snap.accessibilityIdentifier=@"live-zap-snapshot";
+    [self.playerBox insertSubview:snap atIndex:1];
+    objc_setAssociatedObject(self, kLiveZapSnapshotViewKey, snap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak typeof(self) weakSelf=self;
+    __weak UIView *weakSnap=snap;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1400*NSEC_PER_MSEC)),dispatch_get_main_queue(),^{
+        RootViewController *owner=weakSelf;
+        if(!owner||objc_getAssociatedObject(owner, kLiveZapSnapshotViewKey)!=weakSnap)return;
+        [owner dismissLiveZapSnapshotAnimated:YES];
+    });
+}
+
+- (void)dismissLiveZapSnapshotAnimated:(BOOL)animated {
+    UIView *snap=objc_getAssociatedObject(self, kLiveZapSnapshotViewKey);
+    if(!snap)return;
+    objc_setAssociatedObject(self, kLiveZapSnapshotViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if(animated&&!UIAccessibilityIsReduceMotionEnabled()){
+        [UIView animateWithDuration:0.20 animations:^{ snap.alpha=0.0; } completion:^(__unused BOOL finished){ [snap removeFromSuperview]; }];
+    } else {
+        [snap removeFromSuperview];
+    }
+}
+
 - (void)zapLiveChannelByOffset:(NSInteger)offset {
     NSArray<NSDictionary *> *list=self.allChannels?:@[];
     if(list.count<2||offset==0)return;
@@ -337,10 +410,26 @@ static const void *kLiveGesturesInstalledKey = &kLiveGesturesInstalledKey;
         if([[list[i][@"id"] description] isEqualToString:self.channelID?:@""]){current=(NSInteger)i;break;}
     }
     if(current<0)current=0;
-    NSInteger next=(current+offset+(NSInteger)list.count)%(NSInteger)list.count;
+    NSInteger step=offset>0?1:-1;
+    NSInteger fallback=(current+offset+(NSInteger)list.count)%(NSInteger)list.count;
+    NSInteger chosen=fallback;
+    NSUInteger skipped=0;
+    for(NSUInteger attempt=0;attempt<list.count-1;attempt++){
+        NSInteger candidate=(current+offset+(NSInteger)attempt*step+(NSInteger)list.count*4)%(NSInteger)list.count;
+        if(candidate==current)continue;
+        NSString *candID=[list[(NSUInteger)candidate][@"id"] description]?:@"";
+        if(![self isRecentlyFailedLiveChannelID:candID]){
+            chosen=candidate;
+            break;
+        }
+        skipped++;
+    }
+    [self captureLiveZapSnapshotIfPossible];
     HostHapticSelection();
-    [self playChannel:list[(NSUInteger)next] route:nil];
-    [self showLiveFeedbackPill:[NSString stringWithFormat:@"切换至 %@",[list[(NSUInteger)next][@"name"] description]?:@"频道"]];
+    [self playChannel:list[(NSUInteger)chosen] route:nil];
+    NSString *name=[list[(NSUInteger)chosen][@"name"] description]?:@"频道";
+    NSString *toast=skipped>0?[NSString stringWithFormat:@"切换至 %@（已跳过异常频道）",name]:[NSString stringWithFormat:@"切换至 %@",name];
+    [self showLiveFeedbackPill:toast];
 }
 
 - (void)showLiveFeedbackPill:(NSString *)text {

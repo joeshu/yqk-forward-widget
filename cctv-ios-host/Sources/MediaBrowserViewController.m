@@ -706,7 +706,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
 - (void)viewDidDisappear:(BOOL)animated {[super viewDidDisappear:animated];[self.scrollView.refreshControl endRefreshing];BOOL pipOn=[self.inlinePlaybackController isPictureInPictureActive];if(!pipOn)[self.inlinePlaybackController pauseForBackground];if(self.isMovingFromParentViewController){self.generation++;[self.client cancel];[self invalidatePreResolvedResult];if(!pipOn)[self teardownInlinePlayback];}}
 - (void)scrollToEpisodes {CGRect rect=[self.episodeTitle convertRect:self.episodeTitle.bounds toView:self.scrollView];CGFloat y=MAX(-self.scrollView.adjustedContentInset.top,rect.origin.y-12);[self.scrollView setContentOffset:CGPointMake(0,y) animated:YES];}
 - (void)showTemporaryStatus:(NSString *)text {self.status.text=text;self.status.hidden=NO;__weak typeof(self) weakSelf=self;dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{MediaDetailViewController *owner=weakSelf;if(!owner)return;if([owner.status.text isEqualToString:text])owner.status.hidden=YES;});}
-- (void)copyTitle {NSString *name=[self safeDetailString:self.detail[@"name"]];if(!name.length)name=[self safeDetailString:self.item[@"name"]];if(!name.length){[self showTemporaryStatus:@"没有可复制的片名"];return;}UIPasteboard.generalPasteboard.string=name;[self showTemporaryStatus:@"片名已复制"];}
+- (void)copyTitle {NSString *name=[self safeDetailString:self.detail[@"name"]];if(!name.length)name=[self safeDetailString:self.item[@"name"]];if(!name.length){[self showTemporaryStatus:@"没有可复制的片名"];return;}UIPasteboard.generalPasteboard.string=name;HostHapticSelection();[HostToastHUD showText:@"已复制片名" inView:self.view];[self showTemporaryStatus:@"片名已复制"];}
 - (void)shareTitle {NSString *name=[self.detail[@"name"] isKindOfClass:NSString.class]?self.detail[@"name"]:([self.item[@"name"] isKindOfClass:NSString.class]?self.item[@"name"]:@"影片");NSMutableArray *parts=[NSMutableArray arrayWithObject:name];NSString *metadata=[self metadataSummary];if(metadata.length)[parts addObject:metadata];NSString *text=[parts componentsJoinedByString:@" · "];UIActivityViewController *share=[[UIActivityViewController alloc] initWithActivityItems:@[text] applicationActivities:nil];UIPopoverPresentationController *popover=share.popoverPresentationController;if(popover){popover.sourceView=self.view;popover.sourceRect=CGRectMake(CGRectGetMidX(self.view.bounds),CGRectGetMidY(self.view.bounds),1,1);} [self presentViewController:share animated:YES completion:nil];}
 - (NSString *)posterURL {
     NSArray *keys=@[@"banner",@"vod_pic_slide",@"poster",@"pic",@"vod_pic",@"cover",@"cover_url",@"coverUrl",@"image",@"img",@"thumbnail",@"thumb",@"poster_url",@"posterUrl"];
@@ -1029,6 +1029,16 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     if(director.length&&![@[@"url",@"null",@"未知",@"[object object]",@"[object array]"] containsObject:director.lowercaseString]&&![director.lowercaseString containsString:@"[object "])[info addObject:[NSString stringWithFormat:@"导演：%@",director]];
     NSString *actor=[self.detail[@"actor"] isKindOfClass:NSString.class]?[[self safeDetailString:self.detail[@"actor"]] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]:@"";
     if(actor.length&&actor.length<=60&&![@[@"url",@"null",@"未知",@"[object object]",@"[object array]"] containsObject:actor.lowercaseString]&&![actor.lowercaseString containsString:@"[object "]&&(!synopsis.length||![synopsis containsString:actor]))[info addObject:[NSString stringWithFormat:@"主演：%@",actor]];
+    NSString *sourceID=[self.source[@"id"] isKindOfClass:NSString.class]?self.source[@"id"]:@"";
+    NSString *sourceName=[self.source[@"name"] isKindOfClass:NSString.class]?self.source[@"name"]:@"";
+    if(sourceID.length){
+        NSTimeInterval avgLatency=[MediaSourceHealthStore.shared averageLatencyForSourceID:sourceID];
+        BOOL deprioritized=[MediaSourceHealthStore.shared isDeprioritizedSourceID:sourceID];
+        if(avgLatency>0||deprioritized){
+            NSString *speedText=deprioritized?@"响应较慢":[NSString stringWithFormat:@"约 %.0fms",avgLatency*1000.0];
+            [info addObject:[NSString stringWithFormat:@"站点：%@ · %@",sourceName.length?sourceName:@"当前站点",speedText]];
+        }
+    }
     self.metadataLabel.text=[info componentsJoinedByString:@"\n"];
     self.metadataLabel.hidden=(info.count==0);
     if(synopsis.length>1200){NSRange safeRange=[synopsis rangeOfComposedCharacterSequencesForRange:NSMakeRange(0,1200)];synopsis=[[synopsis substringWithRange:safeRange] stringByAppendingString:@"…"];}self.descriptionLabel.text=synopsis.length?synopsis:@"暂无简介";self.descriptionToggle.hidden=synopsis.length<120;self.descriptionLabel.numberOfLines=self.descriptionExpanded?0:3;[self updateFavoriteButton];
@@ -1057,8 +1067,11 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
 // Favorites retain the legacy cctv.mediaFavorites.v1 payload and key format.
 - (void)toggleFavorite {
     NSString *key=[self favoriteKey];
-    if(HostLibraryStore.shared.mediaFavorites[key])[HostLibraryStore.shared removeMediaFavoriteWithKey:key];else [HostLibraryStore.shared upsertMediaFavoriteWithKey:key payload:@{@"sourceID":self.source[@"id"]?:@"",@"sourceName":self.source[@"name"]?:@"",@"provider":self.provider?:@"",@"item":self.item?:@{}}]; // M12：行级收藏写入，不整表重写
+    BOOL removed=(HostLibraryStore.shared.mediaFavorites[key]!=nil);
+    if(removed)[HostLibraryStore.shared removeMediaFavoriteWithKey:key];else [HostLibraryStore.shared upsertMediaFavoriteWithKey:key payload:@{@"sourceID":self.source[@"id"]?:@"",@"sourceName":self.source[@"name"]?:@"",@"provider":self.provider?:@"",@"item":self.item?:@{}}]; // M12：行级收藏写入，不整表重写
+    HostHapticSelection();
     [self updateFavoriteButton];
+    [HostToastHUD showText:removed?@"已取消收藏":@"已加入收藏" inView:self.view];
 }
 - (void)toggleDescription {self.descriptionExpanded=!self.descriptionExpanded;self.descriptionLabel.numberOfLines=self.descriptionExpanded?0:3;[self.descriptionToggle setTitle:self.descriptionExpanded?@"收起简介":@"展开简介" forState:UIControlStateNormal];}
 - (void)handleEpisodeLayoutStyleDidChange {
@@ -1997,6 +2010,19 @@ typedef NS_ENUM(NSInteger, MediaContentMode) { MediaContentModeFeatured, MediaCo
 - (void)showMessage:(NSString *)message loading:(BOOL)loading;
 - (void)loadCapabilities;
 - (void)loadListing:(BOOL)append;
+@property(nonatomic,copy) NSDictionary *previousSiteSource;
+@property(nonatomic,copy) NSString *previousSiteProvider;
+@property(nonatomic,copy) NSString *previousSiteCatalogID;
+@property(nonatomic,strong) UIView *siteSwitchBanner;
+@property(nonatomic,strong) UILabel *siteSwitchLabel;
+@property(nonatomic,strong) UIActivityIndicatorView *siteSwitchSpinner;
+@property(nonatomic,strong) UIButton *siteSwitchRollbackButton;
+@property(nonatomic) BOOL siteSwitchInFlight;
+- (NSString *)effectiveProviderID;
+- (BOOL)isCurrentFeedSection:(NSDictionary *)section;
+- (void)recordPreviousSiteForRollback;
+- (void)updateSiteSwitchBannerTitle:(nullable NSString *)title loading:(BOOL)loading showRollback:(BOOL)showRollback;
+- (void)rollbackToPreviousSite;
 -  (NSDictionary *)cachedHomeResultForSelectedProvider:(NSString **)providerOut;
 -  (CGFloat)stableTopSafeAreaInset;
 -  (NSDictionary *)arguments:(NSDictionary *)args;
@@ -2009,8 +2035,29 @@ typedef NS_ENUM(NSInteger, MediaContentMode) { MediaContentModeFeatured, MediaCo
 -  (void)chooseProvider;
 @end
 @implementation MediaBrowserViewController
+- (NSString *)effectiveProviderID {
+    if([self.provider isKindOfClass:NSString.class]&&self.provider.length)return self.provider;
+    if([self.homeResultProvider isKindOfClass:NSString.class]&&self.homeResultProvider.length)return self.homeResultProvider;
+    NSString *sourceID=[self.source[@"id"] description]?:@"";
+    if(sourceID.length){
+        NSString *saved=[NSUserDefaults.standardUserDefaults stringForKey:[NSString stringWithFormat:@"mediaProvider.%@",sourceID]];
+        if(saved.length)return saved;
+    }
+    return @"";
+}
+- (BOOL)isCurrentFeedSection:(NSDictionary *)section {
+    if(![section isKindOfClass:NSDictionary.class])return NO;
+    NSString *currentSourceID=[self.source[@"id"] description]?:@"";
+    NSString *sectionSourceID=[section[@"sourceID"] description]?:@"";
+    if(!currentSourceID.length||![sectionSourceID isEqualToString:currentSourceID])return NO;
+    NSString *currentProvider=[self effectiveProviderID];
+    NSString *sectionProvider=[section[@"providerID"] description]?:@"";
+    if(!sectionProvider.length||!currentProvider.length)return YES;
+    return [sectionProvider isEqualToString:currentProvider];
+}
 - (NSArray<NSDictionary *> *)scopeFeedSections:(NSArray<NSDictionary *> *)sections {
-    NSMutableArray *scoped=[NSMutableArray arrayWithCapacity:sections.count];for(NSDictionary *section in sections){NSMutableDictionary *entry=[section mutableCopy];entry[@"sourceID"]=[self.source[@"id"] description]?:@"";entry[@"providerID"]=self.provider?:@"";entry[@"source"]=self.source?:@{};[scoped addObject:entry];}return scoped;
+    NSString *effectiveProvider=[self effectiveProviderID];
+    NSMutableArray *scoped=[NSMutableArray arrayWithCapacity:sections.count];for(NSDictionary *section in sections){NSMutableDictionary *entry=[section mutableCopy];entry[@"sourceID"]=[self.source[@"id"] description]?:@"";entry[@"providerID"]=effectiveProvider;entry[@"source"]=self.source?:@{};[scoped addObject:entry];}return scoped;
 }
 - (NSArray<NSDictionary *> *)mediaFeedSections {
     NSMutableArray *sections=[NSMutableArray array];
@@ -2134,7 +2181,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     [CATransaction commit];
 }
 - (void)selectFeedSection:(NSDictionary *)section {
-    if(![section[@"sourceID"] isEqual:([self.source[@"id"] description]?:@"")]||![section[@"providerID"] isEqual:self.provider?:@""])return;
+    if(![self isCurrentFeedSection:section])return;
     NSString *category=section[@"categoryID"];if(category.length){[self selectMediaCategory:category];return;}NSString *action=section[@"action"];
     if([action isEqual:@"folder-up"]){NSString *parent=self.categoryParentID;if(parent.length){self.categoryDisplayName=self.categoryParentName;self.categoryParentID=nil;self.categoryParentName=nil;[self selectMediaCategory:parent];}return;}
     if([action isEqual:@"display-settings"])[self openHomeConfiguration];else if([action isEqual:@"history"])[self openHistory];else if([action isEqual:@"filters"])[self chooseFilters];else if([action isEqual:@"search"])[self openGlobalSearch];else if([action isEqual:@"resources"])[self performHomeStatusAction];else if([action isEqual:@"retry-page"]||[action isEqual:@"load-more"])[self loadMore];else if([action isEqual:@"retry"])[self refreshMediaContent];
@@ -2250,11 +2297,23 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     MediaFeedView *feed=[[MediaFeedView alloc] initWithFrame:CGRectZero];feed.translatesAutoresizingMaskIntoConstraints=NO;feed.backgroundColor=UIColor.clearColor;feed.backgroundView=[HostCinemaBackdropView new];feed.accessibilityIdentifier=@"media-unified-feed";feed.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.grid=feed;self.homeScroll=feed;[self.view addSubview:feed];
     __weak typeof(self) weakSelf=self;
     feed.sectionsProvider=^NSArray *{return [weakSelf mediaFeedSections]?:@[];};
-    feed.onSelectItem=^(NSDictionary *item,NSDictionary *section){MediaBrowserViewController *owner=weakSelf;if(!owner)return;NSDictionary *history=item[@"__historyEntry"];if(history){[owner openHistoryEntry:history];return;}if(![section[@"sourceID"] isEqual:([owner.source[@"id"] description]?:@"")]||![section[@"providerID"] isEqual:owner.provider?:@""])return;if([item[@"directory"] boolValue]){owner.categoryDisplayName=[item[@"name"] isKindOfClass:NSString.class]?item[@"name"]:@"文件夹";[owner selectMediaCategory:[item[@"id"] description]];return;}[owner openHomeRecommendation:item source:section[@"source"] provider:section[@"providerID"]];};
+    feed.onSelectItem=^(NSDictionary *item,NSDictionary *section){
+        MediaBrowserViewController *owner=weakSelf;if(!owner)return;
+        NSDictionary *history=item[@"__historyEntry"];if(history){[owner openHistoryEntry:history];return;}
+        if(![owner isCurrentFeedSection:section])return;
+        if([item[@"directory"] boolValue]){owner.categoryDisplayName=[item[@"name"] isKindOfClass:NSString.class]?item[@"name"]:@"文件夹";[owner selectMediaCategory:[item[@"id"] description]];return;}
+        NSDictionary *targetSource=([section[@"source"] isKindOfClass:NSDictionary.class]&&[section[@"source"][@"id"] description].length)?section[@"source"]:owner.source;
+        NSString *sectionProvider=[section[@"providerID"] description]?:@"";
+        NSString *targetProvider=sectionProvider.length?sectionProvider:[owner effectiveProviderID];
+        [owner openHomeRecommendation:item source:targetSource provider:targetProvider];
+    };
     feed.onQuickAction=^(NSDictionary *item,NSDictionary *section,BOOL play){
         MediaBrowserViewController *owner=weakSelf;
-        if(!owner || ![section[@"sourceID"] isEqual:owner.source[@"id"]] || ![section[@"providerID"] isEqual:owner.provider?:@""])return;
-        [owner openHomeRecommendation:item source:section[@"source"] provider:section[@"providerID"] intent:play?@"play":@"episodes"];
+        if(!owner || ![owner isCurrentFeedSection:section])return;
+        NSDictionary *targetSource=([section[@"source"] isKindOfClass:NSDictionary.class]&&[section[@"source"][@"id"] description].length)?section[@"source"]:owner.source;
+        NSString *sectionProvider=[section[@"providerID"] description]?:@"";
+        NSString *targetProvider=sectionProvider.length?sectionProvider:[owner effectiveProviderID];
+        [owner openHomeRecommendation:item source:targetSource provider:targetProvider intent:play?@"play":@"episodes"];
     };
     feed.onSelectSection=^(NSDictionary *section){[weakSelf selectFeedSection:section];};
     feed.onScroll=^(UIScrollView *scroll){[weakSelf scrollViewDidScroll:scroll];};
@@ -2350,10 +2409,12 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     return [UIMenu menuWithChildren:@[libraryGroup,toolsGroup]];
 }
 - (void)pushMediaPage:(UIViewController *)page {
-    if(!page||!self.navigationController)return;
+    if(!page)return;
+    UINavigationController *nav=self.navigationController?:self.parentViewController.navigationController;
+    if(!nav){[HostToastHUD showText:@"页面导航尚未就绪，请稍后再试" inView:self.view];return;}
     [self prepareForNavigationTransition];
-    [self.navigationController setNavigationBarHidden:NO animated:YES];
-    [self.navigationController pushViewController:page animated:YES];
+    [nav setNavigationBarHidden:NO animated:YES];
+    [nav pushViewController:page animated:YES];
 }
 - (void)updateSelectionControls {
     NSString *sourceCatalogID=[self.source[@"catalogID"] isKindOfClass:NSString.class]?self.source[@"catalogID"]:([self.source[@"tvboxCatalogID"] isKindOfClass:NSString.class]?self.source[@"tvboxCatalogID"]:@"");
@@ -2574,12 +2635,30 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     NSUInteger request=++self.detachedGeneration;
     [self.detachedReadiness cancel];
     if(MediaSourceUsesNativeCatalogAPI(source)||[PyHost isRunningServiceIdentifier:source[@"id"]?:@""]){completion();return;}
-    if(!self.onActivateService){[self showMessage:@"请先在资源页启用此来源" loading:NO];return;}
-    UIViewController *requestingPage=self.navigationController.topViewController;__weak typeof(self) weakSelf=self;
-    [self showMessage:[NSString stringWithFormat:@"正在准备 %@…",source[@"name"]?:@"影片来源"] loading:YES];
-    self.onActivateService(source,^(NSError *error){MediaBrowserViewController *owner=weakSelf;if(!owner||owner.detachedGeneration!=request)return;if(owner.navigationController.topViewController!=requestingPage){[owner showMessage:@"" loading:NO];return;}if(error){[owner showMessage:error.localizedDescription loading:NO];return;}
+    if(!self.onActivateService){[HostToastHUD showText:@"请先在资源页启用此来源" inView:self.view];[self showMessage:@"请先在资源页启用此来源" loading:NO];return;}
+    UINavigationController *nav=self.navigationController?:self.parentViewController.navigationController;
+    UIViewController *requestingPage=nav.topViewController;__weak typeof(self) weakSelf=self;
+    NSString *prepMsg=[NSString stringWithFormat:@"正在准备 %@…",source[@"name"]?:@"影片来源"];
+    [HostToastHUD showText:prepMsg inView:self.view];
+    [self showMessage:prepMsg loading:YES];
+    self.onActivateService(source,^(NSError *error){
+        MediaBrowserViewController *owner=weakSelf;if(!owner||owner.detachedGeneration!=request)return;
+        UINavigationController *curNav=owner.navigationController?:owner.parentViewController.navigationController;
+        UIViewController *top=curNav.topViewController;
+        BOOL stillHere=(!requestingPage||top==requestingPage||top==owner||top==owner.parentViewController);
+        if(!stillHere){[owner showMessage:@"" loading:NO];return;}
+        if(error){[HostToastHUD showText:error.localizedDescription?:@"站点启动失败" inView:owner.view];[owner showMessage:error.localizedDescription loading:NO];return;}
         NSURL *url=[NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%@/health",source[@"port"]]];owner.detachedReadiness=[[LocalServiceReadiness alloc] initWithURL:url timeout:45 requiresHealthJSON:YES];
-        [owner.detachedReadiness start:^(NSError *failure,NSTimeInterval elapsed){MediaBrowserViewController *page=weakSelf;if(!page||page.detachedGeneration!=request)return;[page showMessage:failure.localizedDescription?:@"" loading:NO];if(page.navigationController.topViewController!=requestingPage)return;if(!failure)completion();}];
+        [owner.detachedReadiness start:^(NSError *failure,NSTimeInterval elapsed){
+            (void)elapsed;
+            MediaBrowserViewController *page=weakSelf;if(!page||page.detachedGeneration!=request)return;
+            [page showMessage:failure.localizedDescription?:@"" loading:NO];
+            UINavigationController *readyNav=page.navigationController?:page.parentViewController.navigationController;
+            UIViewController *readyTop=readyNav.topViewController;
+            if(requestingPage&&readyTop!=requestingPage&&readyTop!=page&&readyTop!=page.parentViewController)return;
+            if(failure)[HostToastHUD showText:failure.localizedDescription?:@"站点响应超时" inView:page.view];
+            if(!failure)completion();
+        }];
     });
 }
 - (void)openHomeRecommendation:(NSDictionary *)item source:(NSDictionary *)source provider:(NSString *)provider {
@@ -2797,7 +2876,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     picker.onSelect=^(NSDictionary *choice){MediaBrowserViewController *owner=weakSelf;if(!owner)return;NSString *chosenCatID=[choice[@"catalogID"] isKindOfClass:NSString.class]&&[choice[@"catalogID"] length]?choice[@"catalogID"]:catalogID;owner.selectedCatalogID=chosenCatID;[NSUserDefaults.standardUserDefaults setObject:chosenCatID forKey:@"selectedMediaCatalogID"];
         NSDictionary *live=choice[@"live"];if(live){if(owner.onSubscribeCatalogLive)owner.onSubscribeCatalogLive(live,catalogID);else if(owner.onOpenTVBoxCatalog)owner.onOpenTVBoxCatalog(catalogID);return;}
         NSDictionary *site=choice[@"site"];if(!site)return;if(![site[@"supported"] boolValue]){[owner showMessage:site[@"status"]?:@"此站点类型暂不支持 iOS 加载" loading:NO];return;}NSDictionary *source=choice[@"source"]?:[owner sourceForCatalogSite:site catalog:catalog];NSString *apiKind=site[@"apiKind"]?:@"";
-        if(source){owner.deferAutomaticLoading=NO;owner.homeLoadDeferred=NO;owner.pendingProviderPickerAfterLoad=NO;owner.nextHomeLoadTrigger=@"catalog_site_selection";[NSUserDefaults.standardUserDefaults setObject:source[@"id"]?:@"" forKey:@"selectedMediaSource"];if([source[@"id"] isEqual:owner.source[@"id"]]&&owner.client&&!owner.sourceInvalidated){owner.provider=nil;[owner loadHome];}else[owner activate:source keepingHome:owner.homeMode];return;}
+        if(source){[owner recordPreviousSiteForRollback];owner.siteSwitchInFlight=YES;[owner updateSiteSwitchBannerTitle:[NSString stringWithFormat:@"正在切换至 %@…",source[@"name"]?:@"站点"] loading:YES showRollback:NO];owner.deferAutomaticLoading=NO;owner.homeLoadDeferred=NO;owner.pendingProviderPickerAfterLoad=NO;owner.nextHomeLoadTrigger=@"catalog_site_selection";[NSUserDefaults.standardUserDefaults setObject:source[@"id"]?:@"" forKey:@"selectedMediaSource"];if([source[@"id"] isEqual:owner.source[@"id"]]&&owner.client&&!owner.sourceInvalidated){owner.provider=nil;[owner loadHome];}else[owner activate:source keepingHome:owner.homeMode];return;}
         if([@[@"script",@"idj-plugin",@"iplayr-rule"] containsObject:apiKind]&&owner.onImportCatalogSite){owner.deferAutomaticLoading=NO;owner.homeLoadDeferred=NO;owner.onImportCatalogSite(site,catalogID);return;}
         [owner showMessage:@"此站点暂不能在 iOS 上加载" loading:NO];
     };
@@ -2915,7 +2994,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     }
     NSMutableArray *choices=[NSMutableArray array];for(NSDictionary *provider in self.providers){BOOL current=[provider[@"id"] isEqual:self.provider];[choices addObject:@{@"name":provider[@"name"]?:provider[@"id"]?:@"影视站点",@"subtitle":current?@"当前平台":(self.source[@"name"]?:@"当前影视资源"),@"provider":provider[@"id"]?:@"",@"selected":@(current)}];}
     MediaSourcePicker *picker=[[MediaSourcePicker alloc] initWithStyle:UITableViewStyleInsetGrouped];picker.screenTitle=@"切换影视平台";picker.choices=choices;__weak typeof(self) weakSelf=self;
-    picker.onSelect=^(NSDictionary *choice){MediaBrowserViewController *owner=weakSelf;if(!owner||![choice[@"provider"] length]||[owner.provider isEqual:choice[@"provider"]])return;[owner saveCurrentBrowseState];BOOL wasHome=owner.homeMode;owner.generation++;[owner.client cancel];[owner cancelHomeShelfLoads];owner.loading=NO;owner.activeMediaOperation=nil;owner.provider=choice[@"provider"];NSString *sourceID=owner.source[@"id"]?:@"";[NSUserDefaults.standardUserDefaults setObject:owner.provider forKey:[NSString stringWithFormat:@"mediaProvider.%@",sourceID]];NSString *providerName=[choice[@"name"] isKindOfClass:NSString.class]?choice[@"name"]:@"";if(providerName.length)[NSUserDefaults.standardUserDefaults setObject:providerName forKey:[NSString stringWithFormat:@"mediaProviderName.%@",sourceID]];owner.pendingBrowseState=owner.browseStates[[owner stateKeyForSource:owner.source provider:owner.provider]];owner.nextHomeLoadTrigger=@"site_selection";owner.homeMode=YES;owner.status.text=@"";[owner clearHomeResult];owner.homeCategories=@[];[owner.homeShelfAttempts removeAllObjects];[owner.homeShelfFailedAt removeAllObjects];if(!wasHome){[owner setBrowseControlsHidden:YES];[owner notifyDisplayModeChanged];}[owner updateSelectionControls];[owner loadHome];};[self presentPicker:picker];
+    picker.onSelect=^(NSDictionary *choice){MediaBrowserViewController *owner=weakSelf;if(!owner||![choice[@"provider"] length]||[owner.provider isEqual:choice[@"provider"]])return;[owner recordPreviousSiteForRollback];owner.siteSwitchInFlight=YES;[owner updateSiteSwitchBannerTitle:[NSString stringWithFormat:@"正在切换至 %@…",choice[@"name"]?:@"站点"] loading:YES showRollback:NO];[owner saveCurrentBrowseState];BOOL wasHome=owner.homeMode;owner.generation++;[owner.client cancel];[owner cancelHomeShelfLoads];owner.loading=NO;owner.activeMediaOperation=nil;owner.provider=choice[@"provider"];NSString *sourceID=owner.source[@"id"]?:@"";[NSUserDefaults.standardUserDefaults setObject:owner.provider forKey:[NSString stringWithFormat:@"mediaProvider.%@",sourceID]];NSString *providerName=[choice[@"name"] isKindOfClass:NSString.class]?choice[@"name"]:@"";if(providerName.length)[NSUserDefaults.standardUserDefaults setObject:providerName forKey:[NSString stringWithFormat:@"mediaProviderName.%@",sourceID]];owner.pendingBrowseState=owner.browseStates[[owner stateKeyForSource:owner.source provider:owner.provider]];owner.nextHomeLoadTrigger=@"site_selection";owner.homeMode=YES;owner.status.text=@"";[owner clearHomeResult];owner.homeCategories=@[];[owner.homeShelfAttempts removeAllObjects];[owner.homeShelfFailedAt removeAllObjects];if(!wasHome){[owner setBrowseControlsHidden:YES];[owner notifyDisplayModeChanged];}[owner updateSelectionControls];[owner loadHome];};[self presentPicker:picker];
 }
 - (void)chooseFilters {
     if([self.source[@"protocol"] isEqual:@"widget-extractor"]){[self chooseWidgetEpisode];return;}
@@ -3064,7 +3143,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     NSMutableDictionary *networkArguments=[requestArguments mutableCopy];if(forceRefresh)networkArguments[@"forceRefresh"]=@YES;
     [page.client call:@"home" arguments:networkArguments correlationID:page.diagnosticTraceID completion:^(id result,NSError *error){
         MediaBrowserViewController *owner=weakSelf;if(!owner)return;BOOL sameSource=[[owner.source[@"id"] description] isEqual:requestedSourceID];BOOL sameProvider=[(owner.provider?:@"") isEqual:requestedProvider];BOOL stillCurrentOperation=[owner.activeMediaOperation isEqualToString:@"home"];if(owner.generation!=generation||!sameSource||!sameProvider||!stillCurrentOperation){NSString *reason=owner.generation!=generation?@"superseded_generation":(!sameSource?@"source_changed":(!sameProvider?@"provider_changed":@"superseded_operation"));[RuntimeDiagnostics.shared recordEvent:@"media_home_response_discarded" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"",@"service_id":requestedSourceID,@"provider":requestedProvider,@"generation":@(generation),@"current_generation":@(owner.generation),@"current_service_id":[owner.source[@"id"] description]?:@"",@"current_provider":owner.provider?:@"",@"current_operation":owner.activeMediaOperation?:@"",@"reason":reason}];return;}owner.activeMediaOperation=nil;owner.activeHomeRequestSourceID=nil;owner.activeHomeRequestProviderID=nil;owner.loading=NO;[owner updateSelectionControls];NSTimeInterval responseElapsed=MAX(0,CACurrentMediaTime()-requestStartedAt);[MediaSourceHealthStore.shared recordSourceID:requestedSourceID success:error==nil&&[result isKindOfClass:NSDictionary.class] elapsed:responseElapsed];[RuntimeDiagnostics.shared recordEvent:@"media_home_response_received" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"",@"service_id":requestedSourceID,@"provider":requestedProvider,@"generation":@(generation),@"elapsed_ms":@((NSInteger)(responseElapsed*1000)),@"item_count":@(([result isKindOfClass:NSDictionary.class]&&[result[@"items"] isKindOfClass:NSArray.class])?[result[@"items"] count]:0),@"error_domain":error.domain?:@"",@"error_code":@(error.code)}];
-        if(error||![result isKindOfClass:NSDictionary.class]){if([error.userInfo[@"plugin_error_code"] isEqual:@"STARTUP_FAILED"])owner.serviceUnavailable=YES;NSString *message=error.localizedDescription?:@"资源返回的首页数据格式无法识别";NSTimeInterval failedCacheAge=MediaBrowserMetadataAge(owner.source,@"home",requestArguments);NSString *failedAgeSuffix=MediaBrowserCacheAgeText(failedCacheAge).length?[NSString stringWithFormat:@"（缓存%@）",MediaBrowserCacheAgeText(failedCacheAge)]:@"";owner.readinessStageLabel.text=owner.items.count?[NSString stringWithFormat:@"内容接口失败 · 当前仍显示缓存内容%@",failedAgeSuffix]:@"内容接口读取失败";[owner showMessage:owner.items.count?[NSString stringWithFormat:@"显示缓存内容 · 更新失败：%@%@",message,failedAgeSuffix]:message loading:NO];[RuntimeDiagnostics.shared recordEvent:@"media_home_failed" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"",@"service_id":requestedSourceID,@"provider_id":requestedProvider,@"failure_stage":error?@"request_error":@"invalid_result_shape",@"error_domain":error.domain?:@"",@"error_code":@(error.code),@"error_message":message}];return;}
+        if(error||![result isKindOfClass:NSDictionary.class]){if([error.userInfo[@"plugin_error_code"] isEqual:@"STARTUP_FAILED"])owner.serviceUnavailable=YES;NSString *message=error.localizedDescription?:@"资源返回的首页数据格式无法识别";NSTimeInterval failedCacheAge=MediaBrowserMetadataAge(owner.source,@"home",requestArguments);NSString *failedAgeSuffix=MediaBrowserCacheAgeText(failedCacheAge).length?[NSString stringWithFormat:@"（缓存%@）",MediaBrowserCacheAgeText(failedCacheAge)]:@"";owner.readinessStageLabel.text=owner.items.count?[NSString stringWithFormat:@"内容接口失败 · 当前仍显示缓存内容%@",failedAgeSuffix]:@"内容接口读取失败";BOOL canRollback=owner.siteSwitchInFlight&&owner.previousSiteSource!=nil;owner.siteSwitchInFlight=NO;if(canRollback){[owner updateSiteSwitchBannerTitle:@"换站加载失败 · 可一键返回上一站点" loading:NO showRollback:YES];}else{[owner updateSiteSwitchBannerTitle:nil loading:NO showRollback:NO];}[owner showMessage:owner.items.count?[NSString stringWithFormat:@"显示缓存内容 · 更新失败：%@%@",message,failedAgeSuffix]:message loading:NO];[RuntimeDiagnostics.shared recordEvent:@"media_home_failed" category:@"media_api" fields:@{@"correlation_id":owner.diagnosticTraceID?:@"",@"service_id":requestedSourceID,@"provider_id":requestedProvider,@"failure_stage":error?@"request_error":@"invalid_result_shape",@"error_domain":error.domain?:@"",@"error_code":@(error.code),@"error_message":message}];return;}
         if(owner.keyword.length || owner.category.length){owner.page=1;[owner loadListing:NO];return;}
         [owner applyHomeResult:result];
         if(owner.homeResult)[[MediaMetadataCache shared] storeResult:owner.homeResult forSource:owner.source operation:@"home" arguments:requestArguments];
@@ -3080,6 +3159,8 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
 }
 - (void)applyHomeResult:(NSDictionary *)result {
     self.watchHistoryLookup=nil;
+    self.siteSwitchInFlight=NO;
+    [self updateSiteSwitchBannerTitle:nil loading:NO showRollback:NO];
     if(![result isKindOfClass:NSDictionary.class]){self.homeResult=nil;self.homeResultSourceFingerprint=nil;self.items=@[];self.homeCategories=@[];[self.grid reloadData];[self showMessage:@"首页数据格式无法识别，请重试或检查资源日志" loading:NO];return;}
     NSUInteger discardedItems=0;NSMutableDictionary *normalized=[result mutableCopy];NSArray *incoming=MediaBrowserDictionaryRows(result[@"items"],&discardedItems);NSArray *incomingCategories=MediaBrowserDictionaryRows(result[@"categories"],NULL);normalized[@"items"]=incoming;normalized[@"categories"]=incomingCategories;if(![normalized[@"filters"] isKindOfClass:NSDictionary.class])normalized[@"filters"]=@{};result=normalized;
     NSUInteger renderSerial=++self.diagnosticGridApplySerial;self.diagnosticGridConfiguredSerial=0;self.diagnosticGridVisibleSerial=0;[RuntimeDiagnostics.shared recordLifecycleCheckpoint:@"media_home_data_apply_started" fields:@{@"service_id":self.source[@"id"]?:@"",@"source_generation":@(self.generation),@"render_serial":@(renderSerial),@"item_count":@(incoming.count),@"category_count":@(incomingCategories.count),@"discarded_item_count":@(discardedItems),@"home_mode":@(self.homeMode)}];
@@ -3214,6 +3295,116 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
     }
     [(MediaFeedView *)self.grid reloadAppearance];
     [self.skeletonView reloadThemeAppearance];
+}
+
+- (void)recordPreviousSiteForRollback {
+    if (!self.source) return;
+    self.previousSiteSource = [self.source copy];
+    self.previousSiteProvider = [[self effectiveProviderID] copy];
+    self.previousSiteCatalogID = [self.selectedCatalogID copy];
+}
+
+- (void)updateSiteSwitchBannerTitle:(nullable NSString *)title loading:(BOOL)loading showRollback:(BOOL)showRollback {
+    if (!self.isViewLoaded) return;
+    BOOL visible = title.length > 0;
+    if (!visible) {
+        if (self.siteSwitchBanner) {
+            [self.siteSwitchSpinner stopAnimating];
+            self.siteSwitchBanner.hidden = YES;
+        }
+        if (self.grid.alpha < 0.99) {
+            [UIView animateWithDuration:0.18 animations:^{ self.grid.alpha = 1.0; }];
+        }
+        return;
+    }
+    if (!self.siteSwitchBanner) {
+        UIView *banner = [UIView new];
+        banner.translatesAutoresizingMaskIntoConstraints = NO;
+        banner.accessibilityIdentifier = @"media-site-switch-banner";
+        HostStyleGlassCard(banner, 18.0);
+        UIStackView *row = [UIStackView new];
+        row.translatesAutoresizingMaskIntoConstraints = NO;
+        row.axis = UILayoutConstraintAxisHorizontal;
+        row.alignment = UIStackViewAlignmentCenter;
+        row.spacing = 8.0;
+        UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        spinner.hidesWhenStopped = YES;
+        spinner.color = HostAccent();
+        UILabel *label = [UILabel new];
+        label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        label.adjustsFontForContentSizeCategory = YES;
+        label.textColor = HostText();
+        label.numberOfLines = 1;
+        label.lineBreakMode = NSLineBreakByTruncatingTail;
+        UIButton *rollback = [UIButton buttonWithType:UIButtonTypeSystem];
+        [rollback setTitle:@"返回原站" forState:UIControlStateNormal];
+        rollback.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+        HostStylePillButton(rollback, YES);
+        HostInstallPressFeedback(rollback);
+        rollback.contentEdgeInsets = UIEdgeInsetsMake(5, 10, 5, 10);
+        rollback.accessibilityIdentifier = @"media-site-switch-rollback";
+        [rollback addTarget:self action:@selector(rollbackToPreviousSite) forControlEvents:UIControlEventTouchUpInside];
+        [row addArrangedSubview:spinner];
+        [row addArrangedSubview:label];
+        [row addArrangedSubview:rollback];
+        [banner addSubview:row];
+        [self.view addSubview:banner];
+        NSLayoutYAxisAnchor *topRef = self.categoryScroll ? self.categoryScroll.bottomAnchor : (self.selectionRow ? self.selectionRow.bottomAnchor : self.view.safeAreaLayoutGuide.topAnchor);
+        [NSLayoutConstraint activateConstraints:@[
+            [banner.topAnchor constraintEqualToAnchor:topRef constant:6.0],
+            [banner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+            [banner.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:16.0],
+            [banner.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16.0],
+            [row.topAnchor constraintEqualToAnchor:banner.topAnchor constant:7.0],
+            [row.bottomAnchor constraintEqualToAnchor:banner.bottomAnchor constant:-7.0],
+            [row.leadingAnchor constraintEqualToAnchor:banner.leadingAnchor constant:12.0],
+            [row.trailingAnchor constraintEqualToAnchor:banner.trailingAnchor constant:-12.0],
+        ]];
+        self.siteSwitchBanner = banner;
+        self.siteSwitchSpinner = spinner;
+        self.siteSwitchLabel = label;
+        self.siteSwitchRollbackButton = rollback;
+    }
+    self.siteSwitchLabel.text = title;
+    self.siteSwitchRollbackButton.hidden = !showRollback || !self.previousSiteSource;
+    if (loading) [self.siteSwitchSpinner startAnimating];
+    else [self.siteSwitchSpinner stopAnimating];
+    self.siteSwitchBanner.hidden = NO;
+    [self.view bringSubviewToFront:self.siteSwitchBanner];
+    if (loading && self.grid.alpha > 0.85 && [(MediaFeedView *)self.grid sections].count > 0) {
+        [UIView animateWithDuration:0.16 animations:^{ self.grid.alpha = 0.78; }];
+    } else if (!loading && self.grid.alpha < 0.99) {
+        [UIView animateWithDuration:0.18 animations:^{ self.grid.alpha = 1.0; }];
+    }
+}
+
+- (void)rollbackToPreviousSite {
+    NSDictionary *prevSource = self.previousSiteSource;
+    if (!prevSource) return;
+    NSString *prevProvider = self.previousSiteProvider ?: @"";
+    NSString *prevCatalog = self.previousSiteCatalogID ?: @"";
+    self.previousSiteSource = nil;
+    self.previousSiteProvider = nil;
+    self.previousSiteCatalogID = nil;
+    self.siteSwitchInFlight = NO;
+    HostHapticSelection();
+    [self updateSiteSwitchBannerTitle:nil loading:NO showRollback:NO];
+    self.selectedCatalogID = prevCatalog;
+    if (prevCatalog.length) [NSUserDefaults.standardUserDefaults setObject:prevCatalog forKey:@"selectedMediaCatalogID"];
+    else [NSUserDefaults.standardUserDefaults removeObjectForKey:@"selectedMediaCatalogID"];
+    NSString *sourceID = [prevSource[@"id"] description] ?: @"";
+    if (sourceID.length) {
+        [NSUserDefaults.standardUserDefaults setObject:sourceID forKey:@"selectedMediaSource"];
+        if (prevProvider.length) [NSUserDefaults.standardUserDefaults setObject:prevProvider forKey:[NSString stringWithFormat:@"mediaProvider.%@", sourceID]];
+    }
+    if ([sourceID isEqualToString:[self.source[@"id"] description] ?: @""] && self.client && !self.sourceInvalidated) {
+        self.provider = prevProvider.length ? prevProvider : nil;
+        [self updateSelectionControls];
+        [self loadHome];
+    } else {
+        [self activate:prevSource keepingHome:YES];
+    }
+    [HostToastHUD showText:[NSString stringWithFormat:@"已返回 %@", prevSource[@"name"] ?: @"原站点"] inView:self.view];
 }
 
 - (void)updateSkeletonOverlayVisible:(BOOL)visible {

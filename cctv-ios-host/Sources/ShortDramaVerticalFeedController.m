@@ -541,6 +541,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 - (void)handleVerticalFeedbackPan:(UIPanGestureRecognizer *)pan;
 - (void)openDLNACastTapped;
 - (void)showFeedback:(NSString *)text;
+- (void)showPersistentFeedback:(NSString *)text;
 - (void)sessionSeekToTime:(NSTimeInterval)seconds;
 @end
 
@@ -917,6 +918,15 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     });
 }
 
+- (void)showPersistentFeedback:(NSString *)text {
+    self.feedbackGeneration++;
+    self.feedbackLabel.text = text;
+    self.feedbackLabel.hidden = NO;
+    self.feedbackGlass.hidden = NO;
+    self.feedbackLabel.alpha = 1.0;
+    self.feedbackGlass.alpha = 1.0;
+}
+
 - (void)flashPauseBadgeWithSymbol:(NSString *)symbol {
     self.pauseBadgeGeneration++;
     NSUInteger gen = self.pauseBadgeGeneration;
@@ -1011,7 +1021,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         self.longPressActive = YES;
         HostHapticImpactMedium();
         [self applyRateToSlot:slot rate:2.0f];
-        [self showFeedback:@"2.0× 倍速播放中"];
+        [self showPersistentFeedback:@"▶▶ 2.0× 倍速播放中"];
     } else if (press.state == UIGestureRecognizerStateEnded || press.state == UIGestureRecognizerStateCancelled || press.state == UIGestureRecognizerStateFailed) {
         if (!self.longPressActive) return;
         self.longPressActive = NO;
@@ -1932,6 +1942,12 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
                 [readyCell attachPlayerLayer:slot.playerLayer];
                 [readyCell.spinner stopAnimating];
                 [readyCell hideFailure];
+            }
+            if (index == owner.activeIndex + 1) {
+                ShortDramaFeedCell *activeCell = (ShortDramaFeedCell *)[owner.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:owner.activeIndex inSection:0]];
+                if (activeCell && activeCell.episodeBadge.text.length && ![activeCell.episodeBadge.text containsString:@"下集已预载"]) {
+                    activeCell.episodeBadge.text = [activeCell.episodeBadge.text stringByAppendingString:@" · 下集已预载"];
+                }
             }
             if (index == owner.activeIndex) {
                 [owner installProgressObserverForSlot:slot];

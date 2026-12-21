@@ -22,6 +22,9 @@ FOUNDATION_EXPORT NSNotificationName const HostEnginePictureInPictureDidStopNoti
 /// 退回主屏幕自动画中画偏好（键：autoPiP，默认 NO）。
 + (BOOL)autoPictureInPictureEnabled;
 
+/// 画中画省电优先：对兼容 AVPlayer 的点播流，允许从 MPV 切系统硬件画中画（键：cctv.preferLowPowerAVPlayerPiP.v1，默认 NO）。
++ (BOOL)preferLowPowerAVPlayerPiPEnabled;
+
 /// 将 autoPiP 偏好同步到 AVPlayerViewController。
 + (void)configureAutoPictureInPictureForPlayerController:(nullable AVPlayerViewController *)playerController;
 /// F6g：同步 autoPiP 最新设置到 playerController 与辅助 AVPictureInPictureController。
