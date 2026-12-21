@@ -3,6 +3,7 @@
 #import "HostLibraryStore.h"
 #import "HostTheme.h"
 #import "HostGlassActionSheetViewController.h"
+#import "HostToastHUD.h"
 #import "HostImageLoader.h"
 #import "MediaMetadataCache.h"
 #import "MediaPlaybackStateStore.h"
@@ -1636,6 +1637,8 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
         [HostImageLoader.shared clearDiskCache];
         SettingsInvalidateDiskCacheStats();
         self.clearedImagesState=YES;
+        HostHapticNotifySuccess();
+        [HostToastHUD showText:@"台标缓存已清理" icon:@"checkmark.circle.fill" tint:UIColor.systemGreenColor inView:self.view];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"台标缓存已清理");
         [self.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
     }
@@ -1644,6 +1647,8 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
         NSString *support=NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,NSUserDomainMask,YES).firstObject;
         NSString *jarDir=[support stringByAppendingPathComponent:@"JARRuntime"];
         if(jarDir.length)[NSFileManager.defaultManager removeItemAtPath:jarDir error:nil];
+        HostHapticNotifySuccess();
+        [HostToastHUD showText:@"JAR 运行时缓存已清理" icon:@"checkmark.circle.fill" tint:UIColor.systemGreenColor inView:self.view];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"JAR 运行时缓存已清理");
         [self.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
     }

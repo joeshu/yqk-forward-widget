@@ -100,14 +100,16 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         // Keep _episodeBadge styling intact (UILabel guard in HostLiquidGlass.m prevents glass ghosting)
         _episodeBadge = [UILabel new];
         _episodeBadge.translatesAutoresizingMaskIntoConstraints = NO;
-        _episodeBadge.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+        _episodeBadge.font = HostRoundedFont(13.0, UIFontWeightSemibold, UIFontTextStyleCaption1);
+        _episodeBadge.adjustsFontForContentSizeCategory = YES;
         _episodeBadge.textColor = UIColor.whiteColor;
         HostStyleVideoOverlayGlassContainer(_episodeBadge, kHostRadiusChip);
         [self.contentView addSubview:_episodeBadge];
 
         _titleLabel = [UILabel new];
         _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-        _titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
+        _titleLabel.font = HostRoundedFont(17.0, UIFontWeightBold, UIFontTextStyleHeadline);
+        _titleLabel.adjustsFontForContentSizeCategory = YES;
         _titleLabel.textColor = UIColor.whiteColor;
         _titleLabel.numberOfLines = 2;
         _titleLabel.shadowColor = [UIColor colorWithWhite:0 alpha:0.8];
@@ -219,7 +221,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
         _failureLabel = [UILabel new];
         _failureLabel.translatesAutoresizingMaskIntoConstraints = NO;
-        _failureLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+        _failureLabel.font = HostRoundedFont(15.0, UIFontWeightSemibold, UIFontTextStyleSubheadline);
+        _failureLabel.adjustsFontForContentSizeCategory = YES;
         _failureLabel.textColor = UIColor.whiteColor;
         _failureLabel.numberOfLines = 0;
         _failureLabel.textAlignment = NSTextAlignmentCenter;
@@ -228,7 +231,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         _failureRetryButton = [UIButton buttonWithType:UIButtonTypeSystem];
         _failureRetryButton.translatesAutoresizingMaskIntoConstraints = NO;
         [_failureRetryButton setTitle:@"重试播放" forState:UIControlStateNormal];
-        _failureRetryButton.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+        _failureRetryButton.titleLabel.font = HostRoundedFont(16.0, UIFontWeightSemibold, UIFontTextStyleCallout);
+        _failureRetryButton.titleLabel.adjustsFontForContentSizeCategory = YES;
         [_failureRetryButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         _failureRetryButton.backgroundColor = HostAccent();
         HostApplyContinuousCorners(_failureRetryButton, kHostRadiusChip);
@@ -240,7 +244,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         _failureStandardButton = [UIButton buttonWithType:UIButtonTypeSystem];
         _failureStandardButton.translatesAutoresizingMaskIntoConstraints = NO;
         [_failureStandardButton setTitle:@"用标准播放器打开" forState:UIControlStateNormal];
-        _failureStandardButton.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+        _failureStandardButton.titleLabel.font = HostRoundedFont(16.0, UIFontWeightSemibold, UIFontTextStyleCallout);
+        _failureStandardButton.titleLabel.adjustsFontForContentSizeCategory = YES;
         [_failureStandardButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         _failureStandardButton.backgroundColor = [UIColor colorWithWhite:1 alpha:0.16];
         HostApplyContinuousCorners(_failureStandardButton, kHostRadiusChip);
@@ -295,7 +300,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         _replayCurrentButton = [UIButton buttonWithType:UIButtonTypeSystem];
         _replayCurrentButton.translatesAutoresizingMaskIntoConstraints = NO;
         [_replayCurrentButton setTitle:@"重播本集" forState:UIControlStateNormal];
-        _replayCurrentButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+        _replayCurrentButton.titleLabel.font = HostRoundedFont(15.0, UIFontWeightSemibold, UIFontTextStyleSubheadline);
+        _replayCurrentButton.titleLabel.adjustsFontForContentSizeCategory = YES;
         [_replayCurrentButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         _replayCurrentButton.backgroundColor = HostAccent();
         HostApplyContinuousCorners(_replayCurrentButton, kHostRadiusChip);
@@ -306,7 +312,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         _replayFirstButton = [UIButton buttonWithType:UIButtonTypeSystem];
         _replayFirstButton.translatesAutoresizingMaskIntoConstraints = NO;
         [_replayFirstButton setTitle:@"从第 1 集重播" forState:UIControlStateNormal];
-        _replayFirstButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+        _replayFirstButton.titleLabel.font = HostRoundedFont(15.0, UIFontWeightSemibold, UIFontTextStyleSubheadline);
+        _replayFirstButton.titleLabel.adjustsFontForContentSizeCategory = YES;
         [_replayFirstButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         _replayFirstButton.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
         HostApplyContinuousCorners(_replayFirstButton, kHostRadiusChip);
@@ -758,7 +765,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
     self.feedbackLabel = [UILabel new];
     self.feedbackLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.feedbackLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold]];
+    self.feedbackLabel.font = HostRoundedFont(14.0, UIFontWeightSemibold, UIFontTextStyleSubheadline);
+    self.feedbackLabel.adjustsFontForContentSizeCategory = YES;
     self.feedbackLabel.textColor = UIColor.whiteColor;
     self.feedbackLabel.backgroundColor = UIColor.clearColor;
     self.feedbackLabel.textAlignment = NSTextAlignmentCenter;
@@ -2142,6 +2150,20 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     idx = MAX(0, MIN(idx, (NSInteger)self.episodes.count - 1));
     if (idx != self.activeIndex) {
         [self updateSlidingPoolAroundIndex:idx];
+    }
+}
+
+- (void)reloadThemeAppearance {
+    self.overrideUserInterfaceStyle = HostSelectedInterfaceStyle();
+    if (!self.isViewLoaded) return;
+    self.view.overrideUserInterfaceStyle = self.overrideUserInterfaceStyle;
+    HostRefreshAppearanceLayers(self.view);
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
+        [self reloadThemeAppearance];
     }
 }
 

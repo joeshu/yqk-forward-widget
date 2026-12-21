@@ -2,6 +2,9 @@
 #import "LocalMediaStore.h"
 #import "MediaPlaybackViewController.h"
 #import "HostGlassActionSheetViewController.h"
+#import "HostEmptyStateView.h"
+#import "HostDLNACastManager.h"
+#import "HostToastHUD.h"
 #import "HostTheme.h"
 #import <AVFoundation/AVFoundation.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -26,6 +29,7 @@
 @property(nonatomic,strong) UIButton *summaryImportButton;
 @property(nonatomic,strong) UIBarButtonItem *sortBarButton;
 @property(nonatomic,strong) UILabel *emptyLabel;
+@property(nonatomic,strong) HostEmptyStateView *emptyStateView;
 - (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)s forRowAtIndexPath:(NSIndexPath *)ip;
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path;
 - (UIMenuElement *)deleteMenuForIndexPath:(NSIndexPath *)path;
@@ -156,6 +160,7 @@
     self.sortBarButton.menu=[self buildSortFilterMenu];
     BOOL importing=[[self.store stateSnapshot][@"importing"] boolValue];
     self.emptyLabel.hidden=self.files.count>0||importing;
+    self.emptyStateView.hidden=self.emptyLabel.hidden;
     self.tableView.backgroundView.hidden=self.emptyLabel.hidden;
     [self.tableView reloadData];
 }
@@ -169,7 +174,12 @@
     [self buildSummaryHeaderView];
     self.progressHeader=[UIView new];HostStyleGlassCard(self.progressHeader,kHostRadiusCard);self.progressLabel=[UILabel new];self.progressLabel.translatesAutoresizingMaskIntoConstraints=NO;self.progressLabel.numberOfLines=0;self.progressLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];self.progressLabel.adjustsFontForContentSizeCategory=YES;self.progressLabel.textColor=HostText();
     self.stopButton=[UIButton buttonWithType:UIButtonTypeSystem];self.stopButton.translatesAutoresizingMaskIntoConstraints=NO;[self.stopButton setTitle:@"停止" forState:UIControlStateNormal];self.stopButton.accessibilityLabel=@"停止后续导入";self.stopButton.accessibilityHint=@"当前文件完成后结束导入任务";self.stopButton.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];self.stopButton.titleLabel.adjustsFontForContentSizeCategory=YES;[self.stopButton addTarget:self action:@selector(stopImport) forControlEvents:UIControlEventTouchUpInside];[self.progressHeader addSubview:self.progressLabel];[self.progressHeader addSubview:self.stopButton];[NSLayoutConstraint activateConstraints:@[[self.progressLabel.leadingAnchor constraintEqualToAnchor:self.progressHeader.leadingAnchor constant:14],[self.progressLabel.topAnchor constraintEqualToAnchor:self.progressHeader.topAnchor constant:10],[self.progressLabel.bottomAnchor constraintEqualToAnchor:self.progressHeader.bottomAnchor constant:-10],[self.progressLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.stopButton.leadingAnchor constant:-8],[self.stopButton.widthAnchor constraintGreaterThanOrEqualToConstant:44],[self.stopButton.trailingAnchor constraintEqualToAnchor:self.progressHeader.trailingAnchor constant:-10],[self.stopButton.centerYAnchor constraintEqualToAnchor:self.progressHeader.centerYAnchor],[self.stopButton.heightAnchor constraintGreaterThanOrEqualToConstant:44]]];
-    self.emptyLabel=[UILabel new];self.emptyLabel.text=@"暂无本地媒体文件\n点右上角「+」导入视频或音频到本机播放";self.emptyLabel.numberOfLines=0;self.emptyLabel.textAlignment=NSTextAlignmentCenter;self.emptyLabel.textColor=HostSecondaryText();self.emptyLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];self.emptyLabel.adjustsFontForContentSizeCategory=YES;self.tableView.backgroundView=self.emptyLabel;
+    self.emptyLabel=[UILabel new];self.emptyLabel.text=@"暂无本地媒体文件\n点右上角「+」导入视频或音频到本机播放";self.emptyLabel.numberOfLines=0;self.emptyLabel.textAlignment=NSTextAlignmentCenter;self.emptyLabel.textColor=HostSecondaryText();self.emptyLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];self.emptyLabel.adjustsFontForContentSizeCategory=YES;
+    __weak typeof(self) weakEmpty=self;
+    self.emptyStateView=[HostEmptyStateView emptyStateViewWithTitle:@"暂无本地媒体" subtitle:@"点右上角「+」导入视频或音频到本机播放" symbol:@"film.stack" actionTitle:@"导入媒体"];
+    self.emptyStateView.accessibilityIdentifier=@"local.media.empty";
+    self.emptyStateView.onAction=^{[weakEmpty importMedia];};
+    self.tableView.backgroundView=self.emptyStateView;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(storeDidChange:) name:LocalMediaStoreDidChangeNotification object:self.store];[self updateFromStore];
 }
 - (void)dealloc {[NSNotificationCenter.defaultCenter removeObserver:self];}
@@ -191,7 +201,7 @@
     self.summaryCard.backgroundColor=HostCard();HostSetLayerBorderColor(self.summaryCard,HostBorder());
     self.summaryTitleLabel.textColor=HostText();self.summaryDetailLabel.textColor=HostSecondaryText();
     self.summaryImportButton.tintColor=HostAccent();self.summaryImportButton.backgroundColor=HostSelectedSurface();
-    self.emptyLabel.textColor=HostSecondaryText();[self.tableView reloadData];
+    self.emptyLabel.textColor=HostSecondaryText();self.emptyStateView.overrideUserInterfaceStyle=self.overrideUserInterfaceStyle;[self.tableView reloadData];
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
@@ -402,8 +412,9 @@
             UITableViewCell *c=[tableView cellForRowAtIndexPath:path];av.popoverPresentationController.sourceView=c?:owner.view;av.popoverPresentationController.sourceRect=c?c.bounds:CGRectMake(CGRectGetMidX(owner.view.bounds),CGRectGetMidY(owner.view.bounds),1,1);
             [owner presentViewController:av animated:YES completion:nil];
         }];
-        UIAction *copyName=[UIAction actionWithTitle:@"复制文件名称" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(__unused UIAction *a){UIPasteboard.generalPasteboard.string=name;}];
-        UIMenu *primary=[UIMenu menuWithTitle:@"" image:nil identifier:@"local.media.ctx.primary" options:UIMenuOptionsDisplayInline children:@[playAct,shareAct,copyName]];
+        UIAction *copyName=[UIAction actionWithTitle:@"复制文件名称" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(__unused UIAction *a){UIPasteboard.generalPasteboard.string=name;HostHapticNotifySuccess();[HostToastHUD showText:@"已复制文件名" icon:@"doc.on.doc.fill" tint:UIColor.systemGreenColor inView:weakSelf.view];}];
+        UIAction *dlnaAct=[UIAction actionWithTitle:@"DLNA 投屏" image:[UIImage systemImageNamed:@"tv.and.mediabox"] identifier:nil handler:^(__unused UIAction *a){LocalMediaViewController *owner=weakSelf;if(owner)[HostDLNACastManager presentPickerFrom:owner mediaURL:url title:name];}];
+        UIMenu *primary=[UIMenu menuWithTitle:@"" image:nil identifier:@"local.media.ctx.primary" options:UIMenuOptionsDisplayInline children:@[playAct,dlnaAct,shareAct,copyName]];
         UIMenuElement *delElement=[weakSelf deleteMenuForIndexPath:path];
         UIMenu *danger=[UIMenu menuWithTitle:@"" image:nil identifier:@"local.media.ctx.destructive" options:UIMenuOptionsDisplayInline children:delElement?@[delElement]:@[]];
         return [UIMenu menuWithTitle:name children:@[primary,danger]];
@@ -411,6 +422,7 @@
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];if(path.row<0||path.row>=self.files.count)return;NSURL *url=self.files[path.row];
+    HostHapticImpactLight();
     // T17：挂载文件被移动/删除后不进播放器，提示后由用户左滑移除挂载。
     BOOL scoped=[url startAccessingSecurityScopedResource];
     NSNumber *regular=nil;[url.URLByStandardizingPath getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil];
@@ -434,8 +446,8 @@
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:copied?@"删除副本":@"移除挂载" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
         LocalMediaViewController *owner=weakSelf;if(!owner)return;
-        if(copied){[owner.store deleteFileAtURL:url completion:^(BOOL removed,NSError *error){LocalMediaViewController *o2=weakSelf;if(!o2)return;[o2 updateFromStore];if(!removed)o2.navigationItem.prompt=error.localizedDescription?:@"无法删除本机副本";}];}
-        else{[owner.store removeBookmarkForURL:url completion:^(BOOL removed){LocalMediaViewController *o2=weakSelf;if(!o2)return;[o2 updateFromStore];if(!removed)o2.navigationItem.prompt=@"移除挂载失败";}];}
+        if(copied){[owner.store deleteFileAtURL:url completion:^(BOOL removed,NSError *error){LocalMediaViewController *o2=weakSelf;if(!o2)return;[o2 updateFromStore];if(removed){HostHapticNotifySuccess();[HostToastHUD showText:@"已删除本机副本" icon:@"trash.fill" tint:UIColor.systemGreenColor inView:o2.view];}else{HostHapticNotifyError();o2.navigationItem.prompt=error.localizedDescription?:@"无法删除本机副本";}}];}
+        else{[owner.store removeBookmarkForURL:url completion:^(BOOL removed){LocalMediaViewController *o2=weakSelf;if(!o2)return;[o2 updateFromStore];if(removed){HostHapticNotifySuccess();[HostToastHUD showText:@"已移除挂载" icon:@"trash.fill" tint:UIColor.systemGreenColor inView:o2.view];}else{HostHapticNotifyError();o2.navigationItem.prompt=@"移除挂载失败";}}];}
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }

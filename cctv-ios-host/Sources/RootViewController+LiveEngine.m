@@ -3,6 +3,7 @@
 #import "HostDLNACastManager.h"
 #import "HostLiveOverlayDrawerViewController.h"
 #import "HostPlayerStatsHUDView.h"
+#import "HostToastHUD.h"
 #import "LocalMediaStore.h"
 #import <MediaPlayer/MediaPlayer.h>
 #import <objc/runtime.h>
@@ -11,8 +12,6 @@ static const void *kLiveStatsHUDKey = &kLiveStatsHUDKey;
 static const void *kLiveStatsTimerKey = &kLiveStatsTimerKey;
 static const void *kLiveDVRPathKey = &kLiveDVRPathKey;
 static const void *kLiveGestureLockKey = &kLiveGestureLockKey;
-static const void *kLiveFeedbackLabelKey = &kLiveFeedbackLabelKey;
-static const void *kLiveFeedbackGlassKey = &kLiveFeedbackGlassKey;
 static const void *kLiveVolumeViewKey = &kLiveVolumeViewKey;
 static const void *kLivePanStartVolKey = &kLivePanStartVolKey;
 static const void *kLivePanHandledKey = &kLivePanHandledKey;
@@ -339,42 +338,14 @@ static const void *kLiveGesturesInstalledKey = &kLiveGesturesInstalledKey;
     }
     if(current<0)current=0;
     NSInteger next=(current+offset+(NSInteger)list.count)%(NSInteger)list.count;
+    HostHapticSelection();
     [self playChannel:list[(NSUInteger)next] route:nil];
     [self showLiveFeedbackPill:[NSString stringWithFormat:@"切换至 %@",[list[(NSUInteger)next][@"name"] description]?:@"频道"]];
 }
 
 - (void)showLiveFeedbackPill:(NSString *)text {
     if(!self.playerBox||!text.length)return;
-    UIVisualEffectView *glass=objc_getAssociatedObject(self, kLiveFeedbackGlassKey);
-    UILabel *label=objc_getAssociatedObject(self, kLiveFeedbackLabelKey);
-    if(!glass){
-        glass=HostMakeLiquidGlassView(YES, NO, [UIColor colorWithWhite:0.06 alpha:0.62], 14.0);
-        glass.translatesAutoresizingMaskIntoConstraints=NO;
-        glass.userInteractionEnabled=NO;
-        objc_setAssociatedObject(self, kLiveFeedbackGlassKey, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        label=[UILabel new];
-        label.translatesAutoresizingMaskIntoConstraints=NO;
-        label.textColor=[UIColor colorWithWhite:1.0 alpha:1.0];
-        label.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-        label.textAlignment=NSTextAlignmentCenter;
-        objc_setAssociatedObject(self, kLiveFeedbackLabelKey, label, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [self.playerBox addSubview:glass];
-        [glass.contentView addSubview:label];
-        [NSLayoutConstraint activateConstraints:@[
-            [glass.centerXAnchor constraintEqualToAnchor:self.playerBox.centerXAnchor],
-            [glass.topAnchor constraintEqualToAnchor:self.playerBox.safeAreaLayoutGuide.topAnchor constant:44.0],
-            [label.topAnchor constraintEqualToAnchor:glass.contentView.topAnchor constant:8.0],
-            [label.bottomAnchor constraintEqualToAnchor:glass.contentView.bottomAnchor constant:-8.0],
-            [label.leadingAnchor constraintEqualToAnchor:glass.contentView.leadingAnchor constant:16.0],
-            [label.trailingAnchor constraintEqualToAnchor:glass.contentView.trailingAnchor constant:-16.0]
-        ]];
-    }
-    label.text=text;
-    glass.hidden=NO;glass.alpha=1.0;
-    [self.playerBox bringSubviewToFront:glass];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1100*NSEC_PER_MSEC)),dispatch_get_main_queue(),^{
-        [UIView animateWithDuration:0.22 animations:^{glass.alpha=0.0;} completion:^(BOOL finished){if(glass.alpha<0.05)glass.hidden=YES;}];
-    });
+    [HostToastHUD showText:text inView:self.playerBox];
 }
 
 - (void)installLiveGestureEnhancementsIfNeeded {

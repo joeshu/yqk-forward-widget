@@ -1,9 +1,10 @@
 #import "HostPlayerStatsHUDView.h"
 #import "HostDesignSystem.h"
 #import "HostLiquidGlass.h"
+#import "HostToastHUD.h"
 
 @interface HostPlayerStatsHUDView ()
-@property (nonatomic, strong) UIView *glassContainer;
+@property (nonatomic, strong) UIVisualEffectView *glassContainer;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *bodyLabel;
 @property (nonatomic, strong) UIProgressView *bufferBar;
@@ -11,7 +12,13 @@
 @property (nonatomic, strong) UIView *sparklineHost;
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *bitrateSamples;
 @property (nonatomic, copy) NSDictionary<NSString *, id> *latestSnapshot;
+@property (nonatomic, copy) NSString *fullSummaryText;
+@property (nonatomic, copy) NSString *compactSummaryText;
 - (void)redrawSparkline;
+- (void)applyCompactModeLayout;
+- (void)toggleCompactMode;
+- (void)handleExport;
+- (void)handleDismiss;
 @end
 
 @implementation HostPlayerStatsHUDView
@@ -20,8 +27,11 @@
     if ((self = [super initWithFrame:frame])) {
         _bitrateSamples = [NSMutableArray array];
         _latestSnapshot = @{};
+        _fullSummaryText = @"等待采样…";
+        _compactSummaryText = @"等待采样…";
         self.translatesAutoresizingMaskIntoConstraints = NO;
         self.userInteractionEnabled = YES;
+        self.accessibilityIdentifier = @"host.player.stats.hud";
 
         UIVisualEffectView *glass = HostMakeLiquidGlassView(YES, NO, [UIColor colorWithWhite:0.06 alpha:0.62], kHostRadiusCard);
         glass.translatesAutoresizingMaskIntoConstraints = NO;
@@ -30,15 +40,19 @@
 
         _titleLabel = [UILabel new];
         _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-        _titleLabel.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightBold];
-        _titleLabel.textColor = UIColor.whiteColor;
-        _titleLabel.text = @"播放统计 · Nerd Stats";
+        _titleLabel.userInteractionEnabled = YES;
+        _titleLabel.text = @"播放统计 · 点按折叠";
+        HostConfigureScaledLabel(_titleLabel, HostMonoCodeFont(11.0, UIFontWeightBold), UIColor.whiteColor);
+        UITapGestureRecognizer *foldTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(toggleCompactMode)];
+        [_titleLabel addGestureRecognizer:foldTap];
 
         UIButton *copyBtn = [UIButton buttonWithType:UIButtonTypeSystem];
         copyBtn.translatesAutoresizingMaskIntoConstraints = NO;
         [copyBtn setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
         copyBtn.tintColor = UIColor.whiteColor;
         copyBtn.accessibilityLabel = @"复制诊断快照";
+        copyBtn.accessibilityIdentifier = @"host.player.stats.copy";
+        HostInstallPressFeedback(copyBtn);
         [copyBtn addTarget:self action:@selector(handleExport) forControlEvents:UIControlEventTouchUpInside];
 
         UIButton *closeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -46,19 +60,20 @@
         [closeBtn setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];
         closeBtn.tintColor = [UIColor colorWithWhite:1.0 alpha:0.75];
         closeBtn.accessibilityLabel = @"关闭统计面板";
+        closeBtn.accessibilityIdentifier = @"host.player.stats.close";
+        HostInstallPressFeedback(closeBtn);
         [closeBtn addTarget:self action:@selector(handleDismiss) forControlEvents:UIControlEventTouchUpInside];
 
         _bodyLabel = [UILabel new];
         _bodyLabel.translatesAutoresizingMaskIntoConstraints = NO;
         _bodyLabel.numberOfLines = 0;
-        _bodyLabel.font = [UIFont monospacedSystemFontOfSize:10.5 weight:UIFontWeightRegular];
-        _bodyLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.92];
-        _bodyLabel.text = @"等待采样…";
+        _bodyLabel.text = _fullSummaryText;
+        HostConfigureScaledLabel(_bodyLabel, HostMonoCodeFont(10.5, UIFontWeightRegular), [UIColor colorWithWhite:1.0 alpha:0.92]);
 
         _sparklineHost = [UIView new];
         _sparklineHost.translatesAutoresizingMaskIntoConstraints = NO;
         _sparklineHost.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.06];
-        HostApplyContinuousCorners(_sparklineHost, 6.0);
+        HostApplyContinuousCorners(_sparklineHost, kHostRadiusBadge);
         _sparklineLayer = [CAShapeLayer layer];
         _sparklineLayer.fillColor = UIColor.clearColor.CGColor;
         _sparklineLayer.strokeColor = UIColor.systemCyanColor.CGColor;
@@ -74,14 +89,14 @@
         header.translatesAutoresizingMaskIntoConstraints = NO;
         header.axis = UILayoutConstraintAxisHorizontal;
         header.alignment = UIStackViewAlignmentCenter;
-        header.spacing = 6;
-        [copyBtn.widthAnchor constraintEqualToConstant:24].active = YES;
-        [closeBtn.widthAnchor constraintEqualToConstant:24].active = YES;
+        header.spacing = kHostSpaceXS + 2.0;
+        [copyBtn.widthAnchor constraintEqualToConstant:28.0].active = YES;
+        [closeBtn.widthAnchor constraintEqualToConstant:28.0].active = YES;
 
         UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[header, _bodyLabel, _sparklineHost, _bufferBar]];
         stack.translatesAutoresizingMaskIntoConstraints = NO;
         stack.axis = UILayoutConstraintAxisVertical;
-        stack.spacing = 6;
+        stack.spacing = 6.0;
 
         [glass.contentView addSubview:stack];
         [NSLayoutConstraint activateConstraints:@[
@@ -89,16 +104,49 @@
             [glass.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
             [glass.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
             [glass.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
-            [stack.topAnchor constraintEqualToAnchor:glass.contentView.topAnchor constant:8],
-            [stack.bottomAnchor constraintEqualToAnchor:glass.contentView.bottomAnchor constant:-8],
-            [stack.leadingAnchor constraintEqualToAnchor:glass.contentView.leadingAnchor constant:10],
-            [stack.trailingAnchor constraintEqualToAnchor:glass.contentView.trailingAnchor constant:-10],
-            [_sparklineHost.heightAnchor constraintEqualToConstant:26],
-            [_bufferBar.heightAnchor constraintEqualToConstant:3],
-            [self.widthAnchor constraintEqualToConstant:248],
+            [stack.topAnchor constraintEqualToAnchor:glass.contentView.topAnchor constant:kHostSpaceSM],
+            [stack.bottomAnchor constraintEqualToAnchor:glass.contentView.bottomAnchor constant:-kHostSpaceSM],
+            [stack.leadingAnchor constraintEqualToAnchor:glass.contentView.leadingAnchor constant:10.0],
+            [stack.trailingAnchor constraintEqualToAnchor:glass.contentView.trailingAnchor constant:-10.0],
+            [_sparklineHost.heightAnchor constraintEqualToConstant:26.0],
+            [_bufferBar.heightAnchor constraintEqualToConstant:3.0],
+            [self.widthAnchor constraintEqualToConstant:256.0],
         ]];
     }
     return self;
+}
+
+- (void)setCompactMode:(BOOL)compactMode {
+    if (_compactMode == compactMode) return;
+    _compactMode = compactMode;
+    [self applyCompactModeLayout];
+}
+
+- (void)toggleCompactMode {
+    HostHapticSelection();
+    self.compactMode = !self.compactMode;
+}
+
+- (void)applyCompactModeLayout {
+    HostAnimateSpring(0.24, 0.85, 0.2, ^{
+        self.sparklineHost.hidden = self.compactMode;
+        self.bufferBar.hidden = self.compactMode;
+        self.bodyLabel.text = self.compactMode ? self.compactSummaryText : self.fullSummaryText;
+        self.titleLabel.text = self.compactMode ? @"统计 · 点按展开" : @"播放统计 · 点按折叠";
+        [self layoutIfNeeded];
+    }, nil);
+}
+
+- (void)reloadThemeAppearance {
+    HostApplyLiquidGlassToEffectView(self.glassContainer, YES, NO, [UIColor colorWithWhite:0.06 alpha:0.62]);
+    self.sparklineLayer.strokeColor = UIColor.systemCyanColor.CGColor;
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
+        [self reloadThemeAppearance];
+    }
 }
 
 - (void)layoutSubviews {
@@ -170,7 +218,7 @@
     }
     NSString *res = (w > 0 && h > 0) ? [NSString stringWithFormat:@"%ldx%ld", (long)w, (long)h] : ([snapshot[@"resolution"] isKindOfClass:NSString.class] && [snapshot[@"resolution"] length] ? snapshot[@"resolution"] : @"—");
     NSString *brStr = brKbps >= 1000.0 ? [NSString stringWithFormat:@"%.2f Mbps", brKbps / 1000.0] : (brKbps > 0 ? [NSString stringWithFormat:@"%.0f kbps", brKbps] : @"—");
-    self.bodyLabel.text = [NSString stringWithFormat:
+    self.fullSummaryText = [NSString stringWithFormat:
         @"引擎: %@ (%@)\n"
          "画面: %@ · %.1f fps · 丢帧 %ld\n"
          "编码: V:%@ / A:%@\n"
@@ -178,6 +226,8 @@
          "色彩: %@/%@ · %@ · HDR:%@\n"
          "A/V 同步: %+.1f ms",
         engine, hw, res, fps, (long)drops, vCodec, aCodec, brStr, ahead, prim, gamma, pix, hdr, avsyncMs];
+    self.compactSummaryText = [NSString stringWithFormat:@"%@ · %@ · %.0f fps · %@", engine, res, fps, brStr];
+    self.bodyLabel.text = self.compactMode ? self.compactSummaryText : self.fullSummaryText;
     self.bufferBar.progress = (float)MIN(1.0, MAX(0.0, ahead / 20.0));
 }
 
@@ -186,10 +236,13 @@
     if (json.length) {
         UIPasteboard.generalPasteboard.string = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
     }
+    HostHapticNotifySuccess();
+    [HostToastHUD showText:@"已复制诊断快照" icon:@"doc.on.doc.fill" tint:UIColor.systemGreenColor inView:self.window];
     if (self.onExportDiagnostics) self.onExportDiagnostics(self.latestSnapshot ?: @{});
 }
 
 - (void)handleDismiss {
+    HostHapticImpactLight();
     if (self.onDismiss) self.onDismiss();
     else self.hidden = YES;
 }

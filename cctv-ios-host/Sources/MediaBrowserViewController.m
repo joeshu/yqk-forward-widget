@@ -4,6 +4,8 @@
 #import "LocalMediaStore.h"
 #import "LocalMediaViewController.h"
 #import "HostEmptyStateView.h"
+#import "HostSkeletonView.h"
+#import "HostToastHUD.h"
 #import "MediaBrowserViewController.h"
 #import "HostLibraryStore.h"
 #import "MediaBrowserQueryBuilder.h"
@@ -1813,6 +1815,8 @@ typedef NS_ENUM(NSInteger, MediaContentMode) { MediaContentModeFeatured, MediaCo
 
 @interface MediaBrowserViewController () <UISearchResultsUpdating,UIScrollViewDelegate>
 @property(nonatomic, strong) UICollectionView *grid;
+@property(nonatomic, strong) HostSkeletonView *skeletonView;
+- (void)updateSkeletonOverlayVisible:(BOOL)visible;
 @property(nonatomic) MediaContentMode contentMode;
 @property(nonatomic,strong) NSSet<NSString *> *visibleCategoryIDs;
 @property(nonatomic,strong) NSMutableSet<NSString *> *homeShelfAttempts;
@@ -2722,7 +2726,7 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
         NSString *sName=[self.source[@"name"] isKindOfClass:NSString.class]&&[self.source[@"name"] length]?self.source[@"name"]:@"当前站点";
         clean=[NSString stringWithFormat:@"连接「%@」超时（远端响应过慢或受网络环境限制），请重试或切换其他站点",sName];
     }
-    self.status.text=clean;self.homeStatusLoading=loading;if(!loading)[self.grid.refreshControl endRefreshing];[self refreshHomeModules];
+    self.status.text=clean;self.homeStatusLoading=loading;if(!loading)[self.grid.refreshControl endRefreshing];[self updateSkeletonOverlayVisible:(loading&&!self.items.count&&!self.homeResult)];[self refreshHomeModules];
 }
 - (void)chooseResource {
     NSArray<NSDictionary *> *catalogs=self.catalogsProvider?self.catalogsProvider():@[];
@@ -3208,6 +3212,28 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
         if(selected){button.backgroundColor=HostAccent();HostSetLayerBorderColor(button,HostAccent());}
     }
     [(MediaFeedView *)self.grid reloadAppearance];
+    [self.skeletonView reloadThemeAppearance];
+}
+
+- (void)updateSkeletonOverlayVisible:(BOOL)visible {
+    if (visible && self.grid) {
+        if (!self.skeletonView) {
+            self.skeletonView = [[HostSkeletonView alloc] initWithStyle:HostSkeletonStylePosterGrid];
+            self.skeletonView.translatesAutoresizingMaskIntoConstraints = NO;
+            [self.view addSubview:self.skeletonView];
+            [NSLayoutConstraint activateConstraints:@[
+                [self.skeletonView.topAnchor constraintEqualToAnchor:self.grid.topAnchor],
+                [self.skeletonView.leadingAnchor constraintEqualToAnchor:self.grid.leadingAnchor],
+                [self.skeletonView.trailingAnchor constraintEqualToAnchor:self.grid.trailingAnchor],
+                [self.skeletonView.bottomAnchor constraintEqualToAnchor:self.grid.bottomAnchor],
+            ]];
+        }
+        self.skeletonView.hidden = NO;
+        [self.skeletonView startAnimating];
+    } else if (self.skeletonView) {
+        [self.skeletonView stopAnimating];
+        self.skeletonView.hidden = YES;
+    }
 }
 
 @end

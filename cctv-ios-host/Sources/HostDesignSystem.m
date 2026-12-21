@@ -181,3 +181,37 @@ void HostApplyContinuousCorners(UIView * _Nullable view, CGFloat radius) {
     view.layer.cornerRadius = radius;
     view.layer.cornerCurve = kCACornerCurveContinuous;
 }
+
+#pragma mark - Wave UI-0 Semantic Typography & Layout Helpers
+
+UIFont *HostFontDisplay(void) {
+    return HostDesignRoundedFont(20.0, UIFontWeightBold, UIFontTextStyleTitle3);
+}
+
+UIFont *HostFontSection(void) {
+    return HostDesignRoundedFont(15.0, UIFontWeightSemibold, UIFontTextStyleHeadline);
+}
+
+UIFont *HostFontBody(void) {
+    return [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+}
+
+UIFont *HostFontCaption(void) {
+    return HostDesignRoundedFont(12.5, UIFontWeightMedium, UIFontTextStyleCaption1);
+}
+
+UIFont *HostFontMetric(CGFloat size, UIFontWeight weight) {
+    return HostTabularDigitFont(size, weight, UIFontTextStyleCaption1);
+}
+
+CGFloat HostBottomFloatingInset(UIView * _Nullable view) {
+    CGFloat bottomSafe = view ? view.safeAreaInsets.bottom : 0.0;
+    return kHostTabBarHeight + kHostSpaceMD + bottomSafe;
+}
+
+void HostConfigureScaledLabel(UILabel * _Nullable label, UIFont *font, UIColor * _Nullable color) {
+    if (!label) return;
+    if (font) label.font = font;
+    label.adjustsFontForContentSizeCategory = YES;
+    if (color) label.textColor = color;
+}

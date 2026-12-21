@@ -1,6 +1,7 @@
 #import "RuntimeDiagnosticsViewController.h"
 #import "RuntimeDiagnostics.h"
 #import "HostTheme.h"
+#import "HostToastHUD.h"
 
 @interface RuntimeDiagnosticsViewController () <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
 @property(nonatomic, copy, nullable) NSString *sessionID;
@@ -241,6 +242,8 @@
 - (void)copyDiagnosticReport {
     NSString *report = [[RuntimeDiagnostics shared] formattedDiagnosticReportForSessionID:self.sessionID events:self.allEvents ?: @[]];
     UIPasteboard.generalPasteboard.string = report ?: @"";
+    HostHapticNotifySuccess();
+    [HostToastHUD showText:@"诊断分析报告已复制" icon:@"doc.on.doc.fill" tint:UIColor.systemGreenColor inView:self.view];
     [self showTransientPrompt:@"诊断分析报告已复制"];
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, @"诊断分析报告已复制");
 }

@@ -478,7 +478,7 @@
 }
 
 - (void)filterDate {
-    NSInteger idx=self.dates.selectedSegmentIndex;if(idx<0||idx>=self.dateKeys.count){[self updateEmptyState];return;}NSString *key=self.dateKeys[idx];self.rows=[self.allRows filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *row,NSDictionary *bindings){return [[self dayKeyForTimestamp:[row[@"start"] doubleValue]] isEqualToString:key];}]];
+    NSInteger idx=self.dates.selectedSegmentIndex;if(idx<0||idx>=self.dateKeys.count){[self updateEmptyState];return;}HostHapticSelection();NSString *key=self.dateKeys[idx];self.rows=[self.allRows filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *row,NSDictionary *bindings){return [[self dayKeyForTimestamp:[row[@"start"] doubleValue]] isEqualToString:key];}]];
     NSTimeInterval now=NSDate.date.timeIntervalSince1970;
     if(self.programFilterMode==1)self.rows=[self.rows filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *row,NSDictionary *bindings){return [row[@"start"] doubleValue]<=now;}]];
     else if(self.programFilterMode==2)self.rows=[self.rows filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *row,NSDictionary *bindings){return [self isProgramReminded:row];}]];
@@ -695,6 +695,7 @@
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if(indexPath.row>=self.rows.count)return;
+    HostHapticImpactLight();
     NSDictionary *program=self.rows[indexPath.row];NSTimeInterval now=NSDate.date.timeIntervalSince1970;
     NSTimeInterval start=[program[@"start"] doubleValue],end=[program[@"end"] doubleValue];
     if(start>now){[self toggleReminderForProgram:program];return;}

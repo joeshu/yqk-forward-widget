@@ -1,5 +1,6 @@
 #import "LogCenterViewController.h"
 #import "HostTheme.h"
+#import "HostToastHUD.h"
 #import "HostToolbar.h"
 
 NSNotificationName const CCTVHostDiagnosticLogDidUpdateNotification = @"CCTVHostDiagnosticLogDidUpdateNotification";
@@ -333,15 +334,15 @@ typedef NS_ENUM(NSInteger, DiagnosticLogCategory) {
         return [UIMenu menuWithTitle:@"日志操作" children:@[copyLine,filterCat]];
     }];
 }
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {if(indexPath.row<self.visibleLines.count){UIPasteboard.generalPasteboard.string=self.visibleLines[indexPath.row];[self showTransientPrompt:@"日志内容已复制"];UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"日志内容已复制");}[tableView deselectRowAtIndexPath:indexPath animated:YES];}
-- (void)filterChanged {[self applyFilter];}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {if(indexPath.row<self.visibleLines.count){UIPasteboard.generalPasteboard.string=self.visibleLines[indexPath.row];HostHapticNotifySuccess();[HostToastHUD showText:@"日志内容已复制" icon:@"doc.on.doc.fill" tint:UIColor.systemGreenColor inView:self.view];[self showTransientPrompt:@"日志内容已复制"];UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"日志内容已复制");}[tableView deselectRowAtIndexPath:indexPath animated:YES];}
+- (void)filterChanged {HostHapticSelection();[self applyFilter];}
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
     if(searchBar.searchTextField.markedTextRange)return;
     [self applyFilter];}
 - (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {[searchBar resignFirstResponder];}
 - (void)exportLog {if(self.onExportLog)self.onExportLog();}
-- (void)copyVisibleLog {UIPasteboard.generalPasteboard.string=[self.visibleLines componentsJoinedByString:@"\n"]?:@"";[self showTransientPrompt:@"当前筛选的日志已复制"];UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"当前筛选的日志已复制");}
-- (void)copyErrorLog {NSMutableArray *errs=[NSMutableArray array];for(NSString *line in self.allLines)if([self categoryForLine:line]==DiagnosticLogCategoryError)[errs addObject:line];if(errs.count){UIPasteboard.generalPasteboard.string=[errs componentsJoinedByString:@"\n"];[self showTransientPrompt:@"错误日志已复制"];UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"错误日志已复制");}else{[self showTransientPrompt:@"当前暂无错误日志"];UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"当前暂无错误日志");}}
+- (void)copyVisibleLog {UIPasteboard.generalPasteboard.string=[self.visibleLines componentsJoinedByString:@"\n"]?:@"";HostHapticNotifySuccess();[HostToastHUD showText:@"当前筛选的日志已复制" icon:@"doc.on.doc.fill" tint:UIColor.systemGreenColor inView:self.view];[self showTransientPrompt:@"当前筛选的日志已复制"];UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"当前筛选的日志已复制");}
+- (void)copyErrorLog {NSMutableArray *errs=[NSMutableArray array];for(NSString *line in self.allLines)if([self categoryForLine:line]==DiagnosticLogCategoryError)[errs addObject:line];if(errs.count){UIPasteboard.generalPasteboard.string=[errs componentsJoinedByString:@"\n"];HostHapticNotifySuccess();[HostToastHUD showText:@"错误日志已复制" icon:@"doc.on.doc.fill" tint:UIColor.systemGreenColor inView:self.view];[self showTransientPrompt:@"错误日志已复制"];UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"错误日志已复制");}else{HostHapticNotifyWarning();[HostToastHUD showText:@"当前暂无错误日志" icon:@"info.circle.fill" tint:UIColor.systemOrangeColor inView:self.view];[self showTransientPrompt:@"当前暂无错误日志"];UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"当前暂无错误日志");}}
 - (void)confirmClearLog {
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:self.clearActionTitle.length?self.clearActionTitle:@"清空日志" message:self.clearConfirmationMessage.length?self.clearConfirmationMessage:@"将清除当前日志文件和内存中的日志记录。此操作无法撤销。" preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];

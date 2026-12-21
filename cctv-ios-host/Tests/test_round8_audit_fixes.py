@@ -61,7 +61,7 @@ class Round8AllPagesArchitectAuditTests(unittest.TestCase):
     def test_iss68_local_media_view_controller_main_thread_bounds_and_empty_state(self):
         lm_m = (SOURCES / "LocalMediaViewController.m").read_text(encoding="utf-8")
         self.assertIn("@property(nonatomic,strong) UILabel *emptyLabel;", lm_m)
-        self.assertIn("self.tableView.backgroundView=self.emptyLabel;", lm_m)
+        self.assertIn("self.tableView.backgroundView=self.emptyStateView;", lm_m)
         self.assertIn("if(!NSThread.isMainThread){__weak typeof(self) weakSelf=self;", lm_m)
         self.assertIn("if(path.row<0||path.row>=self.files.count)return cell;", lm_m)
         self.assertIn("if(path.row<0||path.row>=self.files.count)return;NSURL *url=self.files[path.row];", lm_m)

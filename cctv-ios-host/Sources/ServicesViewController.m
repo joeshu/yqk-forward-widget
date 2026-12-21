@@ -940,7 +940,7 @@ static UIImage *ServiceListBadge(NSDictionary *service, UIColor *dot) {
     }
 }
 - (void)pullRefreshServicesList:(UIRefreshControl *)sender { self.displayedRunningID=nil; [self refresh]; [sender endRefreshing]; }
-- (void)statusFilterChanged {self.displayedRunningID=nil;[self refresh];}
+- (void)statusFilterChanged {HostHapticSelection();self.displayedRunningID=nil;[self refresh];}
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [NSNotificationCenter.defaultCenter removeObserver:self name:PyHostRuntimeStateDidChangeNotification object:nil];

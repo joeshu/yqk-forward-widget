@@ -80,4 +80,14 @@ FOUNDATION_EXTERN void HostConfigureLiquidSheet(UIViewController *controller,
 /// Applies continuous squircle corner radius and optional high-contrast hairline border.
 FOUNDATION_EXTERN void HostApplyContinuousCorners(UIView * _Nullable view, CGFloat radius);
 
+// MARK: - Wave UI-0 Semantic Typography & Layout Helpers
+
+FOUNDATION_EXTERN UIFont *HostFontDisplay(void);
+FOUNDATION_EXTERN UIFont *HostFontSection(void);
+FOUNDATION_EXTERN UIFont *HostFontBody(void);
+FOUNDATION_EXTERN UIFont *HostFontCaption(void);
+FOUNDATION_EXTERN UIFont *HostFontMetric(CGFloat size, UIFontWeight weight);
+FOUNDATION_EXTERN CGFloat HostBottomFloatingInset(UIView * _Nullable view);
+FOUNDATION_EXTERN void HostConfigureScaledLabel(UILabel * _Nullable label, UIFont *font, UIColor * _Nullable color);
+
 NS_ASSUME_NONNULL_END
