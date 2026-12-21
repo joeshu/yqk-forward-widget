@@ -1758,7 +1758,7 @@
     sheet.onPlaybackInfo = ^{ [weakSelf showPlaybackInfo]; };
     if (pipAvailable) sheet.onPiP = ^{ [weakSelf togglePiP]; };
     sheet.onSelectSleepMinutes = ^(NSInteger minutes) { [weakSelf configureLiveSleepTimerMinutes:minutes]; };
-    sheet.onDiagnosticLog = ^{ [weakSelf openDiagnosticLog]; };
+    sheet.onDiagnosticLog = ^{ [weakSelf openDiagnosticLog]; };[self configureLiveControlSheetEnhancements:sheet];
 
     sheet.modalPresentationStyle = UIModalPresentationPageSheet;
     if (@available(iOS 15.0, *)) {

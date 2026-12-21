@@ -27,6 +27,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy, nullable) dispatch_block_t onPiP;
 @property(nonatomic, copy, nullable) void (^onSelectSleepMinutes)(NSInteger minutes);
 @property(nonatomic, copy, nullable) dispatch_block_t onDiagnosticLog;
+@property(nonatomic, copy, nullable) dispatch_block_t onOpenOverlayDrawer;
 - (void)reloadThemeAppearance;
 @end
 

@@ -271,6 +271,60 @@ class Waves0To3ObjCStructuralTests(unittest.TestCase):
         ):
             self.assertIn(needle, sd)
 
+    def test_wave0_to_3_end_to_end_wiring_closure(self):
+        import re
+
+        live_sheet_h = (SOURCES / "CCTVLiveControlSheetViewController.h").read_text(encoding="utf-8")
+        live_sheet_m = (SOURCES / "CCTVLiveControlSheetViewController.m").read_text(encoding="utf-8")
+        live_engine = (SOURCES / "RootViewController+LiveEngine.m").read_text(encoding="utf-8")
+        live_pb = (SOURCES / "RootViewController+Playback.m").read_text(encoding="utf-8")
+        root_hdr = (SOURCES / "RootViewController_Internal.h").read_text(encoding="utf-8")
+        mpvc_h = (SOURCES / "MediaPlaybackViewController.h").read_text(encoding="utf-8")
+        mpvc_m = (SOURCES / "MediaPlaybackViewController.m").read_text(encoding="utf-8")
+        enh_h = (SOURCES / "MediaPlaybackViewController+Enhancements.h").read_text(encoding="utf-8")
+        enh_m = (SOURCES / "MediaPlaybackViewController+Enhancements.m").read_text(encoding="utf-8")
+
+        # 1. Live overlay drawer wired via control sheet and 'd' key command
+        self.assertIn("onOpenOverlayDrawer", live_sheet_h)
+        self.assertIn("self.onOpenOverlayDrawer", live_sheet_m)
+        self.assertIn("configureLiveControlSheetEnhancements:", root_hdr)
+        self.assertIn("presentLiveOverlayDrawer", root_hdr)
+        self.assertIn("[self configureLiveControlSheetEnhancements:sheet];", live_pb)
+        self.assertIn("sheet.onOpenOverlayDrawer = ^{ [weakSelf presentLiveOverlayDrawer]; };", live_engine)
+        self.assertIn('action:@selector(presentLiveOverlayDrawer) input:@"d"', live_engine)
+
+        # 2. VOD drawer sleep timer wired
+        self.assertIn("drawer.onSelectSleepMinutes =", enh_m)
+        self.assertIn("configureMediaSleepTimerMinutes:", enh_m)
+
+        # 3. Every KVC key & NSSelectorFromString in Enhancements resolves in MediaPlaybackViewController
+        mpvc_all = mpvc_h + "\n" + mpvc_m
+        for key in sorted(set(re.findall(r'Enh(?:Get|Set)Value\([^,]+,\s*@"([^"]+)"', enh_m))):
+            has_prop = bool(re.search(rf"@property\b[^;]*\b{re.escape(key)}\b", mpvc_all))
+            has_method = bool(re.search(rf"-\s*\([^)]+\)\s*{re.escape(key)}\b", mpvc_all))
+            self.assertTrue(has_prop or has_method, f"Unresolved KVC key in Enhancements: {key}")
+        for sel in sorted(set(re.findall(r'NSSelectorFromString\(@"([^"]+)"\)', enh_m))):
+            base = sel.split(":")[0]
+            self.assertRegex(mpvc_all, rf"-\s*\([^)]+\)\s*{re.escape(base)}\b", f"Unresolved selector: {sel}")
+        self.assertNotIn("enterCicadaFullscreen", enh_m)
+        self.assertIn("toggleCicadaFullscreen", enh_m)
+
+        # 4. Fullscreen auto-next countdown wired end-to-end
+        self.assertIn("presentFullscreenAutoNextCountdownIfPossibleWithConfirm:", enh_h)
+        self.assertIn("showAutoNextCountdownWithTitle:", enh_m)
+        self.assertIn("presentFullscreenAutoNextCountdownIfPossibleWithConfirm:", mpvc_m)
+
+        # 5. Remote playback progress reporting wired end-to-end (plus Plex paused fix)
+        self.assertIn("- (void)reportRemotePlaybackProgress:(NSTimeInterval)position duration:(NSTimeInterval)duration paused:(BOOL)paused completed:(BOOL)completed;", enh_h)
+        self.assertIn("/api/v1/progress", enh_m)
+        self.assertEqual(mpvc_m.count("[self reportRemotePlaybackProgress:"), 3)
+        servers_src = (PLUGINS / "host_media_servers.py").read_text(encoding="utf-8")
+        self.assertIn("state = 'paused' if paused else 'playing'", servers_src)
+
+        # 6. No block-based notification observer leak in Enhancements
+        self.assertNotIn("addObserverForName:", enh_m)
+        self.assertIn("addObserver:self selector:@selector(refreshInlineStatsHUD)", enh_m)
+
 
 if __name__ == "__main__":
     unittest.main()

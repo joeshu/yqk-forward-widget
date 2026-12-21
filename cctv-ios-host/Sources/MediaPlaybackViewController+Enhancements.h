@@ -17,6 +17,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setMuteEnabledForEnhancements:(BOOL)muted;
 - (void)adjustPlaybackRateByDelta:(double)delta;
 - (void)configureFullscreenHostEnhancements:(MediaPlaybackFullscreenHost *)host;
+- (void)reportRemotePlaybackProgress:(NSTimeInterval)position duration:(NSTimeInterval)duration paused:(BOOL)paused completed:(BOOL)completed;
+- (BOOL)presentFullscreenAutoNextCountdownIfPossibleWithConfirm:(dispatch_block_t)onConfirm;
 
 @end
 

@@ -615,7 +615,7 @@ class ServerSpider:
             return True
         if self.kind == 'plex':
             ms = int(pos_sec * 1000)
-            state = 'paused' if payload.get('paused') else 'playing'
+            state = 'paused' if paused else 'playing'
             self._request(':/timeline', query={'ratingKey': item_id, 'state': state, 'time': ms})
             return True
         return False

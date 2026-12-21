@@ -1,4 +1,5 @@
 #import "RootViewController_Internal.h"
+#import "CCTVLiveControlSheetViewController.h"
 #import "HostDLNACastManager.h"
 #import "HostLiveOverlayDrawerViewController.h"
 #import "HostPlayerStatsHUDView.h"
@@ -27,7 +28,6 @@ static const void *kLiveGesturesInstalledKey = &kLiveGesturesInstalledKey;
 - (void)toggleLiveDVRRecording:(BOOL)start;
 - (void)zapLiveChannelByOffset:(NSInteger)offset;
 - (void)presentLiveDLNACastPicker;
-- (void)presentLiveOverlayDrawer;
 - (NSDictionary *)channelOverrideForChannelID:(NSString *)channelID;
 @end
 
@@ -292,6 +292,12 @@ static const void *kLiveGesturesInstalledKey = &kLiveGesturesInstalledKey;
     [HostDLNACastManager presentPickerFrom:self mediaURL:url title:self.channelName?:@"直播频道"];
 }
 
+- (void)configureLiveControlSheetEnhancements:(CCTVLiveControlSheetViewController *)sheet {
+    if (!sheet) return;
+    __weak typeof(self) weakSelf = self;
+    sheet.onOpenOverlayDrawer = ^{ [weakSelf presentLiveOverlayDrawer]; };
+}
+
 - (void)presentLiveOverlayDrawer {
     __weak typeof(self) weakSelf=self;
     [HostLiveOverlayDrawerViewController presentFrom:self configure:^(HostLiveOverlayDrawerViewController *drawer){
@@ -425,6 +431,7 @@ static const void *kLiveGesturesInstalledKey = &kLiveGesturesInstalledKey;
         [UIKeyCommand commandWithTitle:@"全屏" image:nil action:@selector(toggleFullscreen) input:@"f" modifierFlags:0 propertyList:nil],
         [UIKeyCommand commandWithTitle:@"静音" image:nil action:@selector(toggleMute) input:@"m" modifierFlags:0 propertyList:nil],
         [UIKeyCommand commandWithTitle:@"统计 HUD" image:nil action:@selector(toggleLiveStatsHUD) input:@"i" modifierFlags:0 propertyList:nil],
+        [UIKeyCommand commandWithTitle:@"直播增强面板" image:nil action:@selector(presentLiveOverlayDrawer) input:@"d" modifierFlags:0 propertyList:nil],
         nil];
     return cmds;
 }

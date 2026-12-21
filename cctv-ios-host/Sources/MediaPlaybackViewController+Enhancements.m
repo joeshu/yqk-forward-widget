@@ -8,6 +8,7 @@
 #import "MediaPlaybackMPVAdapter.h"
 #import "RuntimeDiagnostics.h"
 #import <AVKit/AVKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
 static const void *kHostStallRecoveryKey = &kHostStallRecoveryKey;
@@ -15,6 +16,7 @@ static const void *kHostInlineStatsHUDKey = &kHostInlineStatsHUDKey;
 static const void *kHostInlineStatsTimerKey = &kHostInlineStatsTimerKey;
 static const void *kHostInlineStatsObserverKey = &kHostInlineStatsObserverKey;
 static const void *kHostMutedStateKey = &kHostMutedStateKey;
+static const void *kHostLastRemoteProgressReportKey = &kHostLastRemoteProgressReportKey;
 
 static inline id _Nullable EnhGetValue(id obj, NSString *key) {
     if (!obj || !key.length) return nil;
@@ -42,7 +44,8 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
 - (void)playActiveEngine;
 - (void)resolveAndPlay;
 - (void)showGestureFeedback:(NSString *)text;
-- (void)enterCicadaFullscreen;
+- (void)toggleCicadaFullscreen;
+- (void)configureMediaSleepTimerMinutes:(NSInteger)minutes;
 @end
 
 @implementation MediaPlaybackViewController (Enhancements)
@@ -201,18 +204,19 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
             [hud.trailingAnchor constraintLessThanOrEqualToAnchor:container.trailingAnchor constant:-10.0]
         ]];
     }
-    id observer = objc_getAssociatedObject(self, kHostInlineStatsObserverKey);
-    if (!observer) {
-        __weak typeof(self) weakSelf = self;
-        observer = [NSNotificationCenter.defaultCenter addObserverForName:MediaPlaybackStatsHUDPreferenceDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-            [weakSelf refreshInlineStatsHUD];
-        }];
-        objc_setAssociatedObject(self, kHostInlineStatsObserverKey, observer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (![objc_getAssociatedObject(self, kHostInlineStatsObserverKey) boolValue]) {
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshInlineStatsHUD) name:MediaPlaybackStatsHUDPreferenceDidChangeNotification object:nil];
+        objc_setAssociatedObject(self, kHostInlineStatsObserverKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [self refreshInlineStatsHUD];
 }
 
 - (void)refreshInlineStatsHUD {
+    if (!NSThread.isMainThread) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf refreshInlineStatsHUD]; });
+        return;
+    }
     HostPlayerStatsHUDView *hud = objc_getAssociatedObject(self, kHostInlineStatsHUDKey);
     if (!hud) return;
     BOOL enabled = [NSUserDefaults.standardUserDefaults boolForKey:MediaPlaybackStatsHUDPreferenceKey];
@@ -325,12 +329,8 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
 }
 
 - (void)enhKeyToggleFullscreen {
-    SEL sel = NSSelectorFromString(@"enterCicadaFullscreen");
-    if ([self isCicadaEngineActive] && [self respondsToSelector:sel]) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        [self performSelector:sel];
-#pragma clang diagnostic pop
+    if ([self isCicadaEngineActive] && [self respondsToSelector:@selector(toggleCicadaFullscreen)]) {
+        [self toggleCicadaFullscreen];
     }
 }
 
@@ -499,8 +499,65 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
                     else [mpv clearABLoop];
                 }
             };
+            drawer.onSelectSleepMinutes = ^(NSInteger minutes) {
+                MediaPlaybackViewController *owner = weakSelf;
+                if (owner) [owner configureMediaSleepTimerMinutes:minutes];
+            };
         }];
     };
+}
+
+- (void)reportRemotePlaybackProgress:(NSTimeInterval)position duration:(NSTimeInterval)duration paused:(BOOL)paused completed:(BOOL)completed {
+    if (!self.context || [self.context[@"localMedia"] boolValue]) return;
+    NSDictionary *source = [self.context[@"source"] isKindOfClass:NSDictionary.class] ? self.context[@"source"] : nil;
+    NSInteger port = [source[@"port"] respondsToSelector:@selector(integerValue)] ? [source[@"port"] integerValue] : 0;
+    if (port <= 0 || port > 65535) return;
+    NSTimeInterval now = CACurrentMediaTime();
+    if (!completed && !paused) {
+        NSNumber *lastTs = objc_getAssociatedObject(self, kHostLastRemoteProgressReportKey);
+        if (lastTs && (now - lastTs.doubleValue) < 10.0) return;
+    }
+    id rawID = nil;
+    id eps = EnhGetValue(self, @"episodes");
+    NSInteger epIdx = [EnhGetValue(self, @"episodeIndex") integerValue];
+    if ([eps isKindOfClass:NSArray.class] && epIdx >= 0 && epIdx < (NSInteger)[(NSArray *)eps count]) {
+        id ep = [(NSArray *)eps objectAtIndex:(NSUInteger)epIdx];
+        if ([ep isKindOfClass:NSDictionary.class]) rawID = ep[@"id"];
+    }
+    if (!rawID && [self.context[@"item"] isKindOfClass:NSDictionary.class]) rawID = self.context[@"item"][@"id"];
+    if (!rawID && [self.context[@"detail"] isKindOfClass:NSDictionary.class]) rawID = self.context[@"detail"][@"id"];
+    NSString *itemID = rawID ? [rawID description] : @"";
+    if (!itemID.length) return;
+    NSDictionary *payload = @{
+        @"itemId": itemID,
+        @"position": @(isfinite(position) ? MAX(0, position) : 0),
+        @"duration": @(isfinite(duration) ? MAX(0, duration) : 0),
+        @"paused": @(paused),
+        @"completed": @(completed)
+    };
+    NSData *body = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+    if (!body) return;
+    objc_setAssociatedObject(self, kHostLastRemoteProgressReportKey, @(now), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%ld/api/v1/progress", (long)port]];
+    if (!url) return;
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:3.0];
+    req.HTTPMethod = @"POST";
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    req.HTTPBody = body;
+    [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(__unused NSData *d, __unused NSURLResponse *r, __unused NSError *e) {}] resume];
+}
+
+- (BOOL)presentFullscreenAutoNextCountdownIfPossibleWithConfirm:(dispatch_block_t)onConfirm {
+    MediaPlaybackFullscreenHost *host = EnhGetValue(self, @"cicadaFullscreenHost");
+    if (!host || !host.presentingViewController || !onConfirm) return NO;
+    id eps = EnhGetValue(self, @"episodes");
+    NSInteger idx = [EnhGetValue(self, @"episodeIndex") integerValue];
+    if (![eps isKindOfClass:NSArray.class] || idx + 1 >= (NSInteger)[(NSArray *)eps count]) return NO;
+    id nextObj = [(NSArray *)eps objectAtIndex:(NSUInteger)(idx + 1)];
+    NSDictionary *nextEp = [nextObj isKindOfClass:NSDictionary.class] ? nextObj : nil;
+    NSString *nextTitle = [nextEp[@"name"] isKindOfClass:NSString.class] ? nextEp[@"name"] : [NSString stringWithFormat:@"第 %ld 集", (long)(idx + 2)];
+    [host showAutoNextCountdownWithTitle:nextTitle seconds:5 onConfirm:onConfirm onCancel:nil];
+    return YES;
 }
 
 @end

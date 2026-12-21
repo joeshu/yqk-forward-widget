@@ -811,12 +811,15 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 - (void)onPullRefresh;
 @end
 
+@class CCTVLiveControlSheetViewController;
 @interface RootViewController (LiveEngine)
 - (void)cicadaAdapterDidShowFirstFrame:(id)adapter;
 - (void)cicadaAdapter:(id)adapter didUpdateVideoSize:(CGSize)size rotation:(NSInteger)rotation;
 - (void)cicadaAdapter:(id)adapter didUpdateDownloadSpeed:(double)bitsPerSecond;
 - (void)cicadaAdapter:(id)adapter didFailWithError:(NSError *)error;
 - (void)cicadaAdapterDidComplete:(id)adapter;
+- (void)configureLiveControlSheetEnhancements:(CCTVLiveControlSheetViewController *)sheet;
+- (void)presentLiveOverlayDrawer;
 @end
 
 @interface RootViewController (Playback)

@@ -160,6 +160,9 @@
     if (self.pipSupported && self.onPiP) {
         [playbackRows addObject:[self makeActionRowWithTitle:@"画中画" subtitle:@"切至悬浮小窗继续观看" value:nil icon:@"pip.enter" tint:UIColor.systemTealColor handler:self.onPiP]];
     }
+    if (self.onOpenOverlayDrawer) {
+        [playbackRows addObject:[self makeActionRowWithTitle:@"增强面板" subtitle:@"DVR 录制 · DLNA 投屏 · 解码偏好" value:nil icon:@"slider.horizontal.3" tint:HostAccent() handler:self.onOpenOverlayDrawer]];
+    }
     [rootStack addArrangedSubview:[self makeGroupedCardWithRows:playbackRows]];
 
     // 5. Tools & diagnostics section (with inline sleep timer chips)
