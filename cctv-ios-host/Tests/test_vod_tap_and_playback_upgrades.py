@@ -46,7 +46,7 @@ class VODTapAndPlaybackUpgradesTests(unittest.TestCase):
     def test_global_search_uses_skeleton_and_empty_state(self):
         search = read_source("MediaGlobalSearchViewController.m")
         self.assertIn('#import "HostSkeletonView.h"', search)
-        self.assertIn("initWithStyle:HostSkeletonStyleList", search)
+        self.assertIn("initWithStyle:HostSkeletonStyleListRows", search)
         self.assertIn('emptyStateViewWithTitle:@"未找到相关影片"', search)
 
     def test_mpv_pip_background_power_saving_and_low_power_handoff(self):

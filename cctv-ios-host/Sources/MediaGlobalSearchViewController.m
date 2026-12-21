@@ -275,7 +275,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
     if(!self.sources.count){[self.searchSkeletonView stopAnimating];[self updateEmptyState];return;}
     if(self.searching&&self.resultCount==0&&!self.rows.count){
         if(!self.searchSkeletonView){
-            self.searchSkeletonView=[[HostSkeletonView alloc] initWithStyle:HostSkeletonStyleList];
+            self.searchSkeletonView=[[HostSkeletonView alloc] initWithStyle:HostSkeletonStyleListRows];
             self.searchSkeletonView.accessibilityIdentifier=@"media-global-search-skeleton";
         }
         self.tableView.backgroundView=self.searchSkeletonView;
