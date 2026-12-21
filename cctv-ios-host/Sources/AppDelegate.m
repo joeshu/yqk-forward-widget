@@ -90,7 +90,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
         RootViewController *root = [nav.viewControllers.firstObject isKindOfClass:RootViewController.class] ? (RootViewController *)nav.viewControllers.firstObject : nil;
         if (root) {
             NSDictionary *channel = [root channelWithID:channelID];
-            if (channel) dispatch_async(dispatch_get_main_queue(), ^{ [root playChannel:channel]; });
+            if (channel) dispatch_async(dispatch_get_main_queue(), ^{ [root playChannel:channel route:nil]; });
         }
     }
     if (completionHandler) completionHandler();

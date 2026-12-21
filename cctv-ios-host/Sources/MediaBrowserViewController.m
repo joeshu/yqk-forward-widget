@@ -1,6 +1,7 @@
 #import "ForADMSource.h"
 #import "HostGlassBackdropView.h"
 #import "HostSelectionStrip.h"
+#import "LocalMediaStore.h"
 #import "LocalMediaViewController.h"
 #import "HostEmptyStateView.h"
 #import "MediaBrowserViewController.h"

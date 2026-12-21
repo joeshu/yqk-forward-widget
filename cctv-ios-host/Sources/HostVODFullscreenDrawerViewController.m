@@ -141,13 +141,14 @@
 - (void)rebuildRows {
     NSMutableArray<NSDictionary *> *items = [NSMutableArray array];
     switch ((HostVODDrawerTab)self.tabs.selectedSegmentIndex) {
-        case HostVODDrawerTabEpisodes:
+        case HostVODDrawerTabEpisodes: {
             [self.episodes enumerateObjectsUsingBlock:^(NSDictionary *ep, NSUInteger idx, BOOL *stop) {
                 NSString *name = [ep[@"name"] isKindOfClass:NSString.class] ? ep[@"name"] : [NSString stringWithFormat:@"第 %lu 集", (unsigned long)(idx + 1)];
                 [items addObject:@{@"title": name, @"kind": @"episode", @"index": @(idx), @"selected": @((NSInteger)idx == self.selectedEpisodeIndex)}];
             }];
             break;
-        case HostVODDrawerTabRoutes:
+        }
+        case HostVODDrawerTabRoutes: {
             [self.lines enumerateObjectsUsingBlock:^(NSDictionary *line, NSUInteger idx, BOOL *stop) {
                 NSString *name = [line[@"name"] isKindOfClass:NSString.class] ? line[@"name"] : [NSString stringWithFormat:@"线路 %lu", (unsigned long)(idx + 1)];
                 [items addObject:@{@"title": [NSString stringWithFormat:@"线路 · %@", name], @"kind": @"line", @"index": @(idx), @"selected": @((NSInteger)idx == self.selectedLineIndex)}];
@@ -157,7 +158,8 @@
                 [items addObject:@{@"title": [NSString stringWithFormat:@"画质 · %@", name], @"kind": @"quality", @"index": @(idx), @"selected": @((NSInteger)idx == self.selectedQualityIndex)}];
             }];
             break;
-        case HostVODDrawerTabAV:
+        }
+        case HostVODDrawerTabAV: {
             for (NSNumber *rate in @[@0.75, @1.0, @1.25, @1.5, @2.0, @3.0]) {
                 [items addObject:@{@"title": [NSString stringWithFormat:@"倍速 %.2gx", rate.doubleValue], @"kind": @"rate", @"value": rate}];
             }
@@ -166,7 +168,8 @@
                 [items addObject:@{@"title": [NSString stringWithFormat:@"章节 · %@", name], @"kind": @"chapter", @"index": @(idx)}];
             }];
             break;
-        case HostVODDrawerTabTools:
+        }
+        case HostVODDrawerTabTools: {
             [items addObject:@{@"title": self.statsHUDEnabled ? @"隐藏统计 HUD" : @"显示统计 HUD", @"kind": @"stats"}];
             [items addObject:@{@"title": @"DLNA 投屏", @"kind": @"dlna"}];
             [items addObject:@{@"title": @"截图并分享", @"kind": @"screenshot"}];
@@ -175,6 +178,7 @@
             [items addObject:@{@"title": @"定时关闭 · 60 分钟", @"kind": @"sleep", @"value": @60}];
             [items addObject:@{@"title": @"取消定时关闭", @"kind": @"sleep", @"value": @0}];
             break;
+        }
     }
     self.rows = items;
 }

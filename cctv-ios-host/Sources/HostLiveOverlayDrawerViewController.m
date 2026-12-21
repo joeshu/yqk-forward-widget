@@ -191,7 +191,7 @@ static NSString * const kHostChannelOverridesKey = @"cctv.channelOverrides.v1";
     dvrBtn.backgroundColor = self.recordingActive ? UIColor.systemRedColor : HostAccent();
     [dvrBtn setTitle:(self.recordingActive ? @"停止录制并保存到本地媒体库" : @"开始录制直播 (DVR)") forState:UIControlStateNormal];
     [dvrBtn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    dvrBtn.heightAnchor.constraintEqualToConstant(44.0).active = YES;
+    [dvrBtn.heightAnchor constraintEqualToConstant:44.0].active = YES;
     [dvrBtn addTarget:self action:@selector(toggleDVRTapped) forControlEvents:UIControlEventTouchUpInside];
     [ctrlStack addArrangedSubview:dvrBtn];
 
@@ -200,7 +200,7 @@ static NSString * const kHostChannelOverridesKey = @"cctv.channelOverrides.v1";
     statsBtn.backgroundColor = HostRaisedSurface();
     [statsBtn setTitle:(self.statsHUDEnabled ? @"隐藏统计 HUD" : @"显示统计 HUD") forState:UIControlStateNormal];
     [statsBtn setTitleColor:HostText() forState:UIControlStateNormal];
-    statsBtn.heightAnchor.constraintEqualToConstant(44.0).active = YES;
+    [statsBtn.heightAnchor constraintEqualToConstant:44.0].active = YES;
     [statsBtn addTarget:self action:@selector(toggleStatsTapped) forControlEvents:UIControlEventTouchUpInside];
     [ctrlStack addArrangedSubview:statsBtn];
 
@@ -209,7 +209,7 @@ static NSString * const kHostChannelOverridesKey = @"cctv.channelOverrides.v1";
     dlnaBtn.backgroundColor = HostRaisedSurface();
     [dlnaBtn setTitle:@"DLNA 投屏" forState:UIControlStateNormal];
     [dlnaBtn setTitleColor:HostText() forState:UIControlStateNormal];
-    dlnaBtn.heightAnchor.constraintEqualToConstant(44.0).active = YES;
+    [dlnaBtn.heightAnchor constraintEqualToConstant:44.0].active = YES;
     [dlnaBtn addTarget:self action:@selector(dlnaTapped) forControlEvents:UIControlEventTouchUpInside];
     [ctrlStack addArrangedSubview:dlnaBtn];
 
