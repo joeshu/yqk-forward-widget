@@ -127,6 +127,31 @@ class WaveUI0ToUI3PolishTests(unittest.TestCase):
         mpvc = SOURCES / "MediaPlaybackViewController.m"
         self.assertLess(sum(1 for _ in mpvc.open(encoding="utf-8")), 3100)
 
+    def test_site_switch_skeleton_never_covers_header_or_sticks(self):
+        mb = _read("MediaBrowserViewController.m")
+        skel = mb.split("- (void)updateSkeletonOverlayVisible:(BOOL)visible {", 1)[1].split("\n@end", 1)[0]
+        self.assertIn("insertSubview:self.skeletonView aboveSubview:self.grid", skel)
+        self.assertNotIn("[self.view addSubview:self.skeletonView]", skel)
+        self.assertIn("self.categoryScroll.bottomAnchor", skel)
+        self.assertNotIn("self.skeletonView.topAnchor constraintEqualToAnchor:self.grid.topAnchor", skel)
+        self.assertIn("!self.items.count && !self.homeResult", skel)
+        self.assertIn("(self.loading || self.homeStatusLoading)", skel)
+
+        load_home = mb.split("- (void)loadHome {", 1)[1].split("- (void)applyHomeResult:", 1)[0]
+        net_tail = load_home.split("owner.readinessStageLabel.text=recommendationsUnavailable?", 1)[1]
+        show_idx = net_tail.index("loading:NO];")
+        restore_idx = net_tail.index("if(owner.pendingBrowseState){[owner restorePendingBrowseState];return;}")
+        self.assertLess(show_idx, restore_idx)
+
+        apply_home = mb.split("- (void)applyHomeResult:(NSDictionary *)result {", 1)[1].split("- (void)selectCategory:", 1)[0]
+        self.assertIn("[self updateSkeletonOverlayVisible:NO];", apply_home)
+
+        rebuild = mb.split("- (void)rebuildHomeModulesNow {", 1)[1].split("- (void)openGlobalSearchFromHome", 1)[0]
+        self.assertIn("[self updateSkeletonOverlayVisible:(self.homeStatusLoading&&!self.items.count&&!self.homeResult)];", rebuild)
+
+        restore = mb.split("- (void)restorePendingBrowseState {", 1)[1].split("- (void)openFavorites", 1)[0]
+        self.assertIn("self.homeStatusLoading=NO;[self updateSkeletonOverlayVisible:NO];", restore)
+
 
 if __name__ == "__main__":
     unittest.main()
