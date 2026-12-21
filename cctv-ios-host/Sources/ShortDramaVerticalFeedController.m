@@ -1950,7 +1950,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
                     slot.player.defaultRate = owner.currentPlaybackRate;
                     [slot.player play];
                 }
-            } else {
+            } else if (slot.player.status == AVPlayerStatusReadyToPlay) {
                 [slot.player prerollAtRate:1.0 completionHandler:nil];
             }
         });
