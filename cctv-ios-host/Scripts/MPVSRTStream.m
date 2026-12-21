@@ -52,7 +52,7 @@ static int openLive(void *unused, char *uri, mpv_stream_cb_info *info) {
         if (!parts.host.length || parts.user || parts.password || parts.port.intValue<1 || parts.port.intValue>65535) return -1;
         NSMutableDictionary *opts=[NSMutableDictionary dictionary];
         for (NSURLQueryItem *q in parts.queryItems) opts[q.name.lowercaseString]=q.value ?: @"";
-        NSString *mode = opts[@"mode"].lowercaseString ?: @"caller";
+        NSString *mode = [opts[@"mode"] lowercaseString] ?: @"caller";
         BOOL isListener = [mode isEqualToString:@"listener"];
         BOOL isRendezvous = [mode isEqualToString:@"rendezvous"];
         if (![mode isEqualToString:@"caller"] && !isListener && !isRendezvous) return -1;
@@ -68,9 +68,9 @@ static int openLive(void *unused, char *uri, mpv_stream_cb_info *info) {
         if(requestedConnect>0)connectMs=(int)MIN(5000LL,MAX(250LL,requestedConnect));
         int readMs=requestedRead>0?(int)MIN(15000LL,MAX(500LL,requestedRead/1000)):5000;
         int latency=(int)MIN(8000LL,MAX(20LL,[opts[@"latency"] longLongValue]/1000));
-        int pbkeylen = opts[@"pbkeylen"] ? opts[@"pbkeylen"].intValue : 0;
-        int rcvbuf = opts[@"rcvbuf"] ? opts[@"rcvbuf"].intValue : 0;
-        int tlpktdrop = opts[@"tlpktdrop"] ? (opts[@"tlpktdrop"].intValue != 0) : 1;
+        int pbkeylen = opts[@"pbkeylen"] ? [opts[@"pbkeylen"] intValue] : 0;
+        int rcvbuf = opts[@"rcvbuf"] ? [opts[@"rcvbuf"] intValue] : 0;
+        int tlpktdrop = opts[@"tlpktdrop"] ? ([opts[@"tlpktdrop"] intValue] != 0) : 1;
         SRTSOCKET sock=SRT_INVALID_SOCK;
         NSString *stream=opts[@"streamid"] ?: opts[@"srt_streamid"];
         NSString *pass=opts[@"passphrase"];
@@ -81,7 +81,7 @@ static int openLive(void *unused, char *uri, mpv_stream_cb_info *info) {
             BOOL optsOK = (srt_setsockflag(sock,SRTO_CONNTIMEO,&connectMs,sizeof(connectMs))==0 &&
                 srt_setsockflag(sock,SRTO_RCVTIMEO,&recvMs,sizeof(recvMs))==0 &&
                 (!opts[@"latency"] || !srt_setsockflag(sock,SRTO_LATENCY,&latency,sizeof(latency))) &&
-                (!opts[@"pbkeylen"] || (pbkeylen==16||pbkeylen==24||pbkeylen==32) && !srt_setsockflag(sock,SRTO_PBKEYLEN,&pbkeylen,sizeof(pbkeylen))) &&
+                (!opts[@"pbkeylen"] || ((pbkeylen==16||pbkeylen==24||pbkeylen==32) && !srt_setsockflag(sock,SRTO_PBKEYLEN,&pbkeylen,sizeof(pbkeylen)))) &&
                 (rcvbuf<=0 || !srt_setsockflag(sock,SRTO_RCVBUF,&rcvbuf,sizeof(rcvbuf))) &&
                 (!opts[@"tlpktdrop"] || !srt_setsockflag(sock,SRTO_TLPKTDROP,&tlpktdrop,sizeof(tlpktdrop))) &&
                 (!stream.length || !srt_setsockflag(sock,SRTO_STREAMID,stream.UTF8String,(int)[stream lengthOfBytesUsingEncoding:NSUTF8StringEncoding])) &&
