@@ -15,6 +15,8 @@ class VODTapAndPlaybackUpgradesTests(unittest.TestCase):
         browser = read_source("MediaBrowserViewController.m")
         self.assertIn("- (NSString *)effectiveProviderID {", browser)
         self.assertIn("- (BOOL)isCurrentFeedSection:(NSDictionary *)section {", browser)
+        self.assertIn("if(![sectionSourceID isEqualToString:currentSourceID])return NO;", browser)
+        self.assertNotIn("if(!currentSourceID.length||![sectionSourceID isEqualToString:currentSourceID])return NO;", browser)
         self.assertIn("if(![owner isCurrentFeedSection:section])return;", browser)
         self.assertIn("if(![self isCurrentFeedSection:section])return;", browser)
         self.assertIn("NSString *effectiveProvider=[self effectiveProviderID];", browser)

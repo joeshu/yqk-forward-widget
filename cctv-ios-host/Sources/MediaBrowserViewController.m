@@ -2053,7 +2053,7 @@ typedef NS_ENUM(NSInteger, MediaContentMode) { MediaContentModeFeatured, MediaCo
     if(![section isKindOfClass:NSDictionary.class])return NO;
     NSString *currentSourceID=[self.source[@"id"] description]?:@"";
     NSString *sectionSourceID=[section[@"sourceID"] description]?:@"";
-    if(!currentSourceID.length||![sectionSourceID isEqualToString:currentSourceID])return NO;
+    if(![sectionSourceID isEqualToString:currentSourceID])return NO;
     NSString *currentProvider=[self effectiveProviderID];
     NSString *sectionProvider=[section[@"providerID"] description]?:@"";
     if(!sectionProvider.length||!currentProvider.length)return YES;
