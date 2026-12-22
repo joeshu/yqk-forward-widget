@@ -100,3 +100,14 @@ class VODTapAndPlaybackUpgradesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScreenshotFallbackTests(unittest.TestCase):
+    def test_screenshot_fallback_chain_and_feedback(self):
+        root = pathlib.Path(__file__).resolve().parents[1] / "Sources"
+        mpv = (root / "MediaPlaybackMPVAdapter.m").read_text()
+        enh = (root / "MediaPlaybackViewController+Enhancements.m").read_text()
+        self.assertIn('"window", "subtitles"', mpv)
+        self.assertIn('recordFailureAs:@"screenshotToFile"', mpv)
+        self.assertIn("当前播放引擎暂不支持截图", enh)
+        self.assertIn('err.localizedDescription ?: @"截图失败"', enh)

@@ -481,14 +481,16 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
                 MediaPlaybackFullscreenHost *hh = weakHost;
                 if (!owner || !hh) return;
                 id ad = EnhGetValue(owner, @"cicadaAdapter");
-                if ([ad isKindOfClass:MediaPlaybackMPVAdapter.class]) {
-                    [(MediaPlaybackMPVAdapter *)ad captureScreenshotWithCompletion:^(UIImage *img, NSError *err) {
-                        if (!img) return;
-                        UIActivityViewController *av = [[UIActivityViewController alloc] initWithActivityItems:@[img] applicationActivities:nil];
-                        av.popoverPresentationController.sourceView = hh.view;
-                        [hh presentViewController:av animated:YES completion:nil];
-                    }];
+                if (![ad isKindOfClass:MediaPlaybackMPVAdapter.class]) {
+                    [owner showGestureFeedback:@"当前播放引擎暂不支持截图"];
+                    return;
                 }
+                [(MediaPlaybackMPVAdapter *)ad captureScreenshotWithCompletion:^(UIImage *img, NSError *err) {
+                    if (!img) { [owner showGestureFeedback:err.localizedDescription ?: @"截图失败"]; return; }
+                    UIActivityViewController *av = [[UIActivityViewController alloc] initWithActivityItems:@[img] applicationActivities:nil];
+                    av.popoverPresentationController.sourceView = hh.view;
+                    [hh presentViewController:av animated:YES completion:nil];
+                }];
             };
             drawer.onToggleABLoop = ^{
                 MediaPlaybackViewController *owner = weakSelf;

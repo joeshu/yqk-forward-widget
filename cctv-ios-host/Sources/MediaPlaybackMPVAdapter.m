@@ -3245,8 +3245,12 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         if (s && host_mpv_lifecycle_command_allowed(s->_lifecycle)) {
             [s.mpvLock lock];
             if (s.mpvHandle && s.syms) {
-                const char *cmd[] = {"screenshot-to-file", tmpPath.UTF8String, "video", NULL};
-                rc = s.syms->command(s.mpvHandle, cmd);
+                // 回退链:video(原始画面) → window(含渲染结果,兼容 videotoolbox 零拷贝) → subtitles
+                static const char *modes[] = {"video", "window", "subtitles"};
+                for (int mi = 0; mi < 3 && rc < 0; mi++) {
+                    const char *cmd[] = {"screenshot-to-file", tmpPath.UTF8String, modes[mi], NULL};
+                    rc = [s mpvRunCommand:s.mpvHandle args:cmd recordFailureAs:@"screenshotToFile"];
+                }
             }
             [s.mpvLock unlock];
         }
@@ -3254,7 +3258,7 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         [[NSFileManager defaultManager] removeItemAtPath:tmpPath error:nil];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (img) completion(img, nil);
-            else completion(nil, [NSError errorWithDomain:MediaPlaybackMPVAdapterErrorDomain code:rc userInfo:@{NSLocalizedDescriptionKey: @"截图失败"}]);
+            else completion(nil, [NSError errorWithDomain:MediaPlaybackMPVAdapterErrorDomain code:rc userInfo:@{NSLocalizedDescriptionKey: @"截图失败,请在视频播放中重试"}]);
         });
     }];
 }
