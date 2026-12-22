@@ -26,5 +26,6 @@
 	<key>NSAppTransportSecurity</key>
 	<dict><key>NSAllowsArbitraryLoads</key><true/></dict>
 	<key>NSLocalNetworkUsageDescription</key><string>用于本地调试与播放器网络请求</string>
+	<key>NSPhotoLibraryAddUsageDescription</key><string>用于将播放器截图保存到相册</string>
 </dict>
 </plist>

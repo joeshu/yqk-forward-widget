@@ -104,10 +104,18 @@ if __name__ == "__main__":
 
 class ScreenshotFallbackTests(unittest.TestCase):
     def test_screenshot_fallback_chain_and_feedback(self):
-        root = pathlib.Path(__file__).resolve().parents[1] / "Sources"
-        mpv = (root / "MediaPlaybackMPVAdapter.m").read_text()
-        enh = (root / "MediaPlaybackViewController+Enhancements.m").read_text()
+        root = pathlib.Path(__file__).resolve().parents[1]
+        mpv = (root / "Sources" / "MediaPlaybackMPVAdapter.m").read_text()
+        enh = (root / "Sources" / "MediaPlaybackViewController+Enhancements.m").read_text()
+        plist = (root / "Resources" / "Info.plist").read_text()
+        vod = (root / "Sources" / "MediaBrowserViewController.m").read_text()
         self.assertIn('"window", "subtitles"', mpv)
+        self.assertIn('for (int mi = 0; mi < 3 && !img; mi++)', mpv)
         self.assertIn('recordFailureAs:@"screenshotToFile"', mpv)
         self.assertIn("当前播放引擎暂不支持截图", enh)
         self.assertIn('err.localizedDescription ?: @"截图失败"', enh)
+        self.assertIn("sourceRect = CGRectMake", enh)
+        self.assertIn("终点 B 需大于起点 A", enh)
+        self.assertIn("NSPhotoLibraryAddUsageDescription", plist)
+        self.assertIn("owner.siteSwitchInFlight=NO;[owner updateSiteSwitchBannerTitle:nil loading:NO showRollback:NO];owner.page=1;[owner loadListing:NO];", vod)
+        self.assertIn("self.loading=NO;self.homeStatusLoading=NO;self.siteSwitchInFlight=NO;[self updateSiteSwitchBannerTitle:nil loading:NO showRollback:NO];", vod)

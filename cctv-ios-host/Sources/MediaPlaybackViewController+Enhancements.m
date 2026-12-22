@@ -489,6 +489,7 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
                     if (!img) { [owner showGestureFeedback:err.localizedDescription ?: @"截图失败"]; return; }
                     UIActivityViewController *av = [[UIActivityViewController alloc] initWithActivityItems:@[img] applicationActivities:nil];
                     av.popoverPresentationController.sourceView = hh.view;
+                    av.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(hh.view.bounds), CGRectGetMidY(hh.view.bounds), 1, 1);
                     [hh presentViewController:av animated:YES completion:nil];
                 }];
             };
@@ -496,11 +497,24 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
                 MediaPlaybackViewController *owner = weakSelf;
                 if (!owner) return;
                 id ad = EnhGetValue(owner, @"cicadaAdapter");
-                if ([ad isKindOfClass:MediaPlaybackMPVAdapter.class]) {
-                    MediaPlaybackMPVAdapter *mpv = (MediaPlaybackMPVAdapter *)ad;
-                    if (mpv.abLoopA < 0) [mpv setABLoopA:mpv.currentPosition];
-                    else if (mpv.abLoopB < 0) [mpv setABLoopB:mpv.currentPosition];
-                    else [mpv clearABLoop];
+                if (![ad isKindOfClass:MediaPlaybackMPVAdapter.class]) {
+                    [owner showGestureFeedback:@"当前播放引擎暂不支持 A-B 复读"];
+                    return;
+                }
+                MediaPlaybackMPVAdapter *mpv = (MediaPlaybackMPVAdapter *)ad;
+                if (mpv.abLoopA < 0) {
+                    [mpv setABLoopA:mpv.currentPosition];
+                    [owner showGestureFeedback:@"已设复读起点 A"];
+                } else if (mpv.abLoopB < 0) {
+                    if (mpv.currentPosition <= mpv.abLoopA) {
+                        [owner showGestureFeedback:@"终点 B 需大于起点 A"];
+                        return;
+                    }
+                    [mpv setABLoopB:mpv.currentPosition];
+                    [owner showGestureFeedback:@"已开启 A-B 复读"];
+                } else {
+                    [mpv clearABLoop];
+                    [owner showGestureFeedback:@"已清除 A-B 复读"];
                 }
             };
             drawer.onSelectSleepMinutes = ^(NSInteger minutes) {
