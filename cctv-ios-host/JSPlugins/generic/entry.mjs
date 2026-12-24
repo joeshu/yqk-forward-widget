@@ -436,6 +436,15 @@ function createWeBoxContext(spec,payload){
     },
     crypto:{
       md5:s=>CryptoJS.MD5(CryptoJS.enc.Utf8.parse(String(s??''))).toString(CryptoJS.enc.Hex),
+      hash(algorithm,data,options={}){
+        const name=String(algorithm||'').toUpperCase().replace(/[^A-Z0-9]/g,'')
+        const table={MD5:'MD5',SHA1:'SHA1',SHA224:'SHA224',SHA256:'SHA256',SHA384:'SHA384',SHA512:'SHA512'}
+        if(!table[name])throw new Error('ctx.crypto.hash 不支持的算法：'+algorithm)
+        const inEnc=String(options.inputEncoding||'utf8').toLowerCase(),outEnc=String(options.outputEncoding||'hex').toLowerCase()
+        const input=inEnc==='hex'?CryptoJS.enc.Hex.parse(String(data??'')):inEnc==='base64'?CryptoJS.enc.Base64.parse(String(data??'')):CryptoJS.enc.Utf8.parse(String(data??''))
+        const digest=CryptoJS[table[name]](input)
+        return outEnc==='base64'?digest.toString(CryptoJS.enc.Base64):digest.toString(CryptoJS.enc.Hex)
+      },
       base64Encode:s=>Buffer.from(String(s??''),'utf8').toString('base64'),
       base64Decode:s=>Buffer.from(String(s??'').replace(/\s+/g,''),'base64').toString('utf8'),
       aesEncrypt(data,key,iv,options={}){

@@ -157,6 +157,11 @@ try{
   reply=await invoke('search',{keyword:'猫',page:1});assert.equal(reply.ok,true,JSON.stringify(reply));assert.equal(requests.at(-1).url,'https://catalog.fixture.test/search?q=%E7%8C%AB')
   reply=await invoke('detail',{id:'https://catalog.fixture.test/detail/1'});assert.equal(reply.ok,true,JSON.stringify(reply));assert.equal(reply.result.name,'影片详情');assert.equal(reply.result.description,'影片简介');assert.equal(reply.result.lines[0].episodes.length,2);assert.equal(reply.result.lines[0].episodes[0].id,'https://catalog.fixture.test/play/ep1')
   reply=await invoke('play',{lineId:'0',id:'https://catalog.fixture.test/play/ep1'});assert.equal(reply.ok,true,JSON.stringify(reply));assert.equal(reply.result.url,'https://stream.fixture.test/video.m3u8');assert.equal(reply.result.format,'hls')
+  files={'webox-hash.js':`(function(){async function list(ctx){const sha=ctx.crypto.hash('SHA256','abc').toUpperCase();const md=ctx.crypto.hash('md5','abc');const b64=ctx.crypto.hash('sha1','abc',{outputEncoding:'base64'});return {items:[{id:'h1',title:sha+'|'+md+'|'+b64}],nextCursor:null}}async function filters(){return {categories:[{id:'c',name:'C'}],filters:{}}}WeBox.define({api:'1.5',id:'dev.test.hash',name:'Hash fixture',version:'1.0.0',requires:['crypto'],filters,list,search:list,detail:async()=>({}),play:async()=>({})})})();`}
+  reply=await invoke('start',{entry:'webox-hash.js',moduleType:'script',name:'Hash fixture',serviceID:'webox-hash'})
+  assert.equal(reply.ok,true,JSON.stringify(reply))
+  reply=await invoke('search',{keyword:'x',page:1});assert.equal(reply.ok,true,JSON.stringify(reply))
+  assert.equal(reply.result.items[0].name,[createHash('sha256').update('abc').digest('hex').toUpperCase(),createHash('md5').update('abc').digest('hex'),createHash('sha1').update('abc').digest('base64')].join('|'))
   await invoke('stop')
   console.log('PASS: ESM/CommonJS/CatVod, Hamo, iDuanJu host permissions/HTTP/storage/crypto/codec, WeBox XPath rules, listing/detail/play mapping, package boundaries')
 }finally{for(const timer of timers.values())clearTimeout(timer)}
