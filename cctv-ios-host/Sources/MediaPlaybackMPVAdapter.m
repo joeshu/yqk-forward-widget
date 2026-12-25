@@ -3330,7 +3330,7 @@ static UIImage *CCTVImageFromMPVScreenshotNode(const cctv_mpv_node *node) {
         MediaPlaybackMPVAdapter *s = weakSelf;
         int rc = -1;
         UIImage *img = nil;
-        static const char *modes[] = {"video", "subtitles", "window"};
+        static const char *modes[] = {"video", "window", "subtitles"};
 
         // Tier 1: screenshot-raw via mpv_command_ret — 不依赖 FFmpeg PNG/JPEG 编码器，直取原始帧并由 CoreGraphics 编码
         for (int mi = 0; mi < 3 && !img; mi++) {

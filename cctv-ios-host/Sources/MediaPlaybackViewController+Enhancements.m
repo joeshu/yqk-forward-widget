@@ -672,7 +672,7 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
         dispatch_async(dispatch_get_main_queue(), ^{
             UIImage *finalImg = uiImg;
             if (!finalImg) {
-                UIView *container = EnhGetValue(weakSelf, @"playerContainer");
+                UIView *container = EnhGetValue(weakSelf, @"videoView");
                 if ([container isKindOfClass:UIView.class] && !container.hidden && CGRectGetWidth(container.bounds) > 10) {
                     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:container.bounds];
                     finalImg = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
