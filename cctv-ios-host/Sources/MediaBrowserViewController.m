@@ -3357,8 +3357,10 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
         [banner addSubview:row];
         [self.view addSubview:banner];
         NSLayoutYAxisAnchor *topRef = self.categoryScroll ? self.categoryScroll.bottomAnchor : (self.selectionRow ? self.selectionRow.bottomAnchor : self.view.safeAreaLayoutGuide.topAnchor);
+        NSLayoutConstraint *bannerTop = [banner.topAnchor constraintEqualToAnchor:topRef constant:(self.categoryScroll && self.categoryScroll.hidden) ? 8.0 : 6.0];
+        bannerTop.identifier = @"media-site-switch-banner-top";
         [NSLayoutConstraint activateConstraints:@[
-            [banner.topAnchor constraintEqualToAnchor:topRef constant:6.0],
+            bannerTop,
             [banner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
             [banner.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:16.0],
             [banner.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16.0],
@@ -3371,6 +3373,12 @@ NSTimeInterval shelfAge=MediaBrowserMetadataAge(self.source,@"category",args);NS
         self.siteSwitchSpinner = spinner;
         self.siteSwitchLabel = label;
         self.siteSwitchRollbackButton = rollback;
+    }
+    for (NSLayoutConstraint *c in self.view.constraints) {
+        if ([c.identifier isEqualToString:@"media-site-switch-banner-top"]) {
+            c.constant = (self.categoryScroll && self.categoryScroll.hidden) ? 8.0 : 6.0;
+            break;
+        }
     }
     self.siteSwitchLabel.text = title;
     self.siteSwitchRollbackButton.hidden = !showRollback || !self.previousSiteSource;

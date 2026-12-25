@@ -9,6 +9,7 @@
 #import "MediaPlaybackMPVAdapter.h"
 #import "RuntimeDiagnostics.h"
 #import <AVKit/AVKit.h>
+#import <CoreImage/CoreImage.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
@@ -480,18 +481,7 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
                 MediaPlaybackViewController *owner = weakSelf;
                 MediaPlaybackFullscreenHost *hh = weakHost;
                 if (!owner || !hh) return;
-                id ad = EnhGetValue(owner, @"cicadaAdapter");
-                if (![ad isKindOfClass:MediaPlaybackMPVAdapter.class]) {
-                    [owner showGestureFeedback:@"当前播放引擎暂不支持截图"];
-                    return;
-                }
-                [(MediaPlaybackMPVAdapter *)ad captureScreenshotWithCompletion:^(UIImage *img, NSError *err) {
-                    if (!img) { [owner showGestureFeedback:err.localizedDescription ?: @"截图失败"]; return; }
-                    UIActivityViewController *av = [[UIActivityViewController alloc] initWithActivityItems:@[img] applicationActivities:nil];
-                    av.popoverPresentationController.sourceView = hh.view;
-                    av.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(hh.view.bounds), CGRectGetMidY(hh.view.bounds), 1, 1);
-                    [hh presentViewController:av animated:YES completion:nil];
-                }];
+                [owner captureAndPresentScreenshotFromViewController:hh];
             };
             drawer.onToggleABLoop = ^{
                 MediaPlaybackViewController *owner = weakSelf;
@@ -595,6 +585,109 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
         return;
     }
     [self showGestureFeedback:@"当前视频暂不支持画中画"];
+}
+
+- (void)enh_savedScreenshot:(UIImage *)image didFinishSavingWithError:(NSError *)error contextInfo:(void *)contextInfo {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (error) {
+            [self showGestureFeedback:@"保存相册失败，请检查相册权限"];
+        } else {
+            [self showGestureFeedback:@"截图已保存到相册"];
+        }
+    });
+}
+
+- (void)captureActivePlaybackScreenshotWithCompletion:(void (^)(UIImage * _Nullable image, NSError * _Nullable error))completion {
+    if (!completion) return;
+    id ad = EnhGetValue(self, @"cicadaAdapter");
+    if ([ad isKindOfClass:MediaPlaybackMPVAdapter.class]) {
+        [(MediaPlaybackMPVAdapter *)ad captureScreenshotWithCompletion:completion];
+        return;
+    }
+    AVPlayer *player = EnhGetValue(self, @"player");
+    AVPlayerItem *item = player.currentItem;
+    if (!item) {
+        completion(nil, [NSError errorWithDomain:@"CCTVHostScreenshot" code:-1001 userInfo:@{NSLocalizedDescriptionKey: @"当前播放引擎暂不支持截图"}]);
+        return;
+    }
+    AVPlayerItemVideoOutput *videoOutput = nil;
+    for (AVPlayerItemOutput *out in item.outputs) {
+        if ([out isKindOfClass:AVPlayerItemVideoOutput.class]) {
+            videoOutput = (AVPlayerItemVideoOutput *)out;
+            break;
+        }
+    }
+    if (!videoOutput) {
+        videoOutput = [[AVPlayerItemVideoOutput alloc] initWithPixelBufferAttributes:@{
+            (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)
+        }];
+        [item addOutput:videoOutput];
+    }
+    CMTime currentTime = [item currentTime];
+    if (CMTIME_IS_NUMERIC(currentTime)) {
+        CVPixelBufferRef pixelBuffer = [videoOutput copyPixelBufferForItemTime:currentTime itemTimeForDisplay:NULL];
+        if (pixelBuffer) {
+            CIImage *ciImage = [CIImage imageWithCVPixelBuffer:pixelBuffer];
+            CIContext *ciContext = [CIContext contextWithOptions:nil];
+            CGImageRef cgImage = [ciContext createCGImage:ciImage fromRect:ciImage.extent];
+            UIImage *img = cgImage ? [UIImage imageWithCGImage:cgImage] : nil;
+            if (cgImage) CGImageRelease(cgImage);
+            CVPixelBufferRelease(pixelBuffer);
+            if (img) {
+                completion(img, nil);
+                return;
+            }
+        }
+    }
+    AVAsset *asset = item.asset;
+    if (!asset) {
+        completion(nil, [NSError errorWithDomain:@"CCTVHostScreenshot" code:-1002 userInfo:@{NSLocalizedDescriptionKey: @"当前画面暂不可截取，请稍候重试"}]);
+        return;
+    }
+    AVAssetImageGenerator *gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
+    gen.appliesPreferredTrackTransform = YES;
+    gen.requestedTimeToleranceBefore = CMTimeMakeWithSeconds(1.0, 600);
+    gen.requestedTimeToleranceAfter = CMTimeMakeWithSeconds(1.0, 600);
+    CMTime target = CMTIME_IS_NUMERIC(currentTime) ? currentTime : kCMTimeZero;
+    [gen generateCGImagesAsynchronouslyForTimes:@[[NSValue valueWithCMTime:target]] completionHandler:^(CMTime rt, CGImageRef imgRef, CMTime at, AVAssetImageGeneratorResult result, NSError *err) {
+        UIImage *uiImg = (result == AVAssetImageGeneratorSucceeded && imgRef) ? [UIImage imageWithCGImage:imgRef] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (uiImg) {
+                completion(uiImg, nil);
+            } else {
+                completion(nil, [NSError errorWithDomain:@"CCTVHostScreenshot" code:-1003 userInfo:@{NSLocalizedDescriptionKey: @"当前画面暂不可截取，请稍候重试"}]);
+            }
+        });
+    }];
+}
+
+- (void)captureAndPresentScreenshotFromViewController:(UIViewController *)presenter {
+    if (!presenter) return;
+    __weak typeof(self) weakSelf = self;
+    __weak UIViewController *weakPresenter = presenter;
+    [self captureActivePlaybackScreenshotWithCompletion:^(UIImage *img, NSError *err) {
+        MediaPlaybackViewController *owner = weakSelf;
+        UIViewController *vc = weakPresenter;
+        if (!owner || !vc) return;
+        if (!img) {
+            [owner showGestureFeedback:err.localizedDescription ?: @"截图失败"];
+            return;
+        }
+        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"截图成功" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"保存到相册" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            UIImageWriteToSavedPhotosAlbum(img, owner, @selector(enh_savedScreenshot:didFinishSavingWithError:contextInfo:), NULL);
+        }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"分享截图" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            UIActivityViewController *av = [[UIActivityViewController alloc] initWithActivityItems:@[img] applicationActivities:nil];
+            av.popoverPresentationController.sourceView = vc.view;
+            av.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(vc.view.bounds), CGRectGetMidY(vc.view.bounds), 1, 1);
+            [vc presentViewController:av animated:YES completion:nil];
+        }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        sheet.popoverPresentationController.sourceView = vc.view;
+        sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(vc.view.bounds), CGRectGetMidY(vc.view.bounds), 1, 1);
+        [vc presentViewController:sheet animated:YES completion:nil];
+    }];
 }
 
 @end

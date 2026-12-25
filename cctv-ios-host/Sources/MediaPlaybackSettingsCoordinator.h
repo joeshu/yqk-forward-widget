@@ -77,6 +77,7 @@ NS_ASSUME_NONNULL_BEGIN
 @optional
 - (BOOL)isPictureInPictureActive;
 - (void)togglePictureInPicture;
+- (void)captureAndPresentScreenshotFromViewController:(UIViewController *)presenter;
 @end
 
 @interface MediaPlaybackSettingsCoordinator : NSObject

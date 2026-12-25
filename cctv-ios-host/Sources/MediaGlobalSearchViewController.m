@@ -541,6 +541,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
     self.navigationItem.rightBarButtonItem.title = @"重试失败";
     self.navigationItem.rightBarButtonItem.action = @selector(retryFailedSources);
     self.progressLabel.text = [NSString stringWithFormat:@"搜索已停止 · 已保留 %lu 条已读取结果。", (unsigned long)self.resultCount];
+    [self updateSearchBackdropState];
     [self updateFilters];[self.tableView reloadData];
 }
 
@@ -563,12 +564,12 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
         if (section >= self.searchSources.count || section >= self.rows.count) continue;
         [self startSourceAtSection:section];
     }
-    [self updateProgress];
     if (!self.jobs.count && !self.pendingSections.count) {
         self.searching = NO;
         self.navigationItem.rightBarButtonItem.title = @"重试失败";
         self.navigationItem.rightBarButtonItem.action = @selector(retryFailedSources);
     }
+    [self updateProgress];
 }
 
 - (void)startSourceAtSection:(NSUInteger)section {
@@ -799,6 +800,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
     self.navigationItem.rightBarButtonItem.title = @"搜索";
     self.navigationItem.rightBarButtonItem.action = @selector(submitSearch);
     self.progressLabel.text = [NSString stringWithFormat:@"结果达到 %lu 条上限 · 可滚动查看已找到的结果。", (unsigned long)MediaGlobalSearchMaximumResults];
+    [self updateSearchBackdropState];
     if(self.resultsVisible){[self updateFilters];[self.tableView reloadData];}
 }
 

@@ -349,13 +349,140 @@ function weboxCryptoBytes(value,encoding){
   if(enc==='latin1')return CryptoJS.enc.Latin1.parse(text)
   return CryptoJS.enc.Utf8.parse(text)
 }
+function weboxCryptoRawBytes(value,encoding){
+  if(value instanceof Uint8Array)return Buffer.from(value.buffer,value.byteOffset,value.byteLength)
+  if(Buffer.isBuffer(value))return value
+  const enc=weboxCryptoNorm(encoding||'utf8'),text=String(value??'')
+  if(enc==='hex')return Buffer.from(text.replace(/\s+/g,''),'hex')
+  if(enc==='base64')return Buffer.from(text.replace(/\s+/g,''),'base64')
+  if(enc==='latin1'||enc==='binary')return Buffer.from(text,'latin1')
+  return Buffer.from(text,'utf8')
+}
+function weboxAesBlockEncrypt(enc,block){
+  const w=[(block[0]<<24)|(block[1]<<16)|(block[2]<<8)|block[3],(block[4]<<24)|(block[5]<<16)|(block[6]<<8)|block[7],(block[8]<<24)|(block[9]<<16)|(block[10]<<8)|block[11],(block[12]<<24)|(block[13]<<16)|(block[14]<<8)|block[15]]
+  enc.encryptBlock(w,0)
+  const out=new Uint8Array(16)
+  for(let i=0;i<4;i++){const v=w[i];out[i*4]=(v>>>24)&0xff;out[i*4+1]=(v>>>16)&0xff;out[i*4+2]=(v>>>8)&0xff;out[i*4+3]=v&0xff}
+  return out
+}
+function weboxGf128Mul(X,Y){
+  const Z=new Uint8Array(16),V=Uint8Array.from(Y)
+  for(let i=0;i<128;i++){
+    if(X[i>>3]&(0x80>>(i&7))){for(let k=0;k<16;k++)Z[k]^=V[k]}
+    const lsb=V[15]&1
+    for(let k=15;k>0;k--)V[k]=(V[k]>>>1)|((V[k-1]&1)<<7)
+    V[0]>>>=1
+    if(lsb)V[0]^=0xe1
+  }
+  return Z
+}
+function weboxGhash(H,data){
+  let Y=new Uint8Array(16)
+  for(let off=0;off<data.length;off+=16){
+    const n=Math.min(16,data.length-off)
+    for(let i=0;i<n;i++)Y[i]^=data[off+i]
+    Y=weboxGf128Mul(Y,H)
+  }
+  return Y
+}
+function weboxInc32(cb){
+  const v=(((cb[12]<<24)|(cb[13]<<16)|(cb[14]<<8)|cb[15])>>>0)+1
+  cb[12]=(v>>>24)&0xff;cb[13]=(v>>>16)&0xff;cb[14]=(v>>>8)&0xff;cb[15]=v&0xff
+}
+function weboxGctr(enc,icb,input){
+  const cb=Uint8Array.from(icb),out=new Uint8Array(input.length)
+  for(let off=0;off<input.length;off+=16){
+    const ks=weboxAesBlockEncrypt(enc,cb),n=Math.min(16,input.length-off)
+    for(let i=0;i<n;i++)out[off+i]=input[off+i]^ks[i]
+    weboxInc32(cb)
+  }
+  return out
+}
+function weboxGcmBuildTag(enc,H,J0,aad,ct,tagLen){
+  const aadPad=(16-(aad.length%16))%16,ctPad=(16-(ct.length%16))%16
+  const buf=new Uint8Array(aad.length+aadPad+ct.length+ctPad+16)
+  buf.set(aad,0);buf.set(ct,aad.length+aadPad)
+  const lenOff=aad.length+aadPad+ct.length+ctPad
+  const aadBits=aad.length*8,ctBits=ct.length*8
+  const aadHi=Math.floor(aadBits/0x100000000),aadLo=aadBits>>>0
+  const ctHi=Math.floor(ctBits/0x100000000),ctLo=ctBits>>>0
+  buf[lenOff]=(aadHi>>>24)&0xff;buf[lenOff+1]=(aadHi>>>16)&0xff;buf[lenOff+2]=(aadHi>>>8)&0xff;buf[lenOff+3]=aadHi&0xff
+  buf[lenOff+4]=(aadLo>>>24)&0xff;buf[lenOff+5]=(aadLo>>>16)&0xff;buf[lenOff+6]=(aadLo>>>8)&0xff;buf[lenOff+7]=aadLo&0xff
+  buf[lenOff+8]=(ctHi>>>24)&0xff;buf[lenOff+9]=(ctHi>>>16)&0xff;buf[lenOff+10]=(ctHi>>>8)&0xff;buf[lenOff+11]=ctHi&0xff
+  buf[lenOff+12]=(ctLo>>>24)&0xff;buf[lenOff+13]=(ctLo>>>16)&0xff;buf[lenOff+14]=(ctLo>>>8)&0xff;buf[lenOff+15]=ctLo&0xff
+  const S=weboxGhash(H,buf)
+  return weboxGctr(enc,J0,S).subarray(0,tagLen)
+}
+function weboxGcmInit(keyBytes,ivBytes){
+  const keyWA=CryptoJS.enc.Hex.parse(Buffer.from(keyBytes).toString('hex'))
+  const enc=CryptoJS.algo.AES.createEncryptor(keyWA)
+  const H=weboxAesBlockEncrypt(enc,new Uint8Array(16))
+  let J0
+  if(ivBytes.length===12){
+    J0=new Uint8Array(16);J0.set(ivBytes,0);J0[15]=1
+  }else{
+    const s=(16-(ivBytes.length%16))%16
+    const b=new Uint8Array(ivBytes.length+s+16)
+    b.set(ivBytes,0)
+    const bits=ivBytes.length*8,hi=Math.floor(bits/0x100000000),lo=bits>>>0
+    const o=ivBytes.length+s+8
+    b[o]=(hi>>>24)&0xff;b[o+1]=(hi>>>16)&0xff;b[o+2]=(hi>>>8)&0xff;b[o+3]=hi&0xff
+    b[o+4]=(lo>>>24)&0xff;b[o+5]=(lo>>>16)&0xff;b[o+6]=(lo>>>8)&0xff;b[o+7]=lo&0xff
+    J0=weboxGhash(H,b)
+  }
+  return {enc,H,J0}
+}
+function weboxGcmTagLen(options){
+  const raw=Number(options?.tagLength)
+  if(!Number.isFinite(raw)||raw<=0)return 16
+  return raw>16?Math.floor(raw/8):raw
+}
+function weboxAesGcmEncrypt(data,key,iv,options={}){
+  const keyBytes=weboxCryptoRawBytes(key,options.keyEncoding)
+  const ivBytes=weboxCryptoRawBytes(iv,options.ivEncoding)
+  const pt=weboxCryptoRawBytes(data,options.inputEncoding||'utf8')
+  const aad=options.aad!=null?weboxCryptoRawBytes(options.aad,options.aadEncoding||'utf8'):new Uint8Array(0)
+  const tagLen=weboxGcmTagLen(options)
+  const {enc,H,J0}=weboxGcmInit(keyBytes,ivBytes)
+  const icb=Uint8Array.from(J0);weboxInc32(icb)
+  const ct=weboxGctr(enc,icb,pt)
+  const tag=weboxGcmBuildTag(enc,H,J0,aad,ct,tagLen)
+  const combined=Buffer.concat([Buffer.from(ct),Buffer.from(tag)])
+  const outEnc=weboxCryptoNorm(options.outputEncoding||'base64')
+  return outEnc==='hex'?combined.toString('hex'):combined.toString('base64')
+}
+function weboxAesGcmDecrypt(data,key,iv,options={}){
+  const keyBytes=weboxCryptoRawBytes(key,options.keyEncoding)
+  const ivBytes=weboxCryptoRawBytes(iv,options.ivEncoding)
+  const raw=weboxCryptoRawBytes(data,options.inputEncoding||'base64')
+  const aad=options.aad!=null?weboxCryptoRawBytes(options.aad,options.aadEncoding||'utf8'):new Uint8Array(0)
+  const tagLen=weboxGcmTagLen(options)
+  let ct,tag
+  if(options.tag!==undefined||options.authTag!==undefined){
+    ct=raw
+    tag=weboxCryptoRawBytes(options.tag??options.authTag,options.tagEncoding||options.inputEncoding||'base64')
+  }else{
+    if(raw.length<tagLen)throw new Error('AES-GCM 密文长度不足')
+    ct=raw.subarray(0,raw.length-tagLen)
+    tag=raw.subarray(raw.length-tagLen)
+  }
+  const {enc,H,J0}=weboxGcmInit(keyBytes,ivBytes)
+  const expected=weboxGcmBuildTag(enc,H,J0,aad,ct,tag.length)
+  let diff=tag.length^expected.length
+  for(let i=0;i<expected.length;i++)diff|=(tag[i]^expected[i])
+  if(diff!==0)throw new Error('AES-GCM 认证校验失败')
+  const icb=Uint8Array.from(J0);weboxInc32(icb)
+  const pt=Buffer.from(weboxGctr(enc,icb,ct))
+  const outEnc=weboxCryptoNorm(options.outputEncoding||'utf8')
+  return outEnc==='hex'?pt.toString('hex'):outEnc==='base64'?pt.toString('base64'):pt.toString('utf8')
+}
 function weboxCryptoMode(name){
   const mode=weboxCryptoNorm(name||'cbc')
   if(mode==='ecb')return CryptoJS.mode.ECB
   if(mode==='cfb')return CryptoJS.mode.CFB
   if(mode==='ofb')return CryptoJS.mode.OFB
   if(mode==='ctr')return CryptoJS.mode.CTR
-  if(mode==='gcm')throw new Error('AES-GCM 不受当前加密组件支持')
+  if(mode==='gcm')return 'gcm'
   return CryptoJS.mode.CBC
 }
 function weboxCryptoPadding(name){
@@ -436,6 +563,8 @@ function createWeBoxContext(spec,payload){
     },
     crypto:{
       md5:s=>CryptoJS.MD5(CryptoJS.enc.Utf8.parse(String(s??''))).toString(CryptoJS.enc.Hex),
+      sha1:s=>CryptoJS.SHA1(CryptoJS.enc.Utf8.parse(String(s??''))).toString(CryptoJS.enc.Hex),
+      sha256:s=>CryptoJS.SHA256(CryptoJS.enc.Utf8.parse(String(s??''))).toString(CryptoJS.enc.Hex),
       hash(algorithm,data,options={}){
         const name=String(algorithm||'').toUpperCase().replace(/[^A-Z0-9]/g,'')
         const table={MD5:'MD5',SHA1:'SHA1',SHA224:'SHA224',SHA256:'SHA256',SHA384:'SHA384',SHA512:'SHA512'}
@@ -445,15 +574,35 @@ function createWeBoxContext(spec,payload){
         const digest=CryptoJS[table[name]](input)
         return outEnc==='base64'?digest.toString(CryptoJS.enc.Base64):digest.toString(CryptoJS.enc.Hex)
       },
+      hmac(algorithm,data,key,options={}){
+        const name=String(algorithm||'').toUpperCase().replace(/[^A-Z0-9]/g,'')
+        const table={MD5:'HmacMD5',SHA1:'HmacSHA1',SHA224:'HmacSHA224',SHA256:'HmacSHA256',SHA384:'HmacSHA384',SHA512:'HmacSHA512'}
+        if(!table[name])throw new Error('ctx.crypto.hmac 不支持的算法：'+algorithm)
+        const inEnc=String(options.inputEncoding||'utf8').toLowerCase(),outEnc=String(options.outputEncoding||'hex').toLowerCase()
+        const input=inEnc==='hex'?CryptoJS.enc.Hex.parse(String(data??'')):inEnc==='base64'?CryptoJS.enc.Base64.parse(String(data??'')):CryptoJS.enc.Utf8.parse(String(data??''))
+        const keyWA=weboxCryptoBytes(key,options.keyEncoding||'utf8')
+        const digest=CryptoJS[table[name]](input,keyWA)
+        return outEnc==='base64'?digest.toString(CryptoJS.enc.Base64):digest.toString(CryptoJS.enc.Hex)
+      },
+      randomBytes(length,encoding='hex'){
+        const size=Math.max(0,Math.min(65536,Number(length)||0))
+        const bytes=crypto.randomBytes(size)
+        const enc=weboxCryptoNorm(encoding||'hex')
+        if(enc==='bytes'||enc==='uint8array')return Uint8Array.from(bytes)
+        if(enc==='base64')return bytes.toString('base64')
+        return bytes.toString('hex')
+      },
       base64Encode:s=>Buffer.from(String(s??''),'utf8').toString('base64'),
       base64Decode:s=>Buffer.from(String(s??'').replace(/\s+/g,''),'base64').toString('utf8'),
       aesEncrypt(data,key,iv,options={}){
+        if(weboxCryptoNorm(options.mode)==='gcm')return weboxAesGcmEncrypt(data,key,iv,options)
         const inEnc=String(options.inputEncoding||'utf8').toLowerCase(),outEnc=String(options.outputEncoding||'base64').toLowerCase()
         const wordData=inEnc==='hex'?CryptoJS.enc.Hex.parse(String(data??'')):inEnc==='base64'?CryptoJS.enc.Base64.parse(String(data??'')):CryptoJS.enc.Utf8.parse(String(data??''))
         const encrypted=CryptoJS.AES.encrypt(wordData,weboxCryptoBytes(key,options.keyEncoding),{iv:weboxCryptoBytes(iv,options.ivEncoding),mode:weboxCryptoMode(options.mode),padding:weboxCryptoPadding(options.padding)})
         return outEnc==='hex'?encrypted.ciphertext.toString(CryptoJS.enc.Hex):encrypted.ciphertext.toString(CryptoJS.enc.Base64)
       },
       aesDecrypt(data,key,iv,options={}){
+        if(weboxCryptoNorm(options.mode)==='gcm')return weboxAesGcmDecrypt(data,key,iv,options)
         const inEnc=String(options.inputEncoding||'base64').toLowerCase(),outEnc=String(options.outputEncoding||'utf8').toLowerCase()
         const cipherParams=CryptoJS.lib.CipherParams.create({ciphertext:inEnc==='hex'?CryptoJS.enc.Hex.parse(String(data??'')):CryptoJS.enc.Base64.parse(String(data??'').replace(/\s+/g,''))})
         const decrypted=CryptoJS.AES.decrypt(cipherParams,weboxCryptoBytes(key,options.keyEncoding),{iv:weboxCryptoBytes(iv,options.ivEncoding),mode:weboxCryptoMode(options.mode),padding:weboxCryptoPadding(options.padding)})
@@ -893,7 +1042,7 @@ async function load(payload){
   else module=await esm(entry)
   plugin=weboxDefinedSpec?createWeBoxPlugin(weboxDefinedSpec,payload):(hamoDefinedSpec||g.__JS_SPIDER__||(module?.default||module))
   if(plugin&&typeof plugin.__jsEvalReturn==='function'&&!plugin.home&&!plugin.homeContent)plugin=await plugin.__jsEvalReturn()
-  if(plugin&&plugin.api==='1.1'&&typeof plugin.list==='function'&&!weboxDefinedSpec)plugin=createWeBoxPlugin(plugin,payload)
+  if(plugin&&/^1\.\d+$/.test(String(plugin.api||''))&&typeof plugin.list==='function'&&!weboxDefinedSpec)plugin=createWeBoxPlugin(plugin,payload)
   if(payload.protocol==='catvod-spider'){
     if(typeof plugin==='function')plugin=await plugin(payload.name||payload.entry||'本地影视源',payload.options||{})
   }else if(isCatVodProtocol(payload.protocol)&&typeof plugin==='function')plugin=await plugin(tvboxSite(payload))

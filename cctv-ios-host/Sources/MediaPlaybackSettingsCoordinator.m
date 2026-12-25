@@ -457,18 +457,31 @@
     if(mpv){
         UIAction *abSet=[UIAction actionWithTitle:(mpv.abLoopA<0?@"A-B 复读：设起点 A":(mpv.abLoopB<0?@"A-B 复读：设终点 B":@"A-B 复读：清除")) image:[UIImage systemImageNamed:@"repeat"] identifier:@"media.playback.menu.abloop" handler:^(__unused UIAction *a){
             if(mpv.abLoopA<0){[mpv setABLoopA:mpv.currentPosition];[weakSelf.owner showGestureFeedback:@"已设复读起点 A"];}
-            else if(mpv.abLoopB<0){[mpv setABLoopB:mpv.currentPosition];[weakSelf.owner showGestureFeedback:@"已开启 A-B 复读"];}
+            else if(mpv.abLoopB<0){
+                if(mpv.currentPosition<=mpv.abLoopA){[weakSelf.owner showGestureFeedback:@"终点 B 需大于起点 A"];return;}
+                [mpv setABLoopB:mpv.currentPosition];[weakSelf.owner showGestureFeedback:@"已开启 A-B 复读"];
+            }
             else{[mpv clearABLoop];[weakSelf.owner showGestureFeedback:@"已清除 A-B 复读"];}
             [weakSelf refreshMenus];
         }];
-        UIAction *shot=[UIAction actionWithTitle:@"截图并分享" image:[UIImage systemImageNamed:@"camera"] identifier:@"media.playback.menu.screenshot" handler:^(__unused UIAction *a){
-            [mpv captureScreenshotWithCompletion:^(UIImage *img, NSError *err){
-                if(!img){[weakSelf.owner showGestureFeedback:err.localizedDescription?:@"截图失败"];return;}
-                UIViewController *vc=[weakSelf.owner isKindOfClass:UIViewController.class]?(UIViewController *)weakSelf.owner:nil;
-                if(vc){UIActivityViewController *av=[[UIActivityViewController alloc] initWithActivityItems:@[img] applicationActivities:nil];av.popoverPresentationController.sourceView=vc.view;[vc presentViewController:av animated:YES completion:nil];}
-            }];
+        [controlsChildren addObject:abSet];
+    }
+    if(mpv||owner.player.currentItem){
+        UIAction *shot=[UIAction actionWithTitle:@"截图" image:[UIImage systemImageNamed:@"camera"] identifier:@"media.playback.menu.screenshot" handler:^(__unused UIAction *a){
+            UIViewController *vc=[weakSelf.owner isKindOfClass:UIViewController.class]?(UIViewController *)weakSelf.owner:nil;
+            if(vc&&[weakSelf.owner respondsToSelector:@selector(captureAndPresentScreenshotFromViewController:)]){
+                [weakSelf.owner captureAndPresentScreenshotFromViewController:vc];
+            }else if(mpv&&vc){
+                [mpv captureScreenshotWithCompletion:^(UIImage *img, NSError *err){
+                    if(!img){[weakSelf.owner showGestureFeedback:err.localizedDescription?:@"截图失败"];return;}
+                    UIActivityViewController *av=[[UIActivityViewController alloc] initWithActivityItems:@[img] applicationActivities:nil];
+                    av.popoverPresentationController.sourceView=vc.view;
+                    av.popoverPresentationController.sourceRect=CGRectMake(CGRectGetMidX(vc.view.bounds),CGRectGetMidY(vc.view.bounds),1,1);
+                    [vc presentViewController:av animated:YES completion:nil];
+                }];
+            }
         }];
-        [controlsChildren addObjectsFromArray:@[abSet,shot]];
+        [controlsChildren addObject:shot];
     }
     if(AVPictureInPictureController.isPictureInPictureSupported&&[owner respondsToSelector:@selector(togglePictureInPicture)]){
         BOOL pipActive=([owner respondsToSelector:@selector(isPictureInPictureActive)]&&[owner isPictureInPictureActive])||([owner respondsToSelector:@selector(pictureInPictureActive)]&&[[(NSObject *)owner valueForKey:@"pictureInPictureActive"] boolValue]);

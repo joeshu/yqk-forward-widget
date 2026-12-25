@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {randomBytes,randomUUID,createHash,createHmac} from 'node:crypto'
+import {randomBytes,randomUUID,createHash,createHmac,createCipheriv} from 'node:crypto'
 import {gzipSync} from 'node:zlib'
 import vm from 'node:vm'
 import CryptoJS from 'crypto-js'
@@ -162,6 +162,22 @@ try{
   assert.equal(reply.ok,true,JSON.stringify(reply))
   reply=await invoke('search',{keyword:'x',page:1});assert.equal(reply.ok,true,JSON.stringify(reply))
   assert.equal(reply.result.items[0].name,[createHash('sha256').update('abc').digest('hex').toUpperCase(),createHash('md5').update('abc').digest('hex'),createHash('sha1').update('abc').digest('base64')].join('|'))
+  const gcmKey256=Buffer.from('0123456789abcdef0123456789abcdef','utf8'),gcmIv12=Buffer.from('1234567890ab','utf8'),gcmAad=Buffer.from('hdr-aad','utf8'),gcmPlain='{"ok":true,"msg":"hello-aes-gcm-中文"}'
+  const nativeCipher=createCipheriv('aes-256-gcm',gcmKey256,gcmIv12);nativeCipher.setAAD(gcmAad)
+  const nativeCt=Buffer.concat([nativeCipher.update(gcmPlain,'utf8'),nativeCipher.final()]),nativeTag=nativeCipher.getAuthTag()
+  const nativeCombinedB64=Buffer.concat([nativeCt,nativeTag]).toString('base64')
+  files={'webox-gcm.mjs':`export default {api:'1.5',id:'dev.test.gcm',name:'GCM fixture',version:'1.0.0',async filters(){return {categories:[{id:'c',name:'C'}],filters:{}}},async list(ctx){const enc=ctx.crypto.aesEncrypt(${JSON.stringify(gcmPlain)},'0123456789abcdef0123456789abcdef','1234567890ab',{mode:'gcm',aad:'hdr-aad'});const decCombined=ctx.crypto.aesDecrypt(${JSON.stringify(nativeCombinedB64)},'0123456789abcdef0123456789abcdef','1234567890ab',{mode:'gcm',aad:'hdr-aad'});const decSplit=ctx.crypto.aesDecrypt(${JSON.stringify(nativeCt.toString('base64'))},'0123456789abcdef0123456789abcdef','1234567890ab',{mode:'gcm',aad:'hdr-aad',tag:${JSON.stringify(nativeTag.toString('base64'))}});let tamperErr='';try{ctx.crypto.aesDecrypt(${JSON.stringify(Buffer.concat([nativeCt,Buffer.from('00000000000000000000000000000000','hex')]).toString('base64'))},'0123456789abcdef0123456789abcdef','1234567890ab',{mode:'gcm',aad:'hdr-aad'})}catch(e){tamperErr=String(e.message||e)}const hm=ctx.crypto.hmac('SHA-256','msg','secret');const rnd=ctx.crypto.randomBytes(16,'hex');return {items:[{id:'g1',title:JSON.stringify({enc,decCombined,decSplit,tamperErr,hm,sha256:ctx.crypto.sha256('abc'),rndLen:rnd.length})}],nextCursor:null}},async search(ctx){return this.list(ctx)},async detail(){return {}},async play(){return {}}};`}
+  reply=await invoke('start',{entry:'webox-gcm.mjs',moduleType:'esm',name:'GCM fixture',serviceID:'webox-gcm'})
+  assert.equal(reply.ok,true,JSON.stringify(reply))
+  reply=await invoke('search',{keyword:'x',page:1});assert.equal(reply.ok,true,JSON.stringify(reply))
+  const gcmRes=JSON.parse(reply.result.items[0].name)
+  assert.equal(gcmRes.enc,nativeCombinedB64)
+  assert.equal(gcmRes.decCombined,gcmPlain)
+  assert.equal(gcmRes.decSplit,gcmPlain)
+  assert.match(gcmRes.tamperErr,/认证校验失败/)
+  assert.equal(gcmRes.hm,createHmac('sha256','secret').update('msg').digest('hex'))
+  assert.equal(gcmRes.sha256,createHash('sha256').update('abc').digest('hex'))
+  assert.equal(gcmRes.rndLen,32)
   await invoke('stop')
   console.log('PASS: ESM/CommonJS/CatVod, Hamo, iDuanJu host permissions/HTTP/storage/crypto/codec, WeBox XPath rules, listing/detail/play mapping, package boundaries')
 }finally{for(const timer of timers.values())clearTimeout(timer)}
