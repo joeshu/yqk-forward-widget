@@ -140,7 +140,7 @@
         btn.backgroundColor = selected ? HostAccentFill() : [HostRaisedSurface() colorWithAlphaComponent:0.55];
         [btn setTitleColor:(selected ? HostOnAccent() : HostText()) forState:UIControlStateNormal];
         btn.layer.borderWidth = selected ? 0.0 : 0.5;
-        HostSetLayerBorderColor(btn, HostHairline());
+        HostSetLayerBorderColor(btn, HostBorder());
     }
 }
 

@@ -257,7 +257,7 @@ static NSString * const kHostChannelOverridesKey = @"cctv.channelOverrides.v1";
     [shotBtn setTitle:@"直播画面截图" forState:UIControlStateNormal];
     [shotBtn setImage:[UIImage systemImageNamed:@"camera"] forState:UIControlStateNormal];
     HostStylePillButton(shotBtn, NO);
-    shotBtn.titleLabel.font = HostFontBodySemibold();
+    shotBtn.titleLabel.font = HostFontBody();
     shotBtn.titleLabel.adjustsFontForContentSizeCategory = YES;
     [shotBtn.heightAnchor constraintEqualToConstant:kHostMinTouchTarget].active = YES;
     shotBtn.accessibilityIdentifier = @"live.drawer.screenshot";
