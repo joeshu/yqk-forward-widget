@@ -1,5 +1,6 @@
 #import "MediaPlaybackViewController+Enhancements.h"
 #import "HostDLNACastManager.h"
+#import "HostGlassActionSheetViewController.h"
 #import "HostVODFullscreenDrawerViewController.h"
 #import "HostPlaybackStallRecovery.h"
 #import "HostPictureInPictureCoordinator.h"
@@ -673,20 +674,16 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
             [owner showGestureFeedback:err.localizedDescription ?: @"截图失败"];
             return;
         }
-        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"截图成功" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-        [sheet addAction:[UIAlertAction actionWithTitle:@"保存到相册" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        HostGlassSheetAction *saveAction = [HostGlassSheetAction actionWithTitle:@"保存到相册" subtitle:@"将当前画面写入系统相册" value:nil icon:@"square.and.arrow.down" tint:nil destructive:NO selected:NO handler:^{
             UIImageWriteToSavedPhotosAlbum(img, owner, @selector(enh_savedScreenshot:didFinishSavingWithError:contextInfo:), NULL);
-        }]];
-        [sheet addAction:[UIAlertAction actionWithTitle:@"分享截图" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        }];
+        HostGlassSheetAction *shareAction = [HostGlassSheetAction actionWithTitle:@"分享截图" subtitle:@"通过系统分享面板发送或隔空投送" value:nil icon:@"square.and.arrow.up" tint:nil destructive:NO selected:NO handler:^{
             UIActivityViewController *av = [[UIActivityViewController alloc] initWithActivityItems:@[img] applicationActivities:nil];
             av.popoverPresentationController.sourceView = vc.view;
             av.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(vc.view.bounds), CGRectGetMidY(vc.view.bounds), 1, 1);
             [vc presentViewController:av animated:YES completion:nil];
-        }]];
-        [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        sheet.popoverPresentationController.sourceView = vc.view;
-        sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(vc.view.bounds), CGRectGetMidY(vc.view.bounds), 1, 1);
-        [vc presentViewController:sheet animated:YES completion:nil];
+        }];
+        [HostGlassActionSheetViewController presentOn:vc title:@"截图成功" subtitle:nil badgeText:nil badgeColor:nil sections:@[[HostGlassSheetSection sectionWithTitle:nil actions:@[saveAction, shareAction]]] sourceView:vc.view];
     }];
 }
 
