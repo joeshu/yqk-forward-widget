@@ -274,7 +274,7 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
 }
 - (void)toggleCatalogColumns {
     CGPoint gridOffset=self.channelGrid.contentOffset;
-    self.gridColumns=(self.gridColumns==4)?2:(self.gridColumns==2?3:4);
+    self.gridColumns=(self.gridColumns==3)?4:3;
     [NSUserDefaults.standardUserDefaults setInteger:self.gridColumns forKey:@"cctv.channelGridColumns.v1"];
     [self.channelGrid.collectionViewLayout invalidateLayout];
     [self.channelGrid reloadData];
@@ -316,7 +316,7 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     UIAction *layoutList=[UIAction actionWithTitle:@"列表布局" image:[UIImage systemImageNamed:@"list.bullet"] identifier:@"channel.layout.list" handler:^(UIAction *a){if(w.gridMode)[w toggleCatalogLayout];}];layoutList.state=!self.gridMode?UIMenuElementStateOn:UIMenuElementStateOff;
     UIAction *col2=[UIAction actionWithTitle:@"2 列大预览卡" image:[UIImage systemImageNamed:@"square.grid.2x2"] identifier:@"channel.grid.columns.2" handler:^(UIAction *a){[w setCatalogGridColumns:2];}];col2.state=(self.gridMode&&self.gridColumns==2)?UIMenuElementStateOn:UIMenuElementStateOff;
     UIAction *col3=[UIAction actionWithTitle:@"3 列标准网格" image:[UIImage systemImageNamed:@"square.grid.3x3"] identifier:@"channel.grid.columns.3" handler:^(UIAction *a){[w setCatalogGridColumns:3];}];col3.state=(self.gridMode&&self.gridColumns==3)?UIMenuElementStateOn:UIMenuElementStateOff;
-    UIAction *col4=[UIAction actionWithTitle:@"4 列紧凑网格" image:[UIImage systemImageNamed:@"square.grid.4x3.fill"] identifier:@"channel.grid.columns.toggle" handler:^(UIAction *a){[w toggleCatalogColumns];}];col4.state=(self.gridMode&&self.gridColumns==4)?UIMenuElementStateOn:UIMenuElementStateOff;
+    UIAction *col4=[UIAction actionWithTitle:@"每行 4 列 · 紧凑网格" image:[UIImage systemImageNamed:@"square.grid.4x3.fill"] identifier:@"channel.grid.columns.toggle" handler:^(UIAction *a){[w toggleCatalogColumns];}];col4.state=(self.gridMode&&self.gridColumns==4)?UIMenuElementStateOn:UIMenuElementStateOff;
     UIAction *sortDefault=[UIAction actionWithTitle:@"按默认顺序排列" image:[UIImage systemImageNamed:@"list.number"] identifier:@"channel.sort.default" handler:^(UIAction *a){w.channelSortMode=0;[NSUserDefaults.standardUserDefaults setInteger:0 forKey:@"cctv.channelSortMode.v1"];[w configureCatalogNavigation];[w applyFilter];}];sortDefault.state=(self.channelSortMode==0)?UIMenuElementStateOn:UIMenuElementStateOff;
     UIAction *sortName=[UIAction actionWithTitle:@"按名称排序" image:[UIImage systemImageNamed:@"textformat.abc"] identifier:@"channel.sort.name" handler:^(UIAction *a){w.channelSortMode=1;[NSUserDefaults.standardUserDefaults setInteger:1 forKey:@"cctv.channelSortMode.v1"];[w configureCatalogNavigation];[w applyFilter];}];sortName.state=(self.channelSortMode==1)?UIMenuElementStateOn:UIMenuElementStateOff;
     UIAction *sortLatency=[UIAction actionWithTitle:@"按延迟最快排序" image:[UIImage systemImageNamed:@"bolt.horizontal"] identifier:@"channel.sort.latency" handler:^(UIAction *a){w.channelSortMode=2;[NSUserDefaults.standardUserDefaults setInteger:2 forKey:@"cctv.channelSortMode.v1"];[w configureCatalogNavigation];[w applyFilter];}];sortLatency.state=(self.channelSortMode==2)?UIMenuElementStateOn:UIMenuElementStateOff;
