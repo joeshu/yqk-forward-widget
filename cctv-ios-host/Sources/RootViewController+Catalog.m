@@ -1,4 +1,5 @@
 #import "RootViewController_Internal.h"
+#import "RootViewController+CatalogModernUI.h"
 #import "HostPerfMetrics.h"
 #import "HostGlassActionSheetViewController.h"
 #import "ChannelSQLiteIndex.h"
@@ -124,10 +125,12 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     NSDictionary *ch=rows[(NSUInteger)ip.row];__weak typeof(self) w=self;
     return [UIContextMenuConfiguration configurationWithIdentifier:ch[@"id"] previewProvider:nil actionProvider:^UIMenu *(NSArray *suggested){
         BOOL favorite=[w.favorites containsObject:ch[@"id"]];
+        BOOL pinned=[HostLibraryStore.shared isPinned:ch[@"id"]?:@""];
         UIAction *play=[UIAction actionWithTitle:@"立即播放" image:[UIImage systemImageNamed:@"play.fill"] identifier:nil handler:^(UIAction *a){[w selectChannel:ch];}];
         UIAction *fav=[UIAction actionWithTitle:favorite?@"取消收藏":@"收藏频道" image:[UIImage systemImageNamed:favorite?@"heart.slash":@"heart"] identifier:nil handler:^(UIAction *a){if(favorite){[w.favorites removeObject:ch[@"id"]];[HostLibraryStore.shared removeFavorite:ch[@"id"]];}else{[w.favorites addObject:ch[@"id"]];[HostLibraryStore.shared addFavorite:ch[@"id"]];}[w configureCatalogNavigation];[w applyFilter];}];
+        UIAction *pinAct=[UIAction actionWithTitle:pinned?@"取消置顶":@"置顶频道" image:[UIImage systemImageNamed:pinned?@"pin.slash":@"pin"] identifier:nil handler:^(UIAction *a){[w togglePinnedForChannelID:ch[@"id"]?:@""];}];
         UIAction *route=[UIAction actionWithTitle:[ch[@"remoteURL"] length]?@"节目单与回看":@"线路与节目单" image:[UIImage systemImageNamed:@"list.bullet"] identifier:nil handler:^(UIAction *a){if([ch[@"remoteURL"] length])[w openEPGforChannel:ch[@"id"] name:ch[@"name"]];else[w presentRouteSheetForChannel:ch fromIndexPath:ip];}];
-        UIMenu *primary=[UIMenu menuWithTitle:@"" image:nil identifier:@"channel.list.ctx.primary" options:UIMenuOptionsDisplayInline children:@[play,fav,route]];
+        UIMenu *primary=[UIMenu menuWithTitle:@"" image:nil identifier:@"channel.list.ctx.primary" options:UIMenuOptionsDisplayInline children:@[play,fav,pinAct,route]];
         NSMutableArray<UIMenuElement *> *tools=[NSMutableArray array];
         if([ch[@"remoteURL"] length]){
             [tools addObject:[UIAction actionWithTitle:@"静音预览（30 秒）" image:[UIImage systemImageNamed:@"play.rectangle"] identifier:nil handler:^(UIAction *a){[w previewChannel:ch];}]];
@@ -166,7 +169,15 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
         done(YES);
     }];
     epgAction.backgroundColor = HostAccent();
-    NSMutableArray<UIContextualAction *> *actions = [NSMutableArray arrayWithObjects:action, epgAction, nil];
+    BOOL pinned = [HostLibraryStore.shared isPinned:cid];
+    UIContextualAction *pinAction = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:(pinned ? @"取消置顶" : @"置顶")
+                                                                          handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+        RootViewController *owner = weakSelf;
+        if (owner) [owner togglePinnedForChannelID:cid];
+        done(YES);
+    }];
+    pinAction.backgroundColor = pinned ? HostRaisedSurface() : [UIColor systemIndigoColor];
+    NSMutableArray<UIContextualAction *> *actions = [NSMutableArray arrayWithObjects:action, pinAction, epgAction, nil];
     if (self.recentsOnly) {
         UIContextualAction *removeRecent = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"移除记录"
                                                                                  handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
@@ -243,6 +254,7 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     [self updateLiveResourceCapsule];
     if(self.catalogLayoutButton){self.catalogLayoutButton.accessibilityLabel=self.gridMode?@"切换列表布局":@"切换网格布局";UIButtonConfiguration *configuration=self.catalogLayoutButton.configuration;configuration.image=[UIImage systemImageNamed:self.gridMode?@"list.bullet":@"square.grid.2x2"];self.catalogLayoutButton.configuration=configuration;}
     self.catalogMoreButton.menu=[self catalogMenu];
+    [self syncModernCatalogPillBarAndMiniPlayer];
     // Page actions live in the floating catalog controls (layout, AirPlay,
     // more menu) and never in the navigation bar — the bar items were
     // cleared above and stay cleared (ui-preview: 'CCTV catalog keeps page
@@ -262,7 +274,7 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
 }
 - (void)toggleCatalogColumns {
     CGPoint gridOffset=self.channelGrid.contentOffset;
-    self.gridColumns=self.gridColumns==4?3:4;
+    self.gridColumns=(self.gridColumns==4)?2:(self.gridColumns==2?3:4);
     [NSUserDefaults.standardUserDefaults setInteger:self.gridColumns forKey:@"cctv.channelGridColumns.v1"];
     [self.channelGrid.collectionViewLayout invalidateLayout];
     [self.channelGrid reloadData];
@@ -297,41 +309,49 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
 }
 - (UIMenu *)catalogMenu {
     __weak typeof(self) w=self;
-    NSInteger groupIndex=self.groupControl.selectedSegmentIndex;NSString *groupName=groupIndex>=0&&groupIndex<self.groupControl.numberOfSegments?[self.groupControl titleForSegmentAtIndex:groupIndex]:@"全部";
+    NSInteger groupIndex=self.groupControl.selectedSegmentIndex;NSString *groupName=[self selectedDynamicGroupTitle]?:(groupIndex>=0&&groupIndex<self.groupControl.numberOfSegments?[self.groupControl titleForSegmentAtIndex:groupIndex]:@"全部");
     UIAction *search=[UIAction actionWithTitle:@"搜索频道" image:[UIImage systemImageNamed:@"magnifyingglass"] identifier:@"channel.catalog.search" handler:^(UIAction *a){[w showCatalogSearch];}];
-    UIAction *group=[UIAction actionWithTitle:[NSString stringWithFormat:@"频道分组 · %@",groupName] image:[UIImage systemImageNamed:@"line.3.horizontal.decrease.circle"] identifier:nil handler:^(UIAction *a){[w showGroupMenu];}];
-    NSInteger nextColumns=self.gridColumns==4?3:4;
-    UIAction *columns=[UIAction actionWithTitle:[NSString stringWithFormat:@"每行 %ld 列 · 切换为 %ld 列",(long)self.gridColumns,(long)nextColumns] image:[UIImage systemImageNamed:@"square.grid.3x3"] identifier:@"channel.grid.columns.toggle" handler:^(UIAction *a){[w toggleCatalogColumns];}];
-    UIAction *refresh=[UIAction actionWithTitle:self.subscriptionCatalog?@"刷新播放列表":@"刷新当前列表" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(UIAction *a){[w onPullRefresh];}];
-    UIAction *add=[UIAction actionWithTitle:@"添加订阅" image:[UIImage systemImageNamed:@"plus"] identifier:nil handler:^(UIAction *a){[w addSubscription];}];
-    UIAction *hide=[UIAction actionWithTitle:self.playerExpanded?@"收起播放器":@"展开播放器" image:[UIImage systemImageNamed:@"play.rectangle"] identifier:nil handler:^(UIAction *a){w.playerExpanded=!w.playerExpanded;[w configureCatalogNavigation];[w.view setNeedsLayout];}];
-    UIAction *history=[UIAction actionWithTitle:@"最近观看" image:[UIImage systemImageNamed:@"clock"] identifier:nil handler:^(UIAction *a){[w showHistory];}];
-    UIAction *playing=[UIAction actionWithTitle:@"返回正在播放" image:[UIImage systemImageNamed:@"play.circle"] identifier:nil handler:^(UIAction *a){if(!w.channelID.length)return;[w selectBottomTab:(id)w.bottomBar.arrangedSubviews[w.currentRemoteURL.length?1:0]];w.playerExpanded=YES;[w configureCatalogNavigation];[w.view setNeedsLayout];dispatch_async(dispatch_get_main_queue(),^{[w scrollCatalogToPlayingChannel];});}];
-    UIAction *manage=[UIAction actionWithTitle:@"整理收藏" image:[UIImage systemImageNamed:@"heart"] identifier:nil handler:^(UIAction *a){[w showFavoriteManager];}];
-    UIAction *favorites=[UIAction actionWithTitle:self.favoritesOnly?@"显示全部频道":@"查看收藏频道" image:[UIImage systemImageNamed:@"heart.fill"] identifier:nil handler:^(UIAction *a){w.recentsOnly=NO;w.favoritesOnly=!w.favoritesOnly;NSUInteger favIdx=[[w currentCatalogGroupTitles] indexOfObject:@"收藏"];w.groupControl.selectedSegmentIndex=(w.favoritesOnly&&favIdx!=NSNotFound)?(NSInteger)favIdx:0;[w configureCatalogNavigation];[w applyFilter];}];
+    UIAction *group=[UIAction actionWithTitle:[NSString stringWithFormat:@"频道分组 · %@",groupName] image:[UIImage systemImageNamed:@"line.3.horizontal.decrease.circle"] identifier:@"channel.catalog.groups" handler:^(UIAction *a){[w showGroupMenu];}];
+    UIAction *hide=[UIAction actionWithTitle:self.playerExpanded?@"收起播放器":@"展开播放器" image:[UIImage systemImageNamed:@"play.rectangle"] identifier:@"channel.catalog.toggle-player" handler:^(UIAction *a){w.playerExpanded=!w.playerExpanded;[w configureCatalogNavigation];[w.view setNeedsLayout];}];
+    UIAction *layoutList=[UIAction actionWithTitle:@"列表布局" image:[UIImage systemImageNamed:@"list.bullet"] identifier:@"channel.layout.list" handler:^(UIAction *a){if(w.gridMode)[w toggleCatalogLayout];}];layoutList.state=!self.gridMode?UIMenuElementStateOn:UIMenuElementStateOff;
+    UIAction *col2=[UIAction actionWithTitle:@"2 列大预览卡" image:[UIImage systemImageNamed:@"square.grid.2x2"] identifier:@"channel.grid.columns.2" handler:^(UIAction *a){[w setCatalogGridColumns:2];}];col2.state=(self.gridMode&&self.gridColumns==2)?UIMenuElementStateOn:UIMenuElementStateOff;
+    UIAction *col3=[UIAction actionWithTitle:@"3 列标准网格" image:[UIImage systemImageNamed:@"square.grid.3x3"] identifier:@"channel.grid.columns.3" handler:^(UIAction *a){[w setCatalogGridColumns:3];}];col3.state=(self.gridMode&&self.gridColumns==3)?UIMenuElementStateOn:UIMenuElementStateOff;
+    UIAction *col4=[UIAction actionWithTitle:@"4 列紧凑网格" image:[UIImage systemImageNamed:@"square.grid.4x3.fill"] identifier:@"channel.grid.columns.toggle" handler:^(UIAction *a){[w toggleCatalogColumns];}];col4.state=(self.gridMode&&self.gridColumns==4)?UIMenuElementStateOn:UIMenuElementStateOff;
+    UIAction *sortDefault=[UIAction actionWithTitle:@"按默认顺序排列" image:[UIImage systemImageNamed:@"list.number"] identifier:@"channel.sort.default" handler:^(UIAction *a){w.channelSortMode=0;[NSUserDefaults.standardUserDefaults setInteger:0 forKey:@"cctv.channelSortMode.v1"];[w configureCatalogNavigation];[w applyFilter];}];sortDefault.state=(self.channelSortMode==0)?UIMenuElementStateOn:UIMenuElementStateOff;
+    UIAction *sortName=[UIAction actionWithTitle:@"按名称排序" image:[UIImage systemImageNamed:@"textformat.abc"] identifier:@"channel.sort.name" handler:^(UIAction *a){w.channelSortMode=1;[NSUserDefaults.standardUserDefaults setInteger:1 forKey:@"cctv.channelSortMode.v1"];[w configureCatalogNavigation];[w applyFilter];}];sortName.state=(self.channelSortMode==1)?UIMenuElementStateOn:UIMenuElementStateOff;
+    UIAction *sortLatency=[UIAction actionWithTitle:@"按延迟最快排序" image:[UIImage systemImageNamed:@"bolt.horizontal"] identifier:@"channel.sort.latency" handler:^(UIAction *a){w.channelSortMode=2;[NSUserDefaults.standardUserDefaults setInteger:2 forKey:@"cctv.channelSortMode.v1"];[w configureCatalogNavigation];[w applyFilter];}];sortLatency.state=(self.channelSortMode==2)?UIMenuElementStateOn:UIMenuElementStateOff;
+    UIAction *sortCycle=[UIAction actionWithTitle:@"循环切换排序" image:[UIImage systemImageNamed:@"arrow.up.arrow.down"] identifier:@"channel.catalog.sort" handler:^(UIAction *a){w.channelSortMode=(w.channelSortMode+1)%3;[NSUserDefaults.standardUserDefaults setInteger:w.channelSortMode forKey:@"cctv.channelSortMode.v1"];[w configureCatalogNavigation];[w applyFilter];}];
+    UIAction *catchupFilter=[UIAction actionWithTitle:@"仅看支持回看" image:[UIImage systemImageNamed:@"clock.arrow.circlepath"] identifier:@"channel.catalog.catchup-only" handler:^(UIAction *a){w.catchupOnlyFilter=!w.catchupOnlyFilter;[w configureCatalogNavigation];[w applyFilter];}];catchupFilter.state=self.catchupOnlyFilter?UIMenuElementStateOn:UIMenuElementStateOff;
+    UIAction *hideDead=[UIAction actionWithTitle:@"隐藏失效/超时频道" image:[UIImage systemImageNamed:@"eye.slash"] identifier:@"channel.catalog.hide-dead" handler:^(UIAction *a){[w setHideUnreachableChannelsEnabled:![w isHideUnreachableChannelsEnabled]];[w configureCatalogNavigation];[w applyFilter];}];hideDead.state=[self isHideUnreachableChannelsEnabled]?UIMenuElementStateOn:UIMenuElementStateOff;
+    UIMenu *displaySub=[UIMenu menuWithTitle:@"显示与排序" image:[UIImage systemImageNamed:@"slider.horizontal.3"] identifier:@"channel.catalog.submenu.display" options:0 children:@[[UIMenu menuWithTitle:@"" image:nil identifier:@"channel.display.layout" options:UIMenuOptionsDisplayInline children:@[layoutList,col2,col3,col4]],[UIMenu menuWithTitle:@"" image:nil identifier:@"channel.display.sort" options:UIMenuOptionsDisplayInline children:@[sortDefault,sortName,sortLatency,sortCycle]],[UIMenu menuWithTitle:@"" image:nil identifier:@"channel.display.filter" options:UIMenuOptionsDisplayInline children:@[catchupFilter,hideDead]]]];
+    UIAction *speedTest=[UIAction actionWithTitle:@"批量测速当前分组" image:[UIImage systemImageNamed:@"gauge.with.dots.needle.67percent"] identifier:@"channel.catalog.speedtest" handler:^(UIAction *a){[w startBatchSpeedTestForCurrentGroup];}];
     UIAction *castCenter=[UIAction actionWithTitle:@"投屏中心" image:[UIImage systemImageNamed:@"airplayvideo"] identifier:@"channel.catalog.cast.center" handler:^(UIAction *a){[w showCastingCenter];}];castCenter.subtitle=@"AirPlay / 局域网电视";
-    NSString *sortTitle = self.channelSortMode==1 ? @"按延迟最快排序" : (self.channelSortMode==2 ? @"按默认顺序排列" : @"按名称排序");
-    UIAction *sort=[UIAction actionWithTitle:sortTitle image:[UIImage systemImageNamed:@"arrow.up.arrow.down"] identifier:@"channel.catalog.sort" handler:^(UIAction *a){w.channelSortMode=(w.channelSortMode+1)%3;[NSUserDefaults.standardUserDefaults setInteger:w.channelSortMode forKey:@"cctv.channelSortMode.v1"];[w configureCatalogNavigation];[w applyFilter];}];
+    UIAction *favorites=[UIAction actionWithTitle:self.favoritesOnly?@"显示全部频道":@"查看收藏频道" image:[UIImage systemImageNamed:@"star.fill"] identifier:nil handler:^(UIAction *a){[w clearSelectedDynamicGroupTitle];w.recentsOnly=NO;w.favoritesOnly=!w.favoritesOnly;NSUInteger favIdx=[[w currentCatalogGroupTitles] indexOfObject:@"收藏"];w.groupControl.selectedSegmentIndex=(w.favoritesOnly&&favIdx!=NSNotFound)?(NSInteger)favIdx:0;[w configureCatalogNavigation];[w applyFilter];}];
+    UIAction *history=[UIAction actionWithTitle:@"最近观看" image:[UIImage systemImageNamed:@"clock"] identifier:nil handler:^(UIAction *a){[w showHistory];}];
+    UIAction *manage=[UIAction actionWithTitle:@"整理收藏" image:[UIImage systemImageNamed:@"heart"] identifier:nil handler:^(UIAction *a){[w showFavoriteManager];}];
+    NSMutableArray<UIMenuElement *> *tools=[NSMutableArray arrayWithObjects:speedTest,castCenter,favorites,history,manage,nil];
+    if(self.subscriptionCatalog){
+        UIAction *add=[UIAction actionWithTitle:@"添加订阅" image:[UIImage systemImageNamed:@"plus"] identifier:nil handler:^(UIAction *a){[w addSubscription];}];
+        UIAction *manageSubs=[UIAction actionWithTitle:@"管理订阅源" image:[UIImage systemImageNamed:@"dot.radiowaves.left.and.right"] identifier:@"channel.catalog.manage-subscriptions" handler:^(UIAction *a){[w manageSubscriptions];}];
+        [tools insertObject:add atIndex:1];[tools insertObject:manageSubs atIndex:2];
+    }
+    UIMenu *toolsSub=[UIMenu menuWithTitle:@"工具与订阅" image:[UIImage systemImageNamed:@"wrench.and.screwdriver"] identifier:@"channel.catalog.section.library" options:0 children:tools];
     NSMutableArray<UIMenuElement *> *sections=[NSMutableArray array];
     if(self.channelID.length){
-        BOOL favorite=[self.favorites containsObject:self.channelID];
-        UIAction *currentFavorite=[UIAction actionWithTitle:favorite?@"取消收藏当前频道":@"收藏当前频道" image:[UIImage systemImageNamed:favorite?@"heart.fill":@"heart"] identifier:nil handler:^(UIAction *a){[w toggleCurrentFavorite];}];
+        BOOL favorite=[self.favorites containsObject:self.channelID];BOOL pinned=[HostLibraryStore.shared isPinned:self.channelID];
+        UIAction *playing=[UIAction actionWithTitle:@"返回正在播放" image:[UIImage systemImageNamed:@"play.circle"] identifier:nil handler:^(UIAction *a){if(!w.channelID.length)return;[w selectBottomTab:(id)w.bottomBar.arrangedSubviews[w.currentRemoteURL.length?1:0]];w.playerExpanded=YES;[w configureCatalogNavigation];[w.view setNeedsLayout];dispatch_async(dispatch_get_main_queue(),^{[w scrollCatalogToPlayingChannel];});}];
+        UIAction *prevCh=[UIAction actionWithTitle:@"上一个频道" image:[UIImage systemImageNamed:@"backward.end"] identifier:@"channel.catalog.prev" handler:^(UIAction *a){[w switchToAdjacentChannel:-1];}];
+        UIAction *nextCh=[UIAction actionWithTitle:@"下一个频道" image:[UIImage systemImageNamed:@"forward.end"] identifier:@"channel.catalog.next" handler:^(UIAction *a){[w switchToAdjacentChannel:1];}];
+        UIAction *shot=[UIAction actionWithTitle:@"直播画面截图" image:[UIImage systemImageNamed:@"camera"] identifier:@"channel.catalog.screenshot" handler:^(UIAction *a){[w captureLivePlaybackScreenshot];}];
+        UIAction *currentFavorite=[UIAction actionWithTitle:favorite?@"取消收藏当前频道":@"收藏当前频道" image:[UIImage systemImageNamed:favorite?@"star.slash":@"star.fill"] identifier:nil handler:^(UIAction *a){[w toggleCurrentFavorite];}];
+        UIAction *currentPin=[UIAction actionWithTitle:pinned?@"取消置顶当前频道":@"置顶当前频道" image:[UIImage systemImageNamed:pinned?@"pin.slash":@"pin.fill"] identifier:@"channel.catalog.pin" handler:^(UIAction *a){[w togglePinnedForChannelID:w.channelID];}];
         UIAction *playbackInfo=[UIAction actionWithTitle:@"播放信息" image:[UIImage systemImageNamed:@"info.circle"] identifier:nil handler:^(UIAction *a){[w showPlaybackInfo];}];
-        UIAction *prevCh=[UIAction actionWithTitle:@"切换上一台" image:[UIImage systemImageNamed:@"chevron.up.circle"] identifier:@"channel.catalog.prev" handler:^(UIAction *a){[w switchToAdjacentChannel:-1];}];
-        UIAction *nextCh=[UIAction actionWithTitle:@"切换下一台" image:[UIImage systemImageNamed:@"chevron.down.circle"] identifier:@"channel.catalog.next" handler:^(UIAction *a){[w switchToAdjacentChannel:1];}];
-        [sections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"channel.catalog.section.current" options:UIMenuOptionsDisplayInline children:@[prevCh,nextCh,currentFavorite,playbackInfo,playing,hide]]];
+        [sections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"channel.catalog.section.current" options:UIMenuOptionsDisplayInline children:@[playing,hide,prevCh,nextCh,shot,currentFavorite,currentPin,playbackInfo]]];
     }else{
         [sections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"channel.catalog.section.player" options:UIMenuOptionsDisplayInline children:@[hide]]];
     }
-    UIAction *catchupFilter=[UIAction actionWithTitle:@"仅看支持回看" image:[UIImage systemImageNamed:@"clock.arrow.circlepath"] identifier:@"channel.catalog.catchup-only" handler:^(UIAction *a){w.catchupOnlyFilter=!w.catchupOnlyFilter;[w configureCatalogNavigation];[w applyFilter];}];catchupFilter.state=self.catchupOnlyFilter?UIMenuElementStateOn:UIMenuElementStateOff;
-    NSMutableArray<UIAction *> *browseActions=[NSMutableArray arrayWithObjects:search,group,catchupFilter,columns,sort,nil];
-    if(self.subscriptionCatalog){
-        UIAction *manageSubs=[UIAction actionWithTitle:@"管理订阅源" image:[UIImage systemImageNamed:@"dot.radiowaves.left.and.right"] identifier:@"channel.catalog.manage-subscriptions" handler:^(UIAction *a){[w manageSubscriptions];}];
-        [browseActions insertObject:add atIndex:2];
-        [browseActions insertObject:manageSubs atIndex:3];
-    }
-    [sections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"channel.catalog.section.browse" options:UIMenuOptionsDisplayInline children:browseActions]];
-    [sections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"channel.catalog.section.library" options:UIMenuOptionsDisplayInline children:@[castCenter,favorites,history,manage]]];
+    [sections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"channel.catalog.section.browse" options:UIMenuOptionsDisplayInline children:@[search,group,displaySub,toolsSub]]];
+    UIAction *refresh=[UIAction actionWithTitle:self.subscriptionCatalog?@"刷新播放列表":@"刷新当前列表" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(UIAction *a){[w onPullRefresh];}];
     NSMutableArray<UIAction *> *maintActions=[NSMutableArray arrayWithObjects:refresh,nil];
     if(self.recentsOnly&&self.recents.count){UIAction *clearRecents=[UIAction actionWithTitle:@"清空最近观看记录" image:[UIImage systemImageNamed:@"trash"] identifier:@"channel.catalog.recents.clear" handler:^(UIAction *a){[w confirmClearRecentChannels];}];clearRecents.attributes=UIMenuElementAttributesDestructive;[maintActions addObject:clearRecents];}
     [sections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"channel.catalog.section.maintenance" options:UIMenuOptionsDisplayInline children:maintActions]];
@@ -350,6 +370,12 @@ static BOOL CCTVCatchupIdentityCompatible(NSDictionary *channel, NSDictionary *c
     [self presentViewController:confirmation animated:YES completion:nil];
 }
 - (void)showCatalogSearch {
+    if(![self isExpandedLivePlayerVisible]){
+        [self presentInlineChannelSearch];
+        RootViewController *owner=self;
+        owner.searchController.searchBar.text=owner.query;
+        return;
+    }
     NSString *message=self.subscriptionCatalog?@"按频道名称或编号筛选订阅频道。":@"按频道名称或编号筛选 CCTV。";
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"搜索频道" message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field){field.text=self.query?:@"";field.placeholder=@"频道名称或编号";field.clearButtonMode=UITextFieldViewModeWhileEditing;field.returnKeyType=UIReturnKeySearch;}];
@@ -493,7 +519,7 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
 
 - (CGSize)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout sizeForItemAtIndexPath:(NSIndexPath *)ip {
     UICollectionViewFlowLayout *flow=[layout isKindOfClass:UICollectionViewFlowLayout.class]?(id)layout:nil;
-    NSInteger preferred=self.gridColumns==3?3:4;
+    NSInteger preferred=(self.gridColumns==2||self.gridColumns==3)?self.gridColumns:4;
     CGFloat minimumWidth=MAX(104,[self catalogCardSubtitleFont].pointSize*9);
     UIEdgeInsets inset=flow?flow.sectionInset:UIEdgeInsetsZero;
     CGFloat spacing=flow?flow.minimumInteritemSpacing:6;
@@ -507,7 +533,6 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
     NSDictionary *channel=ip.item>=0&&ip.item<self.shownChannels.count?self.shownChannels[ip.item]:@{};
     NSString *cid=[channel[@"id"] isKindOfClass:NSString.class]?channel[@"id"]:@"";
     NSString *name=[channel[@"name"] isKindOfClass:NSString.class]?channel[@"name"]:cid;
-    BOOL fav=[self.favorites containsObject:cid];
     // Two reserved lines keep EPG updates out of the sizing and source lookup path.
     static NSCache<NSString *, NSValue *> *sizeCache=nil;
     static dispatch_once_t sizeCacheOnce;
@@ -515,10 +540,9 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
         sizeCache=[NSCache new];
         sizeCache.countLimit=4096;
     });
-    NSString *cacheKey=[NSString stringWithFormat:@"%ld|%ld|%.1f|%.1f|%d|%lu:%@",(long)itemWidth,(long)columns,titleFont.pointSize,subtitleFont.pointSize,fav?1:0,(unsigned long)name.length,name];
+    NSString *cacheKey=[NSString stringWithFormat:@"%ld|%ld|%.1f|%.1f|%lu:%@",(long)itemWidth,(long)columns,titleFont.pointSize,subtitleFont.pointSize,(unsigned long)name.length,name];
     NSValue *cached=[sizeCache objectForKey:cacheKey];
     if(cached)return cached.CGSizeValue;
-    if(fav)name=[@"♥ " stringByAppendingString:name];
     CGFloat labelWidth=MAX(1,itemWidth-16);
     CGFloat titleHeight=[self catalogTextHeight:name font:titleFont width:labelWidth maximumLines:2];
     CGFloat height=CCTVChannelHeaderHeight(itemWidth,titleFont)+titleHeight+ceil(subtitleFont.lineHeight)*2+18;
@@ -531,7 +555,7 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
     if(ip.item<0||ip.item>=(NSInteger)self.shownChannels.count)return cell;
     NSDictionary *ch=self.shownChannels[ip.item];
     HostStyleGlassCard(cell.contentView,16);
-    const NSInteger posterTag=4101,logoTag=4102,brandTag=4103,numberTag=4104,titleTag=4105,subtitleTag=4106,selectedTag=4107,previewTag=4108,telemetryTag=4109;
+    const NSInteger posterTag=4101,logoTag=4102,brandTag=4103,numberTag=4104,titleTag=4105,subtitleTag=4106,selectedTag=4107,previewTag=4108,telemetryTag=4109,favBadgeTag=4112,pinBadgeTag=4113,progressTrackTag=4114;
     UIView *poster=[cell.contentView viewWithTag:posterTag];UIImageView *logo=(UIImageView *)[cell.contentView viewWithTag:logoTag];UILabel *brand=(UILabel *)[cell.contentView viewWithTag:brandTag];UILabel *number=(UILabel *)[cell.contentView viewWithTag:numberTag];UILabel *title=(UILabel *)[cell.contentView viewWithTag:titleTag];UILabel *subtitle=(UILabel *)[cell.contentView viewWithTag:subtitleTag];UIImageView *selectedMark=(UIImageView *)[cell.contentView viewWithTag:selectedTag];UIImageView *previewView=(UIImageView *)[cell.contentView viewWithTag:previewTag];UILabel *telemetryBadge=(UILabel *)[cell.contentView viewWithTag:telemetryTag];
     if(!poster){poster=[[UIView alloc] initWithFrame:CGRectZero];poster.tag=posterTag;poster.autoresizingMask=UIViewAutoresizingFlexibleWidth;poster.backgroundColor=HostCard();poster.layer.cornerRadius=11;poster.layer.cornerCurve=kCACornerCurveContinuous;poster.clipsToBounds=YES;[cell.contentView addSubview:poster];
         previewView=[UIImageView new];previewView.tag=previewTag;previewView.contentMode=UIViewContentModeScaleAspectFill;previewView.clipsToBounds=YES;previewView.alpha=0.40;previewView.hidden=YES;previewView.accessibilityIdentifier=@"channel.card.preview";[poster addSubview:previewView];
@@ -541,21 +565,25 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
         telemetryBadge=[UILabel new];telemetryBadge.tag=telemetryTag;telemetryBadge.font=[UIFont monospacedDigitSystemFontOfSize:8.5 weight:UIFontWeightSemibold];telemetryBadge.textAlignment=NSTextAlignmentRight;telemetryBadge.textColor=HostSecondaryText();telemetryBadge.hidden=YES;telemetryBadge.accessibilityIdentifier=@"channel.card.telemetry";[poster addSubview:telemetryBadge];
         title=[UILabel new];title.tag=titleTag;title.autoresizingMask=UIViewAutoresizingFlexibleWidth;title.adjustsFontForContentSizeCategory=YES;title.numberOfLines=2;title.lineBreakMode=NSLineBreakByTruncatingTail;[cell.contentView addSubview:title];
         subtitle=[UILabel new];subtitle.tag=subtitleTag;subtitle.autoresizingMask=UIViewAutoresizingFlexibleWidth;subtitle.adjustsFontForContentSizeCategory=YES;subtitle.numberOfLines=2;subtitle.lineBreakMode=NSLineBreakByTruncatingTail;subtitle.textColor=HostSecondaryText();[cell.contentView addSubview:subtitle];
-        selectedMark=[UIImageView new];selectedMark.tag=selectedTag;selectedMark.contentMode=UIViewContentModeScaleAspectFit;selectedMark.image=[UIImage systemImageNamed:@"checkmark.circle.fill"];selectedMark.tintColor=HostAccent();selectedMark.backgroundColor=[UIColor colorWithWhite:0 alpha:.42];selectedMark.layer.cornerRadius=9;selectedMark.clipsToBounds=YES;[poster addSubview:selectedMark];}
+        selectedMark=[UIImageView new];selectedMark.tag=selectedTag;selectedMark.contentMode=UIViewContentModeScaleAspectFit;selectedMark.image=[UIImage systemImageNamed:@"waveform.circle.fill"];selectedMark.tintColor=HostAccent();selectedMark.backgroundColor=UIColor.clearColor;selectedMark.layer.cornerRadius=9;selectedMark.clipsToBounds=YES;[poster addSubview:selectedMark];}
+    UIImageView *favBadge=(UIImageView *)[poster viewWithTag:favBadgeTag];
+    if(!favBadge){favBadge=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"star.fill"]];favBadge.tag=favBadgeTag;favBadge.contentMode=UIViewContentModeScaleAspectFit;favBadge.tintColor=UIColor.systemOrangeColor;favBadge.accessibilityIdentifier=@"channel.card.fav-badge";[poster addSubview:favBadge];}
+    UIImageView *pinBadge=(UIImageView *)[poster viewWithTag:pinBadgeTag];
+    if(!pinBadge){pinBadge=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"pin.fill"]];pinBadge.tag=pinBadgeTag;pinBadge.contentMode=UIViewContentModeScaleAspectFit;pinBadge.tintColor=HostAccent();pinBadge.accessibilityIdentifier=@"channel.card.pin-badge";[poster addSubview:pinBadge];}
     title.font=[self catalogCardTitleFont];subtitle.font=[self catalogCardSubtitleFont];
     CGFloat width=cell.contentView.bounds.size.width;
     CGFloat posterHeight=CCTVChannelHeaderHeight(width,title.font);
     NSString *channelID=[ch[@"id"] isKindOfClass:NSString.class]?ch[@"id"]:@"";
     NSString *name=[ch[@"name"] isKindOfClass:NSString.class]?ch[@"name"]:([ch[@"id"] isKindOfClass:NSString.class]?ch[@"id"]:@"");
     BOOL selected=[channelID isEqualToString:self.channelID];
+    BOOL isFav=[self.favorites containsObject:channelID];
+    BOOL isPinned=[HostLibraryStore.shared isPinned:channelID];
     NSString *xmlSource=[ProfileStore epgSourceForChannel:ch];
     if(xmlSource.length && !self.epgCache[channelID])[self cacheXMLRows:[[XMLTVStore shared] cachedRowsForSource:xmlSource channel:[ProfileStore epgIDForChannel:ch]] channel:channelID];
-    NSString *titleText=[NSString stringWithFormat:@"%@%@",[self.favorites containsObject:channelID]?@"♥ ":@"",name];
+    NSString *titleText=name;
     NSString *subtitleText=[self catalogSubtitleForChannel:ch];
     NSString *logoURL=[ch[@"logo"] isKindOfClass:NSString.class]?ch[@"logo"]:@"";
     BOOL showChannelLogo=[ProfileStore isChannelLogoEnabledForChannel:ch];
-    // Generated logos contain the channel name. Prefer a single scalable title
-    // when no actual artwork is available.
     if(showChannelLogo && !logoURL.length){
         NSString *canonical=[ProfileStore canonicalStationIDForChannel:ch];
         showChannelLogo=[UIImage imageNamed:[@"ChannelLogo_" stringByAppendingString:channelID]]!=nil ||
@@ -578,14 +606,33 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
     number.frame=CGRectMake(6,headerHeight-16,28,12);
     selectedMark.frame=CGRectMake(MAX(2,inner-20),3,16,16);
     selectedMark.hidden=!selected;
-    selectedMark.backgroundColor=UIColor.clearColor;
     selectedMark.tintColor=HostAccent();
+    [selectedMark.layer removeAnimationForKey:@"cardLivePulse"];
+    if(selected && !UIAccessibilityIsReduceMotionEnabled()){
+        CABasicAnimation *pulse=[CABasicAnimation animationWithKeyPath:@"opacity"];
+        pulse.fromValue=@(1.0);pulse.toValue=@(0.45);pulse.duration=0.9;pulse.autoreverses=YES;pulse.repeatCount=HUGE_VALF;
+        [selectedMark.layer addAnimation:pulse forKey:@"cardLivePulse"];
+    }
+    favBadge.hidden=!isFav;
+    favBadge.frame=CGRectMake(5,4,12,12);
+    pinBadge.hidden=!isPinned;
+    pinBadge.frame=CGRectMake(isFav?19:5,4,12,12);
     title.hidden=!showChannelLogo;
     title.text=titleText;
     title.frame=CGRectMake(8,posterHeight+7,labelWidth,titleHeight);
     CGFloat subtitleTop=posterHeight+titleHeight+10;
     NSArray<NSString *> *lines=[subtitleText componentsSeparatedByString:@"\n"];
-    subtitle.text=lines.firstObject;
+    NSDictionary *schedule=self.epgCache[channelID];
+    double start=[schedule[@"programStart"] isKindOfClass:NSNumber.class]?[schedule[@"programStart"] doubleValue]:0;
+    double end=[schedule[@"programEnd"] isKindOfClass:NSNumber.class]?[schedule[@"programEnd"] doubleValue]:0;
+    double now=NSDate.date.timeIntervalSince1970;
+    BOOL timed=start>0 && start<=now && now<end && isfinite(end) && [schedule[@"now"] length];
+    NSString *firstSub=lines.firstObject?:@"";
+    if(timed){
+        NSInteger remMin=MAX(1,(NSInteger)ceil((end-now)/60.0));
+        if(firstSub.length && ![firstSub containsString:@"剩"])firstSub=[NSString stringWithFormat:@"%@ · 剩%ldm",firstSub,(long)remMin];
+    }
+    subtitle.text=firstSub;
     subtitle.numberOfLines=lines.count>1?1:2;
     CGFloat lineHeight=ceil(subtitle.font.lineHeight);
     subtitle.frame=CGRectMake(8,subtitleTop,labelWidth,lineHeight*subtitle.numberOfLines);
@@ -599,17 +646,17 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
     metadata.font=subtitle.font;
     metadata.textColor=HostSecondaryText();
     metadata.frame=CGRectMake(8,subtitleTop+lineHeight+1,labelWidth,lineHeight);
-    NSDictionary *schedule=self.epgCache[channelID];
-    double start=[schedule[@"programStart"] isKindOfClass:NSNumber.class]?[schedule[@"programStart"] doubleValue]:0;
-    double end=[schedule[@"programEnd"] isKindOfClass:NSNumber.class]?[schedule[@"programEnd"] doubleValue]:0;
-    double now=NSDate.date.timeIntervalSince1970;
+    UIView *progressTrack=[poster viewWithTag:progressTrackTag];
     UIView *progress=[poster viewWithTag:4111];
-    BOOL timed=start>0 && start<=now && now<end && isfinite(end) && [schedule[@"now"] length];
     if(timed){
-        if(!progress){progress=[UIView new];progress.tag=4111;progress.layer.cornerRadius=1;[poster addSubview:progress];}
-        progress.backgroundColor=selected?HostAccent():[HostSecondaryText() colorWithAlphaComponent:.55];
-        progress.frame=CGRectMake(8,headerHeight-3,MAX(0,inner-16)*(now-start)/(end-start),2);
+        if(!progressTrack){progressTrack=[UIView new];progressTrack.tag=progressTrackTag;progressTrack.layer.cornerRadius=1.25;[poster addSubview:progressTrack];}
+        if(!progress){progress=[UIView new];progress.tag=4111;progress.layer.cornerRadius=1.25;[poster addSubview:progress];}
+        progressTrack.backgroundColor=[HostSecondaryText() colorWithAlphaComponent:0.18];
+        progressTrack.frame=CGRectMake(8,headerHeight-4,MAX(0,inner-16),2.5);
+        progress.backgroundColor=selected?HostAccent():[HostAccent() colorWithAlphaComponent:0.65];
+        progress.frame=CGRectMake(8,headerHeight-4,MAX(0,inner-16)*(now-start)/(end-start),2.5);
     }
+    progressTrack.hidden=!timed;
     progress.hidden=!timed;
     logo.image=nil;logo.backgroundColor=UIColor.clearColor;logo.layer.cornerRadius=0;logo.clipsToBounds=NO;
     logo.accessibilityIdentifier=nil;
@@ -636,8 +683,8 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
         telemetryBadge.text=nil;
     }
     number.text=[NSString stringWithFormat:@"%03lu",(unsigned long)ip.item+1];title.textColor=selected?HostAccent():HostText();cell.contentView.backgroundColor=selected?HostSelectedSurface():HostCard();
-    cell.contentView.layer.borderWidth=selected?1:0;
-    HostSetLayerBorderColor(cell.contentView,[HostAccent() colorWithAlphaComponent:.38]);
+    cell.contentView.layer.borderWidth=selected?1.2:0;
+    HostSetLayerBorderColor(cell.contentView,[HostAccent() colorWithAlphaComponent:.45]);
     cell.accessibilityIdentifier=[@"channel-card-" stringByAppendingString:channelID];cell.accessibilityLabel=name;cell.accessibilityValue=[self telemetryAccessibilityValueForChannel:ch selected:selected];cell.accessibilityHint=@"轻点播放，长按选择线路与节目单";
     if(!self.epgCache[channelID] && !collectionView.isDragging && !collectionView.isDecelerating){[self loadEPGForChannel:channelID channel:ch section:ip];}return cell;
 }
@@ -649,13 +696,15 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
     NSDictionary *ch=self.shownChannels[ip.item];__weak typeof(self) w=self;
     return [UIContextMenuConfiguration configurationWithIdentifier:ch[@"id"] previewProvider:nil actionProvider:^UIMenu *(NSArray *suggested){
         BOOL favorite=[w.favorites containsObject:ch[@"id"]];
+        BOOL pinned=[HostLibraryStore.shared isPinned:ch[@"id"]?:@""];
         NSString *nowShow=[w.epgCache[ch[@"id"]][@"now"] isKindOfClass:NSString.class]?w.epgCache[ch[@"id"]][@"now"]:@"";
         NSString *menuTitle=nowShow.length?[NSString stringWithFormat:@"%@ · %@",ch[@"name"]?:@"频道",nowShow]:(ch[@"name"]?:@"频道");
         UIAction *playNow=[UIAction actionWithTitle:@"立即播放" image:[UIImage systemImageNamed:@"play.fill"] identifier:nil handler:^(UIAction *a){[w selectChannel:ch];}];
         UIAction *epgAction=[UIAction actionWithTitle:@"节目单与回看" image:[UIImage systemImageNamed:@"clock.arrow.circlepath"] identifier:nil handler:^(UIAction *a){[w openEPGforChannel:ch[@"id"] name:ch[@"name"]];}];
         UIAction *route=[UIAction actionWithTitle:[ch[@"remoteURL"] length]?@"备用源与频道工具":@"线路与节目单" image:[UIImage systemImageNamed:[ch[@"remoteURL"] length]?@"wrench.and.screwdriver":@"antenna.radiowaves.left.and.right"] identifier:nil handler:^(UIAction *a){if([ch[@"remoteURL"] length])[w showRemoteTools:ch];else[w presentRouteSheetForChannel:ch fromIndexPath:nil];}];
-        UIAction *fav=[UIAction actionWithTitle:favorite?@"取消收藏":@"收藏频道" image:[UIImage systemImageNamed:favorite?@"heart.slash":@"heart.fill"] identifier:nil handler:^(UIAction *a){if(favorite){[w.favorites removeObject:ch[@"id"]];[HostLibraryStore.shared removeFavorite:ch[@"id"]];}else{[w.favorites addObject:ch[@"id"]];[HostLibraryStore.shared addFavorite:ch[@"id"]];}[w configureCatalogNavigation];[w applyFilter];}];
-        UIMenu *primaryGroup=[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[playNow,epgAction,route,fav]];
+        UIAction *fav=[UIAction actionWithTitle:favorite?@"取消收藏":@"收藏频道" image:[UIImage systemImageNamed:favorite?@"star.slash":@"star.fill"] identifier:nil handler:^(UIAction *a){if(favorite){[w.favorites removeObject:ch[@"id"]];[HostLibraryStore.shared removeFavorite:ch[@"id"]];}else{[w.favorites addObject:ch[@"id"]];[HostLibraryStore.shared addFavorite:ch[@"id"]];}[w configureCatalogNavigation];[w applyFilter];}];
+        UIAction *pin=[UIAction actionWithTitle:pinned?@"取消置顶":@"置顶频道" image:[UIImage systemImageNamed:pinned?@"pin.slash":@"pin.fill"] identifier:nil handler:^(UIAction *a){[w togglePinnedForChannelID:ch[@"id"]?:@""];}];
+        UIMenu *primaryGroup=[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[playNow,epgAction,route,fav,pin]];
         NSMutableArray<UIAction *> *extra=[NSMutableArray array];
         [extra addObject:[UIAction actionWithTitle:@"电视台增强与同台多源" image:[UIImage systemImageNamed:@"sparkles.tv"] identifier:nil handler:^(UIAction *a){[w presentStationEnhancementSheetForChannel:ch sourceView:collectionView];}]];
         if([ch[@"remoteURL"] length]){
@@ -1330,6 +1379,9 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
     NSString *querySnapshot = [self.query copy] ?: @"";
     NSDictionary *epgSnapshot = [self.epgCache copy] ?: @{};
     BOOL catchupOnly = self.catchupOnlyFilter;
+    BOOL hideDead = [self isHideUnreachableChannelsEnabled];
+    NSString *dynamicGroupSnapshot = [[self selectedDynamicGroupTitle] copy] ?: @"";
+    NSArray<NSString *> *pinnedSnapshot = [[HostLibraryStore.shared pinnedChannels] copy] ?: @[];
     NSInteger sortMode = self.channelSortMode;
     NSDictionary *telemetrySnapshot = [self.channelTelemetryStore copy] ?: @{};
     NSTimeInterval sampleNow=NSDate.date.timeIntervalSince1970;
@@ -1365,6 +1417,10 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
                 if (matched) [orderedRecents addObject:matched];
             }
             base = orderedRecents;
+        } else if (dynamicGroupSnapshot.length) {
+            base = [base filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *o, NSDictionary *b) {
+                return [o[@"group"] isKindOfClass:NSString.class] && [o[@"group"] isEqualToString:dynamicGroupSnapshot];
+            }]];
         } else if (idx > 0 && idx < (NSInteger)groups.count) {
             NSString *g = groups[idx];
             base = [base filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *o, NSDictionary *b) {
@@ -1406,11 +1462,23 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
                 return [owner channelSupportsCatchup:o];
             }]];
         }
+        if (hideDead) {
+            base = [base filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *o, NSDictionary *b) {
+                NSDictionary *t = telemetrySnapshot[o[@"id"] ?: @""];
+                if (!t) return YES;
+                return [t[@"ok"] boolValue];
+            }]];
+        }
         NSArray *sorted = base;
         if (!isRecentsSegment) {
+            NSMutableDictionary<NSString *,NSNumber *> *pinRanks=[NSMutableDictionary dictionary];
+            for(NSUInteger i=0;i<pinnedSnapshot.count;i++){NSString *pid=pinnedSnapshot[i];if(pid.length&&!pinRanks[pid])pinRanks[pid]=@(i);}
             NSMutableDictionary<NSString *,NSNumber *> *ranks=[NSMutableDictionary dictionary];
             for(NSUInteger index=0;index<favoritesSnapshot.count;index++){id fav=favoritesSnapshot[index];if([fav isKindOfClass:NSString.class]&&!ranks[fav])ranks[fav]=@(index);}
             sorted = [base sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+                NSNumber *pLeft=pinRanks[a[@"id"]?:@""],*pRight=pinRanks[b[@"id"]?:@""];
+                if(pLeft && pRight)return [pLeft compare:pRight];
+                if(pLeft || pRight)return pLeft?NSOrderedAscending:NSOrderedDescending;
                 NSNumber *left=ranks[a[@"id"]?:@""],*right=ranks[b[@"id"]?:@""];
                 if(left && right)return [left compare:right];
                 if(left || right)return left?NSOrderedAscending:NSOrderedDescending;
@@ -1419,8 +1487,8 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
                     NSDictionary *ta=telemetrySnapshot[a[@"id"]?:@""],*tb=telemetrySnapshot[b[@"id"]?:@""];
                     double ma=([ta[@"ok"] boolValue]&&[(ta[@"mediaFirstByteMs"] ?: ta[@"firstFrameMs"] ?: ta[@"requestMs"]) doubleValue]>0)?[(ta[@"mediaFirstByteMs"] ?: ta[@"firstFrameMs"] ?: ta[@"requestMs"]) doubleValue]:1e9;
                     double mb=([tb[@"ok"] boolValue]&&[(tb[@"mediaFirstByteMs"] ?: tb[@"firstFrameMs"] ?: tb[@"requestMs"]) doubleValue]>0)?[(tb[@"mediaFirstByteMs"] ?: tb[@"firstFrameMs"] ?: tb[@"requestMs"]) doubleValue]:1e9;
-                    if(fabs(sampleNow-[ta[@"ts"] doubleValue])>=60)ma=1e9;
-                    if(fabs(sampleNow-[tb[@"ts"] doubleValue])>=60)mb=1e9;
+                    if(fabs(sampleNow-[ta[@"ts"] doubleValue])>=600)ma=1e9;
+                    if(fabs(sampleNow-[tb[@"ts"] doubleValue])>=600)mb=1e9;
                     if(ma!=mb)return ma<mb?NSOrderedAscending:NSOrderedDescending;
                 }
                 return NSOrderedSame;

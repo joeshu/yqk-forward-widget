@@ -24,6 +24,7 @@ typedef NS_ENUM(NSInteger, HostLiveDrawerTab) {
 @property (nonatomic, copy, nullable) void (^onToggleRecording)(BOOL start);
 @property (nonatomic, copy, nullable) void (^onToggleStatsHUD)(BOOL enabled);
 @property (nonatomic, copy, nullable) dispatch_block_t onOpenDLNACast;
+@property (nonatomic, copy, nullable) dispatch_block_t onCaptureScreenshot;
 @property (nonatomic, copy, nullable) void (^onSaveChannelOverride)(NSString *channelID, NSDictionary *overrideDict);
 
 + (void)presentFrom:(UIViewController *)presenter configure:(void (^)(HostLiveOverlayDrawerViewController *drawer))configure;

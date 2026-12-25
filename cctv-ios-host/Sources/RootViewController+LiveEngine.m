@@ -1,4 +1,5 @@
 #import "RootViewController_Internal.h"
+#import "RootViewController+CatalogModernUI.h"
 #import "CCTVLiveControlSheetViewController.h"
 #import "HostDLNACastManager.h"
 #import "HostLiveOverlayDrawerViewController.h"
@@ -338,6 +339,7 @@ static const void *kLiveZapSnapshotViewKey = &kLiveZapSnapshotViewKey;
         drawer.onToggleRecording=^(BOOL start){[weakSelf toggleLiveDVRRecording:start];};
         drawer.onToggleStatsHUD=^(__unused BOOL enabled){[weakSelf toggleLiveStatsHUD];};
         drawer.onOpenDLNACast=^{[weakSelf presentLiveDLNACastPicker];};
+        drawer.onCaptureScreenshot=^{[weakSelf captureLivePlaybackScreenshot];};
     }];
 }
 

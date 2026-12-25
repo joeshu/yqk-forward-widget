@@ -253,6 +253,18 @@ static NSString * const kHostChannelOverridesKey = @"cctv.channelOverrides.v1";
     [dlnaBtn addTarget:self action:@selector(dlnaTapped) forControlEvents:UIControlEventTouchUpInside];
     [ctrlStack addArrangedSubview:dlnaBtn];
 
+    UIButton *shotBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [shotBtn setTitle:@"直播画面截图" forState:UIControlStateNormal];
+    [shotBtn setImage:[UIImage systemImageNamed:@"camera"] forState:UIControlStateNormal];
+    HostStylePillButton(shotBtn, NO);
+    shotBtn.titleLabel.font = HostFontBodySemibold();
+    shotBtn.titleLabel.adjustsFontForContentSizeCategory = YES;
+    [shotBtn.heightAnchor constraintEqualToConstant:kHostMinTouchTarget].active = YES;
+    shotBtn.accessibilityIdentifier = @"live.drawer.screenshot";
+    HostInstallPressFeedback(shotBtn);
+    [shotBtn addTarget:self action:@selector(screenshotTapped) forControlEvents:UIControlEventTouchUpInside];
+    [ctrlStack addArrangedSubview:shotBtn];
+
     UILabel *ovrLabel = [UILabel new];
     ovrLabel.text = @"当前频道专属解码偏好";
     HostConfigureScaledLabel(ovrLabel, HostFontCaption(), HostSecondaryText());
@@ -490,6 +502,14 @@ static NSString * const kHostChannelOverridesKey = @"cctv.channelOverrides.v1";
     NSDictionary *ch = self.filteredChannels[(NSUInteger)indexPath.row];
     [self dismissWithCompletion:^{
         if (self.onSelectChannel) self.onSelectChannel(ch);
+    }];
+}
+
+- (void)screenshotTapped {
+    HostHapticSelection();
+    dispatch_block_t cb = self.onCaptureScreenshot;
+    [self dismissWithCompletion:^{
+        if (cb) cb();
     }];
 }
 

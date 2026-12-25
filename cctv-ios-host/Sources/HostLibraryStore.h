@@ -40,6 +40,12 @@ FOUNDATION_EXPORT const NSUInteger HostLibraryRecentsLimit;
 /// 整体替换（用于排序调整、ID 迁移、清空、备份恢复），保持数组顺序，重复项保留首个。
 - (void)replaceFavorites:(nullable NSArray *)favorites;
 
+#pragma mark - 置顶频道
+- (NSArray<NSString *> *)pinnedChannels;
+- (BOOL)isPinned:(NSString *)key;
+- (void)addPinned:(NSString *)key;
+- (void)removePinned:(NSString *)key;
+
 #pragma mark - 最近观看
 - (NSArray<NSDictionary *> *)recents;
 /// 追加到最前；按 entry[@"id"] 去重；超过上限的旧记录被裁剪。

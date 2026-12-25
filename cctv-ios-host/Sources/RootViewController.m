@@ -5,6 +5,7 @@
 #import "MediaEpisodeLayout.h"
 #import "MediaAdaptationMonitor.h"
 #import "HostPerfMetrics.h"
+#import "RootViewController+CatalogModernUI.h"
 
 void *const kAVItemStatusContext = (void *)&kAVItemStatusContext;
 void *const kAVLayerFrameContext = (void *)&kAVLayerFrameContext;
@@ -278,6 +279,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     [self loadChannels];
     [self buildPlayer];
     [self buildList];
+    [self installModernCatalogUI];
     [self configureCatalogNavigation];
     [self applyFilter];
     [self activateAudioSession];
@@ -810,7 +812,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     self.playbackQualityBadgeBtn.accessibilityIdentifier = @"player.control.info";
     self.moreBtn = [self barButton:@"更多" action:@selector(showMorePlaybackActions)];
     self.fullscreenBtn=[self barButton:@"全屏" action:@selector(toggleFullscreen)];self.fullscreenBtn.accessibilityIdentifier=@"player.control.fullscreen";
-    for (UIButton *b in @[self.playPauseBtn, self.muteBtn, self.playbackQualityBadgeBtn, self.fullscreenBtn, self.moreBtn]) {
+    for (UIButton *b in @[self.playPauseBtn, self.muteBtn, self.routeBtn, self.fullscreenBtn, self.moreBtn]) {
         [self.controlBar addArrangedSubview:b];
         [b addTarget:self action:@selector(noteLiveToolbarInteraction) forControlEvents:UIControlEventTouchUpInside];
     }
@@ -908,7 +910,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
 
 - (void)updatePlaybackControlAccessibility {
     BOOL large=UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
-    NSMutableArray<UIButton *> *buttons=[NSMutableArray array];for(UIButton *button in @[self.playPauseBtn?:NSNull.null,self.muteBtn?:NSNull.null,self.playbackQualityBadgeBtn?:NSNull.null,self.fullscreenBtn?:NSNull.null,self.moreBtn?:NSNull.null])if([button isKindOfClass:UIButton.class])[buttons addObject:button];for(UIButton *button in buttons)button.titleLabel.hidden=large;
+    NSMutableArray<UIButton *> *buttons=[NSMutableArray array];for(UIButton *button in @[self.playPauseBtn?:NSNull.null,self.muteBtn?:NSNull.null,self.routeBtn?:NSNull.null,self.playbackQualityBadgeBtn?:NSNull.null,self.fullscreenBtn?:NSNull.null,self.moreBtn?:NSNull.null])if([button isKindOfClass:UIButton.class])[buttons addObject:button];for(UIButton *button in buttons)button.titleLabel.hidden=large;
     self.fullscreenBtn.accessibilityLabel=self.fullscreen?@"退出全屏":@"全屏";
     self.fullscreenBtn.accessibilityHint=self.fullscreen?@"返回频道播放页面":@"全屏显示当前频道";
 }
@@ -1400,6 +1402,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
         self.bottomDockFadeGradient.frame=CGRectMake(0,-fadeRise,w,CGRectGetHeight(self.bottomBarBackdrop.bounds)+fadeRise);
         [CATransaction commit];
         CGFloat contentY=y+6+segmentHeight+4;CGFloat contentBottom=height;CGFloat catalogBottomInset=tabContentInset+62;
+        [self layoutModernCatalogChromeWithTop:top width:w height:height safe:safe tabY:tabY catalog:catalog expandedLive:expandedLive contentY:&contentY];
         if(topControls)catalogBottomInset=tabContentInset;
         CGFloat floatingPillExtra=catalog&&!topControls?18:0;
         CGRect frame=CGRectMake(0,0,w,MAX(0,contentBottom));UIEdgeInsets catalogInsets=UIEdgeInsetsMake(contentY,0,catalogBottomInset+floatingPillExtra,0);CCTVApplyImmersiveScrollGeometry(self.table,frame,catalogInsets);CCTVApplyImmersiveScrollGeometry(self.channelGrid,frame,catalogInsets);
@@ -1418,6 +1421,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
         }
         self.playerTopScrim.frame=CGRectMake(0,0,w,MIN(CGRectGetHeight(self.playerBox.bounds),expandedLive?48:top+24));self.playerTopGradient.frame=self.playerTopScrim.bounds;
         [self.view bringSubviewToFront:self.catalogTopImmersiveScrim];[self.view bringSubviewToFront:self.catalogGroupGlassCard];[self.view bringSubviewToFront:self.playerBox];[self.view bringSubviewToFront:self.liveResourceCapsule];[self.view bringSubviewToFront:self.groupControl];[self.view bringSubviewToFront:self.playerTabs];[self.view bringSubviewToFront:self.bottomBarBackdrop];[self.view bringSubviewToFront:self.bottomBar];if(showMiniBar)[self.view bringSubviewToFront:self.liveMiniPlayerBar];
+        [self bringModernCatalogChromeToFront];
         self.resourceActionsButton.hidden=YES;self.resourceActionsButton.frame=CGRectMake(w-safe.right-18-58,CGRectGetMinY(self.bottomBar.frame)-12-58,58,58);
         self.catalogFloatingControls.hidden=!catalog;
         CGFloat controlsWidth=topControls?144:164, controlsHeight=topControls?44:54;
@@ -1619,6 +1623,7 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     self.groupControl.selectedSegmentTintColor=HostAccentFill();
     self.playerTabs.selectedSegmentTintColor=HostAccentFill();
     [self updateLiveResourceCapsule];
+    [self reloadModernCatalogThemeAppearance];
     for(NSInteger i=0;i<self.bottomBar.arrangedSubviews.count;i++){
         UIButton *b=(UIButton *)self.bottomBar.arrangedSubviews[i];
         BOOL selected=i==self.activeTab;

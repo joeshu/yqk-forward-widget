@@ -883,4 +883,32 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
     }];
 }
 
+#pragma mark - 置顶频道
+
+static NSString *const HostLibraryPinnedChannelsKey = @"cctv.pinnedChannels.v1";
+
+- (NSArray<NSString *> *)pinnedChannels {
+    return HostLibraryNormalizedFavorites([self.defaults arrayForKey:HostLibraryPinnedChannelsKey]);
+}
+
+- (BOOL)isPinned:(NSString *)key {
+    if (![key isKindOfClass:NSString.class] || !key.length) return NO;
+    return [[self pinnedChannels] containsObject:key];
+}
+
+- (void)addPinned:(NSString *)key {
+    if (![key isKindOfClass:NSString.class] || !key.length) return;
+    NSMutableArray<NSString *> *list = [[self pinnedChannels] mutableCopy];
+    [list removeObject:key];
+    [list insertObject:key atIndex:0];
+    [self.defaults setObject:list.copy forKey:HostLibraryPinnedChannelsKey];
+}
+
+- (void)removePinned:(NSString *)key {
+    if (![key isKindOfClass:NSString.class] || !key.length) return;
+    NSMutableArray<NSString *> *list = [[self pinnedChannels] mutableCopy];
+    [list removeObject:key];
+    [self.defaults setObject:list.copy forKey:HostLibraryPinnedChannelsKey];
+}
+
 @end
