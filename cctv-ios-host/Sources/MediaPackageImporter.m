@@ -458,7 +458,8 @@ static BOOL ExtractZip(NSData *data,NSString *directory,NSError **error){
             weboxNameRe=[NSRegularExpression regularExpressionWithPattern:@"WeBox\\s*\\.\\s*define\\s*\\(\\s*\\{[\\s\\S]{0,1200}?\\bname\\s*:\\s*['\"]([^'\"]{1,128})['\"]" options:0 error:NULL];
             weboxVerRe=[NSRegularExpression regularExpressionWithPattern:@"WeBox\\s*\\.\\s*define\\s*\\(\\s*\\{[\\s\\S]{0,1200}?\\bversion\\s*:\\s*['\"]([^'\"]{1,64})['\"]" options:0 error:NULL];
         });
-        NSRange scanRange=NSMakeRange(0,MIN(text.length,(NSUInteger)4096));
+        NSRange defLoc=[text rangeOfString:@"WeBox\\s*\\.\\s*define\\s*\\(" options:NSRegularExpressionSearch];
+        NSRange scanRange=(defLoc.location!=NSNotFound)?NSMakeRange(defLoc.location,MIN(text.length-defLoc.location,(NSUInteger)4096)):NSMakeRange(0,MIN(text.length,(NSUInteger)4096));
         if(!result[@"name"]&&!package[@"name"]){
             NSTextCheckingResult *nameMatch=[weboxNameRe firstMatchInString:text options:0 range:scanRange];
             if(nameMatch&&nameMatch.numberOfRanges>1){NSString *weboxName=[[text substringWithRange:[nameMatch rangeAtIndex:1]] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if(weboxName.length)clean[@"name"]=weboxName;}

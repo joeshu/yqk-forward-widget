@@ -707,6 +707,9 @@ function createNodeWeBoxPlugin(owner,spec){
     let body=undefined
     if(!['GET','HEAD'].includes(method)){
       if(options.json!==undefined){body=JSON.stringify(options.json);if(!Object.keys(headers).some(k=>k.toLowerCase()==='content-type'))headers['Content-Type']='application/json'}
+      else if(options.bytes!==undefined){
+        body=typeof options.bytes==='string'?Buffer.from(options.bytes.replace(/\s+/g,''),'base64'):(Buffer.isBuffer(options.bytes)?options.bytes:ArrayBuffer.isView(options.bytes)?Buffer.from(options.bytes.buffer,options.bytes.byteOffset,options.bytes.byteLength):Buffer.from(options.bytes))
+      }
       else if(options.text!==undefined)body=String(options.text)
       else if(options.body!==undefined)body=options.body
     }
@@ -754,13 +757,40 @@ function createNodeWeBoxPlugin(owner,spec){
     },
     crypto:{
       md5:s=>nodeCrypto.createHash('md5').update(String(s??''),'utf8').digest('hex'),
+      sha1:s=>nodeCrypto.createHash('sha1').update(String(s??''),'utf8').digest('hex'),
+      sha256:s=>nodeCrypto.createHash('sha256').update(String(s??''),'utf8').digest('hex'),
+      hash(algorithm,data,options={}){
+        const name=String(algorithm||'').toLowerCase().replace(/[^a-z0-9]/g,'')
+        if(!['md5','sha1','sha224','sha256','sha384','sha512'].includes(name))throw new Error('ctx.crypto.hash 不支持的算法：'+algorithm)
+        const inBuf=weboxNodeBytes(data,options.inputEncoding||'utf8')
+        const outEnc=weboxNodeNorm(options.outputEncoding||'hex')
+        return nodeCrypto.createHash(name).update(inBuf).digest(outEnc==='base64'?'base64':'hex')
+      },
+      hmac(algorithm,data,key,options={}){
+        const name=String(algorithm||'').toLowerCase().replace(/[^a-z0-9]/g,'')
+        if(!['md5','sha1','sha224','sha256','sha384','sha512'].includes(name))throw new Error('ctx.crypto.hmac 不支持的算法：'+algorithm)
+        const inBuf=weboxNodeBytes(data,options.inputEncoding||'utf8')
+        const keyBuf=weboxNodeBytes(key,options.keyEncoding||'utf8')
+        const outEnc=weboxNodeNorm(options.outputEncoding||'hex')
+        return nodeCrypto.createHmac(name,keyBuf).update(inBuf).digest(outEnc==='base64'?'base64':'hex')
+      },
+      randomBytes(length,encoding='hex'){
+        const size=Math.max(0,Math.min(65536,Number(length)||0))
+        const bytes=nodeCrypto.randomBytes(size)
+        const enc=weboxNodeNorm(encoding||'hex')
+        if(enc==='bytes'||enc==='uint8array')return Uint8Array.from(bytes)
+        if(enc==='base64')return bytes.toString('base64')
+        return bytes.toString('hex')
+      },
       base64Encode:s=>Buffer.from(String(s??''),'utf8').toString('base64'),
       base64Decode:s=>Buffer.from(String(s??'').replace(/\s+/g,''),'base64').toString('utf8'),
       aesEncrypt(data,key,iv,options={}){
         const inEnc=String(options.inputEncoding||'utf8').toLowerCase(),outEnc=String(options.outputEncoding||'base64').toLowerCase()
         const keyBuf=weboxNodeBytes(key,options.keyEncoding),ivBuf=weboxNodeBytes(iv,options.ivEncoding)
         const alg=weboxNodeAlg(keyBuf,options.mode),isGcm=alg.endsWith('-gcm')
-        const cipher=nodeCrypto.createCipheriv(alg,keyBuf,weboxNodeIv(alg,ivBuf))
+        const rawTagLen=Number(options.tagLength),tagLen=(Number.isFinite(rawTagLen)&&rawTagLen>0)?(rawTagLen>16?Math.floor(rawTagLen/8):rawTagLen):16
+        const cipher=isGcm?nodeCrypto.createCipheriv(alg,keyBuf,ivBuf,{authTagLength:tagLen}):nodeCrypto.createCipheriv(alg,keyBuf,weboxNodeIv(alg,ivBuf))
+        if(isGcm&&options.aad!=null)cipher.setAAD(weboxNodeBytes(options.aad,options.aadEncoding||'utf8'))
         if(!isGcm&&weboxNodeNorm(options.padding||'pkcs7')!=='pkcs7')cipher.setAutoPadding(false)
         const inputBuf=Buffer.from(String(data??''),inEnc==='hex'?'hex':inEnc==='base64'?'base64':'utf8')
         let outBuf=Buffer.concat([cipher.update(inputBuf),cipher.final()])
@@ -771,14 +801,24 @@ function createNodeWeBoxPlugin(owner,spec){
         const inEnc=String(options.inputEncoding||'base64').toLowerCase(),outEnc=String(options.outputEncoding||'utf8').toLowerCase()
         const keyBuf=weboxNodeBytes(key,options.keyEncoding),ivBuf=weboxNodeBytes(iv,options.ivEncoding)
         const alg=weboxNodeAlg(keyBuf,options.mode),isGcm=alg.endsWith('-gcm')
-        const decipher=nodeCrypto.createDecipheriv(alg,keyBuf,weboxNodeIv(alg,ivBuf))
-        if(!isGcm&&weboxNodeNorm(options.padding||'pkcs7')!=='pkcs7')decipher.setAutoPadding(false)
         let inputBuf=Buffer.from(String(data??'').replace(/\s+/g,''),inEnc==='hex'?'hex':'base64')
+        const rawTagLen=Number(options.tagLength),tagLen=(Number.isFinite(rawTagLen)&&rawTagLen>0)?(rawTagLen>16?Math.floor(rawTagLen/8):rawTagLen):16
+        let authTag=null
         if(isGcm){
-          if(inputBuf.length<16)throw new Error('AES-GCM 密文过短，缺少认证标签')
-          decipher.setAuthTag(inputBuf.subarray(inputBuf.length-16))
-          inputBuf=inputBuf.subarray(0,inputBuf.length-16)
+          if(options.tag!==undefined||options.authTag!==undefined){
+            authTag=weboxNodeBytes(options.tag??options.authTag,options.tagEncoding||options.inputEncoding||'base64')
+          }else{
+            if(inputBuf.length<tagLen)throw new Error('AES-GCM 密文过短，缺少认证标签')
+            authTag=inputBuf.subarray(inputBuf.length-tagLen)
+            inputBuf=inputBuf.subarray(0,inputBuf.length-tagLen)
+          }
         }
+        const decipher=isGcm?nodeCrypto.createDecipheriv(alg,keyBuf,ivBuf,{authTagLength:authTag.length}):nodeCrypto.createDecipheriv(alg,keyBuf,weboxNodeIv(alg,ivBuf))
+        if(isGcm){
+          if(options.aad!=null)decipher.setAAD(weboxNodeBytes(options.aad,options.aadEncoding||'utf8'))
+          decipher.setAuthTag(authTag)
+        }
+        if(!isGcm&&weboxNodeNorm(options.padding||'pkcs7')!=='pkcs7')decipher.setAutoPadding(false)
         const outBuf=Buffer.concat([decipher.update(inputBuf),decipher.final()])
         return outBuf.toString(outEnc==='hex'?'hex':outEnc==='base64'?'base64':'utf8')
       },
@@ -1051,7 +1091,7 @@ async function start(payload){
     }
     owner.module=owner.weboxSpec?createNodeWeBoxPlugin(owner,owner.weboxSpec):(module.default||module)
     if(owner.module&&typeof owner.module.__jsEvalReturn==='function'&&!owner.module.home&&!owner.module.homeContent)owner.module=await owner.module.__jsEvalReturn()
-    if(owner.module&&owner.module.api==='1.1'&&typeof owner.module.list==='function'&&!owner.weboxSpec)owner.module=createNodeWeBoxPlugin(owner,owner.module)
+    if(owner.module&&/^1\.\d+$/.test(String(owner.module.api||''))&&typeof owner.module.list==='function'&&!owner.weboxSpec)owner.module=createNodeWeBoxPlugin(owner,owner.module)
     if(owner.protocol==='catpaw-http'){
       let options=payload.options&&typeof payload.options==='object'&&!Array.isArray(payload.options)?payload.options:{}
       let hasConfiguration=Object.keys(options).some(key=>key!=='password')

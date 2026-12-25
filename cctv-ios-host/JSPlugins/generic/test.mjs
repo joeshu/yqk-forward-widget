@@ -178,6 +178,12 @@ try{
   assert.equal(gcmRes.hm,createHmac('sha256','secret').update('msg').digest('hex'))
   assert.equal(gcmRes.sha256,createHash('sha256').update('abc').digest('hex'))
   assert.equal(gcmRes.rndLen,32)
+  const protoPayload=Buffer.from([0x0a,0x05,0x68,0x65,0x6c,0x6c,0x6f,0x10,0x2a]).toString('base64')
+  files={'webox-bytes.js':`(function(){async function filters(){return [{key:'category',label:'分类',type:'select',default:'home',options:[{label:'推荐',value:'home'}]}]}async function list(ctx){const r=await ctx.http.post('https://fixture.test/decode',{bytes:${JSON.stringify(protoPayload)},headers:{'Content-Type':'application/x-protobuf'},responseType:'json'});return {items:[{id:'b1',title:String(r.data.received||'')}],nextCursor:null}}WeBox.define({api:'1.5',id:'dev.test.bytes',name:'Bytes fixture',version:'1.0.0',filters,list,search:list,detail:async()=>({}),play:async()=>({})})})();`}
+  reply=await invoke('start',{entry:'webox-bytes.js',moduleType:'script',name:'Bytes fixture',serviceID:'webox-bytes'})
+  assert.equal(reply.ok,true,JSON.stringify(reply))
+  reply=await invoke('search',{keyword:'x',page:1});assert.equal(reply.ok,true,JSON.stringify(reply))
+  assert.equal(requests.at(-1).bodyBase64,protoPayload)
   await invoke('stop')
   console.log('PASS: ESM/CommonJS/CatVod, Hamo, iDuanJu host permissions/HTTP/storage/crypto/codec, WeBox XPath rules, listing/detail/play mapping, package boundaries')
 }finally{for(const timer of timers.values())clearTimeout(timer)}

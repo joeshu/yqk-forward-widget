@@ -514,6 +514,9 @@ function createWeBoxContext(spec,payload){
     let body=undefined
     if(!['GET','HEAD'].includes(method)){
       if(options.json!==undefined){body=JSON.stringify(options.json);if(!Object.keys(headers).some(k=>k.toLowerCase()==='content-type'))headers['Content-Type']='application/json'}
+      else if(options.bytes!==undefined){
+        body=typeof options.bytes==='string'?Buffer.from(options.bytes.replace(/\s+/g,''),'base64'):(Buffer.isBuffer(options.bytes)?options.bytes:ArrayBuffer.isView(options.bytes)?Buffer.from(options.bytes.buffer,options.bytes.byteOffset,options.bytes.byteLength):Buffer.from(options.bytes))
+      }
       else if(options.text!==undefined)body=String(options.text)
       else if(options.body!==undefined)body=options.body
     }
