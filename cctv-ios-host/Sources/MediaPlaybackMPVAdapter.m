@@ -10,10 +10,12 @@
 #import <QuartzCore/QuartzCore.h>
 #import <Metal/Metal.h>
 #import "HostMemoryBudgetCoordinator.h"
+#import <CoreGraphics/CoreGraphics.h>
 #import <dlfcn.h>
 #import <math.h>
 #import <stdatomic.h>
 #import <stdint.h>
+#import <string.h>
 
 NSString * const MediaPlaybackMPVAdapterErrorDomain = @"CCTVHost.MediaPlaybackMPVAdapter";
 
@@ -58,11 +60,15 @@ static int const MediaPlaybackMPVDestroyEventExitTimeoutMs = 2000;
 typedef struct mpv_handle mpv_handle;
 
 typedef enum {
-    MPV_FORMAT_NONE   = 0,
-    MPV_FORMAT_STRING = 1,
-    MPV_FORMAT_FLAG   = 3,
-    MPV_FORMAT_INT64  = 4,
-    MPV_FORMAT_DOUBLE = 5,
+    MPV_FORMAT_NONE       = 0,
+    MPV_FORMAT_STRING     = 1,
+    MPV_FORMAT_FLAG       = 3,
+    MPV_FORMAT_INT64      = 4,
+    MPV_FORMAT_DOUBLE     = 5,
+    MPV_FORMAT_NODE       = 6,
+    MPV_FORMAT_NODE_ARRAY = 7,
+    MPV_FORMAT_NODE_MAP   = 8,
+    MPV_FORMAT_BYTE_ARRAY = 9,
 } cctv_mpv_format;
 
 typedef enum {
@@ -115,6 +121,29 @@ typedef int (*mpv_set_option_fn)(mpv_handle *ctx, const char *name, cctv_mpv_for
 typedef int (*mpv_set_option_string_fn)(mpv_handle *ctx, const char *name, const char *data);
 typedef int (*mpv_command_fn)(mpv_handle *ctx, const char **args);
 typedef int (*mpv_command_async_fn)(mpv_handle *ctx, uint64_t reply_userdata, const char **args);
+typedef struct {
+    void *data;
+    size_t size;
+} cctv_mpv_byte_array;
+typedef struct cctv_mpv_node_list cctv_mpv_node_list;
+typedef struct {
+    union {
+        char *string;
+        int flag;
+        int64_t int64;
+        double double_;
+        cctv_mpv_node_list *list;
+        cctv_mpv_byte_array *ba;
+    } u;
+    cctv_mpv_format format;
+} cctv_mpv_node;
+struct cctv_mpv_node_list {
+    int num;
+    cctv_mpv_node *values;
+    char **keys;
+};
+typedef int (*mpv_command_ret_fn)(mpv_handle *ctx, const char **args, cctv_mpv_node *result);
+typedef void (*mpv_free_node_contents_fn)(cctv_mpv_node *node);
 typedef int (*mpv_set_property_fn)(mpv_handle *ctx, const char *name, cctv_mpv_format format, void *data);
 typedef int (*mpv_set_property_string_fn)(mpv_handle *ctx, const char *name, const char *data);
 typedef int (*mpv_get_property_fn)(mpv_handle *ctx, const char *name, cctv_mpv_format format, void *data);
@@ -155,6 +184,8 @@ typedef struct {
     mpv_set_option_string_fn set_option_string;
     mpv_command_fn command;
     mpv_command_async_fn command_async;
+    mpv_command_ret_fn command_ret;
+    mpv_free_node_contents_fn free_node_contents;
     mpv_set_property_fn set_property;
     mpv_set_property_string_fn set_property_string;
     mpv_get_property_fn get_property;
@@ -219,7 +250,9 @@ static const CCTVMPVSymbolTable *CCTVMPVLoadSymbols(void) {
         LOAD_MPV_SYM(wait_event, "mpv_wait_event");
         LOAD_MPV_SYM(wakeup, "mpv_wakeup");
 #undef LOAD_MPV_SYM
-        // Optional T24 software render symbols: non-fatal if absent.
+        // Optional T24 software render symbols & screenshot-raw node symbols: non-fatal if absent.
+        table.command_ret = dlsym(dl, "mpv_command_ret");
+        table.free_node_contents = dlsym(dl, "mpv_free_node_contents");
         table.render_context_create = dlsym(dl, "mpv_render_context_create");
         table.render_context_render = dlsym(dl, "mpv_render_context_render");
         table.render_context_free = dlsym(dl, "mpv_render_context_free");
@@ -3231,6 +3264,60 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     }];
 }
 
+static UIImage *CCTVImageFromMPVScreenshotNode(const cctv_mpv_node *node) {
+    if (!node || node->format != MPV_FORMAT_NODE_MAP || !node->u.list) return nil;
+    int64_t width = 0, height = 0, stride = 0;
+    const char *fmt = NULL;
+    const cctv_mpv_byte_array *ba = NULL;
+    cctv_mpv_node_list *list = node->u.list;
+    for (int i = 0; i < list->num; i++) {
+        const char *k = (list->keys && list->keys[i]) ? list->keys[i] : "";
+        cctv_mpv_node *v = &list->values[i];
+        if (strcmp(k, "w") == 0 && v->format == MPV_FORMAT_INT64) width = v->u.int64;
+        else if (strcmp(k, "h") == 0 && v->format == MPV_FORMAT_INT64) height = v->u.int64;
+        else if (strcmp(k, "stride") == 0 && v->format == MPV_FORMAT_INT64) stride = v->u.int64;
+        else if (strcmp(k, "format") == 0 && v->format == MPV_FORMAT_STRING) fmt = v->u.string;
+        else if (strcmp(k, "data") == 0 && v->format == MPV_FORMAT_BYTE_ARRAY) ba = v->u.ba;
+    }
+    if (width <= 0 || height <= 0 || width > 16384 || height > 16384 || !ba || !ba->data || ba->size == 0) return nil;
+    size_t absStride = (size_t)(stride >= 0 ? stride : -stride);
+    if (absStride < (size_t)width * 4) return nil;
+    size_t required = absStride * (size_t)height;
+    if (ba->size < required) return nil;
+
+    CGBitmapInfo bitmapInfo = kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst; // default bgr0
+    if (fmt) {
+        if (strcmp(fmt, "bgra") == 0) bitmapInfo = kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst;
+        else if (strcmp(fmt, "rgba") == 0) bitmapInfo = kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast;
+        else if (strcmp(fmt, "rgb0") == 0) bitmapInfo = kCGBitmapByteOrder32Big | kCGImageAlphaNoneSkipLast;
+    }
+
+    NSData *pixelData = nil;
+    if (stride > 0) {
+        pixelData = [NSData dataWithBytes:ba->data length:required];
+    } else {
+        NSMutableData *flipped = [NSMutableData dataWithLength:required];
+        const uint8_t *src = (const uint8_t *)ba->data;
+        uint8_t *dst = (uint8_t *)flipped.mutableBytes;
+        for (size_t row = 0; row < (size_t)height; row++) {
+            memcpy(dst + row * absStride, src + ((size_t)height - 1 - row) * absStride, absStride);
+        }
+        pixelData = flipped;
+    }
+    if (!pixelData) return nil;
+
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixelData);
+    if (!provider) return nil;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGImageRef cgImg = CGImageCreate((size_t)width, (size_t)height, 8, 32, absStride, cs, bitmapInfo, provider, NULL, true, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(cs);
+    CGDataProviderRelease(provider);
+    if (!cgImg) return nil;
+    UIImage *img = [UIImage imageWithCGImage:cgImg];
+    CGImageRelease(cgImg);
+    return img;
+}
+
 - (void)captureScreenshotWithCompletion:(void (^)(UIImage * _Nullable image, NSError * _Nullable error))completion {
     if (!completion) return;
     if (self.destroyed || !self.handlePublished || !host_mpv_lifecycle_command_allowed(_lifecycle)) {
@@ -3243,14 +3330,39 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         MediaPlaybackMPVAdapter *s = weakSelf;
         int rc = -1;
         UIImage *img = nil;
-        static const char *modes[] = {"video", "window", "subtitles"};
+        static const char *modes[] = {"video", "subtitles", "window"};
+
+        // Tier 1: screenshot-raw via mpv_command_ret — 不依赖 FFmpeg PNG/JPEG 编码器，直取原始帧并由 CoreGraphics 编码
+        for (int mi = 0; mi < 3 && !img; mi++) {
+            if (!s || !host_mpv_lifecycle_command_allowed(s->_lifecycle)) break;
+            cctv_mpv_node result;
+            memset(&result, 0, sizeof(result));
+            int rawRC = -1;
+            BOOL hasRawAPI = NO;
+            [s.mpvLock lock];
+            if (s.mpvHandle && s.syms && s.syms->command_ret && s.syms->free_node_contents) {
+                hasRawAPI = YES;
+                const char *cmd[] = {"screenshot-raw", modes[mi], NULL};
+                rawRC = s.syms->command_ret(s.mpvHandle, cmd, &result);
+            }
+            [s.mpvLock unlock];
+            if (!hasRawAPI) break;
+            rc = rawRC;
+            if (rawRC >= 0) {
+                img = CCTVImageFromMPVScreenshotNode(&result);
+            }
+            if (s.syms && s.syms->free_node_contents) {
+                s.syms->free_node_contents(&result);
+            }
+        }
+
+        // Tier 2: screenshot-to-file 回退链
         for (int mi = 0; mi < 3 && !img; mi++) {
             [[NSFileManager defaultManager] removeItemAtPath:tmpPath error:nil];
             rc = -1;
             if (s && host_mpv_lifecycle_command_allowed(s->_lifecycle)) {
                 [s.mpvLock lock];
                 if (s.mpvHandle && s.syms) {
-                    // 回退链:video(原始画面) → window(含渲染结果,兼容 videotoolbox 零拷贝) → subtitles
                     const char *cmd[] = {"screenshot-to-file", tmpPath.UTF8String, modes[mi], NULL};
                     rc = [s mpvRunCommand:s.mpvHandle args:cmd recordFailureAs:@"screenshotToFile"];
                 }
@@ -3261,8 +3373,17 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
             }
         }
         [[NSFileManager defaultManager] removeItemAtPath:tmpPath error:nil];
+
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (img) completion(img, nil);
+            UIImage *finalImg = img;
+            // Tier 3: 兜底从渲染视图层截取，避免硬解零拷贝极端场景下完全无图
+            if (!finalImg && s && s.metalView && !s.metalView.hidden && CGRectGetWidth(s.metalView.bounds) > 10 && CGRectGetHeight(s.metalView.bounds) > 10) {
+                UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:s.metalView.bounds];
+                finalImg = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
+                    [s.metalView drawViewHierarchyInRect:s.metalView.bounds afterScreenUpdates:NO];
+                }];
+            }
+            if (finalImg) completion(finalImg, nil);
             else completion(nil, [NSError errorWithDomain:MediaPlaybackMPVAdapterErrorDomain code:rc userInfo:@{NSLocalizedDescriptionKey: @"截图失败,请在视频播放中重试"}]);
         });
     }];

@@ -111,6 +111,14 @@ class CCTVAndChannelsModernizationTests(unittest.TestCase):
         self.assertIn("HostGlassActionSheetViewController", modern_m)
         self.assertIn("captureLivePlaybackScreenshot", modern_m)
 
+    def test_mpv_screenshot_raw_via_command_ret(self):
+        mpv_m = _read("MediaPlaybackMPVAdapter.m")
+        self.assertIn('dlsym(dl, "mpv_command_ret")', mpv_m)
+        self.assertIn('dlsym(dl, "mpv_free_node_contents")', mpv_m)
+        self.assertIn('"screenshot-raw"', mpv_m)
+        self.assertIn("CCTVImageFromMPVScreenshotNode", mpv_m)
+        self.assertIn("CGDataProviderCreateWithCFData", mpv_m)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -666,11 +666,22 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
     gen.requestedTimeToleranceBefore = CMTimeMakeWithSeconds(1.0, 600);
     gen.requestedTimeToleranceAfter = CMTimeMakeWithSeconds(1.0, 600);
     CMTime target = CMTIME_IS_NUMERIC(currentTime) ? currentTime : kCMTimeZero;
+    __weak typeof(self) weakSelf = self;
     [gen generateCGImagesAsynchronouslyForTimes:@[[NSValue valueWithCMTime:target]] completionHandler:^(CMTime rt, CGImageRef imgRef, CMTime at, AVAssetImageGeneratorResult result, NSError *err) {
         UIImage *uiImg = (result == AVAssetImageGeneratorSucceeded && imgRef) ? [UIImage imageWithCGImage:imgRef] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (uiImg) {
-                completion(uiImg, nil);
+            UIImage *finalImg = uiImg;
+            if (!finalImg) {
+                UIView *container = EnhGetValue(weakSelf, @"playerContainer");
+                if ([container isKindOfClass:UIView.class] && !container.hidden && CGRectGetWidth(container.bounds) > 10) {
+                    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:container.bounds];
+                    finalImg = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
+                        [container drawViewHierarchyInRect:container.bounds afterScreenUpdates:NO];
+                    }];
+                }
+            }
+            if (finalImg) {
+                completion(finalImg, nil);
             } else {
                 completion(nil, [NSError errorWithDomain:@"CCTVHostScreenshot" code:-1003 userInfo:@{NSLocalizedDescriptionKey: @"当前画面暂不可截取，请稍候重试"}]);
             }
