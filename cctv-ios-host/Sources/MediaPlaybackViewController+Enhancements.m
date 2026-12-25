@@ -10,7 +10,7 @@
 #import "MediaPlaybackMPVAdapter.h"
 #import "RuntimeDiagnostics.h"
 #import <AVKit/AVKit.h>
-#import <CoreImage/CoreImage.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
@@ -628,11 +628,27 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
     if (CMTIME_IS_NUMERIC(currentTime)) {
         CVPixelBufferRef pixelBuffer = [videoOutput copyPixelBufferForItemTime:currentTime itemTimeForDisplay:NULL];
         if (pixelBuffer) {
-            CIImage *ciImage = [CIImage imageWithCVPixelBuffer:pixelBuffer];
-            CIContext *ciContext = [CIContext contextWithOptions:nil];
-            CGImageRef cgImage = [ciContext createCGImage:ciImage fromRect:ciImage.extent];
-            UIImage *img = cgImage ? [UIImage imageWithCGImage:cgImage] : nil;
-            if (cgImage) CGImageRelease(cgImage);
+            UIImage *img = nil;
+            if (CVPixelBufferLockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly) == kCVReturnSuccess) {
+                void *baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer);
+                size_t bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer);
+                size_t width = CVPixelBufferGetWidth(pixelBuffer);
+                size_t height = CVPixelBufferGetHeight(pixelBuffer);
+                if (baseAddress && width > 0 && height > 0) {
+                    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+                    CGContextRef cgCtx = CGBitmapContextCreate(baseAddress, width, height, 8, bytesPerRow, colorSpace, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+                    if (cgCtx) {
+                        CGImageRef cgImage = CGBitmapContextCreateImage(cgCtx);
+                        if (cgImage) {
+                            img = [UIImage imageWithCGImage:cgImage];
+                            CGImageRelease(cgImage);
+                        }
+                        CGContextRelease(cgCtx);
+                    }
+                    CGColorSpaceRelease(colorSpace);
+                }
+                CVPixelBufferUnlockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
+            }
             CVPixelBufferRelease(pixelBuffer);
             if (img) {
                 completion(img, nil);
