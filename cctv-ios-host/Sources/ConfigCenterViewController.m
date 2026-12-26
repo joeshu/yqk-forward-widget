@@ -2,6 +2,7 @@
 #import "HostGlassBackdropView.h"
 #import "HostSelectionStrip.h"
 #import "ConfigCenterViewController.h"
+#import "ConfigCenterViewController+ModernUI.h"
 #import "HostTheme.h"
 #import "HostGlassActionSheetViewController.h"
 #import "HostLogRedactor.h"
@@ -236,6 +237,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 - (void)updateCount;
 - (void)closePicker;
 - (void)selectAllRows;
+- (void)selectAttentionRows;
 - (void)chooseAction;
 @end
 @implementation ResourceBatchPicker
@@ -248,18 +250,31 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(closePicker)];
     self.navigationItem.rightBarButtonItems=@[
         [[UIBarButtonItem alloc] initWithTitle:@"操作" style:UIBarButtonItemStyleDone target:self action:@selector(chooseAction)],
-        [[UIBarButtonItem alloc] initWithTitle:@"全选" style:UIBarButtonItemStylePlain target:self action:@selector(selectAllRows)]];
+        [[UIBarButtonItem alloc] initWithTitle:@"全选" style:UIBarButtonItemStylePlain target:self action:@selector(selectAllRows)],
+        [[UIBarButtonItem alloc] initWithTitle:@"选异常" style:UIBarButtonItemStylePlain target:self action:@selector(selectAttentionRows)]];
     [self updateCount];
 }
 - (void)closePicker {[self dismissViewControllerAnimated:YES completion:nil];}
 - (void)updateCount {
     self.title=[NSString stringWithFormat:@"已选 %lu",(unsigned long)self.picked.count];
     self.navigationItem.rightBarButtonItems.firstObject.enabled=self.picked.count>0;
-    self.navigationItem.rightBarButtonItems.lastObject.title=self.picked.count==self.rows.count?@"清空":@"全选";
+    if(self.navigationItem.rightBarButtonItems.count>1){
+        self.navigationItem.rightBarButtonItems[1].title=self.picked.count==self.rows.count?@"清空":@"全选";
+    }
 }
 - (void)selectAllRows {
     if(self.picked.count==self.rows.count)[self.picked removeAllIndexes];
     else [self.picked addIndexesInRange:NSMakeRange(0,self.rows.count)];
+    [self updateCount];[self.tableView reloadData];
+}
+- (void)selectAttentionRows {
+    [self.picked removeAllIndexes];
+    [self.rows enumerateObjectsUsingBlock:^(NSDictionary *row, NSUInteger idx, BOOL *stop){
+        NSString *status=[row[@"status"] isKindOfClass:NSString.class]?row[@"status"]:@"";
+        NSString *subStatus=[row[@"subscriptionStatus"] isKindOfClass:NSString.class]?row[@"subscriptionStatus"]:@"";
+        BOOL attn=[status containsString:@"失败"]||[status containsString:@"异常"]||[status containsString:@"错误"]||[subStatus containsString:@"失败"]||[subStatus containsString:@"异常"]||[subStatus containsString:@"错误"]||[row[@"resourceKind"] isEqual:@"unknown"];
+        if(attn)[self.picked addIndex:idx];
+    }];
     [self updateCount];[self.tableView reloadData];
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {return self.rows.count;}
@@ -440,6 +455,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 - (BOOL)textFieldShouldReturn:(UITextField *)textField;
 - (void)refreshHomeContent;
 - (void)probeResources;
+- (void)retryFailedResources;
 - (NSString *)latencyTextForProfile:(NSDictionary *)profile color:(UIColor * __autoreleasing *)color;
 - (void)updateKindFilters;
 - (void)showResourceFilters;
@@ -511,7 +527,9 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.importTaskDetailLabel=[UILabel new];self.importTaskDetailLabel.translatesAutoresizingMaskIntoConstraints=NO;self.importTaskDetailLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption2];self.importTaskDetailLabel.textColor=HostSecondaryText();self.importTaskDetailLabel.numberOfLines=2;self.importTaskDetailLabel.hidden=YES;[self.importTaskContainer addSubview:self.importTaskDetailLabel];
     self.importTaskButtonHeight=[self.importTaskButton.heightAnchor constraintEqualToConstant:0];self.importTaskToggleHeight=[self.importTaskToggleButton.heightAnchor constraintEqualToConstant:0];
     self.importTaskDetailHeight=[self.importTaskDetailLabel.heightAnchor constraintEqualToConstant:0];
-    [NSLayoutConstraint activateConstraints:@[[self.importTaskContainer.leadingAnchor constraintEqualToAnchor:self.resourceHeader.leadingAnchor constant:20],[self.importTaskContainer.trailingAnchor constraintEqualToAnchor:self.resourceHeader.trailingAnchor constant:-20],[self.importTaskContainer.topAnchor constraintEqualToAnchor:self.kindScroll.bottomAnchor constant:4],[self.importTaskContainer.bottomAnchor constraintEqualToAnchor:self.resourceHeader.bottomAnchor constant:-6],self.importTaskHeight,[self.importTaskButton.leadingAnchor constraintEqualToAnchor:self.importTaskContainer.leadingAnchor],[self.importTaskButton.trailingAnchor constraintEqualToAnchor:self.importTaskToggleButton.leadingAnchor],[self.importTaskButton.topAnchor constraintEqualToAnchor:self.importTaskContainer.topAnchor],self.importTaskButtonHeight,[self.importTaskToggleButton.trailingAnchor constraintEqualToAnchor:self.importTaskContainer.trailingAnchor],[self.importTaskToggleButton.topAnchor constraintEqualToAnchor:self.importTaskContainer.topAnchor],[self.importTaskToggleButton.widthAnchor constraintEqualToConstant:44],self.importTaskToggleHeight,[self.importTaskDetailLabel.leadingAnchor constraintEqualToAnchor:self.importTaskContainer.leadingAnchor constant:12],[self.importTaskDetailLabel.trailingAnchor constraintEqualToAnchor:self.importTaskContainer.trailingAnchor constant:-12],[self.importTaskDetailLabel.topAnchor constraintEqualToAnchor:self.importTaskButton.bottomAnchor],self.importTaskDetailHeight]];
+    [self installModernResourceHeaderAccessoriesInDashboard:self.dashboardCard actionsStack:self.dashboardActionsStack kindScrollView:self.kindScroll];
+    UIView *importAnchorTop=[self modernActiveChipScroll]?:self.kindScroll;
+    [NSLayoutConstraint activateConstraints:@[[self.importTaskContainer.leadingAnchor constraintEqualToAnchor:self.resourceHeader.leadingAnchor constant:20],[self.importTaskContainer.trailingAnchor constraintEqualToAnchor:self.resourceHeader.trailingAnchor constant:-20],[self.importTaskContainer.topAnchor constraintEqualToAnchor:importAnchorTop.bottomAnchor constant:4],[self.importTaskContainer.bottomAnchor constraintEqualToAnchor:self.resourceHeader.bottomAnchor constant:-6],self.importTaskHeight,[self.importTaskButton.leadingAnchor constraintEqualToAnchor:self.importTaskContainer.leadingAnchor],[self.importTaskButton.trailingAnchor constraintEqualToAnchor:self.importTaskToggleButton.leadingAnchor],[self.importTaskButton.topAnchor constraintEqualToAnchor:self.importTaskContainer.topAnchor],self.importTaskButtonHeight,[self.importTaskToggleButton.trailingAnchor constraintEqualToAnchor:self.importTaskContainer.trailingAnchor],[self.importTaskToggleButton.topAnchor constraintEqualToAnchor:self.importTaskContainer.topAnchor],[self.importTaskToggleButton.widthAnchor constraintEqualToConstant:44],self.importTaskToggleHeight,[self.importTaskDetailLabel.leadingAnchor constraintEqualToAnchor:self.importTaskContainer.leadingAnchor constant:12],[self.importTaskDetailLabel.trailingAnchor constraintEqualToAnchor:self.importTaskContainer.trailingAnchor constant:-12],[self.importTaskDetailLabel.topAnchor constraintEqualToAnchor:self.importTaskButton.bottomAnchor],self.importTaskDetailHeight]];
     self.tableView.tableHeaderView=self.resourceHeader;
     CGFloat tableBottomInset=MAX(8,self.bottomOverlayInset);self.tableView.contentInset=UIEdgeInsetsMake(0,0,tableBottomInset,0);self.tableView.scrollIndicatorInsets=self.tableView.contentInset;
     self.emptyContainerView=[UIView new];self.emptyContainerView.accessibilityIdentifier=@"resource.empty.view";
@@ -601,6 +619,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         HostSetLayerBorderColor(quickBtn,HostBorder());
     }
     [self updateDashboardCard];
+    [self reloadModernResourceThemeAppearance];
     [self updateSortPillButton];
     self.emptyIconView.tintColor=HostMutedText();
     HostStylePillButton(self.emptyActionButton,NO);
@@ -1034,6 +1053,7 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 
     NSArray<NSDictionary *> *quickSpecs=@[
         @{@"id":@"services",@"title":@"脚本服务",@"icon":@"terminal.fill",@"sel":NSStringFromSelector(@selector(openServices))},
+        @{@"id":@"batch",@"title":@"批量管理",@"icon":@"checklist",@"sel":NSStringFromSelector(@selector(openBatchPicker))},
         @{@"id":@"probe",@"title":@"一键测速",@"icon":@"bolt.fill",@"sel":NSStringFromSelector(@selector(probeResources))}
     ];
     NSMutableArray<UIButton *> *qButtons=[NSMutableArray arrayWithCapacity:4];
@@ -1217,6 +1237,18 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
         UIButton *probeBtn=self.dashboardQuickActionButtons.lastObject;
         [probeBtn setTitle:self.probingResources?@"停止测速":@"一键测速" forState:UIControlStateNormal];
     }
+    NSUInteger remaining=self.pendingChecks.count+self.activeChecks.count;
+    NSUInteger totalWork=probed+remaining;
+    [self syncModernResourceProbeProgressCompleted:probed total:MAX((NSUInteger)1,totalWork) running:self.probingResources failedCount:failed attentionCount:attention];
+    __weak typeof(self) weakChipSelf=self;
+    [self syncModernResourceActiveFilterChipsWithFailuresOnly:self.failuresOnly sortMode:self.sortMode?:@"manual" selectedKind:self.selectedKind?:@"all" onClearChip:^(NSString *chipKey){
+        ConfigCenterViewController *o=weakChipSelf;if(!o)return;
+        if([chipKey isEqualToString:@"failuresOnly"])o.failuresOnly=NO;
+        else if([chipKey isEqualToString:@"sortMode"]){o.sortMode=@"manual";[NSUserDefaults.standardUserDefaults setObject:@"manual" forKey:@"resourceListSortMode"];}
+        else if([chipKey isEqualToString:@"selectedKind"])o.selectedKind=@"all";
+        [o applyResourceFilters];
+        [o updateResourceHeaderLayoutReattaching:YES];
+    }];
 }
 
 - (NSString *)capabilityTagForProfile:(NSDictionary *)profile {
@@ -1763,6 +1795,30 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     if(self.probingResources){[self cancelResourceChecks];[self renderResourceRows:YES];return;}
     [self startChecks:self.profiles];
 }
+- (void)retryFailedResources {
+    NSMutableArray<NSDictionary *> *targets=[NSMutableArray array];
+    NSMutableArray<NSString *> *refreshSubs=[NSMutableArray array];
+    for(NSDictionary *p in self.allProfiles){
+        NSString *source=[p[@"source"] isKindOfClass:NSString.class]?p[@"source"]:@"";
+        NSDictionary *res=source.length?self.latencyResults[source]:nil;
+        BOOL probeFailed=(res && ![res[@"probing"] boolValue] && ![res[@"notProbeable"] boolValue] && ![res[@"ok"] boolValue]);
+        BOOL needsAttention=[self profile:p matchesKind:@"attention"];
+        if(!probeFailed && !needsAttention)continue;
+        if([self probeURLForProfile:p])[targets addObject:p];
+        if(source.length && ![p[@"type"] isEqual:@"plugin"] && ![p[@"type"] isEqual:@"tvbox"] && [ProfileStore isHTTP:source]){
+            [refreshSubs addObject:source];
+        }
+    }
+    if(refreshSubs.count && self.onBatchRefresh)self.onBatchRefresh(refreshSubs);
+    if(targets.count){
+        [self showResourceToast:[NSString stringWithFormat:@"正在重试 %lu 个异常资源…",(unsigned long)targets.count]];
+        [self startChecks:targets];
+    }else if(refreshSubs.count){
+        [self showResourceToast:[NSString stringWithFormat:@"正在刷新 %lu 个异常订阅…",(unsigned long)refreshSubs.count]];
+    }else{
+        [self showResourceToast:@"当前没有需要重试的异常资源"];
+    }
+}
 - (void)cancelResourceChecks {
     self.probeGeneration++;
     self.checkDeferred=NO;
@@ -2001,6 +2057,9 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     return computedHeight;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if(self.sortMode.length && ![self.sortMode isEqualToString:@"manual"]){
+        return @"资源列表 · 切回手动排序可拖拽";
+    }
     return @"资源列表";
 }
 - (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
@@ -2339,54 +2398,86 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     NSInteger currentRow=ip.row;
     return [UIContextMenuConfiguration configurationWithIdentifier:source previewProvider:nil actionProvider:^UIMenu *(NSArray *suggested){
         if(tvbox){
-            NSMutableArray *actions=[NSMutableArray array];
-            if(catalogRefreshable)[actions addObject:[UIAction actionWithTitle:@"刷新合集" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(UIAction *a){if(w.onRefreshCatalogProfile)w.onRefreshCatalogProfile(source);}]];
-            if(canProbe)[actions addObject:[UIAction actionWithTitle:@"测试连接" image:[UIImage systemImageNamed:@"network"] identifier:nil handler:^(UIAction *a){[w probeSingleProfile:source];}]];
-            if(copyableURL.length)[actions addObject:[UIAction actionWithTitle:@"复制资源地址" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=[HostLogRedactor redactText:copyableURL];[w showResourceToast:@"资源地址已复制"];}]];
-            [actions addObject:[UIAction actionWithTitle:@"复制资源名称" image:[UIImage systemImageNamed:@"textformat"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=profileName;[w showResourceToast:@"资源名称已复制"];}]];
-            if(currentRow>0)[actions addObject:[UIAction actionWithTitle:@"上移" image:[UIImage systemImageNamed:@"arrow.up"] identifier:nil handler:^(UIAction *a){[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:currentRow inSection:0] toIndexPath:[NSIndexPath indexPathForRow:currentRow-1 inSection:0] updateTableView:NO];}]];
-            if(currentRow+1<(NSInteger)w.profiles.count)[actions addObject:[UIAction actionWithTitle:@"下移" image:[UIImage systemImageNamed:@"arrow.down"] identifier:nil handler:^(UIAction *a){[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:currentRow inSection:0] toIndexPath:[NSIndexPath indexPathForRow:currentRow+1 inSection:0] updateTableView:NO];}]];
-            UIAction *rmCat=[UIAction actionWithTitle:macCMS?@"移除影视接口":@"移除资源合集" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(UIAction *a){[w confirmRemoveProfile:source];}];rmCat.attributes=UIMenuElementAttributesDestructive;[actions addObject:rmCat];
-            return [UIMenu menuWithTitle:@"合集操作" children:actions];
+            NSMutableArray<UIMenuElement *> *primary=[NSMutableArray array];
+            if(catalogRefreshable)[primary addObject:[UIAction actionWithTitle:@"刷新合集" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(UIAction *a){if(w.onRefreshCatalogProfile)w.onRefreshCatalogProfile(source);}]];
+            if(canProbe)[primary addObject:[UIAction actionWithTitle:@"测试连接" image:[UIImage systemImageNamed:@"network"] identifier:nil handler:^(UIAction *a){[w probeSingleProfile:source];}]];
+            NSMutableArray<UIMenuElement *> *tools=[NSMutableArray array];
+            if(copyableURL.length)[tools addObject:[UIAction actionWithTitle:@"复制资源地址" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=[HostLogRedactor redactText:copyableURL];[w showResourceToast:@"资源地址已复制"];}]];
+            [tools addObject:[UIAction actionWithTitle:@"复制资源名称" image:[UIImage systemImageNamed:@"textformat"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=profileName;[w showResourceToast:@"资源名称已复制"];}]];
+            if(currentRow>0)[tools addObject:[UIAction actionWithTitle:@"上移" image:[UIImage systemImageNamed:@"arrow.up"] identifier:nil handler:^(UIAction *a){[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:currentRow inSection:0] toIndexPath:[NSIndexPath indexPathForRow:currentRow-1 inSection:0] updateTableView:NO];}]];
+            if(currentRow+1<(NSInteger)w.profiles.count)[tools addObject:[UIAction actionWithTitle:@"下移" image:[UIImage systemImageNamed:@"arrow.down"] identifier:nil handler:^(UIAction *a){[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:currentRow inSection:0] toIndexPath:[NSIndexPath indexPathForRow:currentRow+1 inSection:0] updateTableView:NO];}]];
+            UIAction *rmCat=[UIAction actionWithTitle:macCMS?@"移除影视接口":@"移除资源合集" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(UIAction *a){[w confirmRemoveProfile:source];}];rmCat.attributes=UIMenuElementAttributesDestructive;
+            NSMutableArray<UIMenuElement *> *sections=[NSMutableArray array];
+            if(primary.count)[sections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"resource.ctx.primary" options:UIMenuOptionsDisplayInline children:primary]];
+            if(tools.count)[sections addObject:[UIMenu menuWithTitle:@"维护与排序" image:[UIImage systemImageNamed:@"wrench.and.screwdriver"] identifier:@"resource.ctx.tools" options:0 children:tools]];
+            [sections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"resource.ctx.danger" options:UIMenuOptionsDisplayInline children:@[rmCat]]];
+            return [UIMenu menuWithTitle:@"合集操作" children:sections];
         }
-        NSMutableArray *actions=[NSMutableArray array];
-        if(source.length)[actions addObject:[UIAction actionWithTitle:[source hasPrefix:@"plugin:"]?@"编辑资源":@"编辑配置与 EPG" image:[UIImage systemImageNamed:@"pencil"] identifier:nil handler:^(UIAction *a){if(w.onEditProfile)w.onEditProfile(source);}]];
+        NSMutableArray<UIMenuElement *> *primary=[NSMutableArray array];
+        NSMutableArray<UIMenuElement *> *display=[NSMutableArray array];
+        NSMutableArray<UIMenuElement *> *tools=[NSMutableArray array];
+        if(source.length)[primary addObject:[UIAction actionWithTitle:[source hasPrefix:@"plugin:"]?@"编辑资源":@"编辑配置与 EPG" image:[UIImage systemImageNamed:@"pencil"] identifier:nil handler:^(UIAction *a){if(w.onEditProfile)w.onEditProfile(source);}]];
+        if([source hasPrefix:@"plugin:"]){
+            if(subscriptionURL.length)[primary addObject:[UIAction actionWithTitle:@"刷新订阅清单" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(UIAction *a){if(w.onRefreshProfile)w.onRefreshProfile(source);}]];
+        }else if(source.length){
+            [primary addObject:[UIAction actionWithTitle:@"刷新此订阅" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(UIAction *a){if(w.onRefreshProfile)w.onRefreshProfile(source);}]];
+        }
+        if(canProbe)[primary addObject:[UIAction actionWithTitle:@"测试连接" image:[UIImage systemImageNamed:@"network"] identifier:nil handler:^(UIAction *a){[w probeSingleProfile:source];}]];
+
         if([w isLiveCapableProfile:profile]){
             BOOL chLogoOn=profile[@"showChannelLogo"]?[profile[@"showChannelLogo"] boolValue]:[ProfileStore isChannelLogoEnabledForSource:source];
             BOOL cornerLogoOn=profile[@"showPlayerCornerLogo"]?[profile[@"showPlayerCornerLogo"] boolValue]:[ProfileStore isPlayerCornerLogoEnabledForSource:source];
             UIAction *toggleListLogo=[UIAction actionWithTitle:chLogoOn?@"关闭此资源台标显示":@"开启此资源台标显示" image:[UIImage systemImageNamed:chLogoOn?@"photo.fill":@"photo"] identifier:nil handler:^(UIAction *a){[w toggleChannelLogoForSource:source enabled:!chLogoOn];}];
+            toggleListLogo.state=chLogoOn?UIMenuElementStateOn:UIMenuElementStateOff;
             BOOL previewOn=profile[@"showChannelPreview"]?[profile[@"showChannelPreview"] boolValue]:[ProfileStore isChannelPreviewEnabledForSource:source];
             BOOL telemetryOn=profile[@"showChannelTelemetry"]?[profile[@"showChannelTelemetry"] boolValue]:[ProfileStore isChannelTelemetryEnabledForSource:source];
             UIAction *toggleCorner=[UIAction actionWithTitle:cornerLogoOn?@"关闭播放器右上角台标":@"开启播放器右上角台标" image:[UIImage systemImageNamed:cornerLogoOn?@"tv.inset.filled":@"tv"] identifier:nil handler:^(UIAction *a){[w togglePlayerCornerLogoForSource:source enabled:!cornerLogoOn];}];
+            toggleCorner.state=cornerLogoOn?UIMenuElementStateOn:UIMenuElementStateOff;
             UIAction *togglePreview=[UIAction actionWithTitle:previewOn?@"关闭频道实时预览图":@"开启频道实时预览图" image:[UIImage systemImageNamed:previewOn?@"photo.on.rectangle.angled":@"rectangle.slash"] identifier:nil handler:^(UIAction *a){[w toggleChannelPreviewForSource:source enabled:!previewOn];}];
+            togglePreview.state=previewOn?UIMenuElementStateOn:UIMenuElementStateOff;
             UIAction *toggleTelemetry=[UIAction actionWithTitle:telemetryOn?@"关闭频道速率与延迟":@"开启频道速率与延迟" image:[UIImage systemImageNamed:@"speedometer"] identifier:nil handler:^(UIAction *a){[w toggleChannelTelemetryForSource:source enabled:!telemetryOn];}];
-            [actions addObject:toggleListLogo];
-            [actions addObject:toggleCorner];
-            [actions addObject:togglePreview];
-            [actions addObject:toggleTelemetry];
-            if(w.onMatchStationLogos)[actions addObject:[UIAction actionWithTitle:@"智能匹配官方台标与节目单" image:[UIImage systemImageNamed:@"sparkles.tv"] identifier:nil handler:^(UIAction *a){if(w.onMatchStationLogos)w.onMatchStationLogos(source);}]];
+            toggleTelemetry.state=telemetryOn?UIMenuElementStateOn:UIMenuElementStateOff;
+            [display addObject:toggleListLogo];
+            [display addObject:toggleCorner];
+            [display addObject:togglePreview];
+            [display addObject:toggleTelemetry];
+            if(w.onMatchStationLogos)[display addObject:[UIAction actionWithTitle:@"智能匹配官方台标与节目单" image:[UIImage systemImageNamed:@"sparkles.tv"] identifier:nil handler:^(UIAction *a){if(w.onMatchStationLogos)w.onMatchStationLogos(source);}]];
         }
-        [actions addObject:[UIAction actionWithTitle:@"导出单项资源文件" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *a){if(w.onExportResource)w.onExportResource(source,@"single");}]];
-        if(canProbe)[actions addObject:[UIAction actionWithTitle:@"测试连接" image:[UIImage systemImageNamed:@"network"] identifier:nil handler:^(UIAction *a){[w probeSingleProfile:source];}]];
-        if(copyableURL.length)[actions addObject:[UIAction actionWithTitle:@"复制资源地址" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=[HostLogRedactor redactText:copyableURL];[w showResourceToast:@"资源地址已复制"];}]];
-        [actions addObject:[UIAction actionWithTitle:@"复制资源名称" image:[UIImage systemImageNamed:@"textformat"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=profileName;[w showResourceToast:@"资源名称已复制"];}]];
-        if(!source.length)return [UIMenu menuWithTitle:@"资源操作" children:actions];
-        if([source hasPrefix:@"plugin:"]){
-            if(subscriptionURL.length)[actions addObject:[UIAction actionWithTitle:@"刷新订阅清单" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(UIAction *a){if(w.onRefreshProfile)w.onRefreshProfile(source);}]];
-            [actions addObject:[UIAction actionWithTitle:@"重新检测健康" image:[UIImage systemImageNamed:@"checkmark.shield"] identifier:nil handler:^(UIAction *a){if(w.onRecheckProfile)w.onRecheckProfile(source);}]];
-            if(subscriptionURL.length)[actions addObject:[UIAction actionWithTitle:@"重新匹配节目单（EPG）" image:[UIImage systemImageNamed:@"list.bullet.rectangle"] identifier:nil handler:^(UIAction *a){if(w.onRematchEPGProfile)w.onRematchEPGProfile(source);}]];
-            [actions addObject:[UIAction actionWithTitle:@"重启服务" image:[UIImage systemImageNamed:@"arrow.triangle.2.circlepath"] identifier:nil handler:^(UIAction *a){if(w.onRestartProfile)w.onRestartProfile(source);}]];
-            if(currentRow>0)[actions addObject:[UIAction actionWithTitle:@"上移" image:[UIImage systemImageNamed:@"arrow.up"] identifier:nil handler:^(UIAction *a){[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:currentRow inSection:0] toIndexPath:[NSIndexPath indexPathForRow:currentRow-1 inSection:0] updateTableView:NO];}]];
-            if(currentRow+1<(NSInteger)w.profiles.count)[actions addObject:[UIAction actionWithTitle:@"下移" image:[UIImage systemImageNamed:@"arrow.down"] identifier:nil handler:^(UIAction *a){[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:currentRow inSection:0] toIndexPath:[NSIndexPath indexPathForRow:currentRow+1 inSection:0] updateTableView:NO];}]];
-            UIAction *rmPlug=[UIAction actionWithTitle:@"移除资源" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(UIAction *a){[w confirmRemoveProfile:source];}];rmPlug.attributes=UIMenuElementAttributesDestructive;[actions addObject:rmPlug];
-            return [UIMenu menuWithTitle:@"资源操作" children:actions];
+
+        [tools addObject:[UIAction actionWithTitle:@"导出单项资源文件" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *a){if(w.onExportResource)w.onExportResource(source,@"single");}]];
+        if(copyableURL.length)[tools addObject:[UIAction actionWithTitle:@"复制资源地址" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=[HostLogRedactor redactText:copyableURL];[w showResourceToast:@"资源地址已复制"];}]];
+        [tools addObject:[UIAction actionWithTitle:@"复制资源名称" image:[UIImage systemImageNamed:@"textformat"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=profileName;[w showResourceToast:@"资源名称已复制"];}]];
+        if(source.length){
+            [tools addObject:[UIAction actionWithTitle:@"重新检测健康" image:[UIImage systemImageNamed:@"checkmark.shield"] identifier:nil handler:^(UIAction *a){if(w.onRecheckProfile)w.onRecheckProfile(source);}]];
+            if([source hasPrefix:@"plugin:"]){
+                if(subscriptionURL.length)[tools addObject:[UIAction actionWithTitle:@"重新匹配节目单（EPG）" image:[UIImage systemImageNamed:@"list.bullet.rectangle"] identifier:nil handler:^(UIAction *a){if(w.onRematchEPGProfile)w.onRematchEPGProfile(source);}]];
+                [tools addObject:[UIAction actionWithTitle:@"重启服务" image:[UIImage systemImageNamed:@"arrow.triangle.2.circlepath"] identifier:nil handler:^(UIAction *a){if(w.onRestartProfile)w.onRestartProfile(source);}]];
+                if(currentRow>0)[tools addObject:[UIAction actionWithTitle:@"上移" image:[UIImage systemImageNamed:@"arrow.up"] identifier:nil handler:^(UIAction *a){[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:currentRow inSection:0] toIndexPath:[NSIndexPath indexPathForRow:currentRow-1 inSection:0] updateTableView:NO];}]];
+                if(currentRow+1<(NSInteger)w.profiles.count)[tools addObject:[UIAction actionWithTitle:@"下移" image:[UIImage systemImageNamed:@"arrow.down"] identifier:nil handler:^(UIAction *a){[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:currentRow inSection:0] toIndexPath:[NSIndexPath indexPathForRow:currentRow+1 inSection:0] updateTableView:NO];}]];
+            }else{
+                [tools addObject:[UIAction actionWithTitle:@"重新匹配节目单（EPG）" image:[UIImage systemImageNamed:@"list.bullet.rectangle"] identifier:nil handler:^(UIAction *a){if(w.onRematchEPGProfile)w.onRematchEPGProfile(source);}]];
+                for(NSNumber *offset in @[@(-1),@1]){NSInteger targetRow=currentRow+offset.integerValue;if(targetRow<0||targetRow>=(NSInteger)w.profiles.count)continue;[tools addObject:[UIAction actionWithTitle:offset.integerValue<0?@"上移":@"下移" image:[UIImage systemImageNamed:offset.integerValue<0?@"arrow.up":@"arrow.down"] identifier:nil handler:^(UIAction *a){NSArray *sources=[w.allProfiles valueForKey:@"source"];sources=[sources filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id s,NSDictionary *b){return [s isKindOfClass:NSString.class]&&[(NSString *)s length]>0;}]];[ProfileStore move:source offset:offset.integerValue sources:sources];if(targetRow>=0&&targetRow<(NSInteger)w.profiles.count)[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:currentRow inSection:0] toIndexPath:[NSIndexPath indexPathForRow:targetRow inSection:0] updateTableView:NO];else[w reloadProfiles];}]];}
+            }
         }
-        [actions addObject:[UIAction actionWithTitle:@"刷新此订阅" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(UIAction *a){if(w.onRefreshProfile)w.onRefreshProfile(source);}]];
-        [actions addObject:[UIAction actionWithTitle:@"重新检测健康" image:[UIImage systemImageNamed:@"checkmark.shield"] identifier:nil handler:^(UIAction *a){if(w.onRecheckProfile)w.onRecheckProfile(source);}]];
-        [actions addObject:[UIAction actionWithTitle:@"重新匹配节目单（EPG）" image:[UIImage systemImageNamed:@"list.bullet.rectangle"] identifier:nil handler:^(UIAction *a){if(w.onRematchEPGProfile)w.onRematchEPGProfile(source);}]];
-        for(NSNumber *offset in @[@(-1),@1]){NSInteger targetRow=currentRow+offset.integerValue;if(targetRow<0||targetRow>=(NSInteger)w.profiles.count)continue;[actions addObject:[UIAction actionWithTitle:offset.integerValue<0?@"上移":@"下移" image:[UIImage systemImageNamed:offset.integerValue<0?@"arrow.up":@"arrow.down"] identifier:nil handler:^(UIAction *a){NSArray *sources=[w.allProfiles valueForKey:@"source"];sources=[sources filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id s,NSDictionary *b){return [s isKindOfClass:NSString.class]&&[(NSString *)s length]>0;}]];[ProfileStore move:source offset:offset.integerValue sources:sources];if(targetRow>=0&&targetRow<(NSInteger)w.profiles.count)[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:currentRow inSection:0] toIndexPath:[NSIndexPath indexPathForRow:targetRow inSection:0] updateTableView:NO];else[w reloadProfiles];}]];}
-        UIAction *rmSub=[UIAction actionWithTitle:@"移除订阅" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(UIAction *a){[w confirmRemoveProfile:source];}];rmSub.attributes=UIMenuElementAttributesDestructive;[actions addObject:rmSub];
-        return [UIMenu menuWithTitle:@"订阅操作" children:actions];
+
+        NSMutableArray<UIMenuElement *> *sections=[NSMutableArray array];
+        if(primary.count)[sections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"resource.ctx.primary" options:UIMenuOptionsDisplayInline children:primary]];
+        if(display.count)[sections addObject:[UIMenu menuWithTitle:@"显示与增强" image:[UIImage systemImageNamed:@"sparkles.tv"] identifier:@"resource.ctx.display" options:0 children:display]];
+        if(tools.count)[sections addObject:[UIMenu menuWithTitle:@"维护与排序" image:[UIImage systemImageNamed:@"wrench.and.screwdriver"] identifier:@"resource.ctx.tools" options:0 children:tools]];
+        if(source.length){
+            UIAction *rmAct=nil;
+            if([source hasPrefix:@"plugin:"]){
+                UIAction *rmPlug=[UIAction actionWithTitle:@"移除资源" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(UIAction *a){[w confirmRemoveProfile:source];}];
+                rmPlug.attributes=UIMenuElementAttributesDestructive;
+                rmAct=rmPlug;
+            }else{
+                UIAction *rmSub=[UIAction actionWithTitle:@"移除订阅" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(UIAction *a){[w confirmRemoveProfile:source];}];
+                rmSub.attributes=UIMenuElementAttributesDestructive;
+                rmAct=rmSub;
+            }
+            [sections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"resource.ctx.danger" options:UIMenuOptionsDisplayInline children:@[rmAct]]];
+        }
+        return [UIMenu menuWithTitle:([source hasPrefix:@"plugin:"]||!source.length)?@"资源操作":@"订阅操作" children:sections];
     }];
 }
 - (void)confirmRemoveProfile:(NSString *)source {

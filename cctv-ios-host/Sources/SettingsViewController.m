@@ -1,5 +1,6 @@
 #import "HostStreamPolicy.h"
 #import "SettingsViewController.h"
+#import "SettingsViewController+ModernUI.h"
 #import "HostLibraryStore.h"
 #import "HostTheme.h"
 #import "HostGlassActionSheetViewController.h"
@@ -409,6 +410,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
 - (NSArray<NSDictionary *> *)categoryFilterDefinitions {
     return @[
         @{@"id":@"all", @"title":@"全部", @"icon":@"square.grid.2x2.fill"},
+        @{@"id":@"modified", @"title":@"已修改", @"icon":@"slider.horizontal.below.rectangle"},
         @{@"id":@"appearance", @"title":@"外观与导航", @"icon":@"paintbrush.fill"},
         @{@"id":@"live", @"title":@"直播与频道", @"icon":@"dot.radiowaves.left.and.right"},
         @{@"id":@"vod", @"title":@"影视与点播", @"icon":@"film.stack"},
@@ -435,7 +437,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         @{ @"title":@"内置央视频道实时预览图", @"detail":@"在频道列表刷新时检测并展示最新真实画面缩略图（默认关闭）", @"key":@"nativeChannelPreviewEnabled", @"icon":@"photo.tv", @"default":@NO, @"subgroup":@"内置央视" },
         @{ @"title":@"内置央视频道速率与延迟", @"detail":@"在央视页与频道页展示实时网速与毫秒级响应延迟角标（默认关闭）", @"key":@"nativeChannelTelemetryEnabled", @"icon":@"speedometer", @"default":@NO, @"subgroup":@"内置央视" },
         @{ @"title":@"频道用网格显示", @"detail":@"切换频道列表为海报卡片网格或紧凑列表", @"key":@"channelGridMode", @"icon":@"square.grid.2x2", @"default":@YES, @"subgroup":@"频道布局" },
-        @{ @"title":@"频道网格列数", @"detail":@"网格模式下的单行频道卡片数量", @"key":@"cctv.channelGridColumns.v1", @"segmented":@YES, @"options":@[@"3 列",@"4 列"], @"values":@[@3,@4], @"default":@4, @"icon":@"rectangle.grid.3x2", @"subgroup":@"频道布局" },
+        @{ @"title":@"频道网格列数", @"detail":@"网格模式下的单行频道卡片数量", @"key":@"cctv.channelGridColumns.v1", @"segmented":@YES, @"options":@[@"2 列",@"3 列",@"4 列"], @"values":@[@2,@3,@4], @"default":@4, @"icon":@"rectangle.grid.3x2", @"subgroup":@"频道布局" },
         @{ @"title":@"频道排序方式", @"detail":@"按默认顺序、频道名称或测速结果排序", @"key":@"cctv.channelSortMode.v1", @"segmented":@YES, @"options":@[@"默认",@"名称",@"延迟"], @"values":@[@0,@1,@2], @"default":@0, @"icon":@"arrow.up.arrow.down", @"subgroup":@"频道布局" },
         @{ @"title":@"播放时屏幕常亮", @"detail":@"直播与点播播放期间防止自动锁屏息屏", @"key":@"cctv.mediaKeepScreenAwake", @"icon":@"sun.max", @"default":@YES, @"subgroup":@"播放交互" },
         @{ @"title":@"允许后台音频播放", @"detail":@"切到后台或锁屏时保持声音输出（直播、点播与短剧）", @"key":@"allowBackgroundAudio", @"icon":@"speaker.wave.2", @"default":@YES, @"subgroup":@"播放交互" },
@@ -493,6 +495,7 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
         @{ @"title":@"清理 JAR 运行时缓存", @"detail":@"清理已下载并转换的 TVBox spider.jar 缓存", @"icon":@"shippingbox", @"action":@"clearJARRuntimeCache", @"subgroup":@"缓存清理", @"role":@"cache" },
         @{ @"title":@"清除观看历史", @"detail":SettingsWatchHistorySummaryText(), @"icon":@"clock.arrow.circlepath", @"action":@"clearWatchHistory", @"subgroup":@"记录清理", @"role":@"destructive" },
         @{ @"title":@"清除收藏", @"detail":SettingsFavoritesSummaryText(), @"icon":@"heart.slash", @"action":@"clearFavorites", @"subgroup":@"记录清理", @"role":@"destructive" },
+        @{ @"title":@"清除置顶频道", @"detail":[self modern_pinnedChannelsSummaryText], @"icon":@"pin.slash", @"action":@"clearPinnedChannels", @"subgroup":@"记录清理", @"role":@"destructive" },
         @{ @"title":@"清除节目单预约提醒", @"detail":SettingsEPGRemindersSummaryText(), @"icon":@"bell.slash", @"action":@"clearEPGReminders", @"subgroup":@"记录清理", @"role":@"destructive" },
         @{ @"title":@"清除搜索历史", @"detail":SettingsSearchHistorySummaryText(), @"icon":@"magnifyingglass.circle", @"action":@"clearSearchHistory", @"subgroup":@"记录清理", @"role":@"destructive" }
       ]},
@@ -515,6 +518,9 @@ static UIImage *SettingsThemeSwatchPreviewImage(HostThemePalette *palette) {
 }
 
 - (NSUInteger)totalRowCountForCategory:(NSString *)categoryID {
+    if([categoryID isEqualToString:@"modified"]){
+        return [self modern_totalModifiedCountAcrossSections:self.allSections];
+    }
     NSUInteger count=0;
     for(NSDictionary *sec in self.allSections){
         if([categoryID isEqualToString:@"all"] || [sec[@"category"] isEqualToString:categoryID]){
@@ -647,7 +653,22 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
 
 - (void)applyCategoryFilter {
     NSArray<NSDictionary *> *baseSections=self.allSections;
-    if(self.selectedCategoryKey.length && ![self.selectedCategoryKey isEqualToString:@"all"]){
+    if([self.selectedCategoryKey isEqualToString:@"modified"]){
+        NSMutableArray<NSDictionary *> *modSections=[NSMutableArray array];
+        for(NSDictionary *sec in self.allSections){
+            NSMutableArray<NSDictionary *> *modRows=[NSMutableArray array];
+            for(NSDictionary *row in sec[@"rows"]){
+                if([self modern_isRowModifiedFromDefault:row])[modRows addObject:row];
+            }
+            if(modRows.count){
+                NSMutableDictionary *copySec=[sec mutableCopy];
+                copySec[@"rows"]=modRows.copy;
+                [modSections addObject:copySec.copy];
+                if(sec[@"category"])[self.collapsedCategories removeObject:sec[@"category"]];
+            }
+        }
+        baseSections=modSections.copy;
+    }else if(self.selectedCategoryKey.length && ![self.selectedCategoryKey isEqualToString:@"all"]){
         NSMutableArray<NSDictionary *> *filtered=[NSMutableArray array];
         for(NSDictionary *sec in self.allSections){
             if([sec[@"category"] isEqualToString:self.selectedCategoryKey]){
@@ -659,7 +680,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
     NSString *kw=[self.searchKeyword?:@"" lowercaseString];
     if(!kw.length){
         self.sections=baseSections;
-        if(self.table)self.table.backgroundView=nil;
+        if(self.table)self.table.backgroundView=([self.selectedCategoryKey isEqualToString:@"modified"]&&!baseSections.count)?[self buildSettingsSearchEmptyView]:nil;
         return;
     }
     NSMutableArray<NSDictionary *> *kwSections=[NSMutableArray array];
@@ -675,7 +696,8 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
             NSString *rKey=[row[@"key"] isKindOfClass:NSString.class]?[row[@"key"] lowercaseString]:@"";
             NSString *rAction=[row[@"action"] isKindOfClass:NSString.class]?[row[@"action"] lowercaseString]:@"";
             NSString *rSubgroup=[row[@"subgroup"] isKindOfClass:NSString.class]?[row[@"subgroup"] lowercaseString]:@"";
-            if(secMatched||[rTitle containsString:kw]||[rDetail containsString:kw]||[rKey containsString:kw]||[rAction containsString:kw]||[rSubgroup containsString:kw]){
+            NSString *rSyn=[[self modern_synonymKeywordsForRow:row] lowercaseString];
+            if(secMatched||[rTitle containsString:kw]||[rDetail containsString:kw]||[rKey containsString:kw]||[rAction containsString:kw]||[rSubgroup containsString:kw]||[rSyn containsString:kw]){
                 [matchedRows addObject:row];
             }
         }
@@ -918,6 +940,9 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
     NSString *cacheSize=SettingsCompactCacheSizeText();
     __weak typeof(self) weakSelf=self;
     HostGlassSheetSection *quickSection=[HostGlassSheetSection sectionWithTitle:@"常用设置" actions:@[
+        [HostGlassSheetAction actionWithTitle:@"一键场景预设" subtitle:@"省电流畅 / 高画质影院 / 排障诊断" value:@"3 套" icon:@"sparkles" tint:HostAccent() destructive:NO selected:NO handler:^{
+            [weakSelf modern_presentPresetsSheetFromSourceView:sender];
+        }],
         [HostGlassSheetAction actionWithTitle:@"主题色板" subtitle:nil value:[HostThemePalette currentPalette].displayName icon:@"paintpalette" tint:HostAccent() destructive:NO selected:NO handler:^{
             [weakSelf presentThemePicker:[weakSelf indexPathForRowAction:@"themePalette"]];
         }],
@@ -1088,9 +1113,10 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
     NSDictionary *sec=self.sections[section];
     NSString *cat=sec[@"category"]?:@"all";
     NSString *title=sec[@"title"]?:@"";
-    NSString *subtitle=sec[@"subtitle"]?:@"";
+    NSString *subtitle=[self modern_liveSummarySubtitleForSection:sec];
     NSString *iconName=sec[@"icon"]?:@"gearshape.fill";
     NSUInteger rowCount=[sec[@"rows"] count];
+    NSUInteger modifiedCount=[self modern_modifiedCountInSection:sec];
     BOOL collapsed=[self isSectionCollapsedAtIndex:section];
     BOOL isDark=HostIsDarkThemeSelected();
     UIColor *domainTint=SettingsSemanticTintForCategoryAndRole(cat,nil,isDark);
@@ -1120,7 +1146,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
 
     UILabel *countBadge=[UILabel new];
     countBadge.translatesAutoresizingMaskIntoConstraints=NO;
-    countBadge.text=[NSString stringWithFormat:@"  %lu 项  ",(unsigned long)rowCount];
+    countBadge.text=modifiedCount?[NSString stringWithFormat:@"  已改 %lu / %lu  ",(unsigned long)modifiedCount,(unsigned long)rowCount]:[NSString stringWithFormat:@"  %lu 项  ",(unsigned long)rowCount];
     countBadge.font=HostMonospacedDigitFont(11.0,UIFontWeightSemibold,UIFontTextStyleCaption2);
     countBadge.textColor=domainTint;
     HostStyleGlassBadge(countBadge, domainTint, kHostRadiusBadge);
@@ -1239,7 +1265,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
         return [NSString stringWithFormat:@"%lu 项",(unsigned long)[summary[@"entries"] unsignedIntegerValue]];
     }
     if([action isEqualToString:@"clearImages"])return self.clearedImagesState?@"已清理":@"清理";
-    if([action isEqualToString:@"clearWatchHistory"]||[action isEqualToString:@"clearFavorites"]||[action isEqualToString:@"clearEPGReminders"]||[action isEqualToString:@"clearSearchHistory"])return @"清空";
+    if([action isEqualToString:@"clearWatchHistory"]||[action isEqualToString:@"clearFavorites"]||[action isEqualToString:@"clearPinnedChannels"]||[action isEqualToString:@"clearEPGReminders"]||[action isEqualToString:@"clearSearchHistory"])return @"清空";
     if([action isEqualToString:@"checkUpdate"])return self.checkingUpdate?@"检查中":@"检查";
     if([row[@"badge"] isKindOfClass:NSString.class])return row[@"badge"];
     return nil;
@@ -1656,6 +1682,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
     else if([row[@"action"] isEqualToString:@"clearAllCaches"]) [self confirmClearAllCaches];
     else if([row[@"action"] isEqualToString:@"clearWatchHistory"]) [self confirmClearWatchHistory];
     else if([row[@"action"] isEqualToString:@"clearFavorites"]) [self confirmClearFavorites];
+    else if([row[@"action"] isEqualToString:@"clearPinnedChannels"]) [self modern_confirmClearPinnedChannels];
     else if([row[@"action"] isEqualToString:@"clearEPGReminders"]) [self confirmClearProgramReminders];
     else if([row[@"action"] isEqualToString:@"clearSearchHistory"]) [self confirmClearSearchHistory];
     else if([row[@"action"] isEqualToString:@"resetDefaultPreferences"]) [self confirmResetDefaultPreferences];
@@ -2088,7 +2115,17 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
 }
 
 - (void)confirmClearAllCaches {
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"清理全部缓存？" message:@"将清理节目单缓存、台标缓存与影视元数据缓存。收藏、观看历史、订阅和插件数据会保留。" preferredStyle:UIAlertControllerStyleAlert];
+    unsigned long long epgB=SettingsEPGCacheBytes();
+    unsigned long long imgB=SettingsImageThumbnailCacheBytes();
+    unsigned long long metaB=[MediaMetadataCache.shared.summary[@"bytes"] unsignedLongLongValue];
+    unsigned long long jarB=[self modern_jarCacheBytesSync];
+    unsigned long long totalBefore=epgB+imgB+metaB+jarB;
+    NSString *breakdown=[NSString stringWithFormat:@"节目单 %@ · 台标 %@ · 元数据 %@ · JAR %@。",
+        epgB?[NSByteCountFormatter stringFromByteCount:(long long)epgB countStyle:NSByteCountFormatterCountStyleMemory]:@"0 KB",
+        imgB?[NSByteCountFormatter stringFromByteCount:(long long)imgB countStyle:NSByteCountFormatterCountStyleMemory]:@"0 KB",
+        metaB?[NSByteCountFormatter stringFromByteCount:(long long)metaB countStyle:NSByteCountFormatterCountStyleMemory]:@"0 KB",
+        jarB?[NSByteCountFormatter stringFromByteCount:(long long)jarB countStyle:NSByteCountFormatterCountStyleMemory]:@"0 KB"];
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"清理全部缓存？" message:[NSString stringWithFormat:@"将清理节目单缓存、台标缓存、影视元数据缓存与 JAR 运行时缓存（%@）。收藏、观看历史、订阅和插件数据会保留。",breakdown] preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"清理缓存" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
         SettingsRemoveEPGCacheFile();
@@ -2097,8 +2134,14 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
         [HostImageLoader.shared clearDiskCache];
         self.clearedImagesState=YES;
         [MediaMetadataCache.shared clear];
+        NSString *support=NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,NSUserDomainMask,YES).firstObject;
+        NSString *jarDir=[support stringByAppendingPathComponent:@"JARRuntime"];
+        if(jarDir.length)[NSFileManager.defaultManager removeItemAtPath:jarDir error:nil];
         [self.table reloadData];
-        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"全部缓存已清理");
+        NSString *freed=totalBefore?[NSString stringWithFormat:@"已清理缓存，释放 %@",[NSByteCountFormatter stringFromByteCount:(long long)totalBefore countStyle:NSByteCountFormatterCountStyleMemory]]:@"全部缓存已清理";
+        HostHapticNotifySuccess();
+        [HostToastHUD showText:freed icon:@"checkmark.circle.fill" tint:UIColor.systemGreenColor inView:self.view];
+        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,freed);
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -2159,6 +2202,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"清除历史" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
         [NSUserDefaults.standardUserDefaults removeObjectForKey:@"media.globalSearchHistory.v1"];
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"cctv.channelInlineSearchHistory.v1"];
         id rawBrowse=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"media.browseStates.v1"];
         NSMutableDictionary *browse=[rawBrowse isKindOfClass:NSDictionary.class]?[rawBrowse mutableCopy]:[NSMutableDictionary dictionary];
         for(NSString *key in browse.allKeys){NSMutableDictionary *state=[browse[key] mutableCopy];if([state isKindOfClass:NSDictionary.class]){state[@"keyword"]=@"";browse[key]=state;}}
