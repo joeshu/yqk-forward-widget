@@ -1246,6 +1246,53 @@ static NSArray<NSDictionary *> *gCachedCatalogs = nil;
     }
     return result.copy;
 }
++ (NSArray<NSString *> *)adBlockDomainsForCatalogID:(nullable NSString *)catalogID {
+    NSMutableArray<NSString *> *domains=[NSMutableArray array];
+    NSMutableSet<NSString *> *seen=[NSMutableSet set];
+    NSCharacterSet *allowed=[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz0123456789.-"];
+    for(id rawCatalog in [[self catalogs] reverseObjectEnumerator]){
+        if(![rawCatalog isKindOfClass:NSDictionary.class])continue;
+        NSDictionary *catalog=rawCatalog;
+        NSString *currentID=[catalog[@"id"] isKindOfClass:NSString.class]?catalog[@"id"]:@"";
+        if(catalogID.length&&![currentID isEqual:catalogID])continue;
+        NSDictionary *config=[catalog[@"tvboxConfig"] isKindOfClass:NSDictionary.class]?catalog[@"tvboxConfig"]:@{};
+        NSArray *ads=[config[@"ads"] isKindOfClass:NSArray.class]?config[@"ads"]:@[];
+        for(id item in ads){
+            if(domains.count>=256)break;
+            if(![item isKindOfClass:NSString.class])continue;
+            NSString *raw=[(NSString *)item stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+            if(!raw.length||raw.length>256)continue;
+            if([raw containsString:@"://"]){
+                NSString *host=[NSURL URLWithString:raw].host.lowercaseString;
+                if(host.length)raw=host;
+            }
+            while([raw hasPrefix:@"*."]||[raw hasPrefix:@"."])raw=[raw substringFromIndex:1];
+            NSRange slash=[raw rangeOfString:@"/"];
+            if(slash.location!=NSNotFound)raw=[raw substringToIndex:slash.location];
+            NSRange colon=[raw rangeOfString:@":"];
+            if(colon.location!=NSNotFound)raw=[raw substringToIndex:colon.location];
+            if(raw.length<4||![raw containsString:@"."])continue;
+            if([raw rangeOfCharacterFromSet:allowed.invertedSet].location!=NSNotFound)continue;
+            if([seen containsObject:raw])continue;
+            [seen addObject:raw];
+            [domains addObject:raw];
+        }
+        if(domains.count>=256)break;
+    }
+    return domains.copy;
+}
++ (nullable NSString *)adBlockContentRuleListJSONForCatalogID:(nullable NSString *)catalogID {
+    NSArray<NSString *> *domains=[self adBlockDomainsForCatalogID:catalogID];
+    if(!domains.count)return nil;
+    NSMutableArray<NSDictionary *> *rules=[NSMutableArray arrayWithCapacity:domains.count];
+    for(NSString *domain in domains){
+        NSString *escaped=[domain stringByReplacingOccurrencesOfString:@"." withString:@"\\."];
+        NSString *pattern=[NSString stringWithFormat:@"^https?://([^/]+\\.)?%@[:/]",escaped];
+        [rules addObject:@{@"trigger":@{@"url-filter":pattern,@"load-type":@[@"third-party"]},@"action":@{@"type":@"block"}}];
+    }
+    NSData *data=[NSJSONSerialization dataWithJSONObject:rules options:0 error:NULL];
+    return data.length?[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]:nil;
+}
 + (void)saveCatalog:(NSDictionary *)catalog {
     if(![catalog isKindOfClass:NSDictionary.class]||![catalog[@"id"] isKindOfClass:NSString.class]||![catalog[@"id"] length])return;
     NSString *identifier=[catalog[@"id"] isKindOfClass:NSString.class]?catalog[@"id"]:@"";

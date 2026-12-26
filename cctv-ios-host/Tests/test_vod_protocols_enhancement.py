@@ -167,6 +167,25 @@ class TestVODProtocolsEnhancement(unittest.TestCase):
         inspect_m = (SOURCES / 'ResourceContentInspection.m').read_text(encoding='utf-8')
         self.assertIn('@"fwd"', inspect_m)
         self.assertIn('json[@"widgets"]', inspect_m)
+    def test_parallel_parses_racing_contracts(self):
+        api_client = (ROOT / 'Sources' / 'MediaAPIClient.m').read_text(encoding='utf-8')
+        self.assertIn('@property(nonatomic,strong) NSMutableArray<NSURLSessionDataTask *> *parserTasks;', api_client)
+        self.assertIn('- (void)cancelActiveParserTasks {', api_client)
+        self.assertIn('- (void)launchNextParserTasks {', api_client)
+        self.assertIn('NSUInteger maxConcurrent=self.selectedParserID.length?1:3;', api_client)
+        self.assertIn('[self cancelActiveParserTasks];', api_client)
+
+    def test_tvbox_ads_webview_injection_contracts(self):
+        store_h = (ROOT / 'Sources' / 'TVBoxCatalogStore.h').read_text(encoding='utf-8')
+        store_m = (ROOT / 'Sources' / 'TVBoxCatalogStore.m').read_text(encoding='utf-8')
+        player_m = (ROOT / 'Sources' / 'MediaPlaybackViewController.m').read_text(encoding='utf-8')
+        self.assertIn('adBlockDomainsForCatalogID:', store_h)
+        self.assertIn('adBlockContentRuleListJSONForCatalogID:', store_h)
+        self.assertIn('+ (NSArray<NSString *> *)adBlockDomainsForCatalogID:', store_m)
+        self.assertIn('+ (nullable NSString *)adBlockContentRuleListJSONForCatalogID:', store_m)
+        self.assertIn('window.__cctvAdDomains', player_m)
+        self.assertIn('WKContentRuleListStore.defaultStore', player_m)
+        self.assertLess(len(player_m.splitlines()), 3100)
 
 
 if __name__ == '__main__':

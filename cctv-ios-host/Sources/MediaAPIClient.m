@@ -553,10 +553,15 @@ static NSDictionary *MediaParserCleanHeaders(id value,NSURL *mediaURL,NSURL *par
 @property(nonatomic,copy) NSString *parserCorrelationID;
 @property(nonatomic,copy) NSString *selectedParserID;
 @property(nonatomic) NSUInteger parserGeneration;
+@property(nonatomic,strong) NSMutableArray<NSURLSessionDataTask *> *parserTasks;
+@property(nonatomic) NSUInteger parserNextIndex;
+@property(nonatomic) NSUInteger parserInFlightCount;
 - (void)cancelWithReason:(NSString *)reason;
+- (void)cancelActiveParserTasks;
 - (void)completeResult:(id)result error:(NSError *)error operation:(NSString *)operation generation:(NSUInteger)generation correlationID:(NSString *)correlationID completion:(void (^)(id,NSError *))completion;
 - (void)resolveParserResult:(NSDictionary *)result generation:(NSUInteger)generation correlationID:(NSString *)correlationID completion:(void (^)(id,NSError *))completion;
 - (void)tryParserAtIndex:(NSUInteger)index;
+- (void)launchNextParserTasks;
 - (void)finishParserWithResult:(NSDictionary *)result;
 - (NSUInteger)maximumResponseBytes;
 - (BOOL)sameOrigin:(NSURL *)left as:(NSURL *)right;
@@ -646,6 +651,17 @@ static NSDictionary *MediaParserCleanHeaders(id value,NSURL *mediaURL,NSURL *par
     NSURLComponents *a=[NSURLComponents componentsWithURL:origin resolvingAgainstBaseURL:NO],*b=[NSURLComponents componentsWithURL:target resolvingAgainstBaseURL:NO];if(!a||!b||![a.scheme.lowercaseString isEqual:@"http"]||![b.scheme.lowercaseString isEqual:@"https"]||![a.host.lowercaseString isEqual:b.host.lowercaseString])return NO;
     NSNumber *aPort=a.port?:@80,*bPort=b.port?:@443;return [aPort isEqual:@80]&&[bPort isEqual:@443];
 }
+- (void)cancelActiveParserTasks {
+    NSArray<NSURLSessionDataTask *> *tasks=[self.parserTasks copy];
+    [self.parserTasks removeAllObjects];
+    self.parserInFlightCount=0;
+    if(tasks.count){
+        [self.contextLock lock];
+        for(NSURLSessionDataTask *t in tasks)[self.requestContexts removeObjectForKey:t];
+        [self.contextLock unlock];
+        for(NSURLSessionDataTask *t in tasks)[t cancel];
+    }
+}
 - (void)cancelWithReason:(NSString *)reason {
     if(self.task && self.activeRequestID.length){
         NSMutableDictionary *fields=[@{@"request_id":self.activeRequestID,
@@ -658,6 +674,7 @@ static NSDictionary *MediaParserCleanHeaders(id value,NSURL *mediaURL,NSURL *par
     [self.jarRequest cancel];self.jarRequest=nil;
     self.generation++;
     self.parserCompletion=nil;self.parserFallbackResult=nil;self.parserWebFallbackResult=nil;self.parserAPIEntries=nil;self.parserCorrelationID=nil;self.selectedParserID=nil;
+    [self cancelActiveParserTasks];
     if(self.task){[self.contextLock lock];[self.requestContexts removeObjectForKey:self.task];[self.contextLock unlock];}
     [self.task cancel];
     self.task=nil;
@@ -668,6 +685,7 @@ static NSDictionary *MediaParserCleanHeaders(id value,NSURL *mediaURL,NSURL *par
 - (void)cancel { [self cancelWithReason:@"caller_cancelled"]; }
 - (void)dealloc {
     [self.jarRequest cancel];
+    [self cancelActiveParserTasks];
     [self.task cancel];
     [self.session invalidateAndCancel];
     [self.playSession invalidateAndCancel];
@@ -761,28 +779,52 @@ static void MediaParserRecordOutcome(NSDictionary *parser, BOOL succeeded) {
     }
 }
 - (void)finishParserWithResult:(NSDictionary *)result {
+    [self cancelActiveParserTasks];
     void (^completion)(id,NSError *)=self.parserCompletion;NSString *correlationID=self.parserCorrelationID?:@"";
     BOOL resolved=result&&![result[@"requiresWebPlayback"] boolValue]&&[result[@"nativePlayable"] boolValue];
     [RuntimeDiagnostics.shared recordEvent:@"media_parser_resolution_finished" category:@"playback" fields:@{@"correlation_id":correlationID,@"resolved_native_media":@(resolved),@"fallback_to_web_or_source":@(!resolved),@"parser_name":result[@"parserName"]?:@""}];
     self.parserCompletion=nil;self.parserFallbackResult=nil;self.parserWebFallbackResult=nil;self.parserAPIEntries=nil;self.parserCorrelationID=nil;
+    self.task=nil;self.activeRequestID=nil;self.activeCorrelationID=nil;self.activeOperation=nil;
     if(completion){if(!result)completion(nil,[NSError errorWithDomain:@"CCTVHostMediaParser" code:11 userInfo:@{NSLocalizedDescriptionKey:@"所选解析器未返回可播放媒体，已停止解析；请手动切换解析器"}]);else completion(result,nil);}
 }
 - (void)tryParserAtIndex:(NSUInteger)index {
     NSUInteger generation=self.parserGeneration;if(generation!=self.generation||!self.parserCompletion)return;
-    if(index>=self.parserAPIEntries.count){NSDictionary *fallback=self.selectedParserID.length?self.parserWebFallbackResult:(self.parserWebFallbackResult?:self.parserFallbackResult);[self finishParserWithResult:fallback];return;}
-    NSDictionary *parser=self.parserAPIEntries[index];NSString *original=[self.parserFallbackResult[@"url"] isKindOfClass:NSString.class]?self.parserFallbackResult[@"url"]:@"";NSString *target=MediaParserRequestURL(parser,original);NSURL *targetURL=[NSURL URLWithString:target];
-    if(!targetURL){[self tryParserAtIndex:index+1];return;}
-    NSTimeInterval maxProbeTimeout=self.selectedParserID.length?8.0:3.2;
-    NSTimeInterval timeout=MIN(maxProbeTimeout,MAX(1.0,self.playTimeoutMilliseconds/1000.0));NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:targetURL cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:timeout];request.HTTPMethod=@"GET";[request setValue:@"application/json, text/plain, */*" forHTTPHeaderField:@"Accept"];
-    NSDictionary *requestHeaders=MediaParserCleanHeaders(MediaParserExtractHeaderValue(parser),targetURL,targetURL);for(NSString *name in requestHeaders)[request setValue:requestHeaders[name] forHTTPHeaderField:name];
-    self.activeRequestID=NSUUID.UUID.UUIDString.lowercaseString;self.activeCorrelationID=self.parserCorrelationID;self.activeOperation=@"parse_resolver";
-    MediaAPIRequestContext *context=[MediaAPIRequestContext new];context.data=[NSMutableData data];context.parserRequest=YES;__weak typeof(self) weakSelf=self;__weak MediaAPIRequestContext *weakContext=context;NSString *parserName=parser[@"name"]?:@"解析接口";
-    context.processor=^(NSData *data,NSURLResponse *response,NSError *networkError){MediaAPIRequestContext *requestContext=weakContext;if(!requestContext)return;dispatch_async(dispatch_get_main_queue(),^{MediaAPIClient *owner=weakSelf;if(!owner||owner.generation!=generation||!owner.parserCompletion)return;owner.task=nil;owner.activeRequestID=nil;owner.activeCorrelationID=nil;owner.activeOperation=nil;NSDictionary *resolved=nil;
-            if(requestContext.parserDirectURL.length){NSURL *directURL=[NSURL URLWithString:requestContext.parserDirectURL];NSMutableDictionary *native=[@{@"url":requestContext.parserDirectURL,@"originalURL":requestContext.parserDirectURL,@"format":requestContext.parserDirectMIME?:@"",@"nativePlayable":@YES,@"directMedia":@YES,@"parse":@0,@"jx":@0,@"requiresWebPlayback":@NO,@"parserName":parserName} mutableCopy];if(![native[@"format"] length])[native removeObjectForKey:@"format"];native[@"playbackEngine"]=MediaPlaybackResultSupportsCicada(native)?@"cicada":@"avplayer";NSDictionary *mediaHeaders=MediaParserCleanHeaders(MediaParserExtractHeaderValue(parser),directURL,targetURL);if(mediaHeaders.count)native[@"headers"]=mediaHeaders;resolved=native.copy;}
-            else if(!networkError&&[response isKindOfClass:NSHTTPURLResponse.class]&&[(NSHTTPURLResponse *)response statusCode]>=200&&[(NSHTTPURLResponse *)response statusCode]<300&&data.length<=1024*1024){id payload=[NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingFragmentsAllowed error:NULL];if(!payload){NSString *text=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];payload=text;}NSDictionary *found=MediaParserObjectWithURL(payload,0);NSString *address=[found[@"url"] isKindOfClass:NSString.class]?found[@"url"]:@"";NSURL *candidateURL=[NSURL URLWithString:address];NSString *pathExt=candidateURL.pathExtension.lowercaseString?:@"";NSString *format=[found[@"format"] isKindOfClass:NSString.class]?[(NSString *)found[@"format"] lowercaseString]:([found[@"type"] isKindOfClass:NSString.class]?[(NSString *)found[@"type"] lowercaseString]:@"");BOOL isDirectStream=MediaParserCandidateSupportsNativePlayer(address,found);BOOL page=(!isDirectStream&&([@[@"html",@"htm",@"php",@"asp",@"aspx",@"jsp"] containsObject:pathExt]||MediaTVBoxBool(found[@"parse"])||MediaTVBoxBool(found[@"jx"])||[@[@"web",@"html",@"page"] containsObject:format]));if(address.length&&!page&&isDirectStream){NSURL *mediaURL=[NSURL URLWithString:address];NSMutableDictionary *candidate=[found mutableCopy];candidate[@"url"]=address;candidate[@"originalURL"]=address;candidate[@"parse"]=@0;candidate[@"jx"]=@0;candidate[@"requiresWebPlayback"]=@NO;candidate[@"directMedia"]=@YES;candidate[@"nativePlayable"]=@YES;candidate[@"parserName"]=parserName;if(format.length)candidate[@"format"]=format;candidate[@"playbackEngine"]=MediaPlaybackResultSupportsCicada(candidate)?@"cicada":@"avplayer";NSDictionary *mediaHeaders=MediaParserCleanHeaders(found[@"headers"]?:found[@"header"],mediaURL,targetURL);if(mediaHeaders.count)candidate[@"headers"]=mediaHeaders;else[candidate removeObjectForKey:@"headers"];resolved=candidate.copy;}}
-            MediaParserRecordOutcome(parser,resolved!=nil);if(resolved){[RuntimeDiagnostics.shared recordEvent:@"media_parser_endpoint_succeeded" category:@"playback" fields:@{@"correlation_id":owner.parserCorrelationID?:@"",@"parser_name":parserName,@"parser_host":targetURL.host.lowercaseString?:@"",@"native_media":@YES}];[owner finishParserWithResult:resolved];}else{[RuntimeDiagnostics.shared recordEvent:@"media_parser_endpoint_failed" category:@"playback" fields:@{@"correlation_id":owner.parserCorrelationID?:@"",@"parser_name":parserName,@"parser_host":targetURL.host.lowercaseString?:@"",@"failure_stage":networkError?@"network_or_timeout":@"unrecognized_result",@"error_code":@(networkError.code)}];[owner tryParserAtIndex:index+1];}
-        });};
-    self.task=[[self sessionForOperation:@"play"] dataTaskWithRequest:request];[self.contextLock lock];[self.requestContexts setObject:context forKey:self.task];[self.contextLock unlock];[self.task resume];
+    [self cancelActiveParserTasks];
+    if(!self.parserTasks)self.parserTasks=[NSMutableArray array];
+    self.parserNextIndex=index;
+    self.parserInFlightCount=0;
+    [self launchNextParserTasks];
+}
+- (void)launchNextParserTasks {
+    NSUInteger generation=self.parserGeneration;if(generation!=self.generation||!self.parserCompletion)return;
+    NSUInteger maxConcurrent=self.selectedParserID.length?1:3;
+    while(self.parserInFlightCount<maxConcurrent&&self.parserNextIndex<self.parserAPIEntries.count){
+        NSUInteger currentIndex=self.parserNextIndex++;
+        NSDictionary *parser=self.parserAPIEntries[currentIndex];NSString *original=[self.parserFallbackResult[@"url"] isKindOfClass:NSString.class]?self.parserFallbackResult[@"url"]:@"";NSString *target=MediaParserRequestURL(parser,original);NSURL *targetURL=[NSURL URLWithString:target];
+        if(!targetURL)continue;
+        NSTimeInterval maxProbeTimeout=self.selectedParserID.length?8.0:3.2;
+        NSTimeInterval timeout=MIN(maxProbeTimeout,MAX(1.0,self.playTimeoutMilliseconds/1000.0));NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:targetURL cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:timeout];request.HTTPMethod=@"GET";[request setValue:@"application/json, text/plain, */*" forHTTPHeaderField:@"Accept"];
+        NSDictionary *requestHeaders=MediaParserCleanHeaders(MediaParserExtractHeaderValue(parser),targetURL,targetURL);for(NSString *name in requestHeaders)[request setValue:requestHeaders[name] forHTTPHeaderField:name];
+        self.activeRequestID=NSUUID.UUID.UUIDString.lowercaseString;self.activeCorrelationID=self.parserCorrelationID;self.activeOperation=@"parse_resolver";
+        MediaAPIRequestContext *context=[MediaAPIRequestContext new];context.data=[NSMutableData data];context.parserRequest=YES;__weak typeof(self) weakSelf=self;__weak MediaAPIRequestContext *weakContext=context;NSString *parserName=parser[@"name"]?:@"解析接口";
+        __block __weak NSURLSessionDataTask *weakTask=nil;
+        context.processor=^(NSData *data,NSURLResponse *response,NSError *networkError){MediaAPIRequestContext *requestContext=weakContext;if(!requestContext)return;dispatch_async(dispatch_get_main_queue(),^{MediaAPIClient *owner=weakSelf;if(!owner||owner.generation!=generation||!owner.parserCompletion)return;NSURLSessionDataTask *finishedTask=weakTask;if(finishedTask)[owner.parserTasks removeObject:finishedTask];if(owner.parserInFlightCount>0)owner.parserInFlightCount--;if(owner.task==finishedTask)owner.task=owner.parserTasks.firstObject;NSDictionary *resolved=nil;
+                if(requestContext.parserDirectURL.length){NSURL *directURL=[NSURL URLWithString:requestContext.parserDirectURL];NSMutableDictionary *native=[@{@"url":requestContext.parserDirectURL,@"originalURL":requestContext.parserDirectURL,@"format":requestContext.parserDirectMIME?:@"",@"nativePlayable":@YES,@"directMedia":@YES,@"parse":@0,@"jx":@0,@"requiresWebPlayback":@NO,@"parserName":parserName} mutableCopy];if(![native[@"format"] length])[native removeObjectForKey:@"format"];native[@"playbackEngine"]=MediaPlaybackResultSupportsCicada(native)?@"cicada":@"avplayer";NSDictionary *mediaHeaders=MediaParserCleanHeaders(MediaParserExtractHeaderValue(parser),directURL,targetURL);if(mediaHeaders.count)native[@"headers"]=mediaHeaders;resolved=native.copy;}
+                else if(!networkError&&[response isKindOfClass:NSHTTPURLResponse.class]&&[(NSHTTPURLResponse *)response statusCode]>=200&&[(NSHTTPURLResponse *)response statusCode]<300&&data.length<=1024*1024){id payload=[NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingFragmentsAllowed error:NULL];if(!payload){NSString *text=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];payload=text;}NSDictionary *found=MediaParserObjectWithURL(payload,0);NSString *address=[found[@"url"] isKindOfClass:NSString.class]?found[@"url"]:@"";NSURL *candidateURL=[NSURL URLWithString:address];NSString *pathExt=candidateURL.pathExtension.lowercaseString?:@"";NSString *format=[found[@"format"] isKindOfClass:NSString.class]?[(NSString *)found[@"format"] lowercaseString]:([found[@"type"] isKindOfClass:NSString.class]?[(NSString *)found[@"type"] lowercaseString]:@"");BOOL isDirectStream=MediaParserCandidateSupportsNativePlayer(address,found);BOOL page=(!isDirectStream&&([@[@"html",@"htm",@"php",@"asp",@"aspx",@"jsp"] containsObject:pathExt]||MediaTVBoxBool(found[@"parse"])||MediaTVBoxBool(found[@"jx"])||[@[@"web",@"html",@"page"] containsObject:format]));if(address.length&&!page&&isDirectStream){NSURL *mediaURL=[NSURL URLWithString:address];NSMutableDictionary *candidate=[found mutableCopy];candidate[@"url"]=address;candidate[@"originalURL"]=address;candidate[@"parse"]=@0;candidate[@"jx"]=@0;candidate[@"requiresWebPlayback"]=@NO;candidate[@"directMedia"]=@YES;candidate[@"nativePlayable"]=@YES;candidate[@"parserName"]=parserName;if(format.length)candidate[@"format"]=format;candidate[@"playbackEngine"]=MediaPlaybackResultSupportsCicada(candidate)?@"cicada":@"avplayer";NSDictionary *mediaHeaders=MediaParserCleanHeaders(found[@"headers"]?:found[@"header"],mediaURL,targetURL);if(mediaHeaders.count)candidate[@"headers"]=mediaHeaders;else[candidate removeObjectForKey:@"headers"];resolved=candidate.copy;}}
+                MediaParserRecordOutcome(parser,resolved!=nil);if(resolved){[RuntimeDiagnostics.shared recordEvent:@"media_parser_endpoint_succeeded" category:@"playback" fields:@{@"correlation_id":owner.parserCorrelationID?:@"",@"parser_name":parserName,@"parser_host":targetURL.host.lowercaseString?:@"",@"native_media":@YES}];[owner finishParserWithResult:resolved];}else{[RuntimeDiagnostics.shared recordEvent:@"media_parser_endpoint_failed" category:@"playback" fields:@{@"correlation_id":owner.parserCorrelationID?:@"",@"parser_name":parserName,@"parser_host":targetURL.host.lowercaseString?:@"",@"failure_stage":networkError?@"network_or_timeout":@"unrecognized_result",@"error_code":@(networkError.code)}];[owner launchNextParserTasks];}
+            });};
+        NSURLSessionDataTask *task=[[self sessionForOperation:@"play"] dataTaskWithRequest:request];
+        weakTask=task;
+        [self.parserTasks addObject:task];
+        self.parserInFlightCount++;
+        self.task=task;
+        [self.contextLock lock];[self.requestContexts setObject:context forKey:task];[self.contextLock unlock];
+        [task resume];
+    }
+    if(self.parserInFlightCount==0&&self.parserNextIndex>=self.parserAPIEntries.count){
+        NSDictionary *fallback=self.selectedParserID.length?self.parserWebFallbackResult:(self.parserWebFallbackResult?:self.parserFallbackResult);
+        [self finishParserWithResult:fallback];
+    }
 }
 static NSDictionary *MediaJARBridgeDefaultConfigForAPI(NSString *api) {
     if(![api isKindOfClass:NSString.class]||!api.length)return @{};
