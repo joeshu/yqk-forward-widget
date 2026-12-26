@@ -903,7 +903,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
     if(recognizer.state==UIGestureRecognizerStateCancelled||recognizer.state==UIGestureRecognizerStateFailed)self.panMode=MediaPlaybackPanModeNone;
 }
 - (void)viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];self.pendingScreenExit=NO;[self resumeAfterVisibilityChange];[self installInlineStatsHUDIfNeeded];[self becomeFirstResponder];
+    [super viewDidAppear:animated];self.pendingScreenExit=NO;self.pictureInPictureExitPending=NO;[self resumeAfterVisibilityChange];[self installInlineStatsHUDIfNeeded];[self becomeFirstResponder];
     if(!self.idleTimerOverrideActive){self.previousIdleTimerDisabled=UIApplication.sharedApplication.idleTimerDisabled;self.idleTimerOverrideActive=YES;}
     BOOL keepAwake=[NSUserDefaults.standardUserDefaults objectForKey:@"cctv.mediaKeepScreenAwake"]?[NSUserDefaults.standardUserDefaults boolForKey:@"cctv.mediaKeepScreenAwake"]:YES;UIApplication.sharedApplication.idleTimerDisabled=keepAwake;
     if(self.awaitingWebPlaybackReturn){[self.spinner stopAnimating];self.status.text=@"网页播放已关闭 · 可尝试原生播放，或重新选择线路和分集";self.status.accessibilityLabel=self.status.text;[self setRetryAvailable:YES];[self recordPlaybackAttemptOutcome:@"webview_returned" failureKind:nil httpStatus:0 terminal:YES];}
@@ -941,6 +941,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
     self.pendingScreenExit=NO;
     [self endBackgroundAutoAdvanceTaskIfNeeded];
     [self teardownHiddenStreamSniffer];
+    [self teardownEnhancements];
     [self.controlsOverlay invalidate];
     [self.settingsCoordinator invalidateSleepTimer];
     self.generation++;[self.client cancel];[self.hedgedClient cancel];self.hedgedClient=nil;self.resolving=NO;
@@ -956,21 +957,17 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
 }
 - (void)playerViewControllerDidStartPictureInPicture:(AVPlayerViewController *)playerViewController {self.pictureInPictureActive=YES;[HostPictureInPictureCoordinator setPlayerControllerPiPActive:YES forOwner:self];[self.settingsCoordinator refreshMenus];}
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)c {self.pictureInPictureActive=YES;[HostPictureInPictureCoordinator setPlayerControllerPiPActive:YES forOwner:self];[self.settingsCoordinator refreshMenus];}
-- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)c {self.pictureInPictureActive=NO;[HostPictureInPictureCoordinator setPlayerControllerPiPActive:NO forOwner:self];[self.settingsCoordinator refreshMenus];if(self.pictureInPictureExitPending){self.pictureInPictureExitPending=NO;[self teardownAfterScreenExit];}}
+- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)c {self.pictureInPictureActive=NO;[HostPictureInPictureCoordinator setPlayerControllerPiPActive:NO forOwner:self];[self.settingsCoordinator refreshMenus];if(self.pictureInPictureExitPending){self.pictureInPictureExitPending=NO;[self teardownAfterScreenExit];[self teardownCicadaAdapter];}}
 - (BOOL)isPictureInPictureActive {return self.pictureInPictureActive||[HostPictureInPictureCoordinator isPictureInPictureActiveForOwner:self playerController:self.playerController engine:self.cicadaAdapter];}
 - (void)handleEnginePictureInPictureDidStart:(NSNotification *)notification {if(notification.object&&notification.object!=self.cicadaAdapter)return;self.pictureInPictureActive=YES;[self.settingsCoordinator refreshMenus];[self refreshCicadaControls];}
 - (void)handleEnginePictureInPictureDidStop:(NSNotification *)notification {if(notification.object&&notification.object!=self.cicadaAdapter)return;self.pictureInPictureActive=NO;[self.settingsCoordinator refreshMenus];[self refreshCicadaControls];if(self.pictureInPictureExitPending){self.pictureInPictureExitPending=NO;[self teardownAfterScreenExit];[self teardownCicadaAdapter];}else{[self handleMPVPictureInPictureFailureNotification:notification];}}
 - (void)playerViewControllerDidStopPictureInPicture:(AVPlayerViewController *)playerViewController {
     self.pictureInPictureActive=NO;[HostPictureInPictureCoordinator setPlayerControllerPiPActive:NO forOwner:self];[self.settingsCoordinator refreshMenus];
-    if(self.pictureInPictureExitPending){self.pictureInPictureExitPending=NO;[self teardownAfterScreenExit];}
+    if(self.pictureInPictureExitPending){self.pictureInPictureExitPending=NO;[self teardownAfterScreenExit];[self teardownCicadaAdapter];}
 }
 - (void)playerViewController:(AVPlayerViewController *)playerViewController restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL))completionHandler {
-    // PiP 停止后点按悬浮窗需要回到播放页；若页面已不在导航栈中则告知系统无法恢复。
-    if(self.navigationController&&[self.navigationController.viewControllers containsObject:self]){
-        [self.navigationController popToViewController:self animated:YES];
-        if(completionHandler)completionHandler(YES);
-        return;
-    }
+    UIViewController *navTarget=self.embeddedMode?self.parentViewController:self;
+    if(navTarget&&self.navigationController&&[self.navigationController.viewControllers containsObject:navTarget]){[self.navigationController popToViewController:navTarget animated:YES];if(completionHandler)completionHandler(YES);return;}
     if(completionHandler)completionHandler(NO);
 }
 - (void)viewWillAppear:(BOOL)animated {
@@ -1028,7 +1025,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
     // 时锁屏 Now Playing 信息与全局播放所有权残留。此时 coordinator 的弱引用
     // 尚未在 super -dealloc 阶段被运行时置空，仍能匹配并清空 nowPlayingInfo。
     [[PlaybackCoordinator shared] releaseSession:(id<PlaybackSession>)self];
-    for(MediaKeyRequest *request in self.keyRequests.allValues)[request cancel];
+    [self teardownEnhancements];
     [self endBackgroundAutoAdvanceTaskIfNeeded];
     [self teardownHiddenStreamSniffer];
     [self.controlsOverlay invalidate];
@@ -1347,18 +1344,14 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
     for(id entry in subs){NSString *raw=[entry isKindOfClass:NSDictionary.class]?([entry[@"url"] isKindOfClass:NSString.class]?entry[@"url"]:nil):([entry isKindOfClass:NSString.class]?entry:nil);NSURL *u=raw.length?[NSURL URLWithString:raw]:nil;if(u){[self.subtitleOverlay loadSubtitleURL:u headers:headers completion:nil];return;}}
     [self.subtitleOverlay clearSubtitles];
 }
-- (void)playNextEpisodeManually {
-    if(self.episodeIndex+1>=self.episodes.count)return;
+- (void)selectEpisodeAtIndex:(NSInteger)index {
+    if(index<0||index>=(NSInteger)self.episodes.count)return;
     [self persistPlaybackProgress];self.pendingQualitySeekTime=nil;self.pendingPlaybackSeekTime=nil;self.pendingQualityRestorePlaybackState=NO;self.playbackWantsPlayback=YES;self.playbackSuspendedForVisibility=NO;
-    self.episodeIndex++;self.stallRecoveryAttempts=0;[self resetAutomaticFallbackLines];self.pendingResolutionReason=@"manual_next_episode";
+    NSInteger oldIdx=self.episodeIndex;self.episodeIndex=index;self.stallRecoveryAttempts=0;[self resetAutomaticFallbackLines];self.pendingResolutionReason=index>oldIdx?@"manual_next_episode":@"manual_select_episode";
     [self updateEpisodeTitle];[self showGestureFeedback:[NSString stringWithFormat:@"切换至第 %ld 集",(long)self.episodeIndex+1]];[self resolveAndPlay];
 }
-- (void)playPreviousEpisodeManually {
-    if(self.episodeIndex<=0||!self.episodes.count)return;
-    [self persistPlaybackProgress];self.pendingQualitySeekTime=nil;self.pendingPlaybackSeekTime=nil;self.pendingQualityRestorePlaybackState=NO;self.playbackWantsPlayback=YES;self.playbackSuspendedForVisibility=NO;
-    self.episodeIndex--;self.stallRecoveryAttempts=0;[self resetAutomaticFallbackLines];self.pendingResolutionReason=@"manual_previous_episode";
-    [self updateEpisodeTitle];[self showGestureFeedback:[NSString stringWithFormat:@"切换至第 %ld 集",(long)self.episodeIndex+1]];[self resolveAndPlay];
-}
+- (void)playNextEpisodeManually {[self selectEpisodeAtIndex:self.episodeIndex+1];}
+- (void)playPreviousEpisodeManually {[self selectEpisodeAtIndex:self.episodeIndex-1];}
 - (void)openAdaptationMonitor {
     NSString *srcName=[self.context[@"source"][@"name"] isKindOfClass:NSString.class]?self.context[@"source"][@"name"]:@"当前播放源";
     NSString *mediaName=[self.context[@"detail"][@"name"] isKindOfClass:NSString.class]?self.context[@"detail"][@"name"]:(self.title?:@"当前影片");
@@ -2525,7 +2518,8 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     [MediaPlaybackStateStore recordContext:self.context?:@{} lineIndex:self.lineIndex episodeIndex:self.episodeIndex position:position duration:duration completed:YES];[self reportRemotePlaybackProgress:position duration:duration paused:NO completed:YES];
     [self.spinner stopAnimating];[self recordPlaybackAttemptOutcome:@"completed" failureKind:nil httpStatus:0 terminal:YES];
     BOOL autoNext=[NSUserDefaults.standardUserDefaults objectForKey:@"cctv.mediaAutoPlayNext"]?[NSUserDefaults.standardUserDefaults boolForKey:@"cctv.mediaAutoPlayNext"]:YES;
-    if(autoNext&&self.episodeIndex+1<self.episodes.count){self.playbackWantsPlayback=YES;void (^prep)(MediaPlaybackViewController *)=^(MediaPlaybackViewController *o){o.pendingQualitySeekTime=nil;o.pendingPlaybackSeekTime=nil;o.pendingQualityRestorePlaybackState=NO;o.isAutoAdvancingEpisode=YES;o.playbackWantsPlayback=YES;[o activateBackgroundAudioSessionIfNeeded];[o beginBackgroundAutoAdvanceTaskIfNeeded];NSInteger previousEpisode=o.episodeIndex;o.episodeIndex++;o.stallRecoveryAttempts=0;[o resetAutomaticFallbackLines];o.pendingResolutionReason=@"auto_advance";[o updateEpisodeTitle];o.status.text=@"本集已结束 · 正在加载下一集";o.status.accessibilityLabel=o.status.text;[RuntimeDiagnostics.shared recordEvent:@"playback_auto_advance" category:@"playback" fields:@{@"correlation_id":o.diagnosticTraceID?:@"",@"line_index":@(o.lineIndex),@"from_episode_index":@(previousEpisode),@"to_episode_index":@(o.episodeIndex)}];};__weak typeof(self) weakSelf=self;if([self presentFullscreenAutoNextCountdownIfPossibleWithConfirm:^{MediaPlaybackViewController *o=weakSelf;if(!o)return;prep(o);[o resolveAndPlay];}]){self.status.text=@"本集已结束 · 即将播放下一集";self.status.accessibilityLabel=self.status.text;return;}prep(self);[self resolveAndPlay];return;}
+    BOOL obscuredByTop=self.navigationController&&self.navigationController.topViewController&&self.navigationController.topViewController!=(self.embeddedMode?self.parentViewController:self);
+    if(autoNext&&!self.playbackSuspendedForVisibility&&!obscuredByTop&&self.episodeIndex+1<self.episodes.count){self.playbackWantsPlayback=YES;NSUInteger gen=self.generation;NSInteger line=self.lineIndex,ep=self.episodeIndex;void (^prep)(MediaPlaybackViewController *)=^(MediaPlaybackViewController *o){o.pendingQualitySeekTime=nil;o.pendingPlaybackSeekTime=nil;o.pendingQualityRestorePlaybackState=NO;o.isAutoAdvancingEpisode=YES;o.playbackWantsPlayback=YES;[o activateBackgroundAudioSessionIfNeeded];[o beginBackgroundAutoAdvanceTaskIfNeeded];NSInteger previousEpisode=o.episodeIndex;o.episodeIndex++;o.stallRecoveryAttempts=0;[o resetAutomaticFallbackLines];o.pendingResolutionReason=@"auto_advance";[o updateEpisodeTitle];o.status.text=@"本集已结束 · 正在加载下一集";o.status.accessibilityLabel=o.status.text;[RuntimeDiagnostics.shared recordEvent:@"playback_auto_advance" category:@"playback" fields:@{@"correlation_id":o.diagnosticTraceID?:@"",@"line_index":@(o.lineIndex),@"from_episode_index":@(previousEpisode),@"to_episode_index":@(o.episodeIndex)}];};__weak typeof(self) weakSelf=self;if([self presentFullscreenAutoNextCountdownIfPossibleWithConfirm:^{MediaPlaybackViewController *o=weakSelf;if(!o||o.generation!=gen||o.lineIndex!=line||o.episodeIndex!=ep)return;prep(o);[o resolveAndPlay];}]){self.status.text=@"本集已结束 · 即将播放下一集";self.status.accessibilityLabel=self.status.text;return;}prep(self);[self resolveAndPlay];return;}
     [self endBackgroundAutoAdvanceTaskIfNeeded];
     self.status.text=@"播放完成";self.status.accessibilityLabel=self.status.text;[self refreshCicadaControls];
 }
@@ -2619,6 +2613,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     [self persistPlaybackProgress];self.lineIndex=sender.tag;NSArray *newEpisodes=self.episodes;NSInteger matched=-1;
     for(NSUInteger index=0;index<newEpisodes.count;index++){NSDictionary *candidate=newEpisodes[index];if(oldID.length&&[[candidate[@"id"] description] isEqual:oldID]){matched=index;break;}}
     if(matched<0&&oldName.length)for(NSUInteger index=0;index<newEpisodes.count;index++){NSString *name=[[newEpisodes[index][@"name"] description] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if([name localizedCaseInsensitiveCompare:oldName]==NSOrderedSame){matched=index;break;}}
+    if(matched<0&&oldName.length){NSArray<NSString *> *pats=@[@"(?i)s\\d+\\s*e\\s*0*(\\d{1,4})",@"(?i)(?:第\\s*)?0*(\\d{1,4})\\s*(?:集|话|期)",@"(?i)(?:episode|ep)\\s*0*(\\d{1,4})",@"^\\s*0*(\\d{1,4})\\s*$"];NSString *(^epNum)(NSString *)=^(NSString *t){for(NSString *p in pats){NSTextCheckingResult *m=[[NSRegularExpression regularExpressionWithPattern:p options:0 error:NULL] firstMatchInString:t options:0 range:NSMakeRange(0,t.length)];if(m.numberOfRanges>1)return [NSString stringWithFormat:@"%ld",(long)[[t substringWithRange:[m rangeAtIndex:1]] integerValue]];}return @"";};NSString *want=epNum(oldName);if(want.length)for(NSUInteger index=0;index<newEpisodes.count;index++){NSString *cn=[[newEpisodes[index][@"name"] description] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if([epNum(cn) isEqualToString:want]){matched=(NSInteger)index;break;}}}
     BOOL exactMatch=matched>=0;
     if(!exactMatch){self.episodeIndex=-1;self.result=nil;self.pendingQualitySeekTime=nil;self.pendingPlaybackSeekTime=nil;self.pendingQualityRestorePlaybackState=NO;self.generation++;[self.client cancel];[self.hedgedClient cancel];self.hedgedClient=nil;if(self.resolving){self.resolving=NO;}[self clearCurrentPlayerItem];[self resetAutomaticFallbackLines];[self buildLines];[self updateEpisodeTitle];[self.spinner stopAnimating];self.status.text=@"线路已切换 · 未能按名称确认分集（无法确认对应分集），请点选集重新选择";self.status.accessibilityLabel=self.status.text;[self setRetryAvailable:NO];return;}
     NSTimeInterval current=[self activeEngineCurrentPosition];BOOL wasPlaying=[self isCicadaEngineActive]?self.cicadaAdapter.state==MediaPlaybackCicadaAdapterStatePlaying:self.player.timeControlStatus==AVPlayerTimeControlStatusPlaying;if(isfinite(current)&&current>=0){self.pendingQualitySeekTime=@(MAX(0,current));self.pendingQualityWasPlaying=wasPlaying;self.pendingQualityRestorePlaybackState=YES;}else{self.pendingQualitySeekTime=nil;self.pendingQualityRestorePlaybackState=NO;}self.episodeIndex=matched;[self resetAutomaticFallbackLines];

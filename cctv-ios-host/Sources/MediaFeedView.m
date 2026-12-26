@@ -12,8 +12,9 @@ static NSArray *MediaFeedItems(NSDictionary *section) { return [section[@"items"
 static void MediaFeedLoadPosterWithRetry(NSString *url, UIImageView *imageView, NSUInteger retriesRemaining) {
     if(!url.length||!imageView)return;
     __weak UIImageView *weakImageView=imageView;
+    __block BOOL synchronous=YES;
     [HostImageLoader.shared loadPosterURL:url intoImageView:imageView completion:^(BOOL succeeded,NSTimeInterval retryAfter){
-        if(succeeded && weakImageView.window && !UIAccessibilityIsReduceMotionEnabled()){
+        if(succeeded && !synchronous && weakImageView.window && !UIAccessibilityIsReduceMotionEnabled()){
             CATransition *fade=[CATransition animation];fade.type=kCATransitionFade;fade.duration=.18;
             [weakImageView.layer addAnimation:fade forKey:@"posterFade"];
         }
@@ -25,6 +26,7 @@ static void MediaFeedLoadPosterWithRetry(NSString *url, UIImageView *imageView, 
             MediaFeedLoadPosterWithRetry(url,current,retriesRemaining-1);
         });
     }];
+    synchronous=NO;
 }
 
 static NSString *FeedLibraryKey(NSString *source,NSString *provider,NSString *item) {
@@ -69,7 +71,7 @@ static NSString *FeedItemKey(NSDictionary *section,NSDictionary *item) {
         self.isAccessibilityElement=YES;self.accessibilityTraits=UIAccessibilityTraitButton;
     }return self;
 }
-- (void)prepareForReuse {[super prepareForReuse];self.transform=CGAffineTransformIdentity;self.poster.alpha=1.0;self.poster.accessibilityIdentifier=nil;self.poster.image=nil;self.nameLabel.text=nil;self.detailLabel.text=nil;self.badgeLabel.text=nil;self.accessibilityLabel=nil;self.accessibilityIdentifier=nil;}
+- (void)prepareForReuse {[super prepareForReuse];self.transform=CGAffineTransformIdentity;self.poster.alpha=1.0;[self.poster.layer removeAnimationForKey:@"posterFade"];self.poster.accessibilityIdentifier=nil;self.poster.image=nil;self.heart.hidden=YES;self.watched=0;self.nameLabel.text=nil;self.detailLabel.text=nil;self.badgeLabel.text=nil;self.accessibilityLabel=nil;self.accessibilityIdentifier=nil;}
 - (void)setHighlighted:(BOOL)highlighted {
     [super setHighlighted:highlighted];
     if(UIAccessibilityIsReduceMotionEnabled()){
@@ -232,11 +234,11 @@ static NSString *FeedItemKey(NSDictionary *section,NSDictionary *item) {
     self.clipsToBounds=YES;self.contentView.backgroundColor=HostBackground();self.poster=[HostCinemaArtworkView new];self.poster.clipsToBounds=YES;self.poster.contentMode=UIViewContentModeScaleAspectFill;[self.contentView addSubview:self.poster];
     self.fade=[CAGradientLayer layer];self.fade.colors=@[(id)UIColor.clearColor.CGColor,(id)[UIColor colorWithWhite:0 alpha:.55].CGColor,(id)[UIColor colorWithWhite:0 alpha:.9].CGColor];self.fade.locations=@[@0,@.54,@1];[self.contentView.layer addSublayer:self.fade];
     self.heroBadgeLabel=[UILabel new];self.heroBadgeLabel.font=HostRoundedFont(12,UIFontWeightBold,UIFontTextStyleCaption2);self.heroBadgeLabel.adjustsFontForContentSizeCategory=YES;self.heroBadgeLabel.textColor=HostOnAccent();self.heroBadgeLabel.backgroundColor=[HostAccent() colorWithAlphaComponent:0.94];self.heroBadgeLabel.textAlignment=NSTextAlignmentCenter;self.heroBadgeLabel.layer.cornerRadius=10;self.heroBadgeLabel.layer.cornerCurve=kCACornerCurveContinuous;self.heroBadgeLabel.clipsToBounds=YES;self.heroBadgeLabel.accessibilityIdentifier=@"media-hero-badge";[self.contentView addSubview:self.heroBadgeLabel];
-    self.playHintPillGlass=HostMakeLiquidGlassView(YES,NO,[UIColor colorWithWhite:0.06 alpha:0.52],14.0);self.playHintPillGlass.userInteractionEnabled=NO;self.playHintPillGlass.layer.borderWidth=UIAccessibilityDarkerSystemColorsEnabled()?1.25:0.65;self.playHintPillGlass.layer.borderColor=[UIColor colorWithWhite:1.0 alpha:UIAccessibilityDarkerSystemColorsEnabled()?0.42:0.22].CGColor;[self.contentView addSubview:self.playHintPillGlass];self.playHintPill=[UILabel new];self.playHintPill.text=@"查看详情";self.playHintPill.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];self.playHintPill.textColor=UIColor.whiteColor;self.playHintPill.backgroundColor=UIColor.clearColor;self.playHintPill.textAlignment=NSTextAlignmentCenter;self.playHintPill.accessibilityIdentifier=@"media-hero-play-pill";[self.contentView addSubview:self.playHintPill];
+    self.playHintPillGlass=HostMakeLiquidGlassView(YES,NO,[UIColor colorWithWhite:0.06 alpha:0.52],14.0);self.playHintPillGlass.userInteractionEnabled=NO;self.playHintPillGlass.layer.borderWidth=UIAccessibilityDarkerSystemColorsEnabled()?1.25:0.65;self.playHintPillGlass.layer.borderColor=[UIColor colorWithWhite:1.0 alpha:UIAccessibilityDarkerSystemColorsEnabled()?0.42:0.22].CGColor;[self.contentView addSubview:self.playHintPillGlass];self.playHintPill=[UILabel new];self.playHintPill.text=@"查看详情";self.playHintPill.font=HostRoundedFont(12,UIFontWeightSemibold,UIFontTextStyleCaption1);self.playHintPill.adjustsFontForContentSizeCategory=YES;self.playHintPill.textColor=UIColor.whiteColor;self.playHintPill.backgroundColor=UIColor.clearColor;self.playHintPill.textAlignment=NSTextAlignmentCenter;self.playHintPill.accessibilityIdentifier=@"media-hero-play-pill";[self.contentView addSubview:self.playHintPill];
     self.nameLabel=[UILabel new];self.nameLabel.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle1] scaledFontForFont:[UIFont systemFontOfSize:27 weight:UIFontWeightBold]];self.nameLabel.adjustsFontForContentSizeCategory=YES;self.nameLabel.textColor=UIColor.whiteColor;self.nameLabel.numberOfLines=2;self.nameLabel.layer.shadowColor=UIColor.blackColor.CGColor;self.nameLabel.layer.shadowOpacity=0.58;self.nameLabel.layer.shadowRadius=6.0;self.nameLabel.layer.shadowOffset=CGSizeMake(0,2);[self.contentView addSubview:self.nameLabel];
     self.detailLabel=[UILabel new];self.detailLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];self.detailLabel.adjustsFontForContentSizeCategory=YES;self.detailLabel.textColor=[UIColor.whiteColor colorWithAlphaComponent:.86];self.detailLabel.numberOfLines=1;self.detailLabel.lineBreakMode=NSLineBreakByTruncatingTail;self.detailLabel.layer.shadowColor=UIColor.blackColor.CGColor;self.detailLabel.layer.shadowOpacity=0.48;self.detailLabel.layer.shadowRadius=4.0;self.detailLabel.layer.shadowOffset=CGSizeMake(0,1);[self.contentView addSubview:self.detailLabel];
     self.pages=[UIPageControl new];self.pages.currentPageIndicatorTintColor=HostAccent();self.pages.pageIndicatorTintColor=[UIColor.whiteColor colorWithAlphaComponent:.48];self.pages.preferredCurrentPageIndicatorImage=[UIImage systemImageNamed:@"capsule.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightBold]];self.pages.hidesForSinglePage=YES;[self.pages addTarget:self action:@selector(pageChanged) forControlEvents:UIControlEventValueChanged];[self.contentView addSubview:self.pages];
-    UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(selectCurrent)];tap.delegate=self;tap.cancelsTouchesInView=NO;[self.contentView addGestureRecognizer:tap];for(NSNumber *direction in @[@(UISwipeGestureRecognizerDirectionLeft),@(UISwipeGestureRecognizerDirectionRight)]){UISwipeGestureRecognizer *swipe=[[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(swiped:)];swipe.direction=direction.unsignedIntegerValue;[self.contentView addGestureRecognizer:swipe];}
+    UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(selectCurrent)];tap.delegate=self;tap.cancelsTouchesInView=NO;[self.contentView addGestureRecognizer:tap];for(NSNumber *direction in @[@(UISwipeGestureRecognizerDirectionLeft),@(UISwipeGestureRecognizerDirectionRight)]){UISwipeGestureRecognizer *swipe=[[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(swiped:)];swipe.direction=direction.unsignedIntegerValue;[self.contentView addGestureRecognizer:swipe];[tap requireGestureRecognizerToFail:swipe];}
     self.isAccessibilityElement=YES;self.accessibilityIdentifier=@"media-home-banner";self.accessibilityTraits=UIAccessibilityTraitButton;self.accessibilityCustomActions=@[[[UIAccessibilityCustomAction alloc] initWithName:@"下一部" target:self selector:@selector(accessibilityNext)],[[UIAccessibilityCustomAction alloc] initWithName:@"上一部" target:self selector:@selector(accessibilityPrevious)]];
     for(NSString *name in @[UIApplicationDidBecomeActiveNotification,UIApplicationWillResignActiveNotification,UIAccessibilityReduceMotionStatusDidChangeNotification,UIAccessibilityVoiceOverStatusDidChangeNotification])[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(environmentChanged:) name:name object:nil];
 }return self;}
@@ -281,7 +283,7 @@ static NSString *FeedItemKey(NSDictionary *section,NSDictionary *item) {
     if(!self.items.count)return;NSDictionary *item=self.items[self.page];NSString *poster=MediaFeedString(item[@"banner"]);if(!poster.length)poster=MediaFeedString(item[@"poster"]);
     if(!poster.length||![self.poster.accessibilityIdentifier isEqualToString:poster]||!self.poster.image){
         self.poster.accessibilityIdentifier=nil;self.poster.image=nil;
-        if(poster.length)MediaFeedLoadPosterWithRetry(poster,self.poster,1);else{self.poster.image=[UIImage systemImageNamed:@"film"];self.poster.tintColor=HostSecondaryText();}
+        if(poster.length){self.poster.contentMode=UIViewContentModeScaleAspectFill;MediaFeedLoadPosterWithRetry(poster,self.poster,1);}else{self.poster.contentMode=UIViewContentModeCenter;self.poster.image=[UIImage systemImageNamed:@"film"];self.poster.tintColor=HostSecondaryText();}
     }
     void (^labels)(void)=^{self.nameLabel.text=MediaFeedString(item[@"name"]);NSString *remarks=MediaFeedString(item[@"remarks"]);NSString *heroSub=MediaFeedString(item[@"feedSubtitle"]);if(!heroSub.length||[heroSub isEqualToString:remarks]){NSMutableArray<NSString *> *meta=[NSMutableArray array];for(NSString *k in @[@"type",@"year",@"area"]){NSString *v=MediaFeedString(item[k]);if(v.length&&![v isEqualToString:remarks])[meta addObject:v];}heroSub=meta.count?[meta componentsJoinedByString:@" · "]:@"精选热播 · 点按查看详情";}self.detailLabel.text=heroSub;self.heroBadgeLabel.text=[NSString stringWithFormat:@"  %@  ",remarks.length?remarks:@"精选热播"];self.pages.currentPage=(NSInteger)self.page;self.accessibilityLabel=[NSString stringWithFormat:@"%@，%@，第 %lu 页，共 %lu 页",self.nameLabel.text,self.detailLabel.text,(unsigned long)self.page+1,(unsigned long)self.items.count];};
     if(animated&&!UIAccessibilityIsReduceMotionEnabled()){self.poster.transform=CGAffineTransformMakeScale(1.03,1.03);[UIView transitionWithView:self.contentView duration:.28 options:UIViewAnimationOptionTransitionCrossDissolve|UIViewAnimationOptionAllowAnimatedContent animations:^{labels();self.poster.transform=CGAffineTransformIdentity;} completion:nil];}else labels();[self setNeedsLayout];
@@ -333,6 +335,7 @@ static NSString *FeedItemKey(NSDictionary *section,NSDictionary *item) {
 @property(nonatomic) NSUInteger renderSerial;
 @property(nonatomic) NSUInteger configuredRenderSerial;
 @property(nonatomic) NSUInteger visibleRenderSerial;
+@property(nonatomic) BOOL hasPerformedInitialReload;
 - (NSDictionary *)diagnosticFieldsForIndexPath:(NSIndexPath *)indexPath;
 - (UICollectionViewCell *)configuredCellAtIndexPath:(NSIndexPath *)indexPath;
 - (NSCollectionLayoutSection *)layoutForSection:(NSInteger)index environment:(id<NSCollectionLayoutEnvironment>)environment;
@@ -355,7 +358,7 @@ static NSString *FeedItemKey(NSDictionary *section,NSDictionary *item) {
     else if([kind isEqual:@"status"]){NSCollectionLayoutSize *size=[NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1] heightDimension:[NSCollectionLayoutDimension estimatedDimension:170]];NSCollectionLayoutItem *item=[NSCollectionLayoutItem itemWithLayoutSize:size];section=[NSCollectionLayoutSection sectionWithGroup:[NSCollectionLayoutGroup verticalGroupWithLayoutSize:size subitems:@[item]]];section.contentInsets=NSDirectionalEdgeInsetsMake(8,14,12,14);}
     else {
         BOOL grid=[kind isEqual:@"grid"];NSInteger preferred=[NSUserDefaults.standardUserDefaults integerForKey:@"cctv.mediaGridColumns.v1"];NSInteger columns=large?(width<500?1:2):(preferred>=2&&preferred<=4?preferred:MIN(6,MAX(3,(NSInteger)floor(width/155))));CGFloat cardWidth=grid?floor((width-28-(columns-1)*10)/columns):floor((width-28)/2.5);if(large&&!grid)cardWidth=floor((width-28)/1.6);cardWidth=MAX(44,cardWidth);
-        CGFloat title=ceil([UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline].lineHeight)*2,detail=ceil([UIFont preferredFontForTextStyle:UIFontTextStyleCaption1].lineHeight);CGFloat height=ceil(cardWidth*1.5)+title+detail+12;
+        CGFloat title=ceil(HostRoundedFont(16,UIFontWeightSemibold,UIFontTextStyleSubheadline).lineHeight)*2,detail=ceil([UIFont preferredFontForTextStyle:UIFontTextStyleCaption1].lineHeight);CGFloat height=ceil(cardWidth*1.5)+title+detail+12;
         NSCollectionLayoutSize *itemSize=[NSCollectionLayoutSize sizeWithWidthDimension:grid?[NSCollectionLayoutDimension fractionalWidthDimension:1.0/columns]:[NSCollectionLayoutDimension absoluteDimension:cardWidth] heightDimension:[NSCollectionLayoutDimension absoluteDimension:height]];NSCollectionLayoutItem *item=[NSCollectionLayoutItem itemWithLayoutSize:itemSize];
         NSCollectionLayoutSize *groupSize=[NSCollectionLayoutSize sizeWithWidthDimension:grid?[NSCollectionLayoutDimension fractionalWidthDimension:1]:[NSCollectionLayoutDimension absoluteDimension:cardWidth] heightDimension:[NSCollectionLayoutDimension absoluteDimension:height]];
         NSCollectionLayoutGroup *group=grid?[NSCollectionLayoutGroup horizontalGroupWithLayoutSize:groupSize subitem:item count:columns]:[NSCollectionLayoutGroup verticalGroupWithLayoutSize:groupSize subitems:@[item]];group.interItemSpacing=[NSCollectionLayoutSpacing fixedSpacing:10];section=[NSCollectionLayoutSection sectionWithGroup:group];section.interGroupSpacing=grid?16:10;section.contentInsets=NSDirectionalEdgeInsetsMake(0,14,22,14);if(!grid)section.orthogonalScrollingBehavior=UICollectionLayoutSectionOrthogonalScrollingBehaviorContinuous;
@@ -404,13 +407,14 @@ static NSString *FeedItemKey(NSDictionary *section,NSDictionary *item) {
     // Querying UICollectionView.numberOfSections here asks its data source (self)
     // for the count. On a collection-view subclass that can reenter reloadData
     // while UIKit is resolving an update, so compare our last rendered snapshot.
-    BOOL sameStructure=previous.count==self.sections.count;
+    BOOL sameStructure=self.hasPerformedInitialReload&&previous.count==self.sections.count;
     NSMutableIndexSet *changed=[NSMutableIndexSet indexSet];
     for(NSUInteger index=0;sameStructure&&index<previous.count;index++){
         NSDictionary *before=previous[index],*after=self.sections[index];
         for(NSString *key in @[@"id",@"kind",@"sourceID",@"providerID"]){
             if(![MediaFeedString(before[key]) isEqual:MediaFeedString(after[key])]){sameStructure=NO;break;}
         }
+        if(sameStructure&&(MediaFeedString(before[@"title"]).length>0)!=(MediaFeedString(after[@"title"]).length>0))sameStructure=NO;
         if(![before isEqual:after])[changed addIndex:index];
     }
     if(sameStructure&&!changed.count&&self.window&&!self.hasUncommittedUpdates){
@@ -425,11 +429,11 @@ static NSString *FeedItemKey(NSDictionary *section,NSDictionary *item) {
     [super reloadData];
 }
 - (void)reloadAppearance {
-    self.backgroundColor=HostBackground();
+    self.backgroundColor=self.backgroundView?UIColor.clearColor:HostBackground();
     [self.collectionViewLayout invalidateLayout];
     [super reloadData];
 }
-- (NSInteger)numberOfSectionsInCollectionView:(UICollectionView *)collectionView {return self.sections.count;}
+- (NSInteger)numberOfSectionsInCollectionView:(UICollectionView *)collectionView {self.hasPerformedInitialReload=YES;return self.sections.count;}
 - (NSInteger)collectionView:(UICollectionView *)collectionView numberOfItemsInSection:(NSInteger)section {NSDictionary *definition=[self sectionAt:section];NSString *kind=MediaFeedString(definition[@"kind"]);if([kind isEqual:@"hero"]||[kind isEqual:@"status"])return 1;if([kind isEqual:@"skeleton"])return 6;return MediaFeedItems(definition).count;}
 - (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView cellForItemAtIndexPath:(NSIndexPath *)indexPath {
     BOOL first=self.configuredRenderSerial!=self.renderSerial;NSDictionary *fields=first?[self diagnosticFieldsForIndexPath:indexPath]:nil;
@@ -562,5 +566,5 @@ static NSString *FeedItemKey(NSDictionary *section,NSDictionary *item) {
     if(!decelerate&&self.onScrollEnd)self.onScrollEnd(scrollView);
 }
 - (void)layoutSubviews {[super layoutSubviews];CGFloat width=CGRectGetWidth(self.bounds);if(width>0&&fabs(width-self.lastLayoutWidth)>.5){self.lastLayoutWidth=width;[self.collectionViewLayout invalidateLayout];}for(UICollectionViewCell *cell in self.visibleCells)if([cell isKindOfClass:MediaFeedHeroCell.class])[(MediaFeedHeroCell *)cell updateTimer];}
-- (void)traitCollectionDidChange:(UITraitCollection *)previous {[super traitCollectionDidChange:previous];if(![previous.preferredContentSizeCategory isEqual:self.traitCollection.preferredContentSizeCategory])[self.collectionViewLayout invalidateLayout];if([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previous]){self.backgroundColor=HostBackground();[super reloadData];}}
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {[super traitCollectionDidChange:previous];if(![previous.preferredContentSizeCategory isEqual:self.traitCollection.preferredContentSizeCategory])[self.collectionViewLayout invalidateLayout];if([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previous]){self.backgroundColor=self.backgroundView?UIColor.clearColor:HostBackground();[super reloadData];}}
 @end

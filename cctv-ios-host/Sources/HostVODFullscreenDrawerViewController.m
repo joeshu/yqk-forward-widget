@@ -121,7 +121,9 @@
         [panelContainer.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:kHostSpaceMD],
         [panelContainer.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-kHostSpaceMD],
         [panelContainer.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-kHostSpaceMD],
-        [panelContainer.widthAnchor constraintEqualToConstant:320.0],
+        [panelContainer.widthAnchor constraintLessThanOrEqualToConstant:320.0],
+        [panelContainer.widthAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.widthAnchor multiplier:0.82],
+        ({ NSLayoutConstraint *prefW = [panelContainer.widthAnchor constraintEqualToConstant:320.0]; prefW.priority = UILayoutPriorityDefaultHigh; prefW; }),
 
         [glass.topAnchor constraintEqualToAnchor:panelContainer.topAnchor],
         [glass.bottomAnchor constraintEqualToAnchor:panelContainer.bottomAnchor],

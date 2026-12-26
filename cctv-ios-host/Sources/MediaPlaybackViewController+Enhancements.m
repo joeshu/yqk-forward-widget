@@ -21,6 +21,28 @@ static const void *kHostInlineStatsObserverKey = &kHostInlineStatsObserverKey;
 static const void *kHostMutedStateKey = &kHostMutedStateKey;
 static const void *kHostLastRemoteProgressReportKey = &kHostLastRemoteProgressReportKey;
 
+@interface CCTVPhotoSaveTrampoline : NSObject
+@property(nonatomic, weak) id owner;
+- (void)savedImage:(UIImage *)image didFinishSavingWithError:(NSError *)error contextInfo:(void *)contextInfo;
+@end
+@implementation CCTVPhotoSaveTrampoline
+- (void)savedImage:(UIImage *)image didFinishSavingWithError:(NSError *)error contextInfo:(void *)contextInfo {
+    __unused id released = contextInfo ? CFBridgingRelease(contextInfo) : nil;
+    id owner = self.owner;
+    if (!owner) return;
+    NSString *msg = error ? @"保存相册失败，请检查相册权限" : @"截图已保存到相册";
+    dispatch_async(dispatch_get_main_queue(), ^{
+        SEL s = NSSelectorFromString(@"showGestureFeedback:");
+        if ([owner respondsToSelector:s]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+            [owner performSelector:s withObject:msg];
+#pragma clang diagnostic pop
+        }
+    });
+}
+@end
+
 static inline id _Nullable EnhGetValue(id obj, NSString *key) {
     if (!obj || !key.length) return nil;
     SEL sel = NSSelectorFromString(key);
@@ -245,11 +267,24 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
     }
 }
 
+static const void *kHostPreviewGenKey = &kHostPreviewGenKey;
+static const void *kHostPreviewAssetKey = &kHostPreviewAssetKey;
+static const void *kHostPreviewSeqKey = &kHostPreviewSeqKey;
+
+- (void)teardownEnhancements {
+    NSTimer *timer = objc_getAssociatedObject(self, kHostInlineStatsTimerKey);
+    [timer invalidate];
+    objc_setAssociatedObject(self, kHostInlineStatsTimerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    AVAssetImageGenerator *gen = objc_getAssociatedObject(self, kHostPreviewGenKey);
+    [gen cancelAllCGImageGeneration];
+    objc_setAssociatedObject(self, kHostPreviewGenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, kHostPreviewAssetKey, nil, OBJC_ASSOCIATION_ASSIGN);
+}
+
 - (void)toggleInlineStatsHUD {
     BOOL next = ![NSUserDefaults.standardUserDefaults boolForKey:MediaPlaybackStatsHUDPreferenceKey];
     [NSUserDefaults.standardUserDefaults setBool:next forKey:MediaPlaybackStatsHUDPreferenceKey];
     [NSNotificationCenter.defaultCenter postNotificationName:MediaPlaybackStatsHUDPreferenceDidChangeNotification object:nil];
-    [self refreshInlineStatsHUD];
 }
 
 - (void)setMuteEnabledForEnhancements:(BOOL)muted {
@@ -385,15 +420,31 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
         AVPlayer *player = EnhGetValue(o, @"player");
         AVAsset *asset = player.currentItem.asset;
         if (!asset) { completion(nil); return; }
-        AVAssetImageGenerator *gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
-        gen.appliesPreferredTrackTransform = YES;
-        gen.maximumSize = CGSizeMake(320, 180);
-        gen.requestedTimeToleranceBefore = CMTimeMakeWithSeconds(2.0, 600);
-        gen.requestedTimeToleranceAfter = CMTimeMakeWithSeconds(2.0, 600);
+        AVAsset *cachedAsset = objc_getAssociatedObject(o, kHostPreviewAssetKey);
+        AVAssetImageGenerator *gen = objc_getAssociatedObject(o, kHostPreviewGenKey);
+        if (!gen || cachedAsset != asset) {
+            [gen cancelAllCGImageGeneration];
+            gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
+            gen.appliesPreferredTrackTransform = YES;
+            gen.maximumSize = CGSizeMake(320, 180);
+            gen.requestedTimeToleranceBefore = CMTimeMakeWithSeconds(2.0, 600);
+            gen.requestedTimeToleranceAfter = CMTimeMakeWithSeconds(2.0, 600);
+            objc_setAssociatedObject(o, kHostPreviewAssetKey, asset, OBJC_ASSOCIATION_ASSIGN);
+            objc_setAssociatedObject(o, kHostPreviewGenKey, gen, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        } else {
+            [gen cancelAllCGImageGeneration];
+        }
+        NSUInteger seq = [objc_getAssociatedObject(o, kHostPreviewSeqKey) unsignedIntegerValue] + 1;
+        objc_setAssociatedObject(o, kHostPreviewSeqKey, @(seq), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         CMTime cmTime = CMTimeMakeWithSeconds(MAX(0, targetTime), 600);
         [gen generateCGImagesAsynchronouslyForTimes:@[[NSValue valueWithCMTime:cmTime]] completionHandler:^(CMTime rt, CGImageRef img, CMTime at, AVAssetImageGeneratorResult result, NSError *err) {
+            if (result == AVAssetImageGeneratorCancelled) return;
             UIImage *uiImg = (result == AVAssetImageGeneratorSucceeded && img) ? [UIImage imageWithCGImage:img] : nil;
-            dispatch_async(dispatch_get_main_queue(), ^{ completion(uiImg); });
+            dispatch_async(dispatch_get_main_queue(), ^{
+                MediaPlaybackViewController *owner = weakSelf;
+                if (!owner || [objc_getAssociatedObject(owner, kHostPreviewSeqKey) unsignedIntegerValue] != seq) return;
+                completion(uiImg);
+            });
         }];
     };
     host.onToggleMute = ^{
@@ -436,8 +487,7 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
             drawer.onSelectEpisode = ^(NSInteger idx) {
                 MediaPlaybackViewController *owner = weakSelf;
                 if (!owner) return;
-                EnhSetValue(owner, @"episodeIndex", @(idx));
-                [owner resolveAndPlay];
+                [owner selectEpisodeAtIndex:idx];
             };
             drawer.onSelectLine = ^(NSInteger idx) {
                 MediaPlaybackViewController *owner = weakSelf;
@@ -618,75 +668,86 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
             break;
         }
     }
+    BOOL newlyAttached = NO;
     if (!videoOutput) {
         videoOutput = [[AVPlayerItemVideoOutput alloc] initWithPixelBufferAttributes:@{
             (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)
         }];
         [item addOutput:videoOutput];
+        newlyAttached = YES;
     }
-    CMTime currentTime = [item currentTime];
-    if (CMTIME_IS_NUMERIC(currentTime)) {
-        CVPixelBufferRef pixelBuffer = [videoOutput copyPixelBufferForItemTime:currentTime itemTimeForDisplay:NULL];
-        if (pixelBuffer) {
-            UIImage *img = nil;
-            if (CVPixelBufferLockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly) == kCVReturnSuccess) {
-                void *baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer);
-                size_t bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer);
-                size_t width = CVPixelBufferGetWidth(pixelBuffer);
-                size_t height = CVPixelBufferGetHeight(pixelBuffer);
-                if (baseAddress && width > 0 && height > 0) {
-                    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-                    CGContextRef cgCtx = CGBitmapContextCreate(baseAddress, width, height, 8, bytesPerRow, colorSpace, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
-                    if (cgCtx) {
-                        CGImageRef cgImage = CGBitmapContextCreateImage(cgCtx);
-                        if (cgImage) {
-                            img = [UIImage imageWithCGImage:cgImage];
-                            CGImageRelease(cgImage);
+    void (^readPixelBufferAndFallback)(BOOL) = ^(BOOL allowRetryTick) {
+        CMTime currentTime = [item currentTime];
+        if (CMTIME_IS_NUMERIC(currentTime)) {
+            CVPixelBufferRef pixelBuffer = [videoOutput copyPixelBufferForItemTime:currentTime itemTimeForDisplay:NULL];
+            if (pixelBuffer) {
+                UIImage *img = nil;
+                if (CVPixelBufferLockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly) == kCVReturnSuccess) {
+                    void *baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer);
+                    size_t bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer);
+                    size_t width = CVPixelBufferGetWidth(pixelBuffer);
+                    size_t height = CVPixelBufferGetHeight(pixelBuffer);
+                    if (baseAddress && width > 0 && height > 0) {
+                        CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+                        CGContextRef cgCtx = CGBitmapContextCreate(baseAddress, width, height, 8, bytesPerRow, colorSpace, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+                        if (cgCtx) {
+                            CGImageRef cgImage = CGBitmapContextCreateImage(cgCtx);
+                            if (cgImage) {
+                                img = [UIImage imageWithCGImage:cgImage];
+                                CGImageRelease(cgImage);
+                            }
+                            CGContextRelease(cgCtx);
                         }
-                        CGContextRelease(cgCtx);
+                        CGColorSpaceRelease(colorSpace);
                     }
-                    CGColorSpaceRelease(colorSpace);
+                    CVPixelBufferUnlockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
                 }
-                CVPixelBufferUnlockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
-            }
-            CVPixelBufferRelease(pixelBuffer);
-            if (img) {
-                completion(img, nil);
-                return;
+                CVPixelBufferRelease(pixelBuffer);
+                if (img) {
+                    completion(img, nil);
+                    return;
+                }
             }
         }
-    }
-    AVAsset *asset = item.asset;
-    if (!asset) {
-        completion(nil, [NSError errorWithDomain:@"CCTVHostScreenshot" code:-1002 userInfo:@{NSLocalizedDescriptionKey: @"当前画面暂不可截取，请稍候重试"}]);
-        return;
-    }
-    AVAssetImageGenerator *gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
-    gen.appliesPreferredTrackTransform = YES;
-    gen.requestedTimeToleranceBefore = CMTimeMakeWithSeconds(1.0, 600);
-    gen.requestedTimeToleranceAfter = CMTimeMakeWithSeconds(1.0, 600);
-    CMTime target = CMTIME_IS_NUMERIC(currentTime) ? currentTime : kCMTimeZero;
-    __weak typeof(self) weakSelf = self;
-    [gen generateCGImagesAsynchronouslyForTimes:@[[NSValue valueWithCMTime:target]] completionHandler:^(CMTime rt, CGImageRef imgRef, CMTime at, AVAssetImageGeneratorResult result, NSError *err) {
-        UIImage *uiImg = (result == AVAssetImageGeneratorSucceeded && imgRef) ? [UIImage imageWithCGImage:imgRef] : nil;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            UIImage *finalImg = uiImg;
-            if (!finalImg) {
-                UIView *container = EnhGetValue(weakSelf, @"videoView");
-                if ([container isKindOfClass:UIView.class] && !container.hidden && CGRectGetWidth(container.bounds) > 10) {
-                    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:container.bounds];
-                    finalImg = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
-                        [container drawViewHierarchyInRect:container.bounds afterScreenUpdates:NO];
-                    }];
+        if (allowRetryTick) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.08 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                readPixelBufferAndFallback(NO);
+            });
+            return;
+        }
+        AVAsset *asset = item.asset;
+        if (!asset) {
+            completion(nil, [NSError errorWithDomain:@"CCTVHostScreenshot" code:-1002 userInfo:@{NSLocalizedDescriptionKey: @"当前画面暂不可截取，请稍候重试"}]);
+            return;
+        }
+        AVAssetImageGenerator *gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
+        gen.appliesPreferredTrackTransform = YES;
+        gen.requestedTimeToleranceBefore = CMTimeMakeWithSeconds(1.0, 600);
+        gen.requestedTimeToleranceAfter = CMTimeMakeWithSeconds(1.0, 600);
+        CMTime target = CMTIME_IS_NUMERIC(currentTime) ? currentTime : kCMTimeZero;
+        __weak typeof(self) weakSelf = self;
+        [gen generateCGImagesAsynchronouslyForTimes:@[[NSValue valueWithCMTime:target]] completionHandler:^(CMTime rt, CGImageRef imgRef, CMTime at, AVAssetImageGeneratorResult result, NSError *err) {
+            UIImage *uiImg = (result == AVAssetImageGeneratorSucceeded && imgRef) ? [UIImage imageWithCGImage:imgRef] : nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UIImage *finalImg = uiImg;
+                if (!finalImg) {
+                    UIView *container = EnhGetValue(weakSelf, @"videoView");
+                    if ([container isKindOfClass:UIView.class] && !container.hidden && CGRectGetWidth(container.bounds) > 10) {
+                        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:container.bounds];
+                        finalImg = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
+                            [container drawViewHierarchyInRect:container.bounds afterScreenUpdates:NO];
+                        }];
+                    }
                 }
-            }
-            if (finalImg) {
-                completion(finalImg, nil);
-            } else {
-                completion(nil, [NSError errorWithDomain:@"CCTVHostScreenshot" code:-1003 userInfo:@{NSLocalizedDescriptionKey: @"当前画面暂不可截取，请稍候重试"}]);
-            }
-        });
-    }];
+                if (finalImg) {
+                    completion(finalImg, nil);
+                } else {
+                    completion(nil, [NSError errorWithDomain:@"CCTVHostScreenshot" code:-1003 userInfo:@{NSLocalizedDescriptionKey: @"当前画面暂不可截取，请稍候重试"}]);
+                }
+            });
+        }];
+    };
+    readPixelBufferAndFallback(newlyAttached);
 }
 
 - (void)captureAndPresentScreenshotFromViewController:(UIViewController *)presenter {
@@ -702,7 +763,10 @@ static inline void EnhSetValue(id obj, NSString *key, id _Nullable val) {
             return;
         }
         HostGlassSheetAction *saveAction = [HostGlassSheetAction actionWithTitle:@"保存到相册" subtitle:@"将当前画面写入系统相册" value:nil icon:@"square.and.arrow.down" tint:nil destructive:NO selected:NO handler:^{
-            UIImageWriteToSavedPhotosAlbum(img, owner, @selector(enh_savedScreenshot:didFinishSavingWithError:contextInfo:), NULL);
+            CCTVPhotoSaveTrampoline *trampoline = [CCTVPhotoSaveTrampoline new];
+            trampoline.owner = weakSelf;
+            void *retained = (void *)CFBridgingRetain(trampoline);
+            UIImageWriteToSavedPhotosAlbum(img, trampoline, @selector(savedImage:didFinishSavingWithError:contextInfo:), retained);
         }];
         HostGlassSheetAction *shareAction = [HostGlassSheetAction actionWithTitle:@"分享截图" subtitle:@"通过系统分享面板发送或隔空投送" value:nil icon:@"square.and.arrow.up" tint:nil destructive:NO selected:NO handler:^{
             UIActivityViewController *av = [[UIActivityViewController alloc] initWithActivityItems:@[img] applicationActivities:nil];

@@ -24,10 +24,10 @@ static const NSUInteger MediaGlobalSearchMaximumResultsPerProvider = 20;
 static const NSUInteger MediaGlobalSearchMaximumConcurrentSources = 6;
 static const NSTimeInterval MediaGlobalSearchProviderCacheTTL = 600.0;
 
-static NSMutableDictionary<NSString *, NSDictionary *> *MediaGlobalSearchProviderCache(void) {
-    static NSMutableDictionary<NSString *, NSDictionary *> *cache = nil;
+static NSCache<NSString *, NSDictionary *> *MediaGlobalSearchProviderCache(void) {
+    static NSCache<NSString *, NSDictionary *> *cache = nil;
     static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{ cache = [NSMutableDictionary dictionary]; });
+    dispatch_once(&onceToken, ^{ cache = [NSCache new]; cache.countLimit = 64; });
     return cache;
 }
 
@@ -80,10 +80,6 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
 - (void)prepareForReuse {[super prepareForReuse];self.transform=CGAffineTransformIdentity;self.poster.image=nil;self.poster.accessibilityIdentifier=nil;self.searchEntry=nil;self.accessibilityLabel=nil;}
 - (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated {
     [super setHighlighted:highlighted animated:animated];
-    if(UIAccessibilityIsReduceMotionEnabled())return;
-    [UIView animateWithDuration:highlighted?0.10:0.24 delay:0 usingSpringWithDamping:0.76 initialSpringVelocity:0.25 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{
-        self.transform=highlighted?CGAffineTransformMakeScale(0.98,0.98):CGAffineTransformIdentity;
-    } completion:nil];
 }
 @end
 
@@ -262,7 +258,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
     self.navigationItem.rightBarButtonItem.title=@"搜索";self.navigationItem.rightBarButtonItem.action=@selector(submitSearch);
     [self updateSearchScopePresentation];
     if([self.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length)self.progressLabel.text=[self.progressLabel.text stringByAppendingString:@" · 点按搜索开始"];
-    [self updateFilters];[self.tableView reloadData];[self restoreOffset:CGPointMake(0,-self.tableView.adjustedContentInset.top)];
+    [self updateFilters];[self updateSearchBackdropState];[self.tableView reloadData];[self restoreOffset:CGPointMake(0,-self.tableView.adjustedContentInset.top)];
 }
 
 
@@ -273,22 +269,27 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
 
 - (void)updateSearchBackdropState {
     if(!self.sources.count){[self.searchSkeletonView stopAnimating];[self updateEmptyState];return;}
-    if(self.searching&&self.resultCount==0&&!self.rows.count){
+    if(self.searching&&self.resultCount==0&&self.completedCount==0){
         if(!self.searchSkeletonView){
             self.searchSkeletonView=[[HostSkeletonView alloc] initWithStyle:HostSkeletonStyleListRows];
             self.searchSkeletonView.accessibilityIdentifier=@"media-global-search-skeleton";
         }
         self.tableView.backgroundView=self.searchSkeletonView;
+        self.tableView.tableFooterView=nil;
         [self.searchSkeletonView startAnimating];
         return;
     }
     [self.searchSkeletonView stopAnimating];
     if(!self.searching&&self.keyword.length&&self.resultCount==0&&self.scheduledCount>0&&self.completedCount>=self.scheduledCount){
-        self.tableView.backgroundView=[HostEmptyStateView emptyStateViewWithTitle:@"未找到相关影片" subtitle:@"可尝试更换关键词或切换至「可用来源」扩大搜索范围" symbol:@"magnifyingglass"];
-        ((HostEmptyStateView *)self.tableView.backgroundView).accessibilityIdentifier=@"media-global-search-no-results";
+        HostEmptyStateView *empty=[HostEmptyStateView emptyStateViewWithTitle:@"未找到相关影片" subtitle:@"可尝试更换关键词或切换至「可用来源」扩大搜索范围" symbol:@"magnifyingglass"];
+        empty.accessibilityIdentifier=@"media-global-search-no-results";
+        empty.frame=CGRectMake(0,0,MAX(320,CGRectGetWidth(self.tableView.bounds)),220);
+        self.tableView.backgroundView=nil;
+        self.tableView.tableFooterView=empty;
         return;
     }
     self.tableView.backgroundView=nil;
+    if([self.tableView.tableFooterView.accessibilityIdentifier isEqualToString:@"media-global-search-no-results"])self.tableView.tableFooterView=nil;
 }
 
 - (void)viewDidLayoutSubviews {
@@ -408,7 +409,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
     if([query isEqual:self.keyword]){[self updateProgress];return;}
     if(self.searching)[self cancelSearch];else [self cancelJobsAndAdvanceGeneration];
     self.navigationItem.rightBarButtonItem.title=@"搜索";self.navigationItem.rightBarButtonItem.action=@selector(submitSearch);
-    if(!query.length){self.keyword=@"";self.resultCount=0;self.scheduledCount=0;self.completedCount=0;self.resultLimitReached=NO;[self.retrySections removeAllObjects];[self.rows removeAllObjects];self.selectedSourceSection=-1;self.selectedProvider=nil;[self.filterOffsets removeAllObjects];[self updateFilters];[self.tableView reloadData];}
+    if(!query.length){self.keyword=@"";self.resultCount=0;self.scheduledCount=0;self.completedCount=0;self.resultLimitReached=NO;[self.retrySections removeAllObjects];[self.rows removeAllObjects];self.selectedSourceSection=-1;self.selectedProvider=nil;[self.filterOffsets removeAllObjects];[self updateFilters];[self updateSearchBackdropState];[self.tableView reloadData];}
     self.progressLabel.text=query.length?@"关键词已修改 · 按搜索开始；下方为上次查询结果":@"请输入影片名称搜索";
 }
 
@@ -487,14 +488,14 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
             [NSUserDefaults.standardUserDefaults setObject:browse forKey:@"media.browseStates.v1"];
         }
         [NSNotificationCenter.defaultCenter postNotificationName:@"MediaGlobalSearchHistoryDidChange" object:nil userInfo:@{@"enabled":@(!enabled)}];
-        [owner showSearchHistory];
+        dispatch_async(dispatch_get_main_queue(), ^{ [owner showSearchHistory]; });
     }]];
     if(enabled&&self.searchHistory.count){
         [settingRows addObject:[HostGlassSheetAction actionWithTitle:@"清空搜索历史" subtitle:@"移除本机全部历史搜索词" value:nil icon:@"trash" tint:UIColor.systemRedColor destructive:YES selected:NO handler:^{
             MediaGlobalSearchViewController *owner=weakSelf;if(!owner)return;
             owner.searchHistory=@[];
             [NSUserDefaults.standardUserDefaults removeObjectForKey:@"media.globalSearchHistory.v1"];
-            [owner showSearchHistory];
+            dispatch_async(dispatch_get_main_queue(), ^{ [owner showSearchHistory]; });
         }]];
     }
     [sections addObject:[HostGlassSheetSection sectionWithTitle:@"隐私与历史" actions:settingRows]];
@@ -654,9 +655,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
     NSString *sourceID = [job.source[@"id"] isKindOfClass:NSString.class] ? job.source[@"id"] : @"";
     if (sourceID.length) {
         NSDictionary *cachedEntry = nil;
-        @synchronized(MediaGlobalSearchProviderCache()) {
-            cachedEntry = MediaGlobalSearchProviderCache()[sourceID];
-        }
+        cachedEntry = [MediaGlobalSearchProviderCache() objectForKey:sourceID];
         NSTimeInterval age = cachedEntry ? (CACurrentMediaTime() - [cachedEntry[@"at"] doubleValue]) : DBL_MAX;
         NSArray *cachedProviders = [cachedEntry[@"providers"] isKindOfClass:NSArray.class] ? cachedEntry[@"providers"] : nil;
         if ([cachedEntry[@"fingerprint"] isEqual:MediaSourceConnectionFingerprint(job.source)] && cachedProviders.count && age >= 0 && age < MediaGlobalSearchProviderCacheTTL) {
@@ -699,9 +698,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
             }
             if (!valid.count) { [page finishJob:job error:[NSError errorWithDomain:@"CCTVHostSearch" code:3 userInfo:@{NSLocalizedDescriptionKey:@"资源没有可搜索的影视站点。"}]]; return; }
             if (sourceID.length) {
-                @synchronized(MediaGlobalSearchProviderCache()) {
-                    MediaGlobalSearchProviderCache()[sourceID] = @{@"providers":[valid copy], @"at":@(CACurrentMediaTime()), @"fingerprint":MediaSourceConnectionFingerprint(job.source)};
-                }
+                [MediaGlobalSearchProviderCache() setObject:@{@"providers":[valid copy], @"at":@(CACurrentMediaTime()), @"fingerprint":MediaSourceConnectionFingerprint(job.source)} forKey:sourceID];
             }
             [page applyProviders:valid toJob:job];
         }];
@@ -906,7 +903,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
     NSUInteger active = self.jobs.count;
     NSUInteger queued = self.pendingSections.count;
     NSUInteger stations=0,finishedStations=0;
-    for(NSDictionary *row in self.rows)for(NSDictionary *station in [row[@"providerStates"] allValues]){stations++;if([@[@"搜索完成",@"无结果",@"来源失败",@"首批结果 · 可加载更多"] containsObject:station[@"state"]])finishedStations++;}
+    for(NSDictionary *row in self.rows)for(NSDictionary *station in [row[@"providerStates"] allValues]){stations++;if([@[@"搜索完成",@"无结果",@"来源失败",@"首批结果 · 可加载更多",@"还有更多结果",@"没有更多结果"] containsObject:station[@"state"]])finishedStations++;}
     NSString *mode = self.retrySections.count ? @"重试失败来源 · " : @"";
     self.progressLabel.text = [NSString stringWithFormat:@"%@已完成 %lu / %lu 个资源 · 同时搜索 %lu 个 · 排队 %lu 个 · 找到 %lu 条", mode, (unsigned long)self.completedCount, (unsigned long)denominator, (unsigned long)active, (unsigned long)queued, (unsigned long)self.resultCount];
     if(stations)self.progressLabel.text=[self.progressLabel.text stringByAppendingFormat:@" · 站点 %lu / %lu",(unsigned long)finishedStations,(unsigned long)stations];
@@ -917,9 +914,11 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
     if (section >= self.rows.count || section >= [self numberOfSectionsInTableView:self.tableView]) return;
     if(!self.resultsVisible){return;}
     [self updateFilters];
-    NSDictionary *position=[self readingPosition];
+    if(self.selectedSourceSection>=0&&(NSInteger)section!=self.selectedSourceSection)return;
+    BOOL userScrolling=self.tableView.isDragging||self.tableView.isDecelerating;
+    NSDictionary *position=userScrolling?nil:[self readingPosition];
     [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:section] withRowAnimation:UITableViewRowAnimationNone];
-    [self.tableView layoutIfNeeded];[self restoreReadingPosition:position];
+    if(!userScrolling){[self.tableView layoutIfNeeded];[self restoreReadingPosition:position];}
 }
 
 - (NSString *)loadMoreProviderForSection:(NSUInteger)section {
@@ -1057,7 +1056,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
         NSMutableArray *parts=[NSMutableArray array];for(NSString *key in @[@"year",@"area",@"type",@"remarks"]){NSString *text=MediaSearchText(item[key]);if(text.length)[parts addObject:text];}
         resultCell.metadataLabel.text=parts.count?[parts componentsJoinedByString:@" · "]:@"暂无影片信息";
         resultCell.sourceLabel.text=[NSString stringWithFormat:@"%@ · %@",MediaSearchText(source[@"name"]),MediaSearchText(entry[@"providerName"])];
-        resultCell.nameLabel.textColor=HostText();resultCell.metadataLabel.textColor=HostSecondaryText();resultCell.sourceLabel.textColor=HostAccent();resultCell.poster.backgroundColor=HostNeutralSurface();
+        resultCell.nameLabel.textColor=HostText();resultCell.metadataLabel.textColor=HostSecondaryText();resultCell.sourceLabel.textColor=HostAccent();resultCell.poster.backgroundColor=HostNeutralSurface();HostSetLayerBorderColor(resultCell,HostBorder());HostSetLayerBorderColor(resultCell.poster,HostBorder());
         resultCell.poster.image=[UIImage systemImageNamed:@"film" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:24 weight:UIImageSymbolWeightRegular]];resultCell.poster.tintColor=HostSecondaryText();resultCell.poster.accessibilityIdentifier=nil;
         NSString *poster=MediaSearchText(item[@"poster"]);resultCell.poster.contentMode=poster.length?UIViewContentModeScaleAspectFill:UIViewContentModeCenter;if(poster.length)MediaSearchLoadPosterWithRetry(poster,resultCell.poster,1);
         cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;cell.selectionStyle=UITableViewCellSelectionStyleDefault;
@@ -1143,7 +1142,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
     self.view.backgroundColor = HostBackground();
     self.view.tintColor = HostAccent();
     self.tableView.backgroundColor = HostBackground();
-    self.tableView.tableHeaderView.backgroundColor = HostBackground();
+    if(self.tableView.tableHeaderView)HostStyleGlassCard(self.tableView.tableHeaderView, kHostRadiusCard);
     self.progressLabel.textColor = HostSecondaryText();
     HostStylePillButton(self.historyButton, NO);
     self.historyButton.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
@@ -1153,7 +1152,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
     [self.scopeControl setTitleTextAttributes:@{NSForegroundColorAttributeName:HostOnAccent()} forState:UIControlStateSelected];
     self.renderedFilterKey = nil;
     [self updateFilters];
-    [self updateEmptyState];
+    [self updateSearchBackdropState];
     [self.tableView reloadData];
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {

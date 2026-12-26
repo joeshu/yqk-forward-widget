@@ -13,6 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)installInlineStatsHUDIfNeeded;
 - (void)refreshInlineStatsHUD;
 - (void)toggleInlineStatsHUD;
+- (void)teardownEnhancements;
 - (NSDictionary<NSString *, id> *)buildEnhancementStatsSnapshot;
 - (void)setMuteEnabledForEnhancements:(BOOL)muted;
 - (void)adjustPlaybackRateByDelta:(double)delta;
