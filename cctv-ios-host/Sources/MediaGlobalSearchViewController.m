@@ -677,9 +677,7 @@ static NSDictionary *MediaSearchPageState(NSString *name, NSArray *items, NSDict
         if (![capabilities containsObject:@"providers"]) {
             NSArray *single = @[@{@"id":@"", @"name":job.source[@"name"]?:@"默认站点"}];
             if (sourceID.length) {
-                @synchronized(MediaGlobalSearchProviderCache()) {
-                    MediaGlobalSearchProviderCache()[sourceID] = @{@"providers":single, @"at":@(CACurrentMediaTime()), @"fingerprint":MediaSourceConnectionFingerprint(job.source)};
-                }
+                [MediaGlobalSearchProviderCache() setObject:@{@"providers":single, @"at":@(CACurrentMediaTime()), @"fingerprint":MediaSourceConnectionFingerprint(job.source)} forKey:sourceID];
             }
             [owner applyProviders:single toJob:job];
             return;
