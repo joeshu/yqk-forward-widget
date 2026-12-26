@@ -1725,16 +1725,22 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
         MediaPlaybackViewController *owner=weakSelf;
         if(!owner||owner.playerGeneration!=playerGeneration||sniffResolved||!found.length)return;
         if(![found hasPrefix:@"http://"]&&![found hasPrefix:@"https://"])return;
-        sniffResolved=YES;
-        [owner teardownHiddenStreamSniffer];
-        NSMutableDictionary *resolved=[result mutableCopy]?:[NSMutableDictionary dictionary];
-        resolved[@"url"]=found;resolved[@"originalURL"]=found;
-        resolved[@"_nativeSniffed"]=@YES;resolved[@"requiresWebPlayback"]=@NO;resolved[@"parse"]=@0;resolved[@"jx"]=@0;
-        resolved[@"directMedia"]=@YES;resolved[@"nativePlayable"]=@YES;
-        NSMutableDictionary *mergedHeaders=[headers mutableCopy]?:[NSMutableDictionary dictionary];
-        if(!mergedHeaders[@"Referer"]&&raw.length)mergedHeaders[@"Referer"]=raw;
-        if(mergedHeaders.count)resolved[@"headers"]=mergedHeaders.copy;
-        [owner playResult:resolved.copy];
+        sniffResolved=YES;WKWebView *activeWeb=owner.hiddenSnifferWebView;
+        void (^finishDelivery)(NSString *) = ^(NSString *cookieHeader) {
+            MediaPlaybackViewController *strongOwner=weakSelf;if(!strongOwner||strongOwner.playerGeneration!=playerGeneration)return;
+            [strongOwner teardownHiddenStreamSniffer];
+            NSMutableDictionary *resolved=[result mutableCopy]?:[NSMutableDictionary dictionary];
+            resolved[@"url"]=found;resolved[@"originalURL"]=found;resolved[@"_nativeSniffed"]=@YES;resolved[@"requiresWebPlayback"]=@NO;resolved[@"parse"]=@0;resolved[@"jx"]=@0;resolved[@"directMedia"]=@YES;resolved[@"nativePlayable"]=@YES;
+            NSMutableDictionary *mergedHeaders=[headers mutableCopy]?:[NSMutableDictionary dictionary];
+            if(!mergedHeaders[@"Referer"]&&raw.length)mergedHeaders[@"Referer"]=raw;
+            if(cookieHeader.length&&!mergedHeaders[@"Cookie"]&&!mergedHeaders[@"cookie"])mergedHeaders[@"Cookie"]=cookieHeader;
+            if(mergedHeaders.count)resolved[@"headers"]=mergedHeaders.copy;
+            [strongOwner playResult:resolved.copy];
+        };
+        if(activeWeb&&activeWeb.configuration.websiteDataStore.httpCookieStore){
+            NSString *host=[NSURL URLWithString:found].host.lowercaseString?:@"";
+            [activeWeb.configuration.websiteDataStore.httpCookieStore getAllCookies:^(NSArray<NSHTTPCookie *> *cookies){NSMutableArray *pairs=[NSMutableArray array];for(NSHTTPCookie *c in cookies){NSString *d=c.domain.lowercaseString?:@"";if([d hasPrefix:@"."])d=[d substringFromIndex:1];if(host.length&&d.length&&([host isEqual:d]||[host hasSuffix:[@"." stringByAppendingString:d]]))[pairs addObject:[NSString stringWithFormat:@"%@=%@",c.name,c.value]];}dispatch_async(dispatch_get_main_queue(),^{finishDelivery(pairs.count?[pairs componentsJoinedByString:@"; "]:nil);});}];
+        }else{finishDelivery(nil);}
     };
     BOOL shouldAttemptNativeStreamResolver=MediaPlaybackIsCommercialVIPURL(raw)||[result[@"parse"] integerValue]>0||[result[@"requiresWebPlayback"] boolValue];
     if(shouldAttemptNativeStreamResolver&&[NSUserDefaults.standardUserDefaults boolForKey:@"cctv.allowPublicMediaResolvers"]){

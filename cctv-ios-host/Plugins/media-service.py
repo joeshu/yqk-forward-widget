@@ -490,7 +490,22 @@ class Handler(BaseHTTPRequestHandler):
             if not entry:
                 self.send(404, {'ok': False, 'error': '本机代理会话已过期或不存在'}, method == 'HEAD')
                 return
-            args = {'url': entry['url'], 'upstreamHeaders': entry['upstreamHeaders']}
+            raw_entry_url = str(entry.get('url') or '')
+            unpacked = {}
+            if raw_entry_url.lower().startswith('proxy://'):
+                tail = raw_entry_url[len('proxy://'):]
+                q_str = tail.split('?', 1)[1] if '?' in tail else tail
+                for qk, qv in urllib.parse.parse_qs(q_str, keep_blank_values=True, max_num_fields=64).items():
+                    if qv:
+                        unpacked[qk] = qv[-1]
+            elif raw_entry_url.lower().startswith(('http://127.0.0.1:9978/proxy', 'http://localhost:9978/proxy')):
+                parsed_9978 = urllib.parse.urlsplit(raw_entry_url)
+                for qk, qv in urllib.parse.parse_qs(parsed_9978.query, keep_blank_values=True, max_num_fields=64).items():
+                    if qv:
+                        unpacked[qk] = qv[-1]
+            args = dict(unpacked)
+            args.setdefault('url', raw_entry_url)
+            args['upstreamHeaders'] = entry['upstreamHeaders']
         headers = {}
         for name in ('User-Agent', 'Range', 'Accept', 'Referer', 'If-Range',
                      'If-None-Match', 'If-Modified-Since', 'Accept-Encoding'):
@@ -1089,6 +1104,12 @@ class Handler(BaseHTTPRequestHandler):
                     print('[CCTVHostMediaRelay] ' + json.dumps({'event': 'media_dash_bridge_ready',
                         'request_id': diagnostic_id, 'stage': 'clear_dash_hls_ready'}, separators=(',', ':')))
                     return True
+                _raw_play_url = str(result.get('url') or '')
+                if _raw_play_url.lower().startswith(('http://127.0.0.1:9978/proxy', 'http://localhost:9978/proxy')):
+                    _p9978 = urllib.parse.urlsplit(_raw_play_url)
+                    result['originalURL'] = _raw_play_url
+                    result['url'] = f'http://127.0.0.1:{self.server.server_port}/proxy' + (('?' + _p9978.query) if _p9978.query else '')
+                    result.pop('proxy', None)
                 direct_media = bool(result.get('directMedia') or is_direct_media_url(result.get('url')))
                 alternate_proxy = any(isinstance(item, dict) and item.get('proxy')
                                       for item in result.get('alternates', []))

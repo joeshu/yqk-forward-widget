@@ -1740,8 +1740,8 @@ class MediaRuntime:
         self.cache_generation = 0
         self.closed = False
         self._last_detail_title = ''
-        self._episode_map = {}
-        self._vod_title_by_id = {}
+        self._episode_map = collections.OrderedDict()
+        self._vod_title_by_id = collections.OrderedDict()
 
     def start_initialization(self, factory, on_failure=None):
         """Prepare a plugin away from the listener thread so health stays responsive."""
@@ -1884,12 +1884,16 @@ class MediaRuntime:
                     if isinstance(row_item, dict) and row_item.get('id') and row_item.get('name'):
                         if not _is_opaque_id_name(row_item['name'], row_item['id']):
                             self._vod_title_by_id[str(row_item['id'])] = str(row_item['name'])
+                            while len(self._vod_title_by_id) > 2048:
+                                self._vod_title_by_id.popitem(last=False)
             elif operation in ('search', 'category'):
                 value = listing(raw, args.get('page', 1))
                 for row_item in (value.get('items') or []):
                     if isinstance(row_item, dict) and row_item.get('id') and row_item.get('name'):
                         if not _is_opaque_id_name(row_item['name'], row_item['id']):
                             self._vod_title_by_id[str(row_item['id'])] = str(row_item['name'])
+                            while len(self._vod_title_by_id) > 2048:
+                                self._vod_title_by_id.popitem(last=False)
             elif operation == 'detail':
                 req_id = str(args.get('id', ''))
                 value = detail(raw, req_id)
@@ -1914,6 +1918,8 @@ class MediaRuntime:
                         for idx, ep in enumerate(ln.get('episodes') or []):
                             if isinstance(ep, dict) and ep.get('id'):
                                 self._episode_map[str(ep['id'])] = (cur_t or self._last_detail_title, idx, str(ep.get('name') or ''))
+                                while len(self._episode_map) > 2048:
+                                    self._episode_map.popitem(last=False)
                 except Exception:
                     pass
             elif operation == 'play':

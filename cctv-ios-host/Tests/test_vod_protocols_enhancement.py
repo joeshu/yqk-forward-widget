@@ -157,6 +157,16 @@ class TestVODProtocolsEnhancement(unittest.TestCase):
         self.assertIn('base64EncodedStringWithOptions:0', api_m)
         self.assertIn('result[@"click"]', player_m)
         self.assertIn('6.5*NSEC_PER_SEC', player_m)
+        self.assertIn('getAllCookies:', player_m)
+        self.assertIn("TextDecoder('gb18030'", node_host)
+
+        media_srv = (PLUGINS / 'media-service.py').read_text(encoding='utf-8')
+        self.assertIn("raw_entry_url.lower().startswith('proxy://')", media_srv)
+        self.assertIn('_p9978 = urllib.parse.urlsplit(_raw_play_url)', media_srv)
+
+        inspect_m = (SOURCES / 'ResourceContentInspection.m').read_text(encoding='utf-8')
+        self.assertIn('@"fwd"', inspect_m)
+        self.assertIn('json[@"widgets"]', inspect_m)
 
 
 if __name__ == '__main__':

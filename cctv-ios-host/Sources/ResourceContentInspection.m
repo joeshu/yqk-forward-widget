@@ -60,7 +60,7 @@ NSString *ResourceContentExtension(NSData *data,NSString *suggestedFilename) {
     if([python firstMatchInString:text options:0 range:NSMakeRange(0,text.length)])return @"py";
     if([extension isEqual:@"hjs"])return extension;
     if([trim hasPrefix:@"{"]||[trim hasPrefix:@"["]){id json=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];if([json isKindOfClass:NSDictionary.class]||[json isKindOfClass:NSArray.class])return @"json";}
-    if([@[@"js",@"mjs",@"cjs",@"py",@"zip",@"jar",@"m3u",@"m3u8",@"json",@"xml",@"txt",@"hawk"] containsObject:extension])return extension;
+    if([@[@"js",@"mjs",@"cjs",@"py",@"zip",@"jar",@"m3u",@"m3u8",@"json",@"fwd",@"xml",@"txt",@"hawk"] containsObject:extension])return extension;
     NSRegularExpression *script=ResourceScriptRegex();
     return [script firstMatchInString:text options:0 range:NSMakeRange(0,text.length)]?@"js":@"txt";
 }
@@ -84,7 +84,7 @@ NSArray<NSDictionary *> *ResourceContentPageLinks(NSData *data,NSURL *origin) {
     static NSSet *extensions;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        extensions=[NSSet setWithArray:@[@"json",@"hawk",@"js",@"hjs",@"mjs",@"cjs",@"py",@"zip",@"jar",@"md5",@"m3u",@"m3u8",@"txt",@"xml"]];
+        extensions=[NSSet setWithArray:@[@"json",@"fwd",@"hawk",@"js",@"hjs",@"mjs",@"cjs",@"py",@"zip",@"jar",@"md5",@"m3u",@"m3u8",@"txt",@"xml"]];
     });
     NSMutableArray *links=[NSMutableArray array];NSMutableSet *seen=[NSMutableSet set];
     [anchors enumerateMatchesInString:text options:0 range:NSMakeRange(0,text.length) usingBlock:^(NSTextCheckingResult *match,NSMatchingFlags flags,BOOL *stop){
@@ -107,11 +107,11 @@ NSArray<NSDictionary *> *ResourceContentPageLinks(NSData *data,NSURL *origin) {
     else if([@[@"zip",@"jar"] containsObject:extension]){kind=extension;reason=@"ZIP 容器签名及文件类型";}
     else if([extension isEqual:@"py"]){kind=@"python";reason=@"Python 入口特征或文件类型";}
     else if([@[@"js",@"mjs",@"cjs",@"hjs"] containsObject:extension]){kind=@"javascript";reason=@"JavaScript 入口特征或文件类型";}
-    else if([extension isEqual:@"json"]){
+    else if([extension isEqual:@"json"]||[extension isEqual:@"fwd"]){
         id json=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
         if([json isKindOfClass:NSDictionary.class]){
             if([json[@"cctvhostServer"] isKindOfClass:NSNumber.class]&&[json[@"cctvhostServer"] integerValue]==1){kind=@"media-server";reason=@"媒体服务器配置声明";}
-            else if([json[@"sites"] isKindOfClass:NSArray.class]||[json[@"lives"] isKindOfClass:NSArray.class]){kind=@"tvbox";reason=@"TVBox sites/lives 结构";}
+            else if([json[@"sites"] isKindOfClass:NSArray.class]||[json[@"lives"] isKindOfClass:NSArray.class]||[json[@"widgets"] isKindOfClass:NSArray.class]){kind=@"tvbox";reason=[json[@"widgets"] isKindOfClass:NSArray.class]?@"Forward Widgets 合集索引":@"TVBox sites/lives 结构";}
             else if([json[@"list"] isKindOfClass:NSArray.class]){for(id row in json[@"list"])if([row isKindOfClass:NSDictionary.class]&&(row[@"vod_id"]||row[@"vod_name"])){kind=@"maccms";reason=@"MacCMS vod 字段";break;}}
         }
     }else if([extension isEqual:@"m3u"]||[extension isEqual:@"m3u8"]){
