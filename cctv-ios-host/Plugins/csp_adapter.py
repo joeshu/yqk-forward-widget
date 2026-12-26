@@ -261,24 +261,58 @@ def _aes_cbc_encrypt(plaintext_bytes, key_bytes, iv_bytes):
     return cipher.encrypt(_pad_pkcs7(plaintext_bytes))
 
 
+def _apply_xbpq_modifiers(value, modifiers):
+    """Applies XBPQ inline modifiers such as [替换:a>>b], [包含:x], [不包含:x]."""
+    for mod in modifiers:
+        if mod.startswith('替换:') and '>>' in mod:
+            spec = mod[3:]
+            for pair in spec.split('#'):
+                if '>>' in pair:
+                    old_s, _, new_s = pair.partition('>>')
+                    value = value.replace(old_s, new_s)
+        elif mod.startswith('包含:') and mod[3:] not in value:
+            return ''
+        elif mod.startswith('不包含:') and mod[4:] in value:
+            return ''
+    return value
+
+
 def _extract_rule_substring(text, rule):
-    """Extracts text between delimiters defined by 'left&&right' rule."""
-    if not rule or '&&' not in rule or not text:
+    """Extracts text between delimiters defined by 'left&&right' rule (supports chaining and modifiers)."""
+    if not rule or not text:
         return text or ''
-    left, _, right = rule.partition('&&')
-    if left:
-        pos = text.find(left)
-        if pos == -1:
-            return ''
-        text = text[pos + len(left):]
-        if text.startswith('>') and not left.endswith('>'):
-            text = text[1:]
+    raw_rule = str(rule)
+    modifiers = []
+    if '[' in raw_rule and raw_rule.endswith(']'):
+        def _collect_mod(match):
+            content = match.group(1)
+            if content.startswith(('替换:', '包含:', '不包含:')):
+                modifiers.append(content)
+                return ''
+            return match.group(0)
+        raw_rule = re.sub(r'\[([^\[\]]+)\]', _collect_mod, raw_rule)
+    if '&&' not in raw_rule:
+        return _apply_xbpq_modifiers(text.strip(), modifiers) if modifiers else (text or '')
+    parts = raw_rule.split('&&')
+    cur = text
+    # Pairwise left&&right for 2 parts; for 3+ parts narrow sequentially through each prefix until the final closing token.
+    for idx in range(len(parts) - 1):
+        left = parts[idx]
+        if left:
+            pos = cur.find(left)
+            if pos == -1:
+                return ''
+            cur = cur[pos + len(left):]
+            if cur.startswith('>') and not left.endswith('>'):
+                cur = cur[1:]
+    right = parts[-1]
     if right:
-        pos = text.find(right)
+        pos = cur.find(right)
         if pos == -1:
             return ''
-        text = text[:pos]
-    return text.strip()
+        cur = cur[:pos]
+    cur = cur.strip()
+    return _apply_xbpq_modifiers(cur, modifiers) if modifiers else cur
 
 
 def _split_rule_array(html, rule):
@@ -831,6 +865,28 @@ class XBPQEngine:
                           'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
             'Referer': self.config.get('Referer') or self.config.get('referer') or '',
         }
+        self._apply_config_headers()
+
+    def _apply_config_headers(self):
+        raw_hdr = self.config.get('请求头') or self.config.get('头部集合') or ''
+        if isinstance(raw_hdr, dict):
+            for k, v in raw_hdr.items():
+                if k and v is not None:
+                    self.headers[str(k)] = str(v)
+        elif isinstance(raw_hdr, str) and raw_hdr.strip():
+            for entry in raw_hdr.split('#'):
+                if '$' in entry:
+                    hk, _, hv = entry.partition('$')
+                    hk, hv = hk.strip(), hv.strip()
+                    if hv == 'MOBILE_UA':
+                        hv = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1'
+                    elif hv == 'PC_UA':
+                        hv = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+                    if hk:
+                        self.headers[hk] = hv
+        cookie_val = self.config.get('cookie') or self.config.get('Cookie') or ''
+        if cookie_val:
+            self.headers['Cookie'] = str(cookie_val)
 
     def _ensure_remote_config(self):
         if self.config or not self.remote_ext_url:
@@ -838,6 +894,7 @@ class XBPQEngine:
         cached = _EXT_CACHE.get(self.remote_ext_url)
         if isinstance(cached, dict):
             self.config = dict(cached)
+            self._apply_config_headers()
             return
         try:
             resp = self.session.get(self.remote_ext_url, headers=self.headers, timeout=8)
@@ -845,12 +902,27 @@ class XBPQEngine:
             if isinstance(parsed, dict):
                 _EXT_CACHE[self.remote_ext_url] = parsed
                 self.config = dict(parsed)
+                self._apply_config_headers()
         except Exception:
             pass
 
     def _get(self, url):
         try:
-            resp = self.session.get(url, headers=self.headers, timeout=10)
+            is_post = False
+            post_data = None
+            target = str(url or '')
+            if ';post' in target:
+                base, _, tail = target.partition(';post')
+                target = base.strip()
+                is_post = True
+                if '?' in target and not tail.strip():
+                    target_base, _, query_s = target.partition('?')
+                    target = target_base
+                    post_data = dict(urllib.parse.parse_qsl(query_s))
+            if is_post:
+                resp = self.session.post(target, data=post_data or {}, headers=self.headers, timeout=10)
+            else:
+                resp = self.session.get(target, headers=self.headers, timeout=10)
             resp.encoding = self.config.get('编码') or resp.apparent_encoding or 'utf-8'
             return resp.text
         except Exception:
@@ -885,6 +957,10 @@ class XBPQEngine:
                       .replace('{pg}', str(pg))
                       .replace('fyclass', str(tid))
                       .replace('fypage', str(pg)))
+        if isinstance(extend, dict):
+            for fk, fv in extend.items():
+                if fv is not None:
+                    url = url.replace('{' + str(fk) + '}', urllib.parse.quote(str(fv)))
         # Clean unreplaced XBPQ filter placeholders like {area}, {year}, {by}
         url = re.sub(r'\{[a-zA-Z0-9_]+\}', '', url)
         html = self._get(url)
@@ -928,7 +1004,8 @@ class XBPQEngine:
                 'vod_pic': pic,
                 'vod_remarks': remark,
             })
-        return {'list': result, 'page': int(pg)}
+        page_num = int(pg)
+        return {'list': result, 'page': page_num, 'pagecount': page_num + (1 if len(result) >= 12 else 0)}
 
     def detailContent(self, ids):
         self._ensure_remote_config()
@@ -1297,6 +1374,10 @@ class AppVideoEngine:
             if items:
                 return {'list': items, 'page': int(pg or 1)}
         params = {'tid': str(tid), 'type': str(tid), 't': str(tid), 'pg': str(pg), 'page': str(pg), 'limit': '20', 'ac': 'videolist'}
+        if isinstance(extend, dict):
+            for fk, fv in extend.items():
+                if fk and fv not in (None, ''):
+                    params[str(fk)] = str(fv)
         data = self._catalog_request('category', ('api.php/app/video', 'api.php/v1.vod', 'api.php/provide/vod/'), params)
         raw_list = data.get('list') or data.get('data') or []
         if isinstance(raw_list, dict):
@@ -1311,7 +1392,14 @@ class AppVideoEngine:
                         'vod_pic': str(row.get('vod_pic') or row.get('pic') or ''),
                         'vod_remarks': str(row.get('vod_remarks') or row.get('remarks') or ''),
                     })
-        return {'list': items, 'page': int(pg)}
+        out = {'list': items, 'page': int(pg)}
+        for meta_key in ('pagecount', 'total', 'limit'):
+            if meta_key in data and data[meta_key] is not None:
+                try:
+                    out[meta_key] = int(data[meta_key])
+                except (ValueError, TypeError):
+                    pass
+        return out
 
     def detailContent(self, ids):
         if not ids:
@@ -1783,6 +1871,368 @@ class DalvikVM:
         return {'list': []}
 
 
+class XPathEngine:
+    """Standard TVBox csp_XPath / csp_XPathMac / csp_XPathFilter engine backed by bundled lxml."""
+
+    def __init__(self, ext_config):
+        self.raw_ext = ext_config
+        self.config = {}
+        self.remote_ext_url = ''
+        if isinstance(ext_config, dict):
+            self.config = dict(ext_config)
+        elif isinstance(ext_config, str):
+            s = ext_config.strip()
+            if s.startswith('{'):
+                try:
+                    self.config = json.loads(s)
+                except Exception:
+                    self.config = {}
+            elif s.startswith(('http://', 'https://')):
+                self.remote_ext_url = s
+        self.session = requests.Session()
+        self.headers = {
+            'User-Agent': self.config.get('ua') or
+                          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
+        }
+
+    def _ensure_remote_config(self):
+        if self.config or not self.remote_ext_url:
+            return
+        cached = _EXT_CACHE.get(self.remote_ext_url)
+        if isinstance(cached, dict):
+            self.config = dict(cached)
+            return
+        try:
+            resp = self.session.get(self.remote_ext_url, headers=self.headers, timeout=8)
+            parsed = json.loads(resp.text)
+            if isinstance(parsed, dict):
+                _EXT_CACHE[self.remote_ext_url] = parsed
+                self.config = dict(parsed)
+        except Exception:
+            pass
+
+    def _doc(self, url):
+        from lxml import etree
+        try:
+            resp = self.session.get(url, headers=self.headers, timeout=10)
+            return etree.HTML(resp.content), resp.url or url
+        except Exception:
+            return None, url
+
+    @staticmethod
+    def _first(node, expr):
+        if not expr:
+            return ''
+        res = node.xpath(expr)
+        if isinstance(res, str):
+            return res.strip()
+        if isinstance(res, (list, tuple)) and res:
+            val = res[0]
+            if isinstance(val, str):
+                return val.strip()
+            return str(getattr(val, 'text', '') or '').strip()
+        return ''
+
+    def _join(self, base, val):
+        if not val:
+            return ''
+        return urllib.parse.urljoin(base, val)
+
+    def homeContent(self, filter=True):
+        self._ensure_remote_config()
+        classes = []
+        manual = self.config.get('cateManual')
+        if isinstance(manual, dict) and manual:
+            for k, v in manual.items():
+                classes.append({'type_name': str(k), 'type_id': str(v)})
+        home_url = self.config.get('homeUrl') or ''
+        items = []
+        if home_url:
+            doc, final_url = self._doc(home_url)
+            if doc is not None:
+                if not classes and self.config.get('cateNode'):
+                    for cnode in doc.xpath(self.config['cateNode'])[:32]:
+                        cname = self._first(cnode, self.config.get('cateName', ''))
+                        cid = self._first(cnode, self.config.get('cateId', ''))
+                        if cname and cid:
+                            classes.append({'type_name': cname, 'type_id': cid})
+                vod_node = self.config.get('homeVodNode') or ''
+                if vod_node:
+                    items = self._extract_cards(doc, vod_node, 'homeVod', final_url)
+        if not items and classes:
+            items = self.categoryContent(classes[0]['type_id'], '1', filter, {}).get('list', [])
+        return {'class': classes, 'list': items}
+
+    def _extract_cards(self, doc, node_expr, prefix, base_url):
+        name_e = self.config.get(prefix + 'Name') or self.config.get('homeVodName') or ''
+        id_e = self.config.get(prefix + 'Id') or self.config.get('homeVodId') or ''
+        img_e = self.config.get(prefix + 'Img') or self.config.get('homeVodImg') or ''
+        mark_e = self.config.get(prefix + 'Mark') or self.config.get('homeVodMark') or ''
+        out = []
+        for el in doc.xpath(node_expr)[:40]:
+            title = self._first(el, name_e)
+            vid = self._first(el, id_e)
+            if not title or not vid:
+                continue
+            out.append({
+                'vod_id': self._join(base_url, vid) if vid.startswith('/') else vid,
+                'vod_name': title,
+                'vod_pic': self._join(base_url, self._first(el, img_e)),
+                'vod_remarks': self._first(el, mark_e),
+            })
+        return out
+
+    def categoryContent(self, tid, pg, filter, extend):
+        self._ensure_remote_config()
+        tpl = self.config.get('cateUrl') or ''
+        if not tpl:
+            return {'list': [], 'page': int(pg or 1)}
+        url = tpl.replace('{cateId}', str(tid)).replace('{catePg}', str(pg))
+        if isinstance(extend, dict):
+            for fk, fv in extend.items():
+                if fv is not None:
+                    url = url.replace('{' + str(fk) + '}', urllib.parse.quote(str(fv)))
+        url = re.sub(r'\{[a-zA-Z0-9_]+\}', '', url)
+        doc, final_url = self._doc(url)
+        if doc is None:
+            return {'list': [], 'page': int(pg or 1)}
+        node_e = self.config.get('cateVodNode') or self.config.get('homeVodNode') or ''
+        items = self._extract_cards(doc, node_e, 'cateVod', final_url) if node_e else []
+        pnum = int(pg or 1)
+        return {'list': items, 'page': pnum, 'pagecount': pnum + (1 if len(items) >= 12 else 0)}
+
+    def detailContent(self, ids):
+        self._ensure_remote_config()
+        if not ids:
+            return {'list': []}
+        vid = str(ids[0])
+        tpl = self.config.get('dtUrl') or ''
+        url = tpl.replace('{vid}', vid) if tpl and not vid.startswith(('http://', 'https://')) else vid
+        doc, final_url = self._doc(url)
+        if doc is None:
+            return {'list': []}
+        name = self._first(doc, self.config.get('dtName', '')) or vid
+        pic = self._join(final_url, self._first(doc, self.config.get('dtImg', '')))
+        desc = self._first(doc, self.config.get('dtDesc', ''))
+        from_nodes = doc.xpath(self.config.get('dtFromNode', '')) if self.config.get('dtFromNode') else []
+        url_nodes = doc.xpath(self.config.get('dtUrlNode', '')) if self.config.get('dtUrlNode') else []
+        play_from, play_url = [], []
+        for idx, unode in enumerate(url_nodes[:16]):
+            fname = self._first(from_nodes[idx], self.config.get('dtFromName', './/text()')) if idx < len(from_nodes) else f'线路{idx + 1}'
+            sub_e = self.config.get('dtUrlSubNode') or './/a'
+            eps = []
+            for ep in unode.xpath(sub_e)[:500]:
+                ep_name = self._first(ep, self.config.get('dtUrlName', './/text()')) or f'第{len(eps) + 1}集'
+                ep_id = self._first(ep, self.config.get('dtUrlId', './@href'))
+                if ep_id:
+                    eps.append(f'{ep_name}${self._join(final_url, ep_id)}')
+            if eps:
+                play_from.append(fname or f'线路{idx + 1}')
+                play_url.append('#'.join(eps))
+        return {'list': [{'vod_id': vid, 'vod_name': name, 'vod_pic': pic, 'vod_content': desc,
+                          'vod_play_from': '$$$'.join(play_from), 'vod_play_url': '$$$'.join(play_url)}]}
+
+    def searchContent(self, key, quick=False, pg='1'):
+        self._ensure_remote_config()
+        tpl = self.config.get('scUrl') or ''
+        if not tpl:
+            return {'list': []}
+        url = tpl.replace('{wd}', urllib.parse.quote(str(key))).replace('{pg}', str(pg))
+        doc, final_url = self._doc(url)
+        if doc is None:
+            return {'list': []}
+        node_e = self.config.get('scVodNode') or ''
+        return {'list': self._extract_cards(doc, node_e, 'scVod', final_url) if node_e else []}
+
+    def playerContent(self, flag, id, vipFlags):
+        prefix = self.config.get('playUrl') or ''
+        target = prefix + str(id) if prefix and not str(id).startswith(('http://', 'https://')) else str(id)
+        is_direct = any(ext in target.lower() for ext in ('.m3u8', '.mp4', '.flv', '.mpd'))
+        return {'parse': 0 if is_direct else 1, 'url': target, 'header': self.headers}
+
+
+class XYQHikerEngine:
+    """Standard TVBox csp_XYQHiker / csp_XYQ rule engine backed by BeautifulSoup + soupsieve."""
+
+    def __init__(self, ext_config):
+        self.raw_ext = ext_config
+        self.config = {}
+        self.remote_ext_url = ''
+        if isinstance(ext_config, dict):
+            self.config = dict(ext_config)
+        elif isinstance(ext_config, str):
+            s = ext_config.strip()
+            if s.startswith('{'):
+                try:
+                    self.config = json.loads(s)
+                except Exception:
+                    self.config = {}
+            elif s.startswith(('http://', 'https://')):
+                self.remote_ext_url = s
+        self.session = requests.Session()
+        self.headers = {
+            'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
+        }
+
+    def _ensure_remote_config(self):
+        if self.config or not self.remote_ext_url:
+            return
+        cached = _EXT_CACHE.get(self.remote_ext_url)
+        if isinstance(cached, dict):
+            self.config = dict(cached)
+            return
+        try:
+            resp = self.session.get(self.remote_ext_url, headers=self.headers, timeout=8)
+            parsed = json.loads(resp.text)
+            if isinstance(parsed, dict):
+                _EXT_CACHE[self.remote_ext_url] = parsed
+                self.config = dict(parsed)
+        except Exception:
+            pass
+
+    def _soup(self, url, post_data=None):
+        from bs4 import BeautifulSoup
+        try:
+            resp = self.session.post(url, data=post_data, headers=self.headers, timeout=10) if post_data is not None else self.session.get(url, headers=self.headers, timeout=10)
+            resp.encoding = self.config.get('网页编码') or resp.apparent_encoding or 'utf-8'
+            return BeautifulSoup(resp.text, 'html.parser'), resp.url or url
+        except Exception:
+            return None, url
+
+    @staticmethod
+    def _select_chain(root, rule):
+        if not rule or root is None:
+            return ''
+        parts = [p.strip() for p in str(rule).split('&&') if p.strip()]
+        if not parts:
+            return ''
+        attr = parts.pop() if len(parts) > 1 else 'Text'
+        cur = root
+        for sel in parts:
+            try:
+                cur = cur.select_one(sel)
+            except Exception:
+                return ''
+            if cur is None:
+                return ''
+        if attr in ('Text', 'text'):
+            return cur.get_text(strip=True)
+        return str(cur.get(attr) or '').strip()
+
+    def _select_list(self, soup, rule):
+        if not rule or soup is None:
+            return []
+        parts = [p.strip() for p in str(rule).split('&&') if p.strip()]
+        nodes = [soup]
+        for sel in parts:
+            nxt = []
+            for n in nodes:
+                try:
+                    nxt.extend(n.select(sel))
+                except Exception:
+                    pass
+            nodes = nxt
+        return nodes
+
+    def homeContent(self, filter=True):
+        self._ensure_remote_config()
+        classes = []
+        names = [s.strip() for s in str(self.config.get('分类名称') or '').split('&') if s.strip()]
+        ids = [s.strip() for s in str(self.config.get('分类名称替换词') or '').split('&') if s.strip()]
+        for n, t in zip(names, ids):
+            classes.append({'type_name': n, 'type_id': t})
+        items = self.categoryContent(classes[0]['type_id'], '1', filter, {}).get('list', []) if classes else []
+        return {'class': classes, 'list': items}
+
+    def categoryContent(self, tid, pg, filter, extend):
+        self._ensure_remote_config()
+        tpl = str(self.config.get('分类链接') or '')
+        if not tpl:
+            return {'list': [], 'page': int(pg or 1)}
+        url = tpl.replace('{cateId}', str(tid)).replace('{catePg}', str(pg)).replace('{pg}', str(pg))
+        if isinstance(extend, dict):
+            for fk, fv in extend.items():
+                if fv is not None:
+                    url = url.replace('{' + str(fk) + '}', urllib.parse.quote(str(fv)))
+        url = re.sub(r'\{[a-zA-Z0-9_]+\}', '', url)
+        soup, final_url = self._soup(url)
+        if soup is None:
+            return {'list': [], 'page': int(pg or 1)}
+        arr_rule = self.config.get('分类列表数组规则') or self.config.get('列表数组规则') or ''
+        title_rule = self.config.get('分类片单标题') or self.config.get('标题规则') or 'a&&title'
+        link_rule = self.config.get('分类片单链接') or self.config.get('链接规则') or 'a&&href'
+        img_rule = self.config.get('分类片单图片') or self.config.get('图片规则') or 'img&&src'
+        desc_rule = self.config.get('分类片单副标题') or self.config.get('副标题规则') or ''
+        prefix = str(self.config.get('分类片单链接加前缀') or '')
+        out = []
+        for el in self._select_list(soup, arr_rule)[:40]:
+            title = self._select_chain(el, title_rule)
+            link = self._select_chain(el, link_rule)
+            if not title or not link:
+                continue
+            full_link = urllib.parse.urljoin(final_url, prefix + link if prefix and not link.startswith(('http://', 'https://')) else link)
+            img = urllib.parse.urljoin(final_url, self._select_chain(el, img_rule))
+            out.append({'vod_id': full_link, 'vod_name': title, 'vod_pic': img, 'vod_remarks': self._select_chain(el, desc_rule)})
+        pnum = int(pg or 1)
+        return {'list': out, 'page': pnum, 'pagecount': pnum + (1 if len(out) >= 12 else 0)}
+
+    def detailContent(self, ids):
+        self._ensure_remote_config()
+        if not ids:
+            return {'list': []}
+        vid = str(ids[0])
+        soup, final_url = self._soup(vid)
+        if soup is None:
+            return {'list': []}
+        tabs = self._select_list(soup, self.config.get('线路列表数组规则') or '')
+        lists = self._select_list(soup, self.config.get('选集列表数组规则') or '')
+        play_from, play_url = [], []
+        for idx, lnode in enumerate(lists[:16]):
+            fname = tabs[idx].get_text(strip=True) if idx < len(tabs) else f'线路{idx + 1}'
+            eps = []
+            for a in lnode.select('a')[:500]:
+                href = str(a.get('href') or '').strip()
+                if href:
+                    eps.append(f"{a.get_text(strip=True) or f'第{len(eps)+1}集'}${urllib.parse.urljoin(final_url, href)}")
+            if eps:
+                play_from.append(fname)
+                play_url.append('#'.join(eps))
+        return {'list': [{'vod_id': vid, 'vod_name': soup.title.get_text(strip=True) if soup.title else vid,
+                          'vod_play_from': '$$$'.join(play_from), 'vod_play_url': '$$$'.join(play_url)}]}
+
+    def searchContent(self, key, quick=False, pg='1'):
+        self._ensure_remote_config()
+        tpl = str(self.config.get('搜索链接') or '')
+        if not tpl:
+            return {'list': []}
+        url = tpl.replace('{wd}', urllib.parse.quote(str(key))).replace('{SearchPg}', str(pg)).replace('{pg}', str(pg))
+        method = str(self.config.get('搜索请求方式') or self.config.get('搜索模式') or 'get').lower()
+        post_data = None
+        if method == 'post' or self.config.get('POST请求数据'):
+            raw_post = str(self.config.get('POST请求数据') or '').replace('{wd}', str(key)).replace('{pg}', str(pg))
+            post_data = dict(urllib.parse.parse_qsl(raw_post)) if raw_post else {'wd': str(key)}
+        soup, final_url = self._soup(url, post_data=post_data)
+        if soup is None:
+            return {'list': []}
+        arr_rule = self.config.get('搜索列表数组规则') or self.config.get('列表数组规则') or ''
+        title_rule = self.config.get('搜索片单标题') or self.config.get('标题规则') or 'a&&title'
+        link_rule = self.config.get('搜索片单链接') or self.config.get('链接规则') or 'a&&href'
+        img_rule = self.config.get('搜索片单图片') or self.config.get('图片规则') or 'img&&src'
+        out = []
+        for el in self._select_list(soup, arr_rule)[:24]:
+            title = self._select_chain(el, title_rule)
+            link = self._select_chain(el, link_rule)
+            if title and link:
+                out.append({'vod_id': urllib.parse.urljoin(final_url, link), 'vod_name': title,
+                            'vod_pic': urllib.parse.urljoin(final_url, self._select_chain(el, img_rule))})
+        return {'list': out}
+
+    def playerContent(self, flag, id, vipFlags):
+        target = str(id)
+        is_direct = any(ext in target.lower() for ext in ('.m3u8', '.mp4', '.flv', '.mpd'))
+        return {'parse': 0 if is_direct else 1, 'url': target, 'header': self.headers}
+
+
 # =====================================================================
 # Unified CSPAdapter Dispatcher (L1 - L4 Progressive Integration)
 # =====================================================================
@@ -1790,8 +2240,10 @@ class CSPAdapter:
     """Universal Android Java .jar / csp_* Progressive Adapter."""
 
     def __init__(self, class_name, ext_config='', jar_bytes=None):
+        import threading
         self.class_name = str(class_name or '').strip()
         self.ext = ext_config
+        self._lock = threading.RLock()
         self.dex_parser = DEXParser.from_jar_bytes(jar_bytes) if jar_bytes else None
         if not self.ext and self.dex_parser:
             extracted = self.dex_parser.extract_site_config(self.class_name)
@@ -1801,16 +2253,25 @@ class CSPAdapter:
 
     def _resolve_engine(self):
         low = self.class_name.lower()
-        if 'xbpq' in low or 'xyqhiker' in low or 'xpath' in low or 'music1' in low:
+        if 'xpath' in low:
+            return XPathEngine(self.ext)
+        if 'xyqhiker' in low or 'xyq' in low:
+            return XYQHikerEngine(self.ext)
+        if 'xbpq' in low or 'music1' in low:
             return XBPQEngine(self.ext)
         elif 'bili' in low:
             return BiliEngine(self.ext)
         elif any(k in low for k in ('app', 'drama', 'ysv2', 'gz360', 'saohuo', 'jpys', 'czsapp', 'wwys', 'fengye', 'feiyu', 'duboku')):
             return AppVideoEngine(self.class_name, self.ext)
-        if isinstance(self.ext, dict) and any(k in self.ext for k in ('分类url', '分类', '数组', 'url', 'host', 'site')):
+        if isinstance(self.ext, dict):
+            if any(k in self.ext for k in ('cateNode', 'cateManual', 'homeVodNode', 'cateUrl')):
+                return XPathEngine(self.ext)
+            if any(k in self.ext for k in ('分类名称', '列表数组规则', '分类列表数组规则')):
+                return XYQHikerEngine(self.ext)
             if any(k in self.ext for k in ('分类url', '分类', '数组')):
                 return XBPQEngine(self.ext)
-            return AppVideoEngine(self.class_name, self.ext)
+            if any(k in self.ext for k in ('url', 'host', 'site')):
+                return AppVideoEngine(self.class_name, self.ext)
         return AppVideoEngine(self.class_name, self.ext)
 
     def capabilities(self):
@@ -1819,20 +2280,23 @@ class CSPAdapter:
     def call(self, operation, args):
         if operation == 'capabilities':
             return self.capabilities()
-        if operation == 'home':
-            return self.engine.homeContent(filter=args.get('filter', True))
-        elif operation == 'category':
-            return self.engine.categoryContent(
-                args.get('categoryId') or args.get('tid') or '1',
-                args.get('page') or args.get('pg') or '1',
-                args.get('filter', True),
-                args.get('filters', {})
-            )
-        elif operation == 'detail':
-            ids = [args.get('id')] if args.get('id') else []
-            return self.engine.detailContent(ids)
-        elif operation == 'search':
-            return self.engine.searchContent(args.get('keyword') or '', quick=False, pg=str(args.get('page') or '1'))
-        elif operation == 'play':
-            return self.engine.playerContent(args.get('lineId') or '', args.get('id') or '', [])
-        return {}
+        with self._lock:
+            if operation == 'home':
+                return self.engine.homeContent(filter=args.get('filter', True))
+            elif operation == 'category':
+                return self.engine.categoryContent(
+                    args.get('categoryId') or args.get('tid') or '1',
+                    args.get('page') or args.get('pg') or '1',
+                    args.get('filter', True),
+                    args.get('filters', {})
+                )
+            elif operation == 'detail':
+                ids = [args.get('id')] if args.get('id') else []
+                return self.engine.detailContent(ids)
+            elif operation == 'search':
+                return self.engine.searchContent(args.get('keyword') or '', quick=False, pg=str(args.get('page') or '1'))
+            elif operation == 'play':
+                raw_vip = args.get('vipFlags')
+                vip_flags = [str(f) for f in raw_vip[:64]] if isinstance(raw_vip, list) else []
+                return self.engine.playerContent(args.get('lineId') or '', args.get('id') or '', vip_flags)
+            return {}

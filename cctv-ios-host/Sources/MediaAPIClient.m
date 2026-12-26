@@ -477,7 +477,7 @@ static BOOL MediaParserSameOrigin(NSURL *left,NSURL *right) {
 static NSString *MediaParserKind(NSDictionary *parser) {
     id raw=parser[@"type"];NSString *type=[raw respondsToSelector:@selector(stringValue)]?[raw stringValue]:([raw isKindOfClass:NSString.class]?raw:@"0");type=type.lowercaseString;
     if([@[@"0",@"web",@"html"] containsObject:type])return @"web";
-    if([@[@"1",@"json",@"api"] containsObject:type])return @"api";
+    if([@[@"1",@"2",@"3",@"json",@"api"] containsObject:type])return @"api";
     return @"unknown";
 }
 static BOOL MediaParserResponseIsDirectMedia(NSURLResponse *response) {
@@ -719,6 +719,8 @@ static BOOL MediaParserMatchesVIPPlatform(NSDictionary *parser, NSString *mediaU
         if(!self.selectedParserID.length&&[MediaParserKind(parser) isEqual:@"api"]){
             if(MediaParserMatchesVIPPlatform(parser,mediaURL)&&apiParsers.count<4)[apiParsers addObject:parser];
             else if(fallbackAPIParsers.count<2)[fallbackAPIParsers addObject:parser];
+        } else if(!self.selectedParserID.length&&!webParser&&[MediaParserKind(parser) isEqual:@"web"]){
+            webParser=parser;
         }
     }
     if(!self.selectedParserID.length&&!apiParsers.count&&fallbackAPIParsers.count)[apiParsers addObject:fallbackAPIParsers.firstObject];
@@ -1526,7 +1528,7 @@ static id MediaJARBridgeNormalize(NSString *operation,NSDictionary *arguments,NS
         }
     }
     else if([operation isEqual:@"search"]){values[@"wd"]=MediaTVBoxString(arguments[@"keyword"]);if(!macCMS)values[@"quick"]=@"false";values[@"pg"]=[NSString stringWithFormat:@"%ld",(long)MAX(1,[arguments[@"page"] integerValue])];if(cmsStyle)values[@"ac"]=@"videolist";}
-    else if([operation isEqual:@"category"]){values[@"ac"]=cmsStyle?@"videolist":@"detail";values[@"t"]=MediaTVBoxString(arguments[@"categoryId"]);values[@"pg"]=[NSString stringWithFormat:@"%ld",(long)MAX(1,[arguments[@"page"] integerValue])];NSDictionary *filters=[arguments[@"filters"] isKindOfClass:NSDictionary.class]?arguments[@"filters"]:@{};for(id key in filters){id value=filters[key];if([key isKindOfClass:NSString.class]&&[key length]<=128&&![MediaTVBoxReservedFilterKeys() containsObject:[key lowercaseString]]&&([value isKindOfClass:NSString.class]||[value isKindOfClass:NSNumber.class])&&[value description].length<=512)values[key]=[value description];}}
+    else if([operation isEqual:@"category"]){values[@"ac"]=cmsStyle?@"videolist":@"detail";values[@"t"]=MediaTVBoxString(arguments[@"categoryId"]);values[@"pg"]=[NSString stringWithFormat:@"%ld",(long)MAX(1,[arguments[@"page"] integerValue])];NSDictionary *filters=[arguments[@"filters"] isKindOfClass:NSDictionary.class]?arguments[@"filters"]:@{};if(!macCMS&&type==4&&filters.count){values[@"filter"]=@"true";NSData *fData=[NSJSONSerialization dataWithJSONObject:filters options:0 error:NULL];if(fData.length&&fData.length<=8192)values[@"ext"]=[fData base64EncodedStringWithOptions:0];}for(id key in filters){id value=filters[key];if([key isKindOfClass:NSString.class]&&[key length]<=128&&![MediaTVBoxReservedFilterKeys() containsObject:[key lowercaseString]]&&([value isKindOfClass:NSString.class]||[value isKindOfClass:NSNumber.class])&&[value description].length<=512)values[key]=[value description];}}
     else if([operation isEqual:@"detail"]){values[@"ac"]=@"detail";values[@"ids"]=MediaTVBoxString(arguments[@"id"]);}
     else if([operation isEqual:@"play"]){values[@"play"]=MediaTVBoxString(arguments[@"id"]);values[@"flag"]=MediaTVBoxString(arguments[@"lineId"]);}
     NSString *extend=MediaTVBoxString(self.tvboxSource[@"options"]);if(extend.length)values[@"extend"]=extend;

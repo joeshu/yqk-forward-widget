@@ -38,6 +38,7 @@ export function prepareGlobals(payload){
   g.joinUrl=(base,path)=>new URL(path,base).href
   g.local={get:(namespace,key)=>g.__hostStorage('get',JSON.stringify([namespace,key]),null)||'',set:(namespace,key,value)=>g.__hostStorage('set',JSON.stringify([namespace,key]),String(value)),delete:(namespace,key)=>g.__hostStorage('remove',JSON.stringify([namespace,key]),null)}
   g.getProxy=()=>payload.proxyURL||''
+  g.js2Proxy=(dynamic,siteType,siteKey,url,headers)=>{const base=payload.proxyURL||'http://127.0.0.1:9978/proxy';try{const target=new URL(base);target.searchParams.set('do','js');if(siteKey)target.searchParams.set('siteKey',String(siteKey));if(url!=null)target.searchParams.set('url',String(url));if(headers&&typeof headers==='object')target.searchParams.set('headers',JSON.stringify(headers));return target.toString()}catch{return base+(base.includes('?')?'&':'?')+'do=js&url='+encodeURIComponent(String(url||''))}}
   g.req=(url,options={})=>{
     const headers={...(options.headers||{})},request={...options,headers}
     if(options.redirect===0||options.redirect===false)request.redirect=false

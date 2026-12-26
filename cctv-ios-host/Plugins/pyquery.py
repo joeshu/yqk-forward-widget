@@ -185,6 +185,81 @@ class PyQuery:
                 node["class"] = [item for item in node.get("class", []) if item not in removals]
         return self
 
+    def siblings(self, selector=None):
+        found = []
+        seen = set()
+        for node in self._nodes:
+            if not isinstance(node, Tag) or node.parent is None:
+                continue
+            for sib in node.parent.find_all(recursive=False):
+                if sib is not node and id(sib) not in seen:
+                    seen.add(id(sib))
+                    found.append(sib)
+        res = self._from_nodes(found, self._soup)
+        return res.filter(selector) if selector else res
+
+    def next(self, selector=None):
+        found = []
+        for node in self._nodes:
+            sib = node.find_next_sibling() if isinstance(node, Tag) else None
+            if sib is not None:
+                found.append(sib)
+        res = self._from_nodes(found, self._soup)
+        return res.filter(selector) if selector else res
+
+    def prev(self, selector=None):
+        found = []
+        for node in self._nodes:
+            sib = node.find_previous_sibling() if isinstance(node, Tag) else None
+            if sib is not None:
+                found.append(sib)
+        res = self._from_nodes(found, self._soup)
+        return res.filter(selector) if selector else res
+
+    def parents(self, selector=None):
+        found = []
+        seen = set()
+        for node in self._nodes:
+            cur = getattr(node, "parent", None)
+            while isinstance(cur, Tag) and cur.name != "[document]":
+                if id(cur) not in seen:
+                    seen.add(id(cur))
+                    found.append(cur)
+                cur = cur.parent
+        res = self._from_nodes(found, self._soup)
+        return res.filter(selector) if selector else res
+
+    def closest(self, selector):
+        for node in self._nodes:
+            cur = node if isinstance(node, Tag) else None
+            while isinstance(cur, Tag) and cur.name != "[document]":
+                wrapped = self._from_nodes([cur], self._soup)
+                if wrapped.filter(selector):
+                    return wrapped
+                cur = cur.parent
+        return self._from_nodes([], self._soup)
+
+    def not_(self, selector):
+        if not selector:
+            return self
+        excluded = set(id(n) for n in self.filter(selector)._nodes)
+        return self._from_nodes([n for n in self._nodes if id(n) not in excluded], self._soup)
+
+    def outerHtml(self):
+        return str(self._nodes[0]) if self._nodes else ""
+
+    def make_links_absolute(self, base_url=""):
+        from urllib.parse import urljoin
+        for node in self._nodes:
+            if not isinstance(node, Tag):
+                continue
+            for el in [node] + list(node.find_all(True)):
+                for attr in ("href", "src", "data-original", "data-src"):
+                    val = el.get(attr)
+                    if isinstance(val, str) and val and not val.startswith(("http://", "https://", "data:", "javascript:", "#")):
+                        el[attr] = urljoin(base_url, val)
+        return self
+
     def __iter__(self):
         return self.items()
 

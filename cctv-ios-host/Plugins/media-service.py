@@ -116,9 +116,9 @@ class Server(ThreadingHTTPServer):
         self.control_token = os.environ.get('CCTVHOST_CONTROL_TOKEN', '')
         self.slots = threading.BoundedSemaphore(16)
         self.media_slots = threading.BoundedSemaphore(24)
-        self._host_workers = self.slots
+        self._host_workers = None
         super().__init__(address, Handler)
-        self._host_workers = self.slots
+        self._host_workers = None
 
     def register_smb_file(self, connect, path):
         ticket = uuid.uuid4().hex + os.path.splitext(path)[1].lower()
@@ -353,6 +353,14 @@ class Handler(BaseHTTPRequestHandler):
                 raw_headers['Content-Type'] = 'application/json; charset=utf-8'
         elif value is None:
             body = b''
+        elif callable(getattr(value, 'read', None)):
+            chunk = value.read(16 * 1024 * 1024 + 1)
+            if isinstance(chunk, str):
+                body = chunk.encode('utf-8')
+            elif isinstance(chunk, (bytes, bytearray, memoryview)):
+                body = bytes(chunk)
+            else:
+                raise MediaError('INVALID_PROXY', '代理流对象返回了不支持的内容类型')
         else:
             raise MediaError('INVALID_PROXY', '代理响应内容类型不受支持')
         if len(body) > 16 * 1024 * 1024:
@@ -1116,7 +1124,11 @@ class Handler(BaseHTTPRequestHandler):
                     result['directMedia'] = True
                     result['nativePlayable'] = True
                 adapt_dash(result, headers)
-                can_relay_primary = (not result.get('proxy') and not result.get('dashRemuxed') and not is_dash_media(result, result.get('url')) and (headers or is_declared_hls(result, result.get('url'))
+                # Skip redundant self-HTTP relay wrapping when the spider already returned
+                # this server's loopback /proxy endpoint (unless explicit HLS rewriting is needed).
+                _self_proxy_prefix = f'http://127.0.0.1:{self.server.server_port}/proxy'
+                _is_self_proxy = str(result.get('url') or '').startswith(_self_proxy_prefix) and not is_declared_hls(result, result.get('url')) and not headers
+                can_relay_primary = (not result.get('proxy') and not result.get('dashRemuxed') and not is_dash_media(result, result.get('url')) and not _is_self_proxy and (headers or is_declared_hls(result, result.get('url'))
                                      or is_extensionless_url(result.get('url')))
                                      and (not result.get('parse') or direct_media))
                 if can_relay_primary:

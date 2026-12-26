@@ -154,7 +154,7 @@ class BoundedTotalBudgetContracts(unittest.TestCase):
         # 轻量 HTTP 抓取超时。
         self.assertIn("timeoutInterval:3.5", sniff)
         # 隐藏 WKWebView 嗅探的硬截止（到期 teardown + 失败收尾）。
-        self.assertIn("3.2*NSEC_PER_SEC", sniff)
+        self.assertIn("6.5*NSEC_PER_SEC", sniff)
         # 嗅探失败必走线路回退或终态上报，不得悬挂。
         fail = method_body(VC, "- (void)finishNativeStreamSniffFailureForGeneration:")
         self.assertIn("tryNextLineForAutomaticFallback:", fail)

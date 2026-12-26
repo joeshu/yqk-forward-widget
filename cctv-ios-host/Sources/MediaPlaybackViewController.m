@@ -1779,22 +1779,15 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
         owner.hiddenSnifferWebView=hiddenWeb;
         [hiddenWeb loadRequest:req];
         NSString *js=@"(function scan(w){if(!w)return '';try{if(w.__cctvCapturedStreamURL&&/^https?:/i.test(w.__cctvCapturedStreamURL))return w.__cctvCapturedStreamURL;}catch(e){}let out=[];try{const v=w.document&&w.document.querySelector('video,source');if(v&&(v.currentSrc||v.src)&&/^https?:/i.test(v.currentSrc||v.src))return v.currentSrc||v.src;for(const k of Object.keys(w)){if(!/^player_[a-z0-9_]+$/i.test(k)&&!['videoInfo','playInfo','MacPlayerConfig','ConFig','art','dp'].includes(k))continue;const p=w[k];if(!p||typeof p!=='object')continue;let u=p.url||p.playUrl||(p.option&&p.option.url);if(typeof u!=='string')continue;try{if(+p.encrypt===1)u=decodeURIComponent(u);else if(+p.encrypt===2||+p.encrypt===3)u=decodeURIComponent(atob(u));u=new URL(u,w.location.href).href;}catch(e){continue;}if(/^https?:/i.test(u))out.push(u);}for(let i=0;w.frames&&i<w.frames.length;i++){try{const sub=scan(w.frames[i]);if(sub)return sub;}catch(e){}}}catch(e){}out=[...new Set(out)];return out.length>=1?out[0]:'';})(window)";
-        for(NSNumber *delayObj in @[@0.45,@1.2,@2.4]){
+        NSString *clickJS=[result[@"click"] isKindOfClass:NSString.class]?result[@"click"]:@"";
+        if(clickJS.length)dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.9*NSEC_PER_SEC)),dispatch_get_main_queue(),^{MediaPlaybackViewController *inner=weakSelf;if(inner&&inner.playerGeneration==playerGeneration&&!sniffResolved&&inner.hiddenSnifferWebView)[inner.hiddenSnifferWebView evaluateJavaScript:clickJS completionHandler:nil];});
+        for(NSNumber *delayObj in @[@0.45,@1.2,@2.4,@4.0,@5.6]){
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delayObj.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-                MediaPlaybackViewController *inner=weakSelf;
-                if(!inner||inner.playerGeneration!=playerGeneration||sniffResolved||!inner.hiddenSnifferWebView)return;
-                [inner.hiddenSnifferWebView evaluateJavaScript:js completionHandler:^(id val,NSError *jsErr){
-                    NSString *found=[val isKindOfClass:NSString.class]?val:@"";
-                    if(found.length)deliverSniffedURL(found);
-                }];
+                MediaPlaybackViewController *inner=weakSelf;if(!inner||inner.playerGeneration!=playerGeneration||sniffResolved||!inner.hiddenSnifferWebView)return;
+                [inner.hiddenSnifferWebView evaluateJavaScript:js completionHandler:^(id val,NSError *jsErr){NSString *found=[val isKindOfClass:NSString.class]?val:@"";if(found.length)deliverSniffedURL(found);}];
             });
         }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(3.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-            MediaPlaybackViewController *inner=weakSelf;
-            if(!inner||inner.playerGeneration!=playerGeneration||sniffResolved||!inner.hiddenSnifferWebView)return;
-            [inner teardownHiddenStreamSniffer];
-            if(!vipResolutionPending)[inner finishNativeStreamSniffFailureForGeneration:playerGeneration];
-        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(6.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{MediaPlaybackViewController *inner=weakSelf;if(!inner||inner.playerGeneration!=playerGeneration||sniffResolved||!inner.hiddenSnifferWebView)return;[inner teardownHiddenStreamSniffer];if(!vipResolutionPending)[inner finishNativeStreamSniffFailureForGeneration:playerGeneration];});
     };
     MediaPlaybackSniffFetch *sniffFetcher=[MediaPlaybackSniffFetch new];self.streamSniffTask=sniffFetcher;
     // Hedged sniffing: if HTTP lightweight fetch takes > 800ms, race hidden WKWebView in parallel.

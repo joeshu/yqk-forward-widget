@@ -245,20 +245,51 @@ class Spider:
                 self._host_cache[key] = (time.monotonic() + duration, value)
             else:
                 self._host_cache.pop(key, None)
+            should_persist = False
             if _persistent_url_key(key) and duration and _safe_base_url(value):
-                self._host_persistent_cache[key] = (time.time() + duration, value)
-            else:
+                new_expiry = time.time() + duration
+                prev = self._host_persistent_cache.get(key)
+                if prev is None or prev[1] != value or abs(prev[0] - new_expiry) > 5.0:
+                    self._host_persistent_cache[key] = (new_expiry, value)
+                    should_persist = True
+            elif key in self._host_persistent_cache:
                 self._host_persistent_cache.pop(key, None)
-            self._save_persistent_cache()
+                should_persist = True
+            if should_persist:
+                self._save_persistent_cache()
         return 'ok'
 
     def delCache(self, key):
         key = str(key)
         with self._host_cache_lock:
             getattr(self, '_host_cache', {}).pop(key, None)
-            self._host_persistent_cache.pop(key, None)
-            self._save_persistent_cache()
+            if key in self._host_persistent_cache:
+                self._host_persistent_cache.pop(key, None)
+                self._save_persistent_cache()
         return 'ok'
+
+    def js2Proxy(self, dynamic=1, siteType=3, siteKey='', url='', headers=None):
+        base = self.getProxyUrl(local=True) or 'http://127.0.0.1:9978/proxy'
+        sep = '&' if '?' in base else '?'
+        query = {'do': 'py', 'url': str(url or '')}
+        if siteKey:
+            query['siteKey'] = str(siteKey)
+        if headers and isinstance(headers, dict):
+            query['headers'] = json.dumps(headers, ensure_ascii=False, separators=(',', ':'))
+        return base + sep + urllib.parse.urlencode(query)
+
+    def evalJS(self, code, func_name=None, args=None):
+        """Invoke the host JSCore bridge when embedded inside CCTVHost (pyjs hybrid support)."""
+        import builtins as _builtins
+        bridge = getattr(_builtins, '_cctvhost_js_call', None)
+        if not callable(bridge):
+            raise RuntimeError('当前环境未提供 JSCore evalJS 桥接')
+        payload = {'code': str(code or '')}
+        if func_name:
+            payload['func'] = str(func_name)
+        if args is not None:
+            payload['args'] = list(args) if isinstance(args, (list, tuple)) else [args]
+        return bridge(payload)
 
     def fetch(self, url, headers=None, cookies=None, timeout=8, **kwargs):
         if urllib.parse.urlsplit(url).scheme.lower() not in ('http', 'https'):
@@ -266,20 +297,33 @@ class Spider:
         try:
             import requests
         except ImportError:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=min(float(timeout or 8), 10)) as response:
+            req_headers = dict(headers or {})
+            if isinstance(cookies, dict) and cookies and not any(k.lower() == 'cookie' for k in req_headers):
+                req_headers['Cookie'] = '; '.join(f'{k}={v}' for k, v in cookies.items())
+            with urllib.request.urlopen(urllib.request.Request(url, headers=req_headers), timeout=min(float(timeout or 8), 10)) as response:
                 return _Response(response)
         return requests.get(url, headers=headers, cookies=cookies, timeout=min(float(timeout or 8), 10), **kwargs)
 
-    def post(self, url, data=None, headers=None, timeout=8, **kwargs):
+    def post(self, url, data=None, headers=None, cookies=None, timeout=8, **kwargs):
         try:
             import requests
         except ImportError:
+            req_headers = dict(headers or {})
+            if isinstance(cookies, dict) and cookies and not any(k.lower() == 'cookie' for k in req_headers):
+                req_headers['Cookie'] = '; '.join(f'{k}={v}' for k, v in cookies.items())
             body = urllib.parse.urlencode(data).encode() if isinstance(data, dict) else data
             if isinstance(body, str):
                 body = body.encode()
-            with urllib.request.urlopen(urllib.request.Request(url, data=body or b'', headers=headers or {}, method='POST'), timeout=min(float(timeout or 8), 10)) as response:
+            with urllib.request.urlopen(urllib.request.Request(url, data=body or b'', headers=req_headers, method='POST'), timeout=min(float(timeout or 8), 10)) as response:
                 return _Response(response)
-        return requests.post(url, data=data, headers=headers, timeout=min(float(timeout or 8), 10), **kwargs)
+        return requests.post(url, data=data, headers=headers, cookies=cookies, timeout=min(float(timeout or 8), 10), **kwargs)
+
+    def postJson(self, url, json_obj=None, headers=None, cookies=None, timeout=8, **kwargs):
+        req_headers = dict(headers or {})
+        if not any(k.lower() == 'content-type' for k in req_headers):
+            req_headers['Content-Type'] = 'application/json'
+        payload = json.dumps(json_obj if json_obj is not None else {}, ensure_ascii=False)
+        return self.post(url, data=payload.encode('utf-8'), headers=req_headers, cookies=cookies, timeout=timeout, **kwargs)
 
     def destroy(self):
         getattr(self, '_host_cache', {}).clear()

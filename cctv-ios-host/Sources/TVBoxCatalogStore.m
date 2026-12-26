@@ -296,13 +296,14 @@ static NSData *TVBoxSanitizeJSONData(NSData *data) {
     if(!text.length)text=[[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
     if(!text.length)return data;
     NSString *trimmed=[text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    // 1. Check TVBox ** Base64 wrapper (e.g. header**eyJ...)
-    NSRange starRange=[trimmed rangeOfString:@"**"];
+    // 1. Check TVBox ** Base64 wrapper (e.g. PNG/BMP header**eyJ... or header**2423...)
+    // Search backwards so random "**" bytes inside binary image payloads do not truncate the real suffix.
+    NSRange starRange=[trimmed rangeOfString:@"**" options:NSBackwardsSearch];
     if(starRange.location!=NSNotFound&&NSMaxRange(starRange)<trimmed.length){
         NSString *b64Part=[[trimmed substringFromIndex:NSMaxRange(starRange)] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         NSData *b64Decoded=[[NSData alloc] initWithBase64EncodedString:b64Part options:NSDataBase64DecodingIgnoreUnknownCharacters];
         NSString *b64Text=b64Decoded.length?[[NSString alloc] initWithData:b64Decoded encoding:NSUTF8StringEncoding]:nil;
-        if(b64Text.length&&([b64Text containsString:@"{"]||[b64Text containsString:@"["])){
+        if(b64Text.length&&([b64Text containsString:@"{"]||[b64Text containsString:@"["]||[b64Text.lowercaseString hasPrefix:@"2423"])){
             text=b64Text;
             trimmed=[text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         }
@@ -893,7 +894,7 @@ static void TVBoxNotifyAdaptationMonitorCatalog(NSString *name, NSString *source
         }
     }
     if (!sites.count) {
-        for (NSString *altKey in @[@"sources",@"plugins",@"items",@"list",@"packages",@"modules",@"scripts",@"data"]) {
+        for (NSString *altKey in @[@"sources",@"plugins",@"widgets",@"items",@"list",@"packages",@"modules",@"scripts",@"data"]) {
             if ([json[altKey] isKindOfClass:NSArray.class] && [json[altKey] count]) { sites=json[altKey]; break; }
         }
     }
@@ -951,14 +952,34 @@ static void TVBoxNotifyAdaptationMonitorCatalog(NSString *name, NSString *source
         [keys addObject:key];
         NSMutableDictionary *safeHeaders=[NSMutableDictionary dictionary];
         if([value[@"header"] isKindOfClass:NSDictionary.class]){NSUInteger headerCount=0;for(id headerKey in value[@"header"]){id headerValue=value[@"header"][headerKey];if(headerCount++>=24)break;if([headerKey isKindOfClass:NSString.class]&&[headerValue isKindOfClass:NSString.class]&&[headerKey length]<=128&&[headerValue length]<=4096)safeHeaders[headerKey]=headerValue;}}
-        NSURLComponents *apiParts=TVBoxURLComponents(api?:@"");
-        NSString *basicAuthorization=TVBoxBasicAuthorization(apiParts);
-        if(basicAuthorization.length){apiParts.user=nil;apiParts.password=nil;api=apiParts.URL.absoluteString;BOOL hasAuthorization=NO;for(NSString *headerName in safeHeaders)if([headerName caseInsensitiveCompare:@"Authorization"]==NSOrderedSame){hasAuthorization=YES;break;}if(!hasAuthorization)safeHeaders[@"Authorization"]=basicAuthorization;}
-        NSString *ext=TVBoxString(value[@"ext"],8192); id extObject=value[@"ext"];
+        NSString *ext=TVBoxString(value[@"ext"],65536); id extObject=value[@"ext"];
         if ([extObject isKindOfClass:NSDictionary.class] || [extObject isKindOfClass:NSArray.class]) {
             NSData *encoded=[NSJSONSerialization dataWithJSONObject:extObject options:0 error:NULL];
             if (encoded.length<=65536) ext=[[NSString alloc] initWithData:encoded encoding:NSUTF8StringEncoding]; else ext=nil;
         }
+        // Resolve relative ext paths (e.g. ./js/site.js, ./py/alist.py) against catalog sourceURL
+        if (ext.length && TVBoxWebURL(sourceURL) && ([ext hasPrefix:@"./"] || [ext hasPrefix:@"../"])) {
+            NSURL *extBase=[NSURL URLWithString:sourceURL];
+            NSURL *extResolved=[NSURL URLWithString:ext relativeToURL:extBase].absoluteURL;
+            if (!extResolved) {
+                NSString *encExt=[ext stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet];
+                if (encExt.length) extResolved=[NSURL URLWithString:encExt relativeToURL:extBase].absoluteURL;
+            }
+            if (TVBoxWebURL(extResolved.absoluteString)) ext=extResolved.absoluteString;
+        }
+        // Support standard TVBox py_* convention: api="py_xxx", ext="https://.../xxx.py"
+        if ([rawApiField.lowercaseString hasPrefix:@"py_"] && TVBoxWebURL(ext)) {
+            NSURLComponents *extParts=TVBoxURLComponents(ext);
+            NSString *extPath=extParts.path.lowercaseString?:@"";
+            if ([extPath hasSuffix:@".md5"]) extPath=[extPath stringByDeletingPathExtension];
+            if ([extPath.pathExtension.lowercaseString isEqual:@"py"]) {
+                api=ext;
+                ext=@"";
+            }
+        }
+        NSURLComponents *apiParts=TVBoxURLComponents(api?:@"");
+        NSString *basicAuthorization=TVBoxBasicAuthorization(apiParts);
+        if(basicAuthorization.length){apiParts.user=nil;apiParts.password=nil;api=apiParts.URL.absoluteString;BOOL hasAuthorization=NO;for(NSString *headerName in safeHeaders)if([headerName caseInsensitiveCompare:@"Authorization"]==NSOrderedSame){hasAuthorization=YES;break;}if(!hasAuthorization)safeHeaders[@"Authorization"]=basicAuthorization;}
         if (ext.length && [ext.lowercaseString hasPrefix:@"7lj763gg"]) {
             NSString *decodedExt=TVBoxDecodeQiaojiExt(ext);
             if (decodedExt.length) qiaojiDecodedCount++;

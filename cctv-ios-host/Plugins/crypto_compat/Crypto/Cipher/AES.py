@@ -148,7 +148,19 @@ class _Cipher:
             if self._counter_bytes == block_size and not self._counter_prefix and not self._counter_suffix and not self._counter_little_endian:
                 counter_block = self._counter_block()
                 full_data = data if pos == 0 and full == len(data) else data[pos:pos + full]
-                out.extend(_ctr_xor(self.key, counter_block, full_data))
+                native_out = None
+                if len(self.key) == 16 and len(full_data) >= 1024:
+                    try:
+                        import hostcrypto as _hc
+                        if getattr(_hc, 'backend', '') == 'CommonCrypto':
+                            _ctr_obj = _hc.AES_CTR(self.key, counter_block)
+                            try:
+                                native_out = _ctr_obj.update(full_data)
+                            finally:
+                                _ctr_obj.close()
+                    except Exception:
+                        native_out = None
+                out.extend(native_out if native_out is not None else _ctr_xor(self.key, counter_block, full_data))
                 self._counter = (self._counter + full // block_size) % self._counter_modulus
                 pos += full
             else:

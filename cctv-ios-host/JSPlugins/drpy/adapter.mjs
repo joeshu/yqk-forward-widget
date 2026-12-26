@@ -13,8 +13,29 @@ function stripDrpyImportsAndExports(raw){
     .replace(/(^|[\r\n;}]|\*\/)\s*export\s+(?=(?:var|let|const|function|async|class)\b)/g,'$1')
 }
 
+function unwrapRemoteDrpyRule(raw){
+  let s=String(raw??'').trim()
+  if(!s)return s
+  const starIdx=s.lastIndexOf('**')
+  if(starIdx>=0&&starIdx+2<s.length){
+    try{
+      const b64=s.slice(starIdx+2).replace(/\s+/g,'')
+      const decoded=typeof Buffer!=='undefined'?Buffer.from(b64,'base64').toString('utf8'):''
+      if(decoded&&(decoded.includes('rule')||decoded.includes('{')))return decoded
+    }catch{}
+  }
+  if(!/[{};=]/.test(s.slice(0,24))&&/^[A-Za-z0-9+/=\s]{32,}$/.test(s)){
+    try{
+      const decoded=typeof Buffer!=='undefined'?Buffer.from(s.replace(/\s+/g,''),'base64').toString('utf8'):''
+      if(decoded&&(decoded.includes('rule')||decoded.includes('{')))return decoded
+    }catch{}
+  }
+  return s
+}
+
 function loadRuleFromExt(ext){
-  const code=/^https?:\/\//i.test(ext)?(typeof globalThis.request==='function'?globalThis.request(ext,{method:'GET'}):''):ext
+  const rawCode=/^https?:\/\//i.test(ext)?(typeof globalThis.request==='function'?globalThis.request(ext,{method:'GET'}):''):ext
+  const code=unwrapRemoteDrpyRule(rawCode)
   if(!code||typeof code!=='string'||!code.trim()||/^\s*<(?:!doctype|html)/i.test(code)){
     throw new Error('DRPY 站点规则加载失败或远端返回了非脚本内容：'+ext)
   }

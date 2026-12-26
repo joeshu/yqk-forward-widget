@@ -812,6 +812,18 @@ def playback(value, _depth=0):
         return address
 
     url = repair_url(url)
+    if isinstance(url, str):
+        _low_u = url.lstrip().lower()
+        if _low_u.startswith('proxy://'):
+            proxy_requested = True
+            url = url.lstrip()
+        elif _low_u.startswith(('http://127.0.0.1:9978/proxy', 'http://localhost:9978/proxy')):
+            _active_proxy = os.environ.get('CCTVHOST_PROXY_URL', '').strip()
+            if _active_proxy:
+                _parsed_p = urllib.parse.urlsplit(url.lstrip())
+                url = _active_proxy + (('?' + _parsed_p.query) if _parsed_p.query else '')
+            else:
+                proxy_requested = True
     if not (valid_proxy_address(url) if proxy_requested else valid_playback_url(url)):
         message = value.get('error') or value.get('message') or value.get('msg')
         raise MediaError('NO_MEDIA', str(message or ('来源未返回有效本机代理地址' if proxy_requested else '来源未返回有效 HTTP/HTTPS 媒体地址'))[:512])
@@ -966,6 +978,9 @@ def playback(value, _depth=0):
         norm_dm = normalize_media_address(danmaku_url)
         if valid_media_url(norm_dm):
             result['danmaku'] = norm_dm
+    click_js = value.get('click')
+    if isinstance(click_js, str) and click_js.strip():
+        result['click'] = click_js.strip()[:4096]
     return result
 
 
@@ -1039,7 +1054,8 @@ class PythonSpider:
                                 continue
                             self._load_local_module(name + '.' + child)
                         return module
-                    return sys.modules[self.namespace]
+                    top_name = self.namespace + '.' + name.split('.', 1)[0]
+                    return sys.modules.get(top_name, module)
             return original_import(name, globals, locals, fromlist, level)
 
         self._plugin_builtins['__import__'] = import_local
@@ -1263,18 +1279,20 @@ class PythonSpider:
             if operation == 'home':
                 try:
                     result = decoded(spider.homeContent(True))
-                except Exception:
+                except Exception as exc:
                     if not self._is_tvbox_spider:
                         raise
+                    print('[CCTVHostMediaAPI] ' + json.dumps({'event': 'spider_home_error', 'error_type': type(exc).__name__}, separators=(',', ':')), file=sys.stderr)
                     result = {}
                 if not isinstance(result, dict):
                     result = {}
                 if not rows(result) and callable(getattr(spider, 'homeVideoContent', None)):
                     try:
                         result = dict(result, list=rows(spider.homeVideoContent()))
-                    except Exception:
+                    except Exception as exc:
                         if not self._is_tvbox_spider:
                             raise
+                        print('[CCTVHostMediaAPI] ' + json.dumps({'event': 'spider_home_video_error', 'error_type': type(exc).__name__}, separators=(',', ':')), file=sys.stderr)
                 if self._is_tvbox_spider and not rows(result):
                     cats = result.get('class') or result.get('categories') or []
                     if isinstance(cats, list):
@@ -1304,6 +1322,9 @@ class PythonSpider:
                     self._record_vod_titles(res)
                 return res
             if operation == 'search':
+                kw = str(args.get('keyword', ''))
+                pg = str(args.get('page', 1))
+                page_fn = getattr(spider, 'searchContentPage', None)
                 fn = spider.searchContent
                 arity = getattr(self, '_search_arity', None)
                 if arity is None or getattr(self, '_search_fn', None) is not fn:
@@ -1313,10 +1334,12 @@ class PythonSpider:
                         arity = 2
                     self._search_fn = fn
                     self._search_arity = arity
-                if arity >= 3:
-                    res = decoded(fn(str(args.get('keyword', '')), False, str(args.get('page', 1))))
+                if callable(page_fn) and (pg != '1' or arity < 3):
+                    res = decoded(page_fn(kw, False, pg))
+                elif arity >= 3:
+                    res = decoded(fn(kw, False, pg))
                 else:
-                    res = decoded(fn(str(args.get('keyword', '')), False))
+                    res = decoded(fn(kw, False))
                 if self._is_tvbox_spider:
                     self._record_vod_titles(res)
                 return res
@@ -1343,11 +1366,14 @@ class PythonSpider:
             if operation == 'play':
                 line_id = str(args.get('lineId', ''))
                 ep_id = str(args.get('id', ''))
+                raw_vip_flags = args.get('vipFlags')
+                vip_flags = [str(f) for f in raw_vip_flags[:64]] if isinstance(raw_vip_flags, list) else []
                 try:
-                    result = decoded(spider.playerContent(line_id, ep_id, []))
-                except Exception:
+                    result = decoded(spider.playerContent(line_id, ep_id, vip_flags))
+                except Exception as exc:
                     if not self._is_tvbox_spider:
                         raise
+                    print('[CCTVHostMediaAPI] ' + json.dumps({'event': 'spider_play_error', 'error_type': type(exc).__name__}, separators=(',', ':')), file=sys.stderr)
                     result = {'parse': 1, 'url': ep_id}
                 if self._is_tvbox_spider:
                     result = self._upgrade_tvbox_play_result(result, ep_id, args)
@@ -1584,10 +1610,33 @@ def _install_python_spider_compatibility():
         import requests
         orig_req = requests.Session.request
         if not getattr(orig_req, '_cctvhost_bounded_timeout', False):
+            _has_brotli = False
+            try:
+                import brotli  # noqa: F401
+                _has_brotli = True
+            except ImportError:
+                try:
+                    import brotlicffi  # noqa: F401
+                    _has_brotli = True
+                except ImportError:
+                    _has_brotli = False
+
             def _bounded_session_request(session_self, method, url, **kwargs):
                 owner = getattr(threading.current_thread(), '_host_session', None)
                 if owner is not None and getattr(owner, 'stopping', None) is not None and owner.stopping.is_set():
                     raise RuntimeError('service is stopping')
+                if not _has_brotli:
+                    req_headers = kwargs.get('headers')
+                    if isinstance(req_headers, dict):
+                        for h_key in list(req_headers.keys()):
+                            if str(h_key).lower() == 'accept-encoding':
+                                val = str(req_headers[h_key])
+                                if re.search(r'(?i)\bbr\b', val):
+                                    parts = [p.strip() for p in val.split(',') if p.strip() and p.strip().split(';', 1)[0].strip().lower() != 'br']
+                                    new_headers = dict(req_headers)
+                                    new_headers[h_key] = ', '.join(parts) if parts else 'gzip, deflate'
+                                    kwargs['headers'] = new_headers
+                                    break
                 t = kwargs.get('timeout')
                 if t is None:
                     kwargs['timeout'] = (4.0, 8.0)

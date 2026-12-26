@@ -11,13 +11,14 @@ static NSString *MediaJARClass(id value) {
 }
 static NSDictionary *MediaJARReference(id value, NSString *origin) {
     if (![value isKindOfClass:NSString.class] || ![value length] || [value length]>8192) return nil;
-    NSArray *fields=[value componentsSeparatedByString:@";md5;"];
-    if (fields.count>2) return nil;
-    NSString *address=[fields[0] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSRange md5Range=[value rangeOfString:@";md5;" options:NSCaseInsensitiveSearch];
+    NSString *address=md5Range.location!=NSNotFound?[value substringToIndex:md5Range.location]:value;
+    NSString *md5Tail=md5Range.location!=NSNotFound?[value substringFromIndex:NSMaxRange(md5Range)]:@"";
+    address=[address stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if ([address rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location!=NSNotFound) return nil;
     NSURL *url=[NSURL URLWithString:address relativeToURL:[NSURL URLWithString:origin?:@""]].absoluteURL;
     if (!url.host.length || ![@[@"http",@"https"] containsObject:url.scheme.lowercaseString] || url.user.length || url.password.length || url.fragment.length) return nil;
-    NSString *md5=fields.count==2?[fields[1] lowercaseString]:@"";
+    NSString *md5=[[[md5Tail componentsSeparatedByString:@";"] firstObject] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString?:@"";
     if (md5.length && (md5.length!=32 || [md5 rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"].invertedSet].location!=NSNotFound)) return nil;
     return @{@"url":url.absoluteString,@"md5":md5};
 }

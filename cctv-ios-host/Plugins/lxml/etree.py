@@ -94,7 +94,22 @@ class _EtreeHTMLBuilder(_StdlibHTMLParser):
 
 def _parse_html(text):
     if isinstance(text, bytes):
-        text = text.decode('utf-8', 'ignore')
+        import re as _re
+        m = _re.search(br'charset=["\']?\s*([a-zA-Z0-9_-]+)', text[:2048], _re.I)
+        declared = m.group(1).decode('ascii', 'ignore').lower() if m else ''
+        if declared in ('gbk', 'gb2312', 'gb18030'):
+            try:
+                text = text.decode('gb18030', 'replace')
+            except LookupError:
+                text = text.decode('utf-8', 'replace')
+        else:
+            try:
+                text = text.decode('utf-8')
+            except UnicodeDecodeError:
+                try:
+                    text = text.decode('gb18030', 'replace')
+                except LookupError:
+                    text = text.decode('utf-8', 'replace')
     raw = text or '<html/>'
     if _html5lib is not None:
         doc = _html5lib.parse(raw, namespaceHTMLElements=False)
@@ -406,10 +421,13 @@ class ElementWrapper:
         self._elem = elem
 
     def xpath(self, expr, **kwargs):
+        kwargs.pop('smart_strings', None)
         if _elementpath is not None:
             res = _elementpath.select(self._elem, expr, **kwargs)
         else:
             res = _fallback_xpath(self._elem, expr)
+        if isinstance(res, (str, float, int, bool)):
+            return res
         out = []
         for item in res:
             if isinstance(item, _ET.Element):
@@ -533,7 +551,11 @@ class XMLParser(_TargetRelayParser):
     pass
 
 
+def XML(text, parser=None):
+    return fromstring(text, parser=parser)
+
+
 __all__ = [
-    'HTML', 'fromstring', 'tostring', 'Element', 'SubElement',
+    'HTML', 'XML', 'fromstring', 'tostring', 'Element', 'SubElement',
     'HTMLParser', 'XMLParser', 'ParserError', 'XMLSyntaxError', 'ElementWrapper',
 ]

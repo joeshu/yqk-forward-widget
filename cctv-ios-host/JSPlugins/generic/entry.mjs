@@ -253,7 +253,7 @@ async function invokeSpider(operation,payload={}){
 function result(value){if(typeof value==='string'){try{return JSON.parse(value)}catch{}}return value}
 function items(value){value=result(value);return Array.isArray(value)?value:(value?.list||value?.items||[])}
 function videos(value){return items(value).map(row=>({id:String(row.id??row.vod_id??''),name:cleanDisplayString(row.name??row.vod_name??''),poster:cleanDisplayString(row.poster??row.vod_pic??''),remarks:cleanDisplayString(row.remarks??row.vod_remarks??'')})).filter(row=>row.id&&row.name)}
-function media(value){value=result(value);if(typeof value==='string')return {url:value};if(!value||typeof value.url!=='string'||!value.url.trim())throw new Error(value?.message||'插件未返回可播放 URL');if(!/^https?:\/\//i.test(value.url))throw new Error('插件返回的播放地址不是 HTTP/HTTPS');return {...value,parse:Number(value.parse)>0?1:0,headers:value.headers||value.header||{}}}
+function media(value){value=result(value);if(typeof value==='string')return {url:value};if(!value||typeof value.url!=='string'||!value.url.trim())throw new Error(value?.message||'插件未返回可播放 URL');if(!/^(?:https?|proxy):\/\//i.test(value.url))throw new Error('插件返回的播放地址不是 HTTP/HTTPS');return {...value,parse:Number(value.parse)>0?1:0,headers:value.headers||value.header||{}}}
 
 let weboxDefinedSpec=null
 function cleanDisplayString(val){
@@ -1020,7 +1020,8 @@ async function load(payload){
     const bytes=Buffer.from(await response.arrayBuffer())
     const headerMap=Object.fromEntries(response.headers)
     Object.defineProperty(headerMap,'get',{value:name=>response.headers.get(name),enumerable:false})
-    const content=options.buffer===2?[...bytes]:options.buffer===1?bytes.toString('base64'):bytes.toString(options.encoding||'utf8')
+    const reqEnc=String(options.encoding||'utf8').toLowerCase()
+    const content=options.buffer===2?[...bytes]:options.buffer===1?bytes.toString('base64'):((/^(?:gbk|gb2312|gb18030)$/.test(reqEnc)&&builtins['iconv-lite'])?builtins['iconv-lite'].decode(bytes,reqEnc):bytes.toString(options.encoding||'utf8'))
     return {content,code:response.status,headers:headerMap}
   }
   g.request=async(...args)=>(await g.req(...args)).content
@@ -1030,6 +1031,7 @@ async function load(payload){
   if(payload.protocol==='hamo-source-v3')hamoGlobals(payload)
   if(payload.protocol==='idj1')idjGlobals(payload)
   g.net=net;g.getProxy=()=>payload.proxyURL||'';g.getProxyUrl=proxyURL
+  g.js2Proxy=(dynamic,siteType,siteKey,url,headers)=>{const base=payload.proxyURL||'http://127.0.0.1:9978/proxy';try{const target=new URL(base);target.searchParams.set('do','js');if(siteKey)target.searchParams.set('siteKey',String(siteKey));if(url!=null)target.searchParams.set('url',String(url));if(headers&&typeof headers==='object')target.searchParams.set('headers',JSON.stringify(headers));return target.toString()}catch{return base+(base.includes('?')?'&':'?')+'do=js&url='+encodeURIComponent(String(url||''))}}
   g.crypto={getRandomValues:array=>{const bytes=new Uint8Array(array.buffer,array.byteOffset,array.byteLength);bytes.set(crypto.randomBytes(bytes.length));return array},randomUUID:crypto.randomUUID}
   if(payload.protocol==='iplayr-rule'){
     let rule;try{rule=JSON.parse(read('rule.json'))}catch(error){throw new Error('WeBox iPlayr 规则文件无效：'+(error?.message||error))}
@@ -1081,8 +1083,9 @@ async function load(payload){
     const helpers=await import('../drpy/globals.mjs');helpers.prepareGlobals(payload);const engine=await import('../drpy/adapter.mjs');plugin=engine.load(plugin.rule&&typeof plugin.rule==='object'?plugin.rule:plugin,payload.options);config.protocol='drpy';config.api='catvod'
   }
   if((plugin.rule&&!hasMediaMethod) || !['home','category','search','detail','play','channels','catalog','resolve'].some(key=>plugin[key]))throw new Error('此文件像是规则配置，需要随 ZIP 提供对应规则引擎/适配器；并非独立可运行插件')
+  if(typeof plugin.proxy!=='function'&&typeof plugin.localProxy==='function')plugin.proxy=plugin.localProxy
   if(typeof plugin.init==='function')await plugin.init(config.api==='catvod'?tvboxExt(payload,tvboxSite(payload)):(payload.options||{}))
-  const capabilities=['home','category','search','detail','play','providers','epg'].filter(key=>typeof plugin[key]==='function');if(payload.protocol==='hamo-source-v3'&&typeof plugin.resolve==='function'&&!capabilities.includes('play'))capabilities.push('play');return {engine:'JavaScriptCore',protocol:payload.protocol||'cctvhost.media/1',capabilities:capabilities.concat((plugin.channels||plugin.catalog)&&plugin.resolve?['live']:[]),name:payload.name||plugin.meta?.name||plugin.name||'JS 插件'}
+  const capabilities=['home','category','search','detail','play','providers','epg','proxy'].filter(key=>typeof plugin[key]==='function');if(payload.protocol==='hamo-source-v3'&&typeof plugin.resolve==='function'&&!capabilities.includes('play'))capabilities.push('play');return {engine:'JavaScriptCore',protocol:payload.protocol||'cctvhost.media/1',capabilities:capabilities.concat((plugin.channels||plugin.catalog)&&plugin.resolve?['live']:[]),name:payload.name||plugin.meta?.name||plugin.name||'JS 插件'}
 }
 const api={
   start:load,
@@ -1100,7 +1103,7 @@ const api={
   resolve:async({ref,...context})=>plugin.resolve({id:ref,ref,...context}),
   search:async(args)=>config.protocol==='catvod-spider'?invokeSpider('search',args):(config.protocol==='hamo-source-v3'?hamoListing(await plugin.search(args||{},{})):(config.protocol==='idj1'?idjListing(await plugin.search(idjOperationArgs(args||{},'search'))):(config.api==='catvod'?plugin.search(args.keyword||'',false,String(args.page||1)):plugin.search(args)))),
   detail:async(args)=>config.protocol==='catvod-spider'?invokeSpider('detail',args):(config.protocol==='hamo-source-v3'?hamoDetail(await plugin.detail({...args,itemId:String(args.id??args.itemId??'')},{}),args):(config.protocol==='idj1'?idjDetail(await plugin.detail(idjOperationArgs({...args,id:String(args?.id??args?.itemId??'')},'detail')),args):(config.api==='catvod'?(modernCatVod?plugin.detail(String(args.id||'')):plugin.detail([args.id])):plugin.detail(args)))),
-  play:async(args)=>config.protocol==='catvod-spider'?invokeSpider('play',args):(config.protocol==='hamo-source-v3'?hamoPlay(args||{}):(config.protocol==='idj1'?idjPlay(args||{}):(config.api==='catvod'?plugin.play(args.lineId||'',args.id,[]):plugin.play(args)))),
+  play:async(args)=>config.protocol==='catvod-spider'?invokeSpider('play',args):(config.protocol==='hamo-source-v3'?hamoPlay(args||{}):(config.protocol==='idj1'?idjPlay(args||{}):(config.api==='catvod'?plugin.play(args.lineId||'',args.id,Array.isArray(args.vipFlags)?args.vipFlags:[]):plugin.play(args)))),
   epg:async(payload)=>typeof plugin.epg==='function'?plugin.epg(payload):[],
   proxy:async(payload)=>{const value=await plugin.proxy(payload);if(Array.isArray(value))return value;if(value&&typeof value==='object'){const code=value.code??value.statusCode??value.status,body=value.content??value.body;if(code!=null&&body!=null)return [code,value.headers||{},body]}return value},
   route:async(args)=>config.protocol==='catvod-spider'?invokeSpider('route',args):{statusCode:404,body:'Not Found'},
