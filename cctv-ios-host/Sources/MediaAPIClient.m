@@ -741,7 +741,7 @@ static BOOL MediaParserMatchesVIPPlatform(NSDictionary *parser, NSString *mediaU
             webParser=parser;
         }
     }
-    if(!self.selectedParserID.length&&!apiParsers.count&&fallbackAPIParsers.count)[apiParsers addObject:fallbackAPIParsers.firstObject];
+    if(!self.selectedParserID.length&&!apiParsers.count&&fallbackAPIParsers.count)[apiParsers addObjectsFromArray:fallbackAPIParsers];
     if(self.selectedParserID.length){
         NSString *kind=selectedParser?MediaParserKind(selectedParser):@"";
         if(!selectedParser||![@[@"api",@"web"] containsObject:kind]){

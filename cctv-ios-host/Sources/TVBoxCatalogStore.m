@@ -1284,11 +1284,13 @@ static NSArray<NSDictionary *> *gCachedCatalogs = nil;
 + (nullable NSString *)adBlockContentRuleListJSONForCatalogID:(nullable NSString *)catalogID {
     NSArray<NSString *> *domains=[self adBlockDomainsForCatalogID:catalogID];
     if(!domains.count)return nil;
-    NSMutableArray<NSDictionary *> *rules=[NSMutableArray arrayWithCapacity:domains.count];
+    NSMutableArray<NSDictionary *> *rules=[NSMutableArray arrayWithCapacity:domains.count*2];
     for(NSString *domain in domains){
         NSString *escaped=[domain stringByReplacingOccurrencesOfString:@"." withString:@"\\."];
-        NSString *pattern=[NSString stringWithFormat:@"^https?://([^/]+\\.)?%@[:/]",escaped];
-        [rules addObject:@{@"trigger":@{@"url-filter":pattern,@"load-type":@[@"third-party"]},@"action":@{@"type":@"block"}}];
+        NSString *exact=[NSString stringWithFormat:@"^https?://%@[:/]",escaped];
+        NSString *sub=[NSString stringWithFormat:@"^https?://[a-z0-9.-]+\\.%@[:/]",escaped];
+        [rules addObject:@{@"trigger":@{@"url-filter":exact,@"load-type":@[@"third-party"]},@"action":@{@"type":@"block"}}];
+        [rules addObject:@{@"trigger":@{@"url-filter":sub,@"load-type":@[@"third-party"]},@"action":@{@"type":@"block"}}];
     }
     NSData *data=[NSJSONSerialization dataWithJSONObject:rules options:0 error:NULL];
     return data.length?[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]:nil;

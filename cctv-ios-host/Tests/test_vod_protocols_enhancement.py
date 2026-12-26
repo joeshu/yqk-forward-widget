@@ -179,12 +179,18 @@ class TestVODProtocolsEnhancement(unittest.TestCase):
         store_h = (ROOT / 'Sources' / 'TVBoxCatalogStore.h').read_text(encoding='utf-8')
         store_m = (ROOT / 'Sources' / 'TVBoxCatalogStore.m').read_text(encoding='utf-8')
         player_m = (ROOT / 'Sources' / 'MediaPlaybackViewController.m').read_text(encoding='utf-8')
+        web_m = (ROOT / 'Sources' / 'MediaWebViewController.m').read_text(encoding='utf-8')
         self.assertIn('adBlockDomainsForCatalogID:', store_h)
         self.assertIn('adBlockContentRuleListJSONForCatalogID:', store_h)
         self.assertIn('+ (NSArray<NSString *> *)adBlockDomainsForCatalogID:', store_m)
         self.assertIn('+ (nullable NSString *)adBlockContentRuleListJSONForCatalogID:', store_m)
+        self.assertIn('^https?://%@[:/]', store_m)
+        self.assertIn('^https?://[a-z0-9.-]+\\\\.%@[:/]', store_m)
+        self.assertNotIn('([^/]+\\\\.)?', store_m)
+        self.assertIn('owner.context[@"source"]', player_m)
         self.assertIn('window.__cctvAdDomains', player_m)
         self.assertIn('WKContentRuleListStore.defaultStore', player_m)
+        self.assertIn('adBlockContentRuleListJSONForCatalogID:', web_m)
         self.assertLess(len(player_m.splitlines()), 3100)
 
 

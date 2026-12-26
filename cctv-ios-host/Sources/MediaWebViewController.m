@@ -2,6 +2,7 @@
 #import "HostTheme.h"
 #import "RuntimeDiagnostics.h"
 #import "MediaPlaybackHeaders.h"
+#import "TVBoxCatalogStore.h"
 #import <WebKit/WebKit.h>
 static BOOL MediaWebIsOfficialWatchPageURL(NSURL *url) {
     if (![url.scheme.lowercaseString isEqual:@"https"]) return NO;
@@ -59,6 +60,16 @@ static BOOL MediaWebIsOfficialWatchPageURL(NSURL *url) {
     BOOL officialWatchPage=MediaWebIsOfficialWatchPageURL(self.resultURL);
     if(!officialWatchPage&&(self.onTryNativePlayback||self.onResolvedMedia)){UIBarButtonItem *native=[[UIBarButtonItem alloc] initWithTitle:@"原生播放" style:UIBarButtonItemStylePlain target:self action:@selector(tryNativePlayback)];self.nativeButton=native;self.navigationItem.rightBarButtonItems=@[native,more,refresh];}else self.navigationItem.rightBarButtonItems=@[more,refresh];
     WKWebViewConfiguration *configuration=[WKWebViewConfiguration new];configuration.websiteDataStore=WKWebsiteDataStore.nonPersistentDataStore;configuration.allowsInlineMediaPlayback=YES;configuration.mediaTypesRequiringUserActionForPlayback=WKAudiovisualMediaTypeNone;
+    if(![self.result[@"configurationPage"] boolValue]){
+        NSString *adCatalogID=[self.result[@"catalogID"] isKindOfClass:NSString.class]?self.result[@"catalogID"]:nil;
+        NSString *ruleJSON=[TVBoxCatalogStore adBlockContentRuleListJSONForCatalogID:adCatalogID];
+        if(ruleJSON.length){
+            static NSString *cachedWebRuleJSON=nil;static WKContentRuleList *cachedWebRuleList=nil;
+            __weak WKUserContentController *weakUCC=configuration.userContentController;
+            if(cachedWebRuleList&&[cachedWebRuleJSON isEqualToString:ruleJSON]){[weakUCC addContentRuleList:cachedWebRuleList];}
+            else{[WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:@"cctv.tvbox.ads.web" encodedContentRuleList:ruleJSON completionHandler:^(WKContentRuleList *ruleList,NSError *ruleErr){if(ruleList){cachedWebRuleJSON=[ruleJSON copy];cachedWebRuleList=ruleList;[weakUCC addContentRuleList:ruleList];}}];}
+        }
+    }
     self.web=[[WKWebView alloc] initWithFrame:self.view.bounds configuration:configuration];self.web.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;self.web.navigationDelegate=self;self.web.allowsBackForwardNavigationGestures=YES;UIRefreshControl *webRefresh=[UIRefreshControl new];webRefresh.tintColor=HostAccent();[webRefresh addTarget:self action:@selector(refresh) forControlEvents:UIControlEventValueChanged];self.web.scrollView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;self.web.scrollView.refreshControl=webRefresh;[self.web addObserver:self forKeyPath:@"estimatedProgress" options:NSKeyValueObservingOptionNew context:NULL];[self.web addObserver:self forKeyPath:@"title" options:NSKeyValueObservingOptionNew context:NULL];self.observingWebKVO=YES;[self.view addSubview:self.web];
     self.webProgressView=[[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleBar];self.webProgressView.translatesAutoresizingMaskIntoConstraints=NO;self.webProgressView.progressTintColor=HostAccent();self.webProgressView.trackTintColor=UIColor.clearColor;self.webProgressView.accessibilityIdentifier=@"media.web.progress";[self.view addSubview:self.webProgressView];
     [NSLayoutConstraint activateConstraints:@[[self.webProgressView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],[self.webProgressView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],[self.webProgressView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],[self.webProgressView.heightAnchor constraintEqualToConstant:2.5]]];
