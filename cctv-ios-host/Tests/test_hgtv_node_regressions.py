@@ -198,7 +198,7 @@ const assert = require('node:assert/strict');
             assert.deepEqual(api.qualityCandidates(model).map(c=>c.q), ['1080p','720p','540p','480p','360p']);
             assert.equal(api.pickBest(model).q,'1080p');
           }
-          // r9: Episode 1: register (#1) -> preload/v1 POST (#1 empty) -> video_tab V5 GET host B (#2 ok)
+          // r10: Episode 1: register (#1) -> preload/v1 POST (#1 empty) -> video_tab V5 GET host B (#2 ok)
           // Episode 2 & 3: preload/v1 POST reuses registered device (#1) directly; player/v1 / single video_model/v1 never called.
           assert.equal(regCount,1);
           assert.equal(playCount,4);
@@ -225,8 +225,8 @@ const assert = require('node:assert/strict');
           preloadCalls.forEach((call, idx)=>{
             const u=new URL(call.url);
             assert.equal(u.pathname,'/novel/player/multi_video_model/preload/v1');
-            assert.equal(u.searchParams.get('version_code'),'74532');
-            assert.equal(u.searchParams.get('version_name'),'7.4.5.32');
+            assert.equal(u.searchParams.get('version_code'),'74732');
+            assert.equal(u.searchParams.get('version_name'),'7.4.7.32');
             assert.equal(u.searchParams.get('channel'),'update_64');
             assert.equal(u.searchParams.get('device_type'),'25053RT47C');
             assert.equal(u.searchParams.get('device_id'),'7701998877665501');
@@ -265,8 +265,8 @@ const assert = require('node:assert/strict');
           tabCalls.forEach((call, idx)=>{
             const u=new URL(call.url);
             assert.equal(u.pathname,'/reading/bookapi/video_tab/multi_video_model/v1/');
-            assert.equal(u.searchParams.get('version_code'),'74532');
-            assert.equal(u.searchParams.get('version_name'),'7.4.5.32');
+            assert.equal(u.searchParams.get('version_code'),'74732');
+            assert.equal(u.searchParams.get('version_name'),'7.4.7.32');
             assert.equal(u.searchParams.get('channel'),'update_64');
             assert.equal(u.searchParams.get('device_type'),'25053RT47C');
             assert.equal(u.searchParams.get('device_id'),'7701998877665501');

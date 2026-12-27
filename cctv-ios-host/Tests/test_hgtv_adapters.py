@@ -243,7 +243,7 @@ class HgtvAdapterTests(unittest.TestCase):
         }
         for module in (hgtv,):
             with self.subTest(version=module.VERSION):
-                # r9：主路 preload/v1 POST（上游 hongguoTV 0.16.10 打法，74532 画像）；video_tab / player/v1 / 单集 video_model/v1 依次回退。
+                # r10：主路 preload/v1 POST（上游 hongguo-drama 0.16.30 打法，74732 画像 + medusa f21=369）；video_tab（B/A/HL/LF）/ player/v1 / 单集 video_model/v1（A/C）/ 单集 video_model/v1（1 档兜底）依次回退。
                 calls = []
                 prev_dir = module._DEC_DIR
                 module._DEC_DIR = os.path.join(self.tmp.name, f'cache-{module.VERSION}')
@@ -330,8 +330,8 @@ class HgtvAdapterTests(unittest.TestCase):
                         query = parse_qs(play_url.query)
                         self.assertEqual(query['device_id'], ['7701998877665501'])
                         self.assertEqual(query['iid'], ['7701998877669901'])
-                        self.assertEqual(query['version_code'], ['74532'])
-                        self.assertEqual(query['version_name'], ['7.4.5.32'])
+                        self.assertEqual(query['version_code'], ['74732'])
+                        self.assertEqual(query['version_name'], ['7.4.7.32'])
                         self.assertEqual(query['channel'], ['update_64'])
                         self.assertEqual(query['device_type'], ['25053RT47C'])
                         self.assertTrue(query.get('cdid'))
@@ -360,7 +360,7 @@ class HgtvAdapterTests(unittest.TestCase):
                         self.assertNotIn('x-tt-store-region', headers)
                         self.assertNotIn('cookie', headers)
 
-                    # r9 空响应 → 回退链：preload POST（空）→ video_tab V5 GET（B 空）→ video_tab V5 GET（A 空）→ player/v1 POST（空）→ video_model/v1 A POST（空）→ video_model/v1 C POST（空）→ v3 video_tab GET（空）→ 重新注册 → multi POST（单集场景）
+                    # r10 空响应 → 回退链：preload POST（空）→ video_tab V5 GET（B 空）→ video_tab V5 GET（A 空）→ video_tab V5 GET（HL 空）→ video_tab V5 GET（LF 空）→ player/v1 POST（空）→ video_model/v1 A POST（空）→ video_model/v1 C POST（空）→ 单集 video_model/v1 POST（空）→ v3 video_tab GET（空）→ 重新注册 → multi POST（单集场景）
                     calls.clear()
                     module._DEVICE_SESSION = None
                     module._SIGN_CACHE.pop(episodes[0], None)
@@ -402,8 +402,8 @@ class HgtvAdapterTests(unittest.TestCase):
                         model = module._signed_model(episodes[0])
                     self.assertIsNotNone(model)
                     self.assertEqual(module._pick_best(model, None)[1], '1080p')
-                    # 调用顺序：注册 → preload POST（空）→ tab V5 GET（B 空）→ tab V5 GET（A 空）→ player/v1 POST（空）→ video_model/v1 A POST（空）→ video_model/v1 C POST（空）→ video_tab 551 GET（空）→ 重新注册 → multi POST（回退，取回模型）
-                    self.assertEqual([c['method'] for c in calls], ['POST', 'POST', 'GET', 'GET', 'POST', 'POST', 'POST', 'GET', 'POST', 'POST'])
+                    # 调用顺序：注册 → preload POST（空）→ tab V5 GET（B 空）→ tab V5 GET（A 空）→ tab V5 GET（HL 空）→ tab V5 GET（LF 空）→ player/v1 POST（空）→ video_model/v1 A POST（空）→ video_model/v1 C POST（空）→ 单集 video_model/v1 POST（空）→ video_tab 551 GET（空）→ 重新注册 → multi POST（回退，取回模型）
+                    self.assertEqual([c['method'] for c in calls], ['POST', 'POST', 'GET', 'GET', 'GET', 'GET', 'POST', 'POST', 'POST', 'POST', 'GET', 'POST', 'POST'])
                     preload_call = calls[1]
                     preload_url = urlsplit(preload_call['url'])
                     self.assertEqual(preload_call['method'], 'POST')
@@ -425,27 +425,55 @@ class HgtvAdapterTests(unittest.TestCase):
                     self.assertEqual(tab_a_url.path, '/reading/bookapi/video_tab/multi_video_model/v1/')
                     self.assertTrue(tab_a_call['headers'].get('x-medusa'))
                     self.assertNotIn('x-argus', tab_a_call['headers'])
-                    v5_call = calls[4]
+                    tab_hl_call = calls[4]
+                    tab_hl_url = urlsplit(tab_hl_call['url'])
+                    self.assertEqual(tab_hl_call['method'], 'GET')
+                    self.assertEqual(tab_hl_url.hostname, 'api5-normal-hl.fqnovel.com')
+                    self.assertEqual(tab_hl_url.path, '/reading/bookapi/video_tab/multi_video_model/v1/')
+                    self.assertTrue(tab_hl_call['headers'].get('x-medusa'))
+                    self.assertNotIn('x-argus', tab_hl_call['headers'])
+                    tab_lf_call = calls[5]
+                    tab_lf_url = urlsplit(tab_lf_call['url'])
+                    self.assertEqual(tab_lf_call['method'], 'GET')
+                    self.assertEqual(tab_lf_url.hostname, 'api5-normal-lf.fqnovel.com')
+                    self.assertEqual(tab_lf_url.path, '/reading/bookapi/video_tab/multi_video_model/v1/')
+                    self.assertTrue(tab_lf_call['headers'].get('x-medusa'))
+                    self.assertNotIn('x-argus', tab_lf_call['headers'])
+                    v5_call = calls[6]
                     v5_url = urlsplit(v5_call['url'])
                     self.assertEqual(v5_url.hostname, 'api5-normal-sinfonlinea.fqnovel.com')
                     self.assertEqual(v5_url.path, '/novel/player/multi_video_model/player/v1')
                     self.assertTrue(v5_call['headers'].get('x-medusa'))
                     self.assertNotIn('x-argus', v5_call['headers'])
-                    model_a_call = calls[5]
+                    model_a_call = calls[7]
                     model_a_url = urlsplit(model_a_call['url'])
                     self.assertEqual(model_a_call['method'], 'POST')
                     self.assertEqual(model_a_url.hostname, 'api5-normal-sinfonlinea.fqnovel.com')
                     self.assertEqual(model_a_url.path, '/novel/player/video_model/v1/')
                     self.assertTrue(model_a_call['headers'].get('x-medusa'))
                     self.assertNotIn('x-argus', model_a_call['headers'])
-                    model_c_call = calls[6]
+                    model_c_call = calls[8]
                     model_c_url = urlsplit(model_c_call['url'])
                     self.assertEqual(model_c_call['method'], 'POST')
                     self.assertEqual(model_c_url.hostname, 'api5-normal-sinfonlinec.fqnovel.com')
                     self.assertEqual(model_c_url.path, '/novel/player/video_model/v1/')
                     self.assertTrue(model_c_call['headers'].get('x-medusa'))
                     self.assertNotIn('x-argus', model_c_call['headers'])
-                    post_call = calls[9]
+                    single_call = calls[9]
+                    single_url = urlsplit(single_call['url'])
+                    self.assertEqual(single_call['method'], 'POST')
+                    self.assertEqual(single_url.hostname, 'reading.snssdk.com')
+                    self.assertEqual(single_url.path, '/novel/player/video_model/v1/')
+                    self.assertTrue(single_call['headers'].get('x-medusa'))
+                    self.assertNotIn('x-argus', single_call['headers'])
+                    single_query = parse_qs(single_url.query)
+                    self.assertEqual(single_query['version_code'], ['74732'])
+                    single_body = json.loads(gzip.decompress(single_call['body']).decode('utf-8'))
+                    self.assertEqual(single_body['video_id'], episodes[0])
+                    self.assertEqual(single_body['device_level'], 4)
+                    self.assertEqual(single_body['source'], 4)
+                    self.assertEqual(single_body['video_platform'], 1024)
+                    post_call = calls[12]
                     post_url = urlsplit(post_call['url'])
                     self.assertEqual(post_url.hostname, 'api5-normal-sinfonlineb.fqnovel.com')
                     self.assertEqual(post_url.path, '/novel/player/multi_video_model/v1/')

@@ -22,7 +22,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, parse_qs, urlencode
 from urllib.request import Request, build_opener, HTTPCookieProcessor, HTTPRedirectHandler
 
-VERSION = '1.0.5-cctvhost-r9'
+VERSION = '1.0.5-cctvhost-r10'
 ORIGIN = 'https://hongguoduanju.com'
 COMPAT_PATH = '/api/video/protected/fallback-play-info'
 UA_WEB = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -2155,27 +2155,48 @@ class _AesV3V5:
 
 
 def _medusa_v5(url, body, ts, who):
-    # mobileV5 medusa：f8="v04.10.03-ml-android"，f9=0x040a0300，f21=377，
-    # env f6="v04.10.03.04-bugfix"，deviceInfo 为精简画像（品牌 HONOR）。
+    # mobileV5 medusa：f8="v04.10.03-ml-android"，f9=0x040a0300，f21=369
+    # （上游 0.16.30 issue #179：7.4.7.32 真实请求用 369，SDK 直调的 312
+    # 会被服务端 200/0B 丢弃）；flags 保持 8 字节零（旧 4480… 会丢弃新设备）。
+    # deviceInfo 为 36 字段完整信封（上游 0.16.15 扩展，截至字段 38），
+    # env 补齐 launch / 247235599 / 247235596 / pid / {ts,-2,200}。
     query = _sm3(url.split("?", 1)[1].encode("utf-8"))
     f13 = _hash_f13_v5(query, _md5_bytes(body) if body else b"\0" * 16, ts)
     flags = b"\0" * 8
     version = who["version_name"]
+    token = "A" + _PROCESS_NONCE
+    brand = who.get("device_brand") or "HONOR"
+    dtype = who["device_type"]
     device_info = _proto([
         (1, 1, "sint"), (2, 2, "sint"), (3, "8662"), (4, who["device_id"]),
-        (5, _PROCESS_NONCE), (6, "!noperm!"), (12, "Asia/Shanghai,8"), (13, "zh_CN"),
-        (22, who["os_version"]), (25, _PROCESS_STARTED, "sint"),
-        (30, who["device_type"]), (31, "HONOR"), (32, who["device_type"]), (34, "HONOR"),
+        (5, token), (6, "!noperm!"), (7, -888888, "sint"), (8, -888888, "sint"),
+        (9, 3, "sint"), (10, -888888, "sint"), (11, "!notset!"),
+        (12, "Asia/Shanghai,8"), (13, "zh_CN"), (14, 4, "sint"),
+        (16, 0, "float"), (17, 0, "float"), (18, 0, "float"),
+        (19, 0, "float"), (20, 0, "float"), (21, 0, "float"),
+        (22, who["os_version"]), (23, 41, "sint"), (24, 36, "sint"),
+        (25, _PROCESS_STARTED, "sint"), (26, _PROCESS_STARTED, "sint"),
+        (27, _PROCESS_STARTED, "sint"), (28, int(_time.time()), "sint"),
+        (29, -1, "sint"), (30, dtype), (31, brand), (32, dtype), (33, dtype),
+        (34, brand), (35, brand), (36, brand), (38, 31, "sint"),
     ])
-    env = _proto([(6, "v04.10.03.04-bugfix"), (8, who["channel"]),
-                  (12, device_info, "message"), (14, version)])
+    env = _proto([
+        (1, int(_random.random() * 21) + 100, "sint"),
+        (2, 247235599, "sint"), (3, 247235596, "sint"), (5, 7, "sint"),
+        (6, "v04.10.03.04-bugfix"),
+        (7, int(_random.random() * 2000) + 10001, "sint"),
+        (8, who["channel"]), (12, device_info, "message"),
+        (13, _proto([(1, ts, "sint"), (2, -2, "sint"), (4, 200, "sint")]), "message"),
+        (14, version),
+    ])
     message = _proto([
         (1, _V5_MAGIC, "bytes"), (2, 5, "sint"), (3, _rand_u32(), "sint"),
         (4, "8662"), (5, who["device_id"]), (6, _V5_LICENSE),
         (7, version), (8, "v04.10.03-ml-android"), (9, 0x040a0300, "sint"),
         (10, flags, "bytes"), (12, ts, "sint"), (13, f13, "bytes"), (14, query[:6], "bytes"),
-        (15, _proto([(1, 1, "sint"), (2, 1, "sint"), (3, 1, "sint"), (5, 1, "sint")]), "message"),
-        (17, ts, "sint"), (20, "none"), (21, 312, "sint"), (23, env, "message"),
+        (15, _proto([(1, 305, "sint"), (2, 4, "sint"), (3, 694367, "sint"),
+                     (5, 1621072674, "sint")]), "message"),
+        (16, token), (17, ts, "sint"), (20, "none"), (21, 369, "sint"), (23, env, "message"),
         (24, '{"cmr":16777216,"cmr2":16777216,"un_h":11,"vpn":0,"kd":0,"dyn":"","do":1,"tk":true}'),
     ])
     nonce = _rand_s32()
@@ -2225,12 +2246,12 @@ def _player_v1_request(vid, device=None):
     # v5 播放回退：POST api5-normal-sinfonlinea.../player/v1（host 带尾 a）。
     dev = device if _valid_device_identity(device) else _ensure_device(False)
     values = {
-        "aid": "8662", "app_name": "novelread", "version_code": "74532",
-        "version_name": "7.4.5.32", "channel": "update_64",
+        "aid": "8662", "app_name": "novelread", "version_code": "74732",
+        "version_name": "7.4.7.32", "channel": "update_64",
         "device_platform": "android", "device_type": "25053RT47C",
         "device_brand": "Redmi", "os_version": "16", "os_api": "36",
         "ac": "wifi", "language": "zh", "host_abi": "arm64-v8a",
-        "manifest_version_code": "74532", "update_version_code": "74532",
+        "manifest_version_code": "74732", "update_version_code": "74732",
         "os": "android", "ssmix": "a",
         "iid": str(dev["iid"]), "cdid": str(dev["cdid"]), "device_id": str(dev["device_id"]),
     }
@@ -2271,26 +2292,33 @@ def _player_v1_model(vid, device=None):
     return _parse_video_model_response(j, vid)
 
 
-# r9（2026-11-24）：r8 的 74332 画像 + medusa f21=377 已死（video_tab /
-# player/v1 全回空体）；主路改走 preload/v1（上游 hongguoTV 0.16.10
-# 打法），74532 画像 + medusa f21=312；video_tab 降为回退。
-# 2026-11-24 实测：preload / video_tab / 单集 video_model/v1 在
-# 74532+312 下均回 5 档模型（ep1 7706406239239932952、ep22 7706406350871333912）。
+# r10（2026-12-27）：r9 的 74532 画像 + medusa f21=312 已死（preload /
+# video_tab / player/v1 / video_model/v1 全回 HTTP 200 空体；12 组画像×f21
+# 矩阵全空）。上游 jackotom/hongguo-drama 0.16.30 issue #179：当前画像
+# 74732 / 7.4.7.32，medusa f21=369（SDK 直调的 312 会被丢弃），deviceInfo
+# 扩至 36 字段、env 补齐，主路改走单集 video_model/v1 POST（device_level 4、
+# source 4）；但单集路只回 1 档 720p，故本适配器仍以 preload/v1 为主路
+# （74732+369 下回 5 档），video_tab（B/A/HL/LF）/ player/v1 / 单集
+# video_model/v1（A/C）依次回退，末路加单集 video_model/v1（1 档兜底），再回退 v3。
+# 2026-12-27 实测：preload / video_tab / player/v1 / video_model/v1 在
+# 74732+369 下均回 5 档模型（ep1 7706406239239932952、ep22 7706406350871333912）。
 _VIDEO_TAB_V5_URL_B = "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/"
 _VIDEO_TAB_V5_URL_A = "https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/"
+_VIDEO_TAB_V5_URL_HL = "https://api5-normal-hl.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/"
+_VIDEO_TAB_V5_URL_LF = "https://api5-normal-lf.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/"
 
 
 def _video_tab_v5_request(vid, device=None, base=_VIDEO_TAB_V5_URL_B):
     # r8: video_tab 无正文 V5 GET；values 与上游 7.7 videoTabRequest 一致
-    #（74532 / 7.4.5.32 画像），x-ss-req-ticket 随头发送。
+    #（74732 / 7.4.7.32 画像），x-ss-req-ticket 随头发送。
     dev = device if _valid_device_identity(device) else _ensure_device(False)
     values = {
-        "aid": "8662", "app_name": "novelread", "version_code": "74532",
-        "version_name": "7.4.5.32", "channel": "update_64",
+        "aid": "8662", "app_name": "novelread", "version_code": "74732",
+        "version_name": "7.4.7.32", "channel": "update_64",
         "device_platform": "android", "device_type": "25053RT47C",
         "device_brand": "Redmi", "os_version": "16", "os_api": "36",
         "ac": "wifi", "language": "zh", "host_abi": "arm64-v8a",
-        "manifest_version_code": "74532", "update_version_code": "74532",
+        "manifest_version_code": "74732", "update_version_code": "74732",
         "os": "android", "ssmix": "a",
         "iid": str(dev["iid"]), "cdid": str(dev["cdid"]), "device_id": str(dev["device_id"]),
         "video_id": str(vid), "video_id_type": "0", "device_level": "1",
@@ -2325,12 +2353,12 @@ def _v5_directory_episodes(series_id, device=None):
     for base in _V5_DIRECTORY_APIS:
         try:
             values = {
-                "aid": "8662", "app_name": "novelread", "version_code": "74532",
-                "version_name": "7.4.5.32", "channel": "update_64",
+                "aid": "8662", "app_name": "novelread", "version_code": "74732",
+                "version_name": "7.4.7.32", "channel": "update_64",
                 "device_platform": "android", "device_type": "25053RT47C",
                 "device_brand": "Redmi", "os_version": "16", "os_api": "36",
                 "ac": "wifi", "language": "zh", "host_abi": "arm64-v8a",
-                "manifest_version_code": "74532", "update_version_code": "74532",
+                "manifest_version_code": "74732", "update_version_code": "74732",
                 "os": "android", "ssmix": "a",
                 "iid": str(dev["iid"]), "cdid": str(dev["cdid"]), "device_id": str(dev["device_id"]),
                 "book_id": str(series_id), "need_version": "true", "is_first_enter": "true",
@@ -2365,22 +2393,23 @@ def _v5_directory_episodes(series_id, device=None):
     return []
 
 
-# r9（2026-11-24）：r8 的 74332 画像 + medusa f21=377 已被服务端丢弃
-#（video_tab / player/v1 / video_model/v1 全回 HTTP 200 空体；同请求 A/B：
-# 74332+377 空、74332+312 空、74532+377 空，唯 74532+312 出 5 档）。
-# 上游 N3urda/hongguoTV 0.16.10 现行打法（MobilePlayback.ladder，
-# currentAppProtocol）：主路改走 reading.snssdk.com 的
-# /novel/player/multi_video_model/preload/v1（device_level 2，
-# dr_scene "preload"，UA okhttp/4.12.0），74532 / 7.4.5.32 画像，
-# medusa f21=312。video_tab / player/v1 / 单集 video_model/v1
-# （上游 hongguo-drama 8.0 MODEL_APIS）依次回退，再回退 v3。
-_V5_PROFILE_74532 = {
-    "aid": "8662", "app_name": "novelread", "version_code": "74532",
-    "version_name": "7.4.5.32", "channel": "update_64",
+# r10（2026-12-27）：r9 的 74532 画像 + medusa f21=312 已被服务端丢弃
+#（preload / video_tab / player/v1 / video_model/v1 全回 HTTP 200 空体）。
+# 上游 jackotom/hongguo-drama 0.16.30 现行打法（MobilePlayback.ladder，
+# currentAppProtocol）：74732 / 7.4.7.32 画像，medusa f21=369，36 字段
+# deviceInfo 信封；主路为 reading.snssdk.com 的单集
+# /novel/player/video_model/v1（device_level 4，source 4，扁平正文），
+# 但单集路只回 1 档 720p，故本适配器仍以 preload/v1 为主路
+# （device_level 2，dr_scene "preload"，UA okhttp/4.12.0）。video_tab
+# （B/A/HL/LF）/ player/v1 / 单集 video_model/v1（A/C）/ 单集 video_model/v1
+# （1 档兜底）依次回退，再回退 v3。
+_V5_PROFILE_74732 = {
+    "aid": "8662", "app_name": "novelread", "version_code": "74732",
+    "version_name": "7.4.7.32", "channel": "update_64",
     "device_platform": "android", "device_type": "25053RT47C",
     "device_brand": "Redmi", "os_version": "16", "os_api": "36",
     "ac": "wifi", "language": "zh", "host_abi": "arm64-v8a",
-    "manifest_version_code": "74532", "update_version_code": "74532",
+    "manifest_version_code": "74732", "update_version_code": "74732",
     "os": "android", "ssmix": "a",
 }
 _V5_PRELOAD_URL = "https://reading.snssdk.com/novel/player/multi_video_model/preload/v1"
@@ -2392,7 +2421,7 @@ _VIDEO_MODEL_V5_URLS = (
 
 
 def _v5_profile_values(dev):
-    values = dict(_V5_PROFILE_74532)
+    values = dict(_V5_PROFILE_74732)
     values.update({
         "iid": str(dev["iid"]), "cdid": str(dev["cdid"]),
         "device_id": str(dev["device_id"]),
@@ -2401,7 +2430,7 @@ def _v5_profile_values(dev):
 
 
 def _preload_v5_request(vid, device=None):
-    # r9: preload/v1 POST（上游 hongguoTV 0.16.10 主路；74532 画像）。
+    # r10: preload/v1 POST（上游 hongguo-drama 0.16.30 主路；74732 画像）。
     dev = device if _valid_device_identity(device) else _ensure_device(False)
     values = _v5_profile_values(dev)
     payload = {
@@ -2443,7 +2472,7 @@ def _preload_v5_model(vid, device=None):
 
 def _video_model_v5_request(vid, device=None, base=_VIDEO_MODEL_V5_URLS[0]):
     # r9: 单集 video_model/v1 POST（上游 hongguo-drama 8.0 MODEL_APIS；
-    # V5 签名，74532 画像；biz_param 与上游 playbackModelRequest 一致）。
+    # V5 签名，74732 画像；biz_param 与上游 playbackModelRequest 一致）。
     dev = device if _valid_device_identity(device) else _ensure_device(False)
     values = _v5_profile_values(dev)
     payload = {
@@ -2474,6 +2503,49 @@ def _video_model_v5_model(vid, device=None, base=_VIDEO_MODEL_V5_URLS[0]):
     raw = _post_bytes(url, body, headers, 25)
     if not raw:
         raise ValueError("v5 video_model/v1 returned an empty response")
+    if raw[:2] == b"\x1f\x8b":
+        try:
+            raw = _gzip.decompress(raw)
+        except Exception:
+            pass
+    j = _json.loads(raw.decode("utf-8", "replace"))
+    return _parse_video_model_response(j, vid)
+
+
+# r10（2026-12-27）：上游 0.16.30 issue #179 当前主路：单集 video_model/v1
+# POST（reading.snssdk.com），74732 画像 + f21=369，扁平正文，
+# device_level 4 / source 4 / video_platform 1024，UA okhttp/4.12.0。
+# 实测只回 1 档 720p，故只作 5 档路全灭后的兜底，不作主路。
+_V5_SINGLE_MODEL_URL = "https://reading.snssdk.com/novel/player/video_model/v1/"
+
+
+def _single_model_v5_request(vid, device=None, base=_V5_SINGLE_MODEL_URL):
+    dev = device if _valid_device_identity(device) else _ensure_device(False)
+    values = _v5_profile_values(dev)
+    payload = {
+        "video_id": str(vid), "video_id_type": 0, "device_level": 4,
+        "need_all_video_definition": True, "need_mp4_align": False,
+        "use_os_player": False, "video_platform": 1024,
+        "source": 4, "from_video_id": "",
+    }
+    body = _gzip.compress(_json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"),
+                          compresslevel=6, mtime=0)
+    url, headers, _ticket = _sign_playback_v5(base, values, body, int(_time.time() * 1000))
+    req_headers = {
+        "User-Agent": _V5_PRELOAD_UA,
+        "Accept": "application/json",
+        "Content-Encoding": "gzip",
+        "x-ss-stub": _hashlib.md5(body).hexdigest().upper(),
+    }
+    req_headers.update(headers)
+    return url, req_headers, body
+
+
+def _single_model_v5_model(vid, device=None, base=_V5_SINGLE_MODEL_URL):
+    url, headers, body = _single_model_v5_request(vid, device, base)
+    raw = _post_bytes(url, body, headers, 25)
+    if not raw:
+        raise ValueError("v5 single video_model/v1 returned an empty response")
     if raw[:2] == b"\x1f\x8b":
         try:
             raw = _gzip.decompress(raw)
@@ -3074,7 +3146,7 @@ def _parse_video_model_response(j, vid):
 
 
 def _signed_model(vid):
-    """r9: preload/v1 POST 主路（上游 hongguoTV 0.16.10 打法；74532 画像 + medusa f21=312）；失败时回退 video_tab，再回退 player/v1、单集 video_model/v1，最后回退 v3。"""
+    """r10: preload/v1 POST 主路（上游 hongguo-drama 0.16.30 打法；74732 画像 + medusa f21=369 + 36 字段信封）；失败时回退 video_tab（B/A/HL/LF），再回退 player/v1、单集 video_model/v1（A/C）、单集 video_model/v1（1 档兜底），最后回退 v3。"""
     ent = _SIGN_CACHE.get(str(vid))
     if ent and _time.time() - ent[0] < _SIGN_CACHE_TTL:
         return ent[1]
@@ -3085,7 +3157,7 @@ def _signed_model(vid):
             return vm
     except Exception as e:
         _trace("hgtv_v5_preload_failed", episode_id=vid, err=type(e).__name__)
-    for base in (_VIDEO_TAB_V5_URL_B, _VIDEO_TAB_V5_URL_A):
+    for base in (_VIDEO_TAB_V5_URL_B, _VIDEO_TAB_V5_URL_A, _VIDEO_TAB_V5_URL_HL, _VIDEO_TAB_V5_URL_LF):
         try:
             vm = _video_tab_v5_model(vid, base=base)
             if vm:
@@ -3108,6 +3180,13 @@ def _signed_model(vid):
                 return vm
         except Exception as e:
             _trace("hgtv_v5_model_failed", episode_id=vid, err=type(e).__name__)
+    try:
+        vm = _single_model_v5_model(vid)
+        if vm:
+            _SIGN_CACHE[str(vid)] = (_time.time(), vm)
+            return vm
+    except Exception as e:
+        _trace("hgtv_v5_single_failed", episode_id=vid, err=type(e).__name__)
     return _signed_model_v3(vid)
 
 

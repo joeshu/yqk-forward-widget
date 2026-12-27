@@ -27,7 +27,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 
 // ---------------- 配置 ----------------
-const VERSION = '1.0.5-cctvhost-r9';
+const VERSION = '1.0.5-cctvhost-r10';
 const SITE = 'https://hongguoduanju.com';
 const DEVICE_REGISTER_API = 'https://log5-applog-lf.fqnovel.com/service/2/device_register/?tt_data=a&cronet_version=8d40f833_2026-03-03&ttnet_version=4.2.243.31-douyin&use_store_region_cookie=1';
 const VIDEO_MODEL_API = 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/v1/';
@@ -673,24 +673,46 @@ class AesV3V5 {
 }
 
 function medusaV5(url, body, ts, who) {
+  // r10: f21=369（上游 0.16.30 issue #179：7.4.7.32 真实请求用 369，SDK
+  // 直调的 312 会被服务端 200/0B 丢弃）；flags 保持 8 字节零；deviceInfo
+  // 为 36 字段完整信封（上游 0.16.15 扩展，截至字段 38），env 补齐
+  // launch / 247235599 / 247235596 / pid / {ts,-2,200}。
   const query = sm3(Buffer.from(url.split('?')[1], 'utf8'));
   const f13 = hashF13V5(query, body ? md5(body) : Buffer.alloc(16), ts);
   const flags = Buffer.alloc(8);
   const version = who.version_name;
+  const token = 'A' + PROCESS_NONCE;
+  const brand = who.device_brand || 'HONOR';
+  const dtype = who.device_type;
   const deviceInfo = proto([
     [1, 1, 'sint'], [2, 2, 'sint'], [3, '8662'], [4, who.device_id],
-    [5, PROCESS_NONCE], [6, '!noperm!'], [12, 'Asia/Shanghai,8'], [13, 'zh_CN'],
-    [22, who.os_version], [25, PROCESS_STARTED, 'sint'],
-    [30, who.device_type], [31, 'HONOR'], [32, who.device_type], [34, 'HONOR'],
+    [5, token], [6, '!noperm!'], [7, -888888, 'sint'], [8, -888888, 'sint'],
+    [9, 3, 'sint'], [10, -888888, 'sint'], [11, '!notset!'],
+    [12, 'Asia/Shanghai,8'], [13, 'zh_CN'], [14, 4, 'sint'],
+    [16, 0, 'float'], [17, 0, 'float'], [18, 0, 'float'],
+    [19, 0, 'float'], [20, 0, 'float'], [21, 0, 'float'],
+    [22, who.os_version], [23, 41, 'sint'], [24, 36, 'sint'],
+    [25, PROCESS_STARTED, 'sint'], [26, PROCESS_STARTED, 'sint'],
+    [27, PROCESS_STARTED, 'sint'], [28, Math.floor(Date.now() / 1000), 'sint'],
+    [29, -1, 'sint'], [30, dtype], [31, brand], [32, dtype], [33, dtype],
+    [34, brand], [35, brand], [36, brand], [38, 31, 'sint'],
   ]);
-  const env = proto([[6, 'v04.10.03.04-bugfix'], [8, who.channel], [12, deviceInfo, 'message'], [14, version]]);
+  const env = proto([
+    [1, Math.floor(Math.random() * 21) + 100, 'sint'],
+    [2, 247235599, 'sint'], [3, 247235596, 'sint'], [5, 7, 'sint'],
+    [6, 'v04.10.03.04-bugfix'],
+    [7, Math.floor(Math.random() * 2000) + 10001, 'sint'],
+    [8, who.channel], [12, deviceInfo, 'message'],
+    [13, proto([[1, ts, 'sint'], [2, -2, 'sint'], [4, 200, 'sint']]), 'message'],
+    [14, version],
+  ]);
   const message = proto([
     [1, V5_MAGIC, 'bytes'], [2, 5, 'sint'], [3, (crypto.randomInt(0, 0xFFFFFFFF) >>> 0), 'sint'],
     [4, '8662'], [5, who.device_id], [6, V5_LICENSE],
     [7, version], [8, 'v04.10.03-ml-android'], [9, 0x040a0300, 'sint'],
     [10, flags, 'bytes'], [12, ts, 'sint'], [13, f13, 'bytes'], [14, query.subarray(0, 6), 'bytes'],
-    [15, proto([[1, 1, 'sint'], [2, 1, 'sint'], [3, 1, 'sint'], [5, 1, 'sint']]), 'message'],
-    [17, ts, 'sint'], [20, 'none'], [21, 312, 'sint'], [23, env, 'message'],
+    [15, proto([[1, 305, 'sint'], [2, 4, 'sint'], [3, 694367, 'sint'], [5, 1621072674, 'sint']]), 'message'],
+    [16, token], [17, ts, 'sint'], [20, 'none'], [21, 369, 'sint'], [23, env, 'message'],
     [24, '{"cmr":16777216,"cmr2":16777216,"un_h":11,"vpn":0,"kd":0,"dyn":"","do":1,"tk":true}'],
   ]);
   const nonce = crypto.randomBytes(4).readInt32LE(0);
@@ -741,12 +763,12 @@ function signPlaybackV5(base, values, body, nowMs) {
 
 function playerV1Request(vid, device) {
   const values = {
-    aid: '8662', app_name: 'novelread', version_code: '74532',
-    version_name: '7.4.5.32', channel: 'update_64',
+    aid: '8662', app_name: 'novelread', version_code: '74732',
+    version_name: '7.4.7.32', channel: 'update_64',
     device_platform: 'android', device_type: '25053RT47C',
     device_brand: 'Redmi', os_version: '16', os_api: '36',
     ac: 'wifi', language: 'zh', host_abi: 'arm64-v8a',
-    manifest_version_code: '74532', update_version_code: '74532',
+    manifest_version_code: '74732', update_version_code: '74732',
     os: 'android', ssmix: 'a',
     iid: String(device.iid), cdid: String(device.cdid), device_id: String(device.device_id),
   };
@@ -787,21 +809,28 @@ async function playerV1Model(vid, device) {
 }
 
 
-// r9（2026-11-24）：r8 的 74332 画像 + medusa f21=377 已死（video_tab /
-// player/v1 全回空体）；主路改走 preload/v1（上游 hongguoTV 0.16.10
-// 打法），74532 画像 + medusa f21=312；video_tab 降为回退。
-// 2026-11-24 实测：preload / video_tab / 单集 video_model/v1 在
-// 74532+312 下均回 5 档模型（ep1 7706406239239932952、ep22 7706406350871333912）。
+// r10（2026-12-27）：r9 的 74532 画像 + medusa f21=312 已死（preload /
+// video_tab / player/v1 / video_model/v1 全回 HTTP 200 空体；12 组画像×f21
+// 矩阵全空）。上游 jackotom/hongguo-drama 0.16.30 issue #179：当前画像
+// 74732 / 7.4.7.32，medusa f21=369，deviceInfo 扩至 36 字段、env 补齐，
+// 主路改走单集 video_model/v1 POST；但单集路只回 1 档 720p，故本适配器
+// 仍以 preload/v1 为主路（74732+369 下回 5 档），video_tab（B/A/HL/LF）/
+// player/v1 / 单集 video_model/v1（A/C）依次回退，末路加单集
+// video_model/v1（1 档兜底），再回退 v3。
+// 2026-12-27 实测：preload / video_tab / player/v1 / video_model/v1 在
+// 74732+369 下均回 5 档模型（ep1 7706406239239932952、ep22 7706406350871333912）。
 const VIDEO_TAB_V5_ALT_API = 'https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/';
+const VIDEO_TAB_V5_HL_API = 'https://api5-normal-hl.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/';
+const VIDEO_TAB_V5_LF_API = 'https://api5-normal-lf.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/';
 
 function videoTabV5Request(vid, device, base = VIDEO_TAB_API) {
   const values = {
-    aid: '8662', app_name: 'novelread', version_code: '74532',
-    version_name: '7.4.5.32', channel: 'update_64',
+    aid: '8662', app_name: 'novelread', version_code: '74732',
+    version_name: '7.4.7.32', channel: 'update_64',
     device_platform: 'android', device_type: '25053RT47C',
     device_brand: 'Redmi', os_version: '16', os_api: '36',
     ac: 'wifi', language: 'zh', host_abi: 'arm64-v8a',
-    manifest_version_code: '74532', update_version_code: '74532',
+    manifest_version_code: '74732', update_version_code: '74732',
     os: 'android', ssmix: 'a',
     iid: String(device.iid), cdid: String(device.cdid), device_id: String(device.device_id),
     video_id: String(vid), video_id_type: '0', device_level: '1',
@@ -838,12 +867,12 @@ async function fetchV5DirectoryEpisodes(sid) {
   for (const base of V5_DIRECTORY_APIS) {
     try {
       const values = {
-        aid: '8662', app_name: 'novelread', version_code: '74532',
-        version_name: '7.4.5.32', channel: 'update_64',
+        aid: '8662', app_name: 'novelread', version_code: '74732',
+        version_name: '7.4.7.32', channel: 'update_64',
         device_platform: 'android', device_type: '25053RT47C',
         device_brand: 'Redmi', os_version: '16', os_api: '36',
         ac: 'wifi', language: 'zh', host_abi: 'arm64-v8a',
-        manifest_version_code: '74532', update_version_code: '74532',
+        manifest_version_code: '74732', update_version_code: '74732',
         os: 'android', ssmix: 'a',
         iid: String(device.iid), cdid: String(device.cdid), device_id: String(device.device_id),
         book_id: String(sid), need_version: 'true', is_first_enter: 'true',
@@ -879,22 +908,23 @@ async function fetchV5DirectoryEpisodes(sid) {
 }
 
 
-// r9（2026-11-24）：r8 的 74332 画像 + medusa f21=377 已被服务端丢弃
-//（video_tab / player/v1 / video_model/v1 全回 HTTP 200 空体；同请求 A/B：
-// 74332+377 空、74332+312 空、74532+377 空，唯 74532+312 出 5 档）。
-// 上游 N3urda/hongguoTV 0.16.10 现行打法（MobilePlayback.ladder，
-// currentAppProtocol）：主路改走 reading.snssdk.com 的
-// /novel/player/multi_video_model/preload/v1（device_level 2，
-// dr_scene "preload"，UA okhttp/4.12.0），74532 / 7.4.5.32 画像，
-// medusa f21=312。video_tab / player/v1 / 单集 video_model/v1
-// （上游 hongguo-drama 8.0 MODEL_APIS）依次回退，再回退 v3。
-const V5_PROFILE_74532 = {
-  aid: '8662', app_name: 'novelread', version_code: '74532',
-  version_name: '7.4.5.32', channel: 'update_64',
+// r10（2026-12-27）：r9 的 74532 画像 + medusa f21=312 已被服务端丢弃
+//（preload / video_tab / player/v1 / video_model/v1 全回 HTTP 200 空体）。
+// 上游 jackotom/hongguo-drama 0.16.30 现行打法（MobilePlayback.ladder，
+// currentAppProtocol）：74732 / 7.4.7.32 画像，medusa f21=369，36 字段
+// deviceInfo 信封；主路为 reading.snssdk.com 的单集
+// /novel/player/video_model/v1（device_level 4，source 4，扁平正文），
+// 但单集路只回 1 档 720p，故本适配器仍以 preload/v1 为主路
+// （device_level 2，dr_scene "preload"，UA okhttp/4.12.0）。video_tab
+// （B/A/HL/LF）/ player/v1 / 单集 video_model/v1（A/C）/ 单集 video_model/v1
+// （1 档兜底）依次回退，再回退 v3。
+const V5_PROFILE_74732 = {
+  aid: '8662', app_name: 'novelread', version_code: '74732',
+  version_name: '7.4.7.32', channel: 'update_64',
   device_platform: 'android', device_type: '25053RT47C',
   device_brand: 'Redmi', os_version: '16', os_api: '36',
   ac: 'wifi', language: 'zh', host_abi: 'arm64-v8a',
-  manifest_version_code: '74532', update_version_code: '74532',
+  manifest_version_code: '74732', update_version_code: '74732',
   os: 'android', ssmix: 'a',
 };
 const V5_PRELOAD_URL = 'https://reading.snssdk.com/novel/player/multi_video_model/preload/v1';
@@ -906,13 +936,13 @@ const VIDEO_MODEL_V5_URLS = [
 
 function v5ProfileValues(device) {
   return {
-    ...V5_PROFILE_74532,
+    ...V5_PROFILE_74732,
     iid: String(device.iid), cdid: String(device.cdid), device_id: String(device.device_id),
   };
 }
 
 function preloadV5Request(vid, device) {
-  // r9: preload/v1 POST（上游 hongguoTV 0.16.10 主路；74532 画像）。
+  // r10: preload/v1 POST（上游 hongguo-drama 0.16.30 主路；74732 画像）。
   const values = v5ProfileValues(device);
   const payload = {
     biz_param: {
@@ -952,7 +982,7 @@ async function preloadV5Model(vid, device) {
 
 function videoModelV5Request(vid, device, base = VIDEO_MODEL_V5_URLS[0]) {
   // r9: 单集 video_model/v1 POST（上游 hongguo-drama 8.0 MODEL_APIS；
-  // V5 签名，74532 画像；biz_param 与上游 playbackModelRequest 一致）。
+  // V5 签名，74732 画像；biz_param 与上游 playbackModelRequest 一致）。
   const values = v5ProfileValues(device);
   const payload = {
     biz_param: {
@@ -981,6 +1011,46 @@ async function videoModelV5Model(vid, device, base = VIDEO_MODEL_V5_URLS[0]) {
   const r = await httpText(s.url, { method: 'POST', headers: s.headers, body: s.body, timeout: 25000 });
   if (r.status < 200 || r.status >= 300 || !r.body.length) {
     throw Error('v5 video_model/v1 returned an empty response');
+  }
+  let raw = Buffer.from(r.body);
+  if (raw[0] === 0x1f && raw[1] === 0x8b) {
+    try { raw = zlib.gunzipSync(raw); } catch (e) { /* keep raw */ }
+  }
+  const j = JSON.parse(raw.toString('utf8'));
+  return parseVideoModelResponse(j, vid);
+}
+
+// r10（2026-12-27）：上游 0.16.30 issue #179 当前主路：单集 video_model/v1
+// POST（reading.snssdk.com），74732 画像 + f21=369，扁平正文，
+// device_level 4 / source 4 / video_platform 1024，UA okhttp/4.12.0。
+// 实测只回 1 档 720p，故只作 5 档路全灭后的兜底，不作主路。
+const V5_SINGLE_MODEL_URL = 'https://reading.snssdk.com/novel/player/video_model/v1/';
+
+function singleModelV5Request(vid, device, base = V5_SINGLE_MODEL_URL) {
+  const values = v5ProfileValues(device);
+  const payload = {
+    video_id: String(vid), video_id_type: 0, device_level: 4,
+    need_all_video_definition: true, need_mp4_align: false,
+    use_os_player: false, video_platform: 1024,
+    source: 4, from_video_id: '',
+  };
+  const body = zlib.gzipSync(Buffer.from(JSON.stringify(payload), 'utf8'), { level: 6, mtime: 0 });
+  const signed = signPlaybackV5(base, values, body, Date.now());
+  const headers = {
+    'User-Agent': V5_PRELOAD_UA,
+    Accept: 'application/json',
+    'Content-Encoding': 'gzip',
+    'x-ss-stub': md5(body).toString('hex').toUpperCase(),
+    ...signed.headers,
+  };
+  return { url: signed.url, headers, body, method: 'POST' };
+}
+
+async function singleModelV5Model(vid, device, base = V5_SINGLE_MODEL_URL) {
+  const s = singleModelV5Request(vid, device, base);
+  const r = await httpText(s.url, { method: 'POST', headers: s.headers, body: s.body, timeout: 25000 });
+  if (r.status < 200 || r.status >= 300 || !r.body.length) {
+    throw Error('v5 single video_model/v1 returned an empty response');
   }
   let raw = Buffer.from(r.body);
   if (raw[0] === 0x1f && raw[1] === 0x8b) {
@@ -1598,7 +1668,7 @@ function parseVideoModelResponse(j, vid) {
 }
 
 async function fetchModel(vid) {
-  // r9：preload/v1 POST 主路（上游 hongguoTV 0.16.10 打法；74532 画像 + medusa f21=312）；失败时回退 video_tab，再回退 player/v1、单集 video_model/v1，最后回退 v3。
+  // r10：preload/v1 POST 主路（上游 hongguo-drama 0.16.30 打法；74732 画像 + medusa f21=369 + 36 字段信封）；失败时回退 video_tab（B/A/HL/LF），再回退 player/v1、单集 video_model/v1（A/C）、单集 video_model/v1（1 档兜底），最后回退 v3。
   const hit = modelCache.get(String(vid));
   if (hit && Date.now() - hit.t < MODEL_TTL) return hit.vm;
   try {
@@ -1610,7 +1680,7 @@ async function fetchModel(vid) {
         return vm;
       }
     } catch (e) { /* try video_tab */ }
-    for (const base of [VIDEO_TAB_API, VIDEO_TAB_V5_ALT_API]) {
+    for (const base of [VIDEO_TAB_API, VIDEO_TAB_V5_ALT_API, VIDEO_TAB_V5_HL_API, VIDEO_TAB_V5_LF_API]) {
       try {
         const vm = await videoTabV5Model(vid, dev, base);
         if (vm && vm.video_list && Object.keys(vm.video_list).length) {
@@ -1633,8 +1703,15 @@ async function fetchModel(vid) {
           modelCache.set(String(vid), { t: Date.now(), vm });
           return vm;
         }
-      } catch (e) { /* try next host, then v3 */ }
+      } catch (e) { /* try next host, then single model */ }
     }
+    try {
+      const vm = await singleModelV5Model(vid, dev);
+      if (vm && vm.video_list && Object.keys(vm.video_list).length) {
+        modelCache.set(String(vid), { t: Date.now(), vm });
+        return vm;
+      }
+    } catch (e) { /* fall through to v3 */ }
   } catch (e) { /* device ensure failed; fall through to v3 */ }
   return fetchModelV3(vid);
 }
