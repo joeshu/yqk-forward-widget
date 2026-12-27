@@ -718,6 +718,14 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _check_control_token(self, allow_host_fetch_token=False):
+        client_ip = (self.client_address[0] if self.client_address else '').strip()
+        if client_ip not in ('127.0.0.1', '::1', '::ffff:127.0.0.1'):
+            return False
+        host_header = (self.headers.get('Host', '') or '').strip().lower()
+        if host_header:
+            host_only = host_header.split(']')[0].lstrip('[') if host_header.startswith('[') else host_header.rsplit(':', 1)[0]
+            if host_only not in ('127.0.0.1', 'localhost', '::1'):
+                return False
         if not self.server.control_token:
             return True
         supplied = self.headers.get('X-CCTVHost-Token', '')

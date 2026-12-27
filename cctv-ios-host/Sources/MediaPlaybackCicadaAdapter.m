@@ -502,7 +502,13 @@ static dispatch_queue_t MediaPlaybackCicadaQuarantineQueue(void) {
         // 先摘 delegate 与 playerView 再停，并将 reset/destroy 移入隔离队列延迟 350ms，
         // 避免 HLSStream::openSegment 后台线程在 open_callback (0xd0e9c) 解引用空指针。
         CicadaCallVoidObject(player, NSSelectorFromString(@"setDelegate:"), nil);
-        CicadaCallVoidObject(player, NSSelectorFromString(@"setPlayerView:"), nil);
+        if (NSThread.isMainThread) {
+            CicadaCallVoidObject(player, NSSelectorFromString(@"setPlayerView:"), nil);
+        } else {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                CicadaCallVoidObject(player, NSSelectorFromString(@"setPlayerView:"), nil);
+            });
+        }
         CicadaCallVoid(player, NSSelectorFromString(@"stop"));
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(350 * NSEC_PER_MSEC)), MediaPlaybackCicadaQuarantineQueue(), ^{
             @autoreleasepool {

@@ -684,7 +684,6 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         }
         return;
     }
-    self.videoDisabledForBackground = YES;
     // B2：拆离「停视频渲染（vid=no）」与「停音频（pause=1）」。
     // 无论后台音频开关状态如何，均同步（0.35s 有界信号量）设置 vid=no，确保 MoltenVK/Metal
     // 在后台绝不提交新 GPU 命令缓冲区（杜绝 iOS 后台 GPU SIGKILL）。
@@ -705,6 +704,7 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
                     syms->free_mem(curVid);
                 }
                 [strongSelf mpvSetPropertyString:ctx name:"vid" value:"no" operation:@"backgroundQuiesce"];
+                strongSelf.videoDisabledForBackground = YES;
                 if (!allowBgAudio) {
                     int flag = 1;
                     [strongSelf mpvSetProperty:ctx name:"pause" format:MPV_FORMAT_FLAG value:&flag operation:@"backgroundQuiesce"];
@@ -714,7 +714,18 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         }
         dispatch_semaphore_signal(sem);
     }];
-    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)));
+    if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC))) != 0) {
+        NSLog(@"[CCTVHost] MPV background quiesce timed out at 350ms; issuing command_async vid=no fallback");
+        [self.mpvLock lock];
+        mpv_handle *ctx = self.mpvHandle;
+        const CCTVMPVSymbolTable *syms = self.syms;
+        if (ctx && syms && host_mpv_lifecycle_command_allowed(_lifecycle)) {
+            const char *vidCmd[] = {"set", "vid", "no", NULL};
+            syms->command_async(ctx, 0, vidCmd);
+            self.videoDisabledForBackground = YES;
+        }
+        [self.mpvLock unlock];
+    }
 }
 
 - (void)handleApplicationDidBecomeActive:(NSNotification *)note {

@@ -162,6 +162,27 @@ class TestDeepP0Fixes(unittest.TestCase):
         node = read(SOURCES / "NodePluginRuntime.m")
         self.assertIn("rebindLock", node)
 
+    def test_second_wave_p0_fixes(self):
+        diag = read(SOURCES / "RuntimeDiagnostics.m")
+        self.assertIn("#import <fcntl.h>", diag)
+        self.assertIn("#import <unistd.h>", diag)
+        self.assertIn("open(path, O_WRONLY | O_APPEND | O_CREAT, 0600)", diag)
+        cicada = read(SOURCES / "MediaPlaybackCicadaAdapter.m")
+        self.assertIn('if (NSThread.isMainThread) {\n            CicadaCallVoidObject(player, NSSelectorFromString(@"setPlayerView:"), nil);', cicada)
+        mpv = read(SOURCES / "MediaPlaybackMPVAdapter.m")
+        self.assertIn("syms->command_async(ctx, 0, vidCmd);", mpv)
+        svc = read(PLUGINS / "media-service.py")
+        self.assertIn("if client_ip not in ('127.0.0.1', '::1', '::ffff:127.0.0.1'):", svc)
+        self.assertIn("if host_only not in ('127.0.0.1', 'localhost', '::1'):", svc)
+        relay = read(PLUGINS / "host_media_relay.py")
+        self.assertIn("Redirect to private or loopback host blocked", relay)
+        node_host = read(PLUGINS / "node-plugin-host.cjs")
+        self.assertIn("const esmHref=pathToFileURL(entry).href+'?v='", node_host)
+        jar = read(SOURCES / "MediaJARRuntime.m")
+        self.assertIn('[root stringByAppendingPathComponent:@"Runtimes"]', jar)
+        pyhost = read(SOURCES / "PyHost.m")
+        self.assertIn("ffmpegSlots = dispatch_semaphore_create(4);", pyhost)
+
 
 if __name__ == "__main__":
     unittest.main()

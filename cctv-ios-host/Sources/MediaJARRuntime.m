@@ -291,7 +291,12 @@ static void JARThread(void (^work)(void)) {
         }
         if(jars.count>=6){
             [jars sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){return [b[@"mtime"] compare:a[@"mtime"]];}];
-            for(NSUInteger i=5;i<jars.count;i++)[fm removeItemAtPath:jars[i][@"path"] error:NULL];
+            for(NSUInteger i=5;i<jars.count;i++){
+                NSString *oldJar=jars[i][@"path"];
+                NSString *oldDigest=[oldJar.lastPathComponent stringByDeletingPathExtension];
+                [fm removeItemAtPath:oldJar error:NULL];
+                if(oldDigest.length)[fm removeItemAtPath:[[root stringByAppendingPathComponent:@"Runtimes"] stringByAppendingPathComponent:oldDigest] error:NULL];
+            }
         }
     }
 #if TARGET_OS_IOS && !defined(CCTV_JAR_SMOKE)

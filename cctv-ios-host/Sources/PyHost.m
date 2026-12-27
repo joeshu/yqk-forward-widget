@@ -630,12 +630,21 @@ static PyObject *pyHostFFmpegCall(PyObject *self, PyObject *args) {
             PyErr_SetString(PyExc_RuntimeError, "FFmpeg network initialization failed");
             return NULL;
         }
+        static dispatch_semaphore_t ffmpegSlots;
+        static dispatch_once_t ffmpegSlotsOnce;
+        dispatch_once(&ffmpegSlotsOnce, ^{ ffmpegSlots = dispatch_semaphore_create(4); });
+        if (dispatch_semaphore_wait(ffmpegSlots, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC))) != 0) {
+            av_dict_free(&options);
+            PyErr_SetString(PyExc_RuntimeError, "FFmpeg media probe concurrency limit reached");
+            return NULL;
+        }
         AVFormatContext *context = NULL;
         int openResult = 0, infoResult = 0;
         Py_BEGIN_ALLOW_THREADS
         openResult = avformat_open_input(&context, url.UTF8String, NULL, &options);
         if (openResult >= 0) infoResult = avformat_find_stream_info(context, NULL);
         Py_END_ALLOW_THREADS
+        dispatch_semaphore_signal(ffmpegSlots);
         av_dict_free(&options);
         int failure = openResult < 0 ? openResult : infoResult;
         if (failure < 0) {

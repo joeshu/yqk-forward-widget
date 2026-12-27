@@ -108,6 +108,10 @@ class ScopedRedirect(urllib.request.HTTPRedirectHandler):
         new_parts = urllib.parse.urlsplit(new_url)
         if orig_parts.scheme.lower() == 'https' and new_parts.scheme.lower() == 'http':
             raise urllib.error.HTTPError(new_url, code, 'HTTPS to HTTP redirect downgrade blocked', headers, response)
+        orig_host = (orig_parts.hostname or '').strip().lower().strip('[]')
+        orig_is_loopback = orig_host in ('127.0.0.1', 'localhost', '::1')
+        if not orig_is_loopback and not _is_public_network_host(new_parts.hostname or '', new_parts.port or (443 if new_parts.scheme.lower() == 'https' else 80)):
+            raise urllib.error.HTTPError(new_url, code, 'Redirect to private or loopback host blocked', headers, response)
         redirected = super().redirect_request(request, response, code, message, headers, new_url)
         # urllib creates a fresh Request without a method on redirects, which
         # turns HEAD into GET and can download the media during a probe.

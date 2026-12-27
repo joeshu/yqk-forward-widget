@@ -1145,12 +1145,15 @@ async function start(payload){
       return owner.metadata
     }
     let module
-    if(payload.moduleType==='esm')module=await import(pathToFileURL(entry).href+'?session='+encodeURIComponent(payload.session))
+    let esmVersion='0'
+    try{const st=fs.statSync(entry);esmVersion=`${Math.floor(st.mtimeMs)}-${st.size}`}catch{}
+    const esmHref=pathToFileURL(entry).href+'?v='+encodeURIComponent(esmVersion)
+    if(payload.moduleType==='esm')module=await import(esmHref)
     else{
       for(const name of Object.keys(require.cache))if(name===entry||name.startsWith(root+path.sep))delete require.cache[name]
       try{module=require(entry)}catch(reqErr){
         if(reqErr?.code==='ERR_REQUIRE_ESM'||/Cannot use import statement|Unexpected token 'export'|Unexpected identifier/i.test(String(reqErr?.message||''))){
-          module=await import(pathToFileURL(entry).href+'?session='+encodeURIComponent(payload.session))
+          module=await import(esmHref)
         }else throw reqErr
       }
     }

@@ -3,6 +3,8 @@
 #import <UIKit/UIKit.h>
 #import <MetricKit/MetricKit.h>
 #import <mach/mach.h>
+#import <fcntl.h>
+#import <unistd.h>
 
 static NSString * const RuntimeDiagnosticsPreferenceKey = @"runtimeDiagnosticsEnabled";
 static unsigned long long const RuntimeDiagnosticsMaximumBytes = 4 * 1024 * 1024;
@@ -59,16 +61,30 @@ static void RuntimeDiagnosticsHandleUncaughtException(NSException *exception) {
         RuntimeDiagnosticsHandlingException = YES;
         @autoreleasepool {
             RuntimeDiagnostics *diagnostics = RuntimeDiagnosticsExceptionTarget;
-            if (diagnostics.enabled) {
+            if (diagnostics && diagnostics->_diagnosticModeEnabled && diagnostics.logPath.length) {
                 NSArray<NSString *> *stack = exception.callStackSymbols ?: @[];
                 NSArray<NSString *> *topFrames = [stack subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)12, stack.count))];
-                NSDictionary *fields = @{
-                    @"exception_name":exception.name ?: @"NSException",
-                    @"exception_reason":exception.reason ?: @"",
-                    @"stack_frame_count":@(stack.count),
-                    @"top_stack_frames":topFrames
+                NSDictionary *entry = @{
+                    @"ts": RuntimeDiagnosticsISO8601String(NSDate.date),
+                    @"event": @"uncaught_objc_exception",
+                    @"category": @"crash",
+                    @"fields": @{
+                        @"exception_name": exception.name ?: @"NSException",
+                        @"exception_reason": exception.reason ?: @"",
+                        @"stack_frame_count": @(stack.count),
+                        @"top_stack_frames": topFrames
+                    }
                 };
-                [diagnostics recordEventSynchronously:@"uncaught_objc_exception" category:@"crash" fields:fields];
+                NSData *json = [NSJSONSerialization isValidJSONObject:entry] ? [NSJSONSerialization dataWithJSONObject:entry options:0 error:NULL] : nil;
+                if (json.length) {
+                    const char *path = diagnostics.logPath.fileSystemRepresentation;
+                    int fd = path ? open(path, O_WRONLY | O_APPEND | O_CREAT, 0600) : -1;
+                    if (fd >= 0) {
+                        (void)write(fd, json.bytes, json.length);
+                        (void)write(fd, "\n", 1);
+                        close(fd);
+                    }
+                }
             }
         }
         RuntimeDiagnosticsHandlingException = NO;
