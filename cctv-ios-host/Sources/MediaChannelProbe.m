@@ -1,6 +1,24 @@
 #import "MediaChannelProbe.h"
 #import "MediaPlaybackHeaders.h"
 #import <QuartzCore/QuartzCore.h>
+#include <dlfcn.h>
+
+static BOOL MediaChannelProbeIsLoopbackURL(NSURL *url) {
+    NSString *h = [[url.host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]"]];
+    return h.length > 0 && ([h isEqualToString:@"127.0.0.1"] || [h isEqualToString:@"localhost"] || [h isEqualToString:@"::1"]);
+}
+
+static NSString *MediaChannelProbeControlToken(void) {
+    typedef NSString *(*TokenFn)(void);
+    static TokenFn fn = NULL;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        fn = (TokenFn)dlsym(RTLD_DEFAULT, "PyHostControlToken");
+    });
+    NSString *tok = fn ? fn() : nil;
+    if (!tok.length) tok = NSProcessInfo.processInfo.environment[@"CCTVHOST_CONTROL_TOKEN"];
+    return tok.length ? tok : nil;
+}
 
 static const NSUInteger MediaChannelProbeByteLimit = 8192;
 static const NSUInteger MediaChannelProbeSegmentByteLimit = 65536;
@@ -103,6 +121,7 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
         [request setValue:scoped[key] forHTTPHeaderField:key];
     }
     if(![request valueForHTTPHeaderField:@"User-Agent"])[request setValue:@"CCTVHost/1" forHTTPHeaderField:@"User-Agent"];
+    if(MediaChannelProbeIsLoopbackURL(url)){NSString *tok=MediaChannelProbeControlToken();if(tok.length)[request setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];}
     [request setValue:[NSString stringWithFormat:@"bytes=0-%lu",(unsigned long)(limit-1)] forHTTPHeaderField:@"Range"];
     [request setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
     NSURLSessionDataTask *task=nil;
@@ -239,7 +258,9 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
     safe.HTTPShouldHandleCookies=NO;
     NSDictionary *scoped=MediaPlaybackHeadersScopedToURL(self.customHeaders?:@{},self.credentialOrigin,target);
     for(NSString *header in self.customHeaders)[safe setValue:nil forHTTPHeaderField:header];
+    [safe setValue:nil forHTTPHeaderField:@"X-CCTVHost-Token"];
     for(NSString *k in scoped)[safe setValue:scoped[k] forHTTPHeaderField:k];
+    if(MediaChannelProbeIsLoopbackURL(target)){NSString *tok=MediaChannelProbeControlToken();if(tok.length)[safe setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];}
     if(![safe valueForHTTPHeaderField:@"User-Agent"])[safe setValue:@"CCTVHost/1" forHTTPHeaderField:@"User-Agent"];
     [safe setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
     [safe setValue:[NSString stringWithFormat:@"bytes=0-%lu",(unsigned long)(currentLimit-1)] forHTTPHeaderField:@"Range"];

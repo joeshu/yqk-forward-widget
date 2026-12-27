@@ -32,7 +32,7 @@ static void MediaJARAttachSource(NSMutableDictionary *source, NSDictionary *site
 static NSString *MediaJARExtension(NSDictionary *source) {
     id value=source[@"options"];
     if ([value isKindOfClass:NSDictionary.class]||[value isKindOfClass:NSArray.class]) {
-        NSData *json=[NSJSONSerialization dataWithJSONObject:value options:NSJSONWritingSortedKeys error:NULL];
+        NSData *json=[NSJSONSerialization isValidJSONObject:value]?[NSJSONSerialization dataWithJSONObject:value options:NSJSONWritingSortedKeys error:NULL]:nil;
         return json?[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding]:@"";
     }
     if (![value isKindOfClass:NSString.class]) return @"";
@@ -53,7 +53,7 @@ static NSDictionary *MediaJARParameters(NSString *operation, NSDictionary *argum
     if ([operation isEqual:@"search"]) return @{@"wd":text(arguments[@"keyword"]),@"pg":page};
     if ([operation isEqual:@"category"]) {
         NSDictionary *filters=[arguments[@"filters"] isKindOfClass:NSDictionary.class]?arguments[@"filters"]:@{};
-        NSData *encoded=[NSJSONSerialization dataWithJSONObject:filters options:0 error:NULL];
+        NSData *encoded=[NSJSONSerialization isValidJSONObject:filters]?[NSJSONSerialization dataWithJSONObject:filters options:0 error:NULL]:nil;
         return @{@"t":text(arguments[@"categoryId"]),@"pg":page,@"filters":encoded?[[NSString alloc] initWithData:encoded encoding:NSUTF8StringEncoding]:@"{}"};
     }
     if ([operation isEqual:@"detail"]) return @{@"ids":text(arguments[@"id"])};

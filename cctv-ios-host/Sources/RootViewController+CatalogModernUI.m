@@ -402,6 +402,12 @@ static const void *kModernDynamicGroupKey = &kModernDynamicGroupKey;
     label.text = [NSString stringWithFormat:@"测速中 0/%lu…", (unsigned long)targets.count];
     [self.view setNeedsLayout];
 
+    NSMutableDictionary<NSString *, NSString *> *probeURLByID = [NSMutableDictionary dictionaryWithCapacity:targets.count];
+    for (NSDictionary *ch in targets) {
+        if (![ch isKindOfClass:NSDictionary.class]) continue;
+        NSString *cid = [ch[@"id"] description] ?: @"";
+        if (cid.length) probeURLByID[cid] = [self primaryProbeURLForChannel:ch] ?: @"";
+    }
     __weak typeof(self) weakSelf = self;
     [[self modernSpeedTester] startTestingChannels:targets onProgress:^(NSUInteger completed, NSUInteger total, NSUInteger reachable, NSString * _Nullable channelID, BOOL ok, double latencyMs) {
         RootViewController *o = weakSelf;
@@ -412,6 +418,7 @@ static const void *kModernDynamicGroupKey = &kModernDynamicGroupKey;
                 @"ok": @(ok),
                 @"requestMs": @(latencyMs),
                 @"mediaFirstByteMs": @(latencyMs),
+                @"probeURL": probeURLByID[channelID] ?: @"",
                 @"ts": @(NSDate.date.timeIntervalSince1970)
             };
         }

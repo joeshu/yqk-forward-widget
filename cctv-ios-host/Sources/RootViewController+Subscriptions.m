@@ -767,16 +767,20 @@
     if(!self.subscriptionEditTasks)self.subscriptionEditTasks=[NSMutableDictionary dictionary];
     [self.subscriptionEditTasks[source] cancel];
     UIAlertController *progress=[UIAlertController alertControllerWithTitle:@"正在验证新订阅" message:@"验证成功后替换；原订阅和频道暂时保留。" preferredStyle:UIAlertControllerStyleAlert];
-    NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:url] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:12];
-    __weak typeof(self) weakSelf=self;__block NSURLSessionDownloadTask *task=nil;
-    task=[NSURLSession.sharedSession downloadTaskWithRequest:request completionHandler:^(NSURL *location,NSURLResponse *response,NSError *error){
-        NSNumber *size=nil;[location getResourceValue:&size forKey:NSURLFileSizeKey error:NULL];
+    NSURL *reqURL=[NSURL URLWithString:url];
+    NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:reqURL cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:12];
+    NSString *reqHost=[[reqURL.host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]"]]?:@"";
+    if([@[@"127.0.0.1",@"localhost",@"::1"] containsObject:reqHost]){NSString *tok=PyHostControlToken();if(tok.length)[request setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];}
+    NSString *ua=values[@"userAgent"];
+    if([ua isKindOfClass:NSString.class]&&ua.length>0&&ua.length<=1024&&[ua rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"\r\n"]].location==NSNotFound)[request setValue:ua forHTTPHeaderField:@"User-Agent"];
+    __weak typeof(self) weakSelf=self;__block NSURLSessionDataTask *task=nil;
+    task=HostBoundedDataTask(request,10*1024*1024,^(NSData *rawData,NSURLResponse *response,NSError *error){
         NSInteger status=[response isKindOfClass:NSHTTPURLResponse.class]?[(NSHTTPURLResponse *)response statusCode]:0;
-        NSData *data=(location.path.length&&size&&!error&&status>=200&&status<300&&size.unsignedLongLongValue<=10*1024*1024)?[NSData dataWithContentsOfFile:location.path options:NSDataReadingMappedIfSafe error:NULL]:nil;
+        NSData *data=(!error&&status>=200&&status<300&&rawData.length<=10*1024*1024)?rawData:nil;
         NSString *text=data?[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]:nil;
         NSDictionary *udpxyMap=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"cctv.subscription.udpxy.v1"];
         NSString *udpxyOverride=[udpxyMap isKindOfClass:NSDictionary.class]?udpxyMap[url]:nil;
-        NSArray *channels=text.length?[M3UParser parse:text baseURL:response.URL?:[NSURL URLWithString:url] udpxyOverride:udpxyOverride error:NULL]:nil;
+        NSArray *channels=text.length?[M3UParser parse:text baseURL:response.URL?:reqURL udpxyOverride:udpxyOverride error:NULL]:nil;
         dispatch_async(dispatch_get_main_queue(),^{RootViewController *owner=weakSelf;if(!owner||owner.subscriptionEditTasks[source]!=(id)task)return;[owner.subscriptionEditTasks removeObjectForKey:source];
             [progress dismissViewControllerAnimated:YES completion:^{
                 if(!channels.count){completion(error?:[NSError errorWithDomain:@"SubscriptionEdit" code:2 userInfo:@{NSLocalizedDescriptionKey:@"新地址没有返回有效频道，已保留原订阅"}]);return;}

@@ -23,6 +23,15 @@ static NSString *PluginResourceFormattedTimestamp(NSTimeInterval ts) {
     }
 }
 
+@interface PluginHealthProbeRedirectGuard : NSObject <NSURLSessionTaskDelegate>
+@end
+@implementation PluginHealthProbeRedirectGuard
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
+    (void)session;(void)task;(void)response;(void)request;
+    completionHandler(nil);
+}
+@end
+
 @interface PluginResourceDetailViewController () <UITableViewDataSource,UITableViewDelegate,NSURLSessionDataDelegate,NSURLSessionTaskDelegate>
 @property(nonatomic,strong) UILabel *notice;
 @property(nonatomic) BOOL operationPending;
@@ -46,6 +55,8 @@ static NSString *PluginResourceFormattedTimestamp(NSTimeInterval ts) {
 @property(nonatomic,copy) NSString *probeLastFailure;
 @property(nonatomic,strong) NSURLSession *epgProbeSession;
 @property(nonatomic,strong) NSURLSessionDataTask *epgProbeTask;
+@property(nonatomic,strong) NSURLSession *healthProbeSession;
+@property(nonatomic,strong) NSURLSessionDataTask *healthProbeTask;
 @property(nonatomic,strong) UIView *heroContainer;
 @property(nonatomic,strong) UIView *heroCard;
 @property(nonatomic,strong) UILabel *heroTitleLabel;
@@ -178,8 +189,8 @@ static NSString *PluginResourceFormattedTimestamp(NSTimeInterval ts) {
 - (void)viewWillAppear:(BOOL)animated {[super viewWillAppear:animated];for(NSDictionary *latest in [ServiceStore services])if([latest[@"id"] isEqual:self.service[@"id"]]){self.service=latest;break;}self.title=self.service[@"name"];[self refreshPlaylistPathState];[self updateHeroHeaderView];[NSNotificationCenter.defaultCenter removeObserver:self name:PyHostRuntimeStateDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stateChanged) name:PyHostRuntimeStateDidChangeNotification object:nil];[NSNotificationCenter.defaultCenter removeObserver:self name:ProfileStoreMetadataDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(metadataDidChange) name:ProfileStoreMetadataDidChangeNotification object:nil];[self.tableView reloadData];}
-- (void)viewDidDisappear:(BOOL)animated {[super viewDidDisappear:animated];[NSNotificationCenter.defaultCenter removeObserver:self name:PyHostRuntimeStateDidChangeNotification object:nil];[NSNotificationCenter.defaultCenter removeObserver:self name:ProfileStoreMetadataDidChangeNotification object:nil];self.probeGeneration++;self.probingPlaylist=NO;[self.probeTask cancel];self.probeTask=nil;[self.probeSession invalidateAndCancel];self.probeSession=nil;[self.epgProbeTask cancel];self.epgProbeTask=nil;[self.epgProbeSession invalidateAndCancel];self.epgProbeSession=nil;}
-- (void)dealloc {[NSNotificationCenter.defaultCenter removeObserver:self];[self.probeTask cancel];[self.probeSession invalidateAndCancel];[self.epgProbeTask cancel];[self.epgProbeSession invalidateAndCancel];if(self.tempOptionsPath.length)[NSFileManager.defaultManager removeItemAtPath:self.tempOptionsPath error:NULL];}
+- (void)viewDidDisappear:(BOOL)animated {[super viewDidDisappear:animated];[NSNotificationCenter.defaultCenter removeObserver:self name:PyHostRuntimeStateDidChangeNotification object:nil];[NSNotificationCenter.defaultCenter removeObserver:self name:ProfileStoreMetadataDidChangeNotification object:nil];self.probeGeneration++;self.probingPlaylist=NO;[self.probeTask cancel];self.probeTask=nil;[self.probeSession invalidateAndCancel];self.probeSession=nil;[self.epgProbeTask cancel];self.epgProbeTask=nil;[self.epgProbeSession invalidateAndCancel];self.epgProbeSession=nil;[self.healthProbeTask cancel];self.healthProbeTask=nil;[self.healthProbeSession invalidateAndCancel];self.healthProbeSession=nil;}
+- (void)dealloc {[NSNotificationCenter.defaultCenter removeObserver:self];[self.probeTask cancel];[self.probeSession invalidateAndCancel];[self.epgProbeTask cancel];[self.epgProbeSession invalidateAndCancel];[self.healthProbeTask cancel];[self.healthProbeSession invalidateAndCancel];if(self.tempOptionsPath.length)[NSFileManager.defaultManager removeItemAtPath:self.tempOptionsPath error:NULL];}
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {completionHandler(nil);}
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completion {BOOL valid=task==self.probeTask&&[response isKindOfClass:NSHTTPURLResponse.class]&&response.expectedContentLength<=1024*1024;if(task==self.probeTask){self.probeStatusCode=[response isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse *)response).statusCode:0;self.probeResponseURL=response.URL;}completion(valid?NSURLSessionResponseAllow:NSURLSessionResponseCancel);}
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {if(task!=self.probeTask)return;if(self.probeData.length+data.length>1024*1024){[task cancel];return;}[self.probeData appendData:data];}
@@ -258,6 +269,7 @@ static NSString *PluginResourceFormattedTimestamp(NSTimeInterval ts) {
     NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:epgURL];
     req.HTTPMethod=@"GET";req.timeoutInterval=1.5;
     [req setValue:@"bytes=0-4095" forHTTPHeaderField:@"Range"];
+    NSString *tok=PyHostControlToken();if(tok.length)[req setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];
     __weak typeof(self) weakSelf=self;
     self.epgProbeTask=[epgSession dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         dispatch_async(dispatch_get_main_queue(),^{
@@ -388,6 +400,7 @@ static NSString *PluginResourceFormattedTimestamp(NSTimeInterval ts) {
     if(!url||![url.host isEqual:@"127.0.0.1"]){self.probeLastFailure=@"本机接口地址无效";self.probePathIndex++;[self probeNextPlaylistPath];return;}
     self.probeData=[NSMutableData data];self.probeStatusCode=0;self.probeResponseURL=nil;
     NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url];request.HTTPMethod=@"GET";request.timeoutInterval=1.5;[request setValue:@"application/vnd.apple.mpegurl, application/x-mpegURL, text/plain" forHTTPHeaderField:@"Accept"];
+    NSString *tok=PyHostControlToken();if(tok.length)[request setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];
     self.probeTask=[self.probeSession dataTaskWithRequest:request];[self.probeTask resume];
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)ip {[tableView deselectRowAtIndexPath:ip animated:YES];NSDictionary *row=[self rowAt:ip];NSString *action=row[@"action"];if(ip.section==0 && [row[@"title"] isEqual:@"进入媒体"]){if(self.onUse)self.onUse(self.service,@"vod");return;}if(ip.section==0 && [row[@"title"] isEqual:@"打开直播频道"]){if(self.onUse)self.onUse(self.service,@"live");return;}if([action isEqual:@"toggleChannelLogo"]){NSString *pluginKey=[@"plugin:" stringByAppendingString:self.service[@"id"]?:@""];BOOL next=![ProfileStore isChannelLogoEnabledForSource:pluginKey];[ProfileStore setChannelLogoEnabled:next forSource:pluginKey];NSString *subURL=[ServiceStore subscriptionURLForService:self.service];if(subURL.length)[ProfileStore setChannelLogoEnabled:next forSource:subURL];[self showNotice:next?@"已开启此资源的频道与播放器台标":@"已关闭此资源的台标显示"];[self.tableView reloadData];return;}if([action isEqual:@"toggleCornerLogo"]){NSString *pluginKey=[@"plugin:" stringByAppendingString:self.service[@"id"]?:@""];BOOL next=![ProfileStore isPlayerCornerLogoEnabledForSource:pluginKey];[ProfileStore setPlayerCornerLogoEnabled:next forSource:pluginKey];NSString *subURL=[ServiceStore subscriptionURLForService:self.service];if(subURL.length)[ProfileStore setPlayerCornerLogoEnabled:next forSource:subURL];[self showNotice:next?@"已开启此资源的播放器右上角台标":@"已关闭此资源的播放器右上角台标"];[self.tableView reloadData];return;}if([action isEqual:@"toggleChannelPreview"]){NSString *pluginKey=[@"plugin:" stringByAppendingString:self.service[@"id"]?:@""];BOOL next=![ProfileStore isChannelPreviewEnabledForSource:pluginKey];[ProfileStore setChannelPreviewEnabled:next forSource:pluginKey];NSString *subURL=[ServiceStore subscriptionURLForService:self.service];if(subURL.length)[ProfileStore setChannelPreviewEnabled:next forSource:subURL];[self showNotice:next?@"已开启此资源的频道实时预览图":@"已关闭此资源的频道实时预览图"];[self.tableView reloadData];return;}if([action isEqual:@"toggleChannelTelemetry"]){NSString *pluginKey=[@"plugin:" stringByAppendingString:self.service[@"id"]?:@""];BOOL next=![ProfileStore isChannelTelemetryEnabledForSource:pluginKey];[ProfileStore setChannelTelemetryEnabled:next forSource:pluginKey];NSString *subURL=[ServiceStore subscriptionURLForService:self.service];if(subURL.length)[ProfileStore setChannelTelemetryEnabled:next forSource:subURL];[self showNotice:next?@"已开启此资源的频道速率与延迟显示":@"已关闭此资源的频道速率与延迟显示"];[self.tableView reloadData];return;}if([action isEqual:@"configuration"]){if(self.onUse)self.onUse(self.service,@"configuration");return;}if([action isEqual:@"update"]){if(self.onUpdate)self.onUpdate(self.service);return;}if([action isEqual:@"rollback"]){__weak typeof(self) weakSelf=self;UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"切回上一版代码？" message:@"会先停止此服务，再切换到保留的上一版代码。账号、日志和当前端口会保留。" preferredStyle:UIAlertControllerStyleAlert];[alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];[alert addAction:[UIAlertAction actionWithTitle:@"切换" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){PluginResourceDetailViewController *owner=weakSelf;if(owner&&owner.onRollback)owner.onRollback(owner.service);}]];[self presentViewController:alert animated:YES completion:nil];return;}if([action isEqual:@"restart"]){if(self.operationPending)return;if(!self.running){[self showNotice:@"服务未运行 · 请先启动"];return;}if(!self.onRestart){[self showNotice:@"当前版本不支持重启此服务"];return;}self.operationPending=YES;[self showNotice:@"正在重启服务…"];[self.tableView reloadData];__weak typeof(self) weakSelf=self;NSUInteger restartGen=++self.restartGeneration;self.onRestart(self.service,^(NSError *error){dispatch_async(dispatch_get_main_queue(),^{PluginResourceDetailViewController *owner=weakSelf;if(!owner||restartGen!=owner.restartGeneration)return;owner.operationPending=NO;for(NSDictionary *latest in [ServiceStore services])if([latest[@"id"] isEqual:owner.service[@"id"]]){owner.service=latest;break;}[owner refreshPlaylistPathState];if(error)[owner showError:error.localizedDescription?:@"重启服务失败，请查看此资源日志"];else[owner showNotice:@"服务已重新启动"];[owner updateHeroHeaderView];[owner.tableView reloadData];});});dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_SEC),dispatch_get_main_queue(),^{PluginResourceDetailViewController *owner=weakSelf;if(!owner||restartGen!=owner.restartGeneration||!owner.operationPending)return;owner.operationPending=NO;[owner showError:@"重启服务超时，请查看此资源日志"];[owner updateHeroHeaderView];[owner.tableView reloadData];});return;}if([action isEqual:@"toggle"]){if(self.operationPending)return;if(!self.onToggle){[self showError:@"服务控制暂不可用"];return;}self.operationPending=YES;[self.tableView reloadSections:[NSIndexSet indexSetWithIndex:1] withRowAnimation:UITableViewRowAnimationNone];__weak typeof(self) weakSelf=self;NSUInteger toggleGeneration=++self.toggleGeneration;self.onToggle(self.service,!self.running,^(NSError *error){dispatch_async(dispatch_get_main_queue(),^{PluginResourceDetailViewController *owner=weakSelf;if(!owner||toggleGeneration!=owner.toggleGeneration)return;owner.operationPending=NO;if(error)[owner showError:error.localizedDescription?:@"服务操作失败，请查看此资源日志"];[owner updateHeroHeaderView];[owner.tableView reloadData];});});
@@ -470,8 +483,10 @@ static NSString *PluginResourceFormattedTimestamp(NSTimeInterval ts) {
     if([options isKindOfClass:NSString.class]){
         [(NSString *)options writeToFile:optPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
     }else{
-        NSData *data=[NSJSONSerialization dataWithJSONObject:options options:NSJSONWritingPrettyPrinted|NSJSONWritingFragmentsAllowed error:NULL];
+        BOOL validFragment=[NSJSONSerialization isValidJSONObject:options]||[options isKindOfClass:NSNull.class]||([options isKindOfClass:NSNumber.class]&&isfinite([options doubleValue]));
+        NSData *data=validFragment?[NSJSONSerialization dataWithJSONObject:options options:NSJSONWritingPrettyPrinted|NSJSONWritingFragmentsAllowed error:NULL]:nil;
         if(data.length)[data writeToFile:optPath atomically:YES];
+        else [@"{}" writeToFile:optPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
     }
     ServiceCodeViewController *editor=[ServiceCodeViewController new];
     editor.path=optPath;
@@ -567,29 +582,46 @@ static NSString *PluginResourceFormattedTimestamp(NSTimeInterval ts) {
 - (void)probeMediaHealth {
     if(self.probingPlaylist)return;
     if(!self.running){self.probeStatus=@"服务未运行 · 请先启动服务后再检测";[self showNotice:self.probeStatus];[self.tableView reloadData];return;}
+    NSURL *url=[NSURL URLWithString:[NSString stringWithFormat:@"%@/health",self.baseURL]];
+    if(!url||![url.host isEqualToString:@"127.0.0.1"]){
+        self.probingPlaylist=NO;
+        self.probeStatus=@"本机接口地址无效";
+        [self showNotice:self.probeStatus];
+        [self.tableView reloadData];
+        return;
+    }
     self.probingPlaylist=YES;
     self.probeStatus=@"正在检测本机 /health 接口…";
     [self.tableView reloadData];
     NSUInteger generation=++self.probeGeneration;
-    NSURL *url=[NSURL URLWithString:[NSString stringWithFormat:@"%@/health",self.baseURL]];
+    [self.healthProbeTask cancel];self.healthProbeTask=nil;
+    [self.healthProbeSession invalidateAndCancel];self.healthProbeSession=nil;
     NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:3.0];
+    NSString *tok=PyHostControlToken();if(tok.length)[req setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];
     __weak typeof(self) weakSelf=self;
     NSURLSessionConfiguration *cfg=NSURLSessionConfiguration.ephemeralSessionConfiguration;cfg.URLCache=nil;
-    NSURLSession *sess=[NSURLSession sessionWithConfiguration:cfg];
-    [[sess dataTaskWithRequest:req completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
+    NSURLSession *sess=[NSURLSession sessionWithConfiguration:cfg delegate:[PluginHealthProbeRedirectGuard new] delegateQueue:nil];
+    self.healthProbeSession=sess;
+    NSURLSessionDataTask *task=[sess dataTaskWithRequest:req completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
         dispatch_async(dispatch_get_main_queue(),^{
             [sess finishTasksAndInvalidate];
             PluginResourceDetailViewController *owner=weakSelf;
             if(!owner||generation!=owner.probeGeneration)return;
+            owner.healthProbeTask=nil;
+            if(owner.healthProbeSession==sess)owner.healthProbeSession=nil;
             owner.probingPlaylist=NO;
             NSInteger status=[resp isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse *)resp).statusCode:0;
+            BOOL sameLoopback=(!resp.URL||[resp.URL.host isEqualToString:@"127.0.0.1"]);
             BOOL ok=NO;
-            if(!err&&status>=200&&status<300&&data.length){
+            if(!err&&sameLoopback&&status>=200&&status<300&&data.length){
                 id json=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
                 ok=[json isKindOfClass:NSDictionary.class]&&[json[@"ok"] respondsToSelector:@selector(boolValue)]&&[json[@"ok"] boolValue];
             }
             if(ok){
                 owner.probeStatus=@"健康检查通过 · GET /health 响应正常";
+                [owner showNotice:owner.probeStatus];
+            }else if(!sameLoopback){
+                owner.probeStatus=@"接口发生非本机重定向，已拒绝";
                 [owner showNotice:owner.probeStatus];
             }else if(err){
                 owner.probeStatus=[NSString stringWithFormat:@"接口未响应：%@",err.localizedDescription?:@"连接失败"];
@@ -605,7 +637,9 @@ static NSString *PluginResourceFormattedTimestamp(NSTimeInterval ts) {
             [owner updateHeroHeaderView];
             [owner.tableView reloadData];
         });
-    }] resume];
+    }];
+    self.healthProbeTask=task;
+    [task resume];
 }
 - (void)tableView:(UITableView *)tableView didHighlightRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell=[tableView cellForRowAtIndexPath:indexPath];

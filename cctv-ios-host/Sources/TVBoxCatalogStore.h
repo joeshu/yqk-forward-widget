@@ -16,6 +16,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)saveCatalog:(NSDictionary *)catalog;
 + (nullable NSDictionary *)catalogForID:(NSString *)identifier;
 + (void)removeCatalog:(NSString *)identifier;
++ (void)cleanupUncommittedBundleForCatalogID:(nullable NSString *)identifier;
 + (NSArray<NSDictionary *> *)liveSourcesInCatalog:(NSDictionary *)catalog;
 + (nullable NSData *)exportDataForCatalogID:(NSString *)identifier error:(NSError **)error;
 + (nullable NSData *)exportSingleResourceForCatalogID:(NSString *)identifier kind:(NSString *)kind index:(NSUInteger)index error:(NSError **)error;

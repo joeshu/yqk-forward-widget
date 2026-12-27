@@ -39,6 +39,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 @property (nonatomic, copy, nullable) ShortDramaResolveCancel resolveCancel;
 @property (nonatomic, copy, nullable) NSString *failureReason;
 @property (nonatomic, copy, nullable) NSURL *resolvedURL;
+@property (nonatomic, copy, nullable) NSDictionary<NSString *, NSString *> *resolvedHeaders;
 @property (nonatomic, assign) BOOL evidenceReady;
 @property (nonatomic, assign) NSTimeInterval lastPersistedPosition;
 @property (nonatomic, assign) BOOL resumeSeekDone;
@@ -473,7 +474,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 }
 @end
 
-@interface ShortDramaVerticalFeedController () <UICollectionViewDataSource, UICollectionViewDelegate, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate, AVPictureInPictureControllerDelegate, PlaybackSession>
+@interface ShortDramaVerticalFeedController () <UICollectionViewDataSource, UICollectionViewDelegate, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate, AVPictureInPictureControllerDelegate, PlaybackSession, MediaPlaybackCicadaAdapterDelegate>
 @property (nonatomic, copy) NSString *dramaTitle;
 @property (nonatomic, copy) NSArray<NSDictionary *> *episodes;
 @property (nonatomic, assign) NSInteger activeIndex;
@@ -543,6 +544,10 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 - (void)showFeedback:(NSString *)text;
 - (void)showPersistentFeedback:(NSString *)text;
 - (void)sessionSeekToTime:(NSTimeInterval)seconds;
+- (void)teardownMPVOnSlot:(nullable ShortDramaPlayerSlot *)slot;
+- (nullable ShortDramaPlayerSlot *)slotForMPVAdapter:(id)adapter;
+- (void)attachMPVViewForSlot:(ShortDramaPlayerSlot *)slot toCell:(ShortDramaFeedCell *)cell;
+- (void)handleActiveEpisodeDidFinishPlayback;
 @end
 
 @implementation ShortDramaVerticalFeedController
@@ -953,7 +958,12 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 }
 
 - (void)applyRateToSlot:(ShortDramaPlayerSlot *)slot rate:(float)rate {
-    if (!slot || !slot.player) return;
+    if (!slot) return;
+    if (slot.mpvAdapter) {
+        [slot.mpvAdapter setRate:rate];
+        return;
+    }
+    if (!slot.player) return;
     slot.player.defaultRate = rate;
     if (slot.player.timeControlStatus == AVPlayerTimeControlStatusPlaying || slot.player.rate > 0) {
         slot.player.rate = rate;
@@ -978,6 +988,23 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     if (!slot || slot.state != ShortDramaSlotStateReady) return;
     ShortDramaFeedCell *cell = (ShortDramaFeedCell *)[self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:self.activeIndex inSection:0]];
     if (cell && !cell.completedView.hidden) return;
+    if (slot.mpvAdapter) {
+        if (slot.mpvAdapter.state == MediaPlaybackCicadaAdapterStatePlaying) {
+            [slot.mpvAdapter pause];
+            [self updateIdleTimerForPlaybackState:NO];
+            HostHapticImpactLight();
+            [self flashPauseBadgeWithSymbol:@"pause.fill"];
+        } else {
+            [slot.mpvAdapter setRate:self.currentPlaybackRate];
+            [slot.mpvAdapter start];
+            [self updateIdleTimerForPlaybackState:YES];
+            HostHapticImpactLight();
+            [self flashPauseBadgeWithSymbol:@"play.fill"];
+        }
+        [self updateNowPlayingInfo];
+        [self refreshProgressUIForSlot:slot showTimeBriefly:YES];
+        return;
+    }
     if (slot.player.rate > 0) {
         [slot.player pause];
         [self updateIdleTimerForPlaybackState:NO];
@@ -998,11 +1025,23 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 - (void)handleDoubleTap:(UITapGestureRecognizer *)tap {
     if (self.screenLocked) return;
     ShortDramaPlayerSlot *slot = self.playerPool[@(self.activeIndex)];
-    if (!slot || slot.state != ShortDramaSlotStateReady || !slot.player.currentItem) return;
+    if (!slot || slot.state != ShortDramaSlotStateReady) return;
     CGFloat width = CGRectGetWidth(self.view.bounds);
     if (width <= 1) return;
     CGPoint loc = [tap locationInView:self.view];
     NSTimeInterval delta = (loc.x < width * 0.5) ? -10.0 : 10.0;
+    if (slot.mpvAdapter) {
+        NSTimeInterval cur = slot.mpvAdapter.currentPosition;
+        NSTimeInterval dur = slot.mpvAdapter.duration;
+        if (!isfinite(cur) || cur < 0) cur = 0;
+        NSTimeInterval target = MAX(0, isfinite(dur) && dur > 0 ? MIN(dur, cur + delta) : cur + delta);
+        HostHapticImpactLight();
+        [slot.mpvAdapter seekToTime:target completion:nil];
+        [self showFeedback:delta < 0 ? @"后退 10 秒" : @"快进 10 秒"];
+        [self refreshProgressUIForSlot:slot showTimeBriefly:YES];
+        return;
+    }
+    if (!slot.player.currentItem) return;
     NSTimeInterval cur = CMTimeGetSeconds(slot.player.currentTime);
     NSTimeInterval dur = CMTimeGetSeconds(slot.player.currentItem.duration);
     if (!isfinite(cur) || cur < 0) cur = 0;
@@ -1234,12 +1273,48 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     AVLayerVideoGravity gravity = [self currentVideoGravity];
     for (ShortDramaPlayerSlot *slot in self.playerPool.allValues) {
         slot.playerLayer.videoGravity = gravity;
+        [slot.mpvAdapter applyVideoGravity:gravity];
     }
     [self updateGravityButtonAppearance];
     [self showFeedback:self.gravityButton.accessibilityValue];
 }
 
 #pragma mark - Lifecycle & PlaybackSession
+
+- (void)teardownMPVOnSlot:(nullable ShortDramaPlayerSlot *)slot {
+    if (!slot || !slot.mpvAdapter) return;
+    MediaPlaybackMPVAdapter *mpv = slot.mpvAdapter;
+    mpv.delegate = nil;
+    UIView *pv = mpv.playerView;
+    if (pv) {
+        if (NSThread.isMainThread) [pv removeFromSuperview];
+        else dispatch_async(dispatch_get_main_queue(), ^{ [pv removeFromSuperview]; });
+    }
+    [mpv destroy];
+    slot.mpvAdapter = nil;
+}
+
+- (nullable ShortDramaPlayerSlot *)slotForMPVAdapter:(id)adapter {
+    if (!adapter) return nil;
+    for (ShortDramaPlayerSlot *slot in self.playerPool.allValues) {
+        if (slot.mpvAdapter == adapter) return slot;
+    }
+    return nil;
+}
+
+- (void)attachMPVViewForSlot:(ShortDramaPlayerSlot *)slot toCell:(ShortDramaFeedCell *)cell {
+    if (!slot || !slot.mpvAdapter || !cell) return;
+    [cell attachPlayerLayer:nil];
+    UIView *pv = slot.mpvAdapter.playerView;
+    if (!pv) return;
+    if (pv.superview != cell.videoHost) {
+        pv.frame = cell.videoHost.bounds;
+        pv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [cell.videoHost insertSubview:pv atIndex:0];
+    } else {
+        pv.frame = cell.videoHost.bounds;
+    }
+}
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
@@ -1269,13 +1344,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     for (ShortDramaPlayerSlot *slot in self.playerPool.allValues) {
         if (slot.resolveCancel) { slot.resolveCancel(); slot.resolveCancel = nil; }
-        UIView *pv = slot.mpvAdapter.playerView;
-        if (pv) {
-            if (NSThread.isMainThread) [pv removeFromSuperview];
-            else dispatch_async(dispatch_get_main_queue(), ^{ [pv removeFromSuperview]; });
-        }
-        [slot.mpvAdapter destroy];
-        slot.mpvAdapter = nil;
+        [self teardownMPVOnSlot:slot];
         [slot.player pause];
         [slot.player replaceCurrentItemWithPlayerItem:nil];
     }
@@ -1285,12 +1354,14 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
 - (BOOL)sessionHasContent {
     ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
-    return current && current.player.currentItem != nil;
+    return current && (current.mpvAdapter != nil || current.player.currentItem != nil);
 }
 
 - (BOOL)sessionIsPlaying {
     ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
-    return current && current.player.rate > 0;
+    if (!current) return NO;
+    if (current.mpvAdapter) return current.mpvAdapter.state == MediaPlaybackCicadaAdapterStatePlaying;
+    return current.player.rate > 0;
 }
 
 - (BOOL)sessionWantsPlayback {
@@ -1318,7 +1389,17 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
 - (void)sessionSkipByInterval:(NSTimeInterval)interval {
     ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
-    if (!current || !current.player.currentItem) return;
+    if (!current) return;
+    if (current.mpvAdapter) {
+        NSTimeInterval pos = current.mpvAdapter.currentPosition;
+        NSTimeInterval dur = current.mpvAdapter.duration;
+        if (!isfinite(pos)) pos = 0;
+        NSTimeInterval target = MAX(0, pos + interval);
+        if (isfinite(dur) && dur > 0) target = MIN(dur, target);
+        [self sessionSeekToTime:target];
+        return;
+    }
+    if (!current.player.currentItem) return;
     NSTimeInterval pos = CMTimeGetSeconds(current.player.currentTime);
     NSTimeInterval dur = CMTimeGetSeconds(current.player.currentItem.duration);
     if (!isfinite(pos)) pos = 0;
@@ -1406,7 +1487,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         ShortDramaPlayerSlot *evicted = self.playerPool[key];
         if (evicted.resolveCancel) { evicted.resolveCancel(); evicted.resolveCancel = nil; }
         evicted.state = ShortDramaSlotStateCancelled;
-        [evicted.mpvAdapter destroy]; evicted.mpvAdapter = nil;
+        [self teardownMPVOnSlot:evicted];
         [evicted.playerLayer removeFromSuperlayer];
         [self recycleAVPlayer:evicted.player];
         [self.playerPool removeObjectForKey:key];
@@ -1474,7 +1555,10 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 }
 
 - (void)sessionMediaServicesReset {
-    for (ShortDramaPlayerSlot *slot in self.playerPool.allValues) [slot.player pause];
+    for (ShortDramaPlayerSlot *slot in self.playerPool.allValues) {
+        [slot.player pause];
+        [slot.mpvAdapter pause];
+    }
 }
 
 #pragma mark - 画中画（A6）与后台播放 / Now Playing（B1 / B3 / B4）
@@ -1538,12 +1622,21 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     NSMutableDictionary<NSString *, id> *info = [NSMutableDictionary dictionary];
     info[MPMediaItemPropertyTitle] = epName;
     info[MPMediaItemPropertyAlbumTitle] = self.dramaTitle ?: @"短剧";
-    info[MPNowPlayingInfoPropertyPlaybackRate] = @((slot && slot.player.rate > 0) ? slot.player.rate : 0.0f);
-    if (slot.player.currentItem) {
-        double pos = CMTimeGetSeconds(slot.player.currentTime);
-        double dur = CMTimeGetSeconds(slot.player.currentItem.duration);
+    if (slot.mpvAdapter) {
+        BOOL mpvPlaying = (slot.mpvAdapter.state == MediaPlaybackCicadaAdapterStatePlaying);
+        info[MPNowPlayingInfoPropertyPlaybackRate] = @(mpvPlaying ? slot.mpvAdapter.rate : 0.0f);
+        double pos = slot.mpvAdapter.currentPosition;
+        double dur = slot.mpvAdapter.duration;
         if (isfinite(pos) && pos >= 0) info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(pos);
         if (isfinite(dur) && dur > 0) info[MPMediaItemPropertyPlaybackDuration] = @(dur);
+    } else {
+        info[MPNowPlayingInfoPropertyPlaybackRate] = @((slot && slot.player.rate > 0) ? slot.player.rate : 0.0f);
+        if (slot.player.currentItem) {
+            double pos = CMTimeGetSeconds(slot.player.currentTime);
+            double dur = CMTimeGetSeconds(slot.player.currentItem.duration);
+            if (isfinite(pos) && pos >= 0) info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(pos);
+            if (isfinite(dur) && dur > 0) info[MPMediaItemPropertyPlaybackDuration] = @(dur);
+        }
     }
     [HostPictureInPictureCoordinator applyNowPlayingInfo:info
                                               artworkURL:[HostPictureInPictureCoordinator posterURLFromContext:self.historyContext]];
@@ -1581,7 +1674,10 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         self.backgroundAudioSuspendedVideo = NO;
         ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
         ShortDramaFeedCell *cell = (ShortDramaFeedCell *)[self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:self.activeIndex inSection:0]];
-        if (cell && current.playerLayer) [cell attachPlayerLayer:current.playerLayer];
+        if (cell) {
+            if (current.mpvAdapter) [self attachMPVViewForSlot:current toCell:cell];
+            else if (current.playerLayer) [cell attachPlayerLayer:current.playerLayer];
+        }
     }
     if (self.pausedForBackground) {
         self.pausedForBackground = NO;
@@ -1608,9 +1704,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     for (ShortDramaPlayerSlot *slot in self.playerPool.allValues) {
         if (slot.resolveCancel) { slot.resolveCancel(); slot.resolveCancel = nil; }
         slot.state = ShortDramaSlotStateCancelled;
-        [slot.mpvAdapter.playerView removeFromSuperview];
-        [slot.mpvAdapter destroy];
-        slot.mpvAdapter = nil;
+        [self teardownMPVOnSlot:slot];
         [slot.playerLayer removeFromSuperlayer];
         [slot.player pause];
         [slot.player replaceCurrentItemWithPlayerItem:nil];
@@ -1634,8 +1728,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     if (old.resolveCancel) { old.resolveCancel(); old.resolveCancel = nil; }
     if (old) {
         [old.mpvAdapter.playerView removeFromSuperview];
-        [old.mpvAdapter destroy];
-        old.mpvAdapter = nil;
+        [self teardownMPVOnSlot:old];
         [old.playerLayer removeFromSuperlayer];
         [old.player pause];
         [old.player replaceCurrentItemWithPlayerItem:nil];
@@ -1658,8 +1751,18 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     ShortDramaPlayerSlot *slot = self.playerPool[@(self.activeIndex)];
     ShortDramaFeedCell *cell = (ShortDramaFeedCell *)[self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:self.activeIndex inSection:0]];
     [cell showCompletedCard:NO];
-    if (!slot || !slot.player) return;
+    if (!slot) return;
     slot.completedPersisted = NO;
+    if (slot.mpvAdapter) {
+        [slot.mpvAdapter setRate:self.currentPlaybackRate];
+        [slot.mpvAdapter seekToTime:0 completion:^(__unused BOOL finished) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (self.feedActive) [slot.mpvAdapter start];
+            });
+        }];
+        return;
+    }
+    if (!slot.player) return;
     [slot.player seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(__unused BOOL finished) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self.feedActive) {
@@ -1695,10 +1798,17 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     if (!slot || !self.historyContext) return;
     if (slot.completedPersisted && !completed) return;
     if (!slot.evidenceReady && !completed) return;
-    AVPlayerItem *item = slot.player.currentItem;
-    if (!item) return;
-    NSTimeInterval position = CMTimeGetSeconds(slot.player.currentTime);
-    NSTimeInterval duration = CMTimeGetSeconds(item.duration);
+    NSTimeInterval position = 0;
+    NSTimeInterval duration = 0;
+    if (slot.mpvAdapter) {
+        position = slot.mpvAdapter.currentPosition;
+        duration = slot.mpvAdapter.duration;
+    } else {
+        AVPlayerItem *item = slot.player.currentItem;
+        if (!item) return;
+        position = CMTimeGetSeconds(slot.player.currentTime);
+        duration = CMTimeGetSeconds(item.duration);
+    }
     if (!isfinite(position) || position < 0) return;
     if (!isfinite(duration) || duration < 0) duration = 0;
     if (!completed && position <= 0) return;
@@ -1711,14 +1821,28 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 }
 
 - (void)refreshProgressUIForSlot:(ShortDramaPlayerSlot *)slot showTimeBriefly:(BOOL)showTime {
-    if (!slot || !slot.player.currentItem) return;
+    if (!slot) return;
     ShortDramaFeedCell *cell = (ShortDramaFeedCell *)[self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:slot.episodeIndex inSection:0]];
     if (!cell) return;
-    NSTimeInterval pos = CMTimeGetSeconds(slot.player.currentTime);
-    NSTimeInterval dur = CMTimeGetSeconds(slot.player.currentItem.duration);
+    NSTimeInterval pos = 0;
+    NSTimeInterval dur = 0;
+    float buffered = 0.0f;
+    if (slot.mpvAdapter) {
+        pos = slot.mpvAdapter.currentPosition;
+        dur = slot.mpvAdapter.duration;
+        if (!isfinite(pos) || pos < 0) pos = 0;
+        float played = (isfinite(dur) && dur > 0) ? (float)MIN(1.0, MAX(0.0, pos / dur)) : 0.0f;
+        NSTimeInterval bufPos = slot.mpvAdapter.bufferedPosition;
+        buffered = (isfinite(bufPos) && isfinite(dur) && dur > 0) ? (float)MIN(1.0, MAX(played, bufPos / dur)) : played;
+        [cell updateProgress:played buffered:buffered elapsedText:[self formatShortTime:pos] durationText:[self formatShortTime:(isfinite(dur) && dur > 0) ? dur : 0] showTimeBriefly:showTime];
+        return;
+    }
+    if (!slot.player.currentItem) return;
+    pos = CMTimeGetSeconds(slot.player.currentTime);
+    dur = CMTimeGetSeconds(slot.player.currentItem.duration);
     if (!isfinite(pos) || pos < 0) pos = 0;
     float played = (isfinite(dur) && dur > 0) ? (float)MIN(1.0, MAX(0.0, pos / dur)) : 0.0f;
-    float buffered = played;
+    buffered = played;
     NSArray<NSValue *> *ranges = slot.player.currentItem.loadedTimeRanges;
     if (ranges.count && isfinite(dur) && dur > 0) {
         CMTimeRange tr = ranges.firstObject.CMTimeRangeValue;
@@ -1825,13 +1949,14 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
             ShortDramaPlayerSlot *evicted = self.playerPool[key];
             if (evicted.resolveCancel) { evicted.resolveCancel(); evicted.resolveCancel = nil; }
             evicted.state = ShortDramaSlotStateCancelled;
-            [evicted.mpvAdapter destroy]; evicted.mpvAdapter = nil;
+            [self teardownMPVOnSlot:evicted];
             [evicted.playerLayer removeFromSuperlayer];
             [self recycleAVPlayer:evicted.player];
             [self.playerPool removeObjectForKey:key];
         } else if (key.integerValue != centerIndex) {
             ShortDramaPlayerSlot *neighbor = self.playerPool[key];
             [neighbor.player pause];
+            [neighbor.mpvAdapter pause];
             if (neighbor.player.currentItem) neighbor.player.currentItem.preferredForwardBufferDuration = 4.0;
         }
     }
@@ -1857,6 +1982,25 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     if (existing) {
         switch (existing.state) {
             case ShortDramaSlotStateReady:
+                if (existing.mpvAdapter) {
+                    if (cell) {
+                        [self attachMPVViewForSlot:existing toCell:cell];
+                        [cell.spinner stopAnimating];
+                        [cell hideFailure];
+                    }
+                    if (autoPlay) {
+                        [existing.mpvAdapter setRate:self.currentPlaybackRate];
+                        NSTimeInterval resumePos = !existing.resumeSeekDone ? [self savedResumePositionForIndex:index] : 0;
+                        if (resumePos > 0) {
+                            existing.resumeSeekDone = YES;
+                            [existing.mpvAdapter seekToTime:resumePos completion:nil];
+                        }
+                        [existing.mpvAdapter start];
+                        [self updateIdleTimerForPlaybackState:YES];
+                        [self updateNowPlayingInfo];
+                    }
+                    break;
+                }
                 if (autoPlay) {
                     existing.player.currentItem.preferredForwardBufferDuration = 10.0;
                     NSTimeInterval resumePos = !existing.resumeSeekDone ? [self savedResumePositionForIndex:index] : 0;
@@ -1919,6 +2063,9 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 }
 
 - (void)startResolveForSlot:(ShortDramaPlayerSlot *)slot index:(NSInteger)index {
+    [self teardownMPVOnSlot:slot];
+    slot.mpvTried = NO;
+    slot.resolvedHeaders = nil;
     slot.state = ShortDramaSlotStateResolving;
     slot.resolveCancel = nil;
     slot.failureReason = nil;
@@ -1949,6 +2096,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
             NSMutableDictionary *opts = [NSMutableDictionary dictionary];
             NSMutableDictionary *effectiveHeaders = headers ? [headers mutableCopy] : [NSMutableDictionary dictionary];
             if ([@[@"127.0.0.1", @"localhost", @"::1"] containsObject:(url.host.lowercaseString ?: @"")]) { NSString *tok = PyHostControlToken(); if (tok.length) effectiveHeaders[@"X-CCTVHost-Token"] = tok; }
+            slot.resolvedHeaders = effectiveHeaders.copy;
             if (effectiveHeaders.count) opts[@"AVURLAssetHTTPHeaderFieldsKey"] = effectiveHeaders.copy;
             AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:opts];
             AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:asset];
@@ -2014,15 +2162,10 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     }
 }
 
-- (void)handlePlaybackEnded:(NSNotification *)note {
-    if (!NSThread.isMainThread) {
-        __weak typeof(self) weakSelf = self;
-        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf handlePlaybackEnded:note]; });
-        return;
-    }
+- (void)handleActiveEpisodeDidFinishPlayback {
     if (!self.feedActive) return;
     ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
-    if (!current || note.object != current.player.currentItem) return;
+    if (!current) return;
     [self persistSlotProgress:current completed:YES];
     NSInteger nextIndex = self.activeIndex + 1;
     if (nextIndex < (NSInteger)self.episodes.count) {
@@ -2042,6 +2185,18 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     }
 }
 
+- (void)handlePlaybackEnded:(NSNotification *)note {
+    if (!NSThread.isMainThread) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf handlePlaybackEnded:note]; });
+        return;
+    }
+    if (!self.feedActive) return;
+    ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
+    if (!current || current.mpvAdapter || note.object != current.player.currentItem) return;
+    [self handleActiveEpisodeDidFinishPlayback];
+}
+
 - (void)handlePlaybackFailed:(NSNotification *)note {
     if (!NSThread.isMainThread) {
         __weak typeof(self) weakSelf = self;
@@ -2057,15 +2212,18 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
                 slot.mpvTried = YES;
                 [slot.player pause];
                 [slot.playerLayer removeFromSuperlayer];
-                MediaPlaybackMPVAdapter *mpv = [[MediaPlaybackMPVAdapter alloc] initWithURL:slot.resolvedURL headers:@{} networkTimeout:15];
+                MediaPlaybackMPVAdapter *mpv = [[MediaPlaybackMPVAdapter alloc] initWithURL:slot.resolvedURL headers:(slot.resolvedHeaders ?: @{}) networkTimeout:15];
+                mpv.delegate = self;
+                [mpv applyVideoGravity:[self currentVideoGravity]];
+                [mpv setRate:self.currentPlaybackRate];
                 slot.mpvAdapter = mpv;
-                mpv.playerView.frame = cell.videoHost.bounds;
-                mpv.playerView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-                [cell.videoHost insertSubview:mpv.playerView atIndex:0];
+                slot.state = ShortDramaSlotStateReady;
+                [self attachMPVViewForSlot:slot toCell:cell];
+                [cell hideFailure];
+                [cell.spinner startAnimating];
                 [mpv prepare];
                 [mpv start];
-                [cell.spinner stopAnimating];
-                [cell hideFailure];
+                [self updateIdleTimerForPlaybackState:YES];
                 [self updateNowPlayingInfo];
                 break;
             }
@@ -2078,6 +2236,90 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
             }
             break;
         }
+    }
+}
+
+#pragma mark - MediaPlaybackCicadaAdapterDelegate (MPV Fallback)
+
+- (void)cicadaAdapterDidPrepare:(id)adapter {
+    ShortDramaPlayerSlot *slot = [self slotForMPVAdapter:adapter];
+    if (!slot || !self.feedActive) return;
+    [slot.mpvAdapter applyVideoGravity:[self currentVideoGravity]];
+    [slot.mpvAdapter setRate:self.currentPlaybackRate];
+    if (slot.episodeIndex == self.activeIndex && !slot.resumeSeekDone) {
+        NSTimeInterval resumePos = [self savedResumePositionForIndex:slot.episodeIndex];
+        if (resumePos > 0) {
+            slot.resumeSeekDone = YES;
+            [slot.mpvAdapter seekToTime:resumePos completion:nil];
+        }
+    }
+}
+
+- (void)cicadaAdapterDidShowFirstFrame:(id)adapter {
+    ShortDramaPlayerSlot *slot = [self slotForMPVAdapter:adapter];
+    if (!slot || !self.feedActive) return;
+    ShortDramaFeedCell *cell = (ShortDramaFeedCell *)[self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:slot.episodeIndex inSection:0]];
+    [cell.spinner stopAnimating];
+    [cell hideFailure];
+    if (slot.episodeIndex == self.activeIndex) {
+        [self updateIdleTimerForPlaybackState:YES];
+        [self updateNowPlayingInfo];
+    }
+}
+
+- (void)cicadaAdapterDidStartAudioOnly:(id)adapter {
+    ShortDramaPlayerSlot *slot = [self slotForMPVAdapter:adapter];
+    if (!slot || !self.feedActive) return;
+    ShortDramaFeedCell *cell = (ShortDramaFeedCell *)[self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:slot.episodeIndex inSection:0]];
+    [cell.spinner stopAnimating];
+    [cell hideFailure];
+    if (slot.episodeIndex == self.activeIndex) {
+        [self updateIdleTimerForPlaybackState:YES];
+        [self updateNowPlayingInfo];
+    }
+}
+
+- (void)cicadaAdapter:(id)adapter didUpdateLoading:(BOOL)loading progress:(__unused float)progress {
+    ShortDramaPlayerSlot *slot = [self slotForMPVAdapter:adapter];
+    if (!slot || !self.feedActive || slot.episodeIndex != self.activeIndex) return;
+    ShortDramaFeedCell *cell = (ShortDramaFeedCell *)[self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:slot.episodeIndex inSection:0]];
+    if (loading) [cell.spinner startAnimating];
+    else [cell.spinner stopAnimating];
+}
+
+- (void)cicadaAdapter:(id)adapter didUpdatePosition:(NSTimeInterval)position duration:(__unused NSTimeInterval)duration {
+    ShortDramaPlayerSlot *slot = [self slotForMPVAdapter:adapter];
+    if (!slot || !self.feedActive || slot.episodeIndex != self.activeIndex || slot.state != ShortDramaSlotStateReady) return;
+    [self refreshProgressUIForSlot:slot showTimeBriefly:NO];
+    if (isfinite(position) && position > 0.5 && slot.mpvAdapter.state == MediaPlaybackCicadaAdapterStatePlaying) {
+        slot.evidenceReady = YES;
+    }
+    if (self.historyContext && slot.evidenceReady && position - slot.lastPersistedPosition >= 10.0) {
+        [self persistSlotProgress:slot completed:NO];
+    }
+}
+
+- (void)cicadaAdapterDidComplete:(id)adapter {
+    ShortDramaPlayerSlot *slot = [self slotForMPVAdapter:adapter];
+    if (!slot || !self.feedActive || slot.episodeIndex != self.activeIndex) return;
+    [self handleActiveEpisodeDidFinishPlayback];
+}
+
+- (void)cicadaAdapter:(id)adapter didFailWithError:(NSError *)error {
+    ShortDramaPlayerSlot *slot = [self slotForMPVAdapter:adapter];
+    if (!slot || !self.feedActive) return;
+    NSInteger failedIndex = slot.episodeIndex;
+    [self teardownMPVOnSlot:slot];
+    slot.state = ShortDramaSlotStateFailed;
+    slot.failureReason = error.localizedDescription.length ? error.localizedDescription : @"播放中断，请重试或用标准播放器打开";
+    if (failedIndex == self.activeIndex) {
+        [self updateIdleTimerForPlaybackState:NO];
+        [self updateNowPlayingInfo];
+    }
+    ShortDramaFeedCell *cell = (ShortDramaFeedCell *)[self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:failedIndex inSection:0]];
+    if (cell) {
+        [cell.spinner stopAnimating];
+        [cell showFailureWithReason:slot.failureReason canOpenInStandardPlayer:self.onOpenInStandardPlayer != nil];
     }
 }
 
@@ -2116,7 +2358,13 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     cell.previewTime = ^NSString *(float ratio) {
         ShortDramaVerticalFeedController *owner = weakSelf;
         if (!owner.feedActive || owner.screenLocked || itemIndex != owner.activeIndex) return nil;
-        AVPlayerItem *item = owner.playerPool[@(itemIndex)].player.currentItem;
+        ShortDramaPlayerSlot *s = owner.playerPool[@(itemIndex)];
+        if (s.mpvAdapter) {
+            NSTimeInterval duration = s.mpvAdapter.duration;
+            if (!isfinite(duration) || duration <= 0) return nil;
+            return [NSString stringWithFormat:@"%@ / %@", [owner formatShortTime:duration * ratio], [owner formatShortTime:duration]];
+        }
+        AVPlayerItem *item = s.player.currentItem;
         if (!item) return nil;
         NSTimeInterval duration = CMTimeGetSeconds(item.duration);
         if (!isfinite(duration) || duration <= 0) return nil;
@@ -2126,6 +2374,19 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         ShortDramaVerticalFeedController *owner = weakSelf;
         if (!owner || !owner.feedActive || owner.screenLocked || itemIndex != owner.activeIndex) return;
         ShortDramaPlayerSlot *s = owner.playerPool[@(itemIndex)];
+        if (s.mpvAdapter) {
+            NSTimeInterval dur = s.mpvAdapter.duration;
+            if (!isfinite(dur) || dur <= 0) return;
+            NSTimeInterval target = MIN(dur, MAX(0, dur * ratio));
+            HostHapticSelection();
+            [s.mpvAdapter seekToTime:target completion:^(__unused BOOL ok) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [owner refreshProgressUIForSlot:s showTimeBriefly:YES];
+                    [owner updateNowPlayingInfo];
+                });
+            }];
+            return;
+        }
         if (!s || !s.player.currentItem) return;
         NSTimeInterval dur = CMTimeGetSeconds(s.player.currentItem.duration);
         if (!isfinite(dur) || dur <= 0) return;
@@ -2141,7 +2402,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
     ShortDramaPlayerSlot *slot = self.playerPool[@(indexPath.item)];
     if (slot) {
-        [cell attachPlayerLayer:slot.playerLayer];
+        if (slot.mpvAdapter) [self attachMPVViewForSlot:slot toCell:cell];
+        else [cell attachPlayerLayer:slot.playerLayer];
         if (slot.state == ShortDramaSlotStateResolving) {
             [cell.spinner startAnimating];
             [cell hideFailure];
@@ -2165,7 +2427,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     // display time as well, including the first page and nonzero entry indices.
     ShortDramaFeedCell *feedCell = (ShortDramaFeedCell *)cell;
     ShortDramaPlayerSlot *slot = self.playerPool[@(indexPath.item)];
-    [feedCell attachPlayerLayer:slot.playerLayer];
+    if (slot.mpvAdapter) [self attachMPVViewForSlot:slot toCell:feedCell];
+    else [feedCell attachPlayerLayer:slot.playerLayer];
     [feedCell layoutIfNeeded];
     if (indexPath.item == self.activeIndex) [self refreshProgressUIForSlot:slot showTimeBriefly:NO];
 }

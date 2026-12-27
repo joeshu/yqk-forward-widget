@@ -37,6 +37,7 @@ static NSTimeInterval const JSIdleEvictionSeconds = 120.0;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, JSPluginRuntime *> *sessionRuntimes;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *sessionStartPayloads;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, void (^)(NSString *)> *sessionLogHandlers;
+@property(nonatomic) NSUInteger abandonedRuntimeCount;
 @property(nonatomic, copy) NSString *serviceIdentifier;
 @property(nonatomic, copy) NSString *hostFetchURL;
 @property(nonatomic, copy) NSString *hostFetchToken;
@@ -691,6 +692,9 @@ static NSTimeInterval const JSIdleEvictionSeconds = 120.0;
         }
         if(!runtime && [operation isEqual:@"stop"]){@synchronized(self){[self.sessionStartPayloads removeObjectForKey:session];}return @"{\"ok\":true,\"result\":true}";}
         if(!runtime && ![operation isEqual:@"start"] && savedStartJSON.length){
+            BOOL tooManyAbandoned=NO;
+            @synchronized(self){tooManyAbandoned=(self.abandonedRuntimeCount>=3);}
+            if(tooManyAbandoned){if(error)*error=[NSError errorWithDomain:@"JSPluginRuntime" code:8 userInfo:@{NSLocalizedDescriptionKey:@"JS 插件无响应实例过多，请稍后重试"}];return nil;}
             // 上一次调用超时已将旧会话逐出：自动重建新会话，避免永久锁死在 code 7。
             JSPluginRuntime *rebuilt=[[JSPluginRuntime alloc] initWithScriptURL:self.scriptURL configuration:self.networkConfiguration];
             rebuilt.serviceIdentifier=[payload[@"serviceID"] isKindOfClass:NSString.class]?payload[@"serviceID"]:session;
@@ -716,30 +720,41 @@ static NSTimeInterval const JSIdleEvictionSeconds = 120.0;
         if(failedStart){
             // A bridge timeout does not cancel the queued JSC work. Keep the session owner
             // reachable and queue an ordered stop; only release it after stop is confirmed.
+            @synchronized(self){self.abandonedRuntimeCount++;}
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
                 NSDictionary *stopPayload=@{@"session":session,@"serviceID":runtime.serviceIdentifier?:@""};NSData *stopData=[NSJSONSerialization dataWithJSONObject:stopPayload options:0 error:NULL];NSError *stopError=nil;
                 NSString *stopAnswer=[runtime callOperation:@"stop" json:[[NSString alloc] initWithData:stopData encoding:NSUTF8StringEncoding] timeout:15 error:&stopError];id stopReply=stopAnswer?[NSJSONSerialization JSONObjectWithData:[stopAnswer dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL]:nil;
                 if([stopReply isKindOfClass:NSDictionary.class]&&[stopReply[@"ok"] boolValue]){@synchronized(self){if(self.sessionRuntimes[session]==runtime)[self.sessionRuntimes removeObjectForKey:session];}}
+                if(runtime.unresponsive){[runtime.session invalidateAndCancel];runtime.session=nil;}
+                @synchronized(self){if(self.abandonedRuntimeCount>0)self.abandonedRuntimeCount--;}
             });
         }else if(timedOutOrStuck){
-            @synchronized(self){if(self.sessionRuntimes[session]==runtime)[self.sessionRuntimes removeObjectForKey:session];}
+            @synchronized(self){if(self.sessionRuntimes[session]==runtime)[self.sessionRuntimes removeObjectForKey:session];self.abandonedRuntimeCount++;}
             if(runtime.logHandler)runtime.logHandler([NSString stringWithFormat:@"JS 会话 %@ 超时/无响应（code=%ld），已自动停止并将在下次调用重建",operation,(long)callError.code]);
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
                 NSDictionary *stopPayload=@{@"session":session,@"serviceID":runtime.serviceIdentifier?:@""};NSData *stopData=[NSJSONSerialization dataWithJSONObject:stopPayload options:0 error:NULL];NSError *stopError=nil;
                 [runtime callOperation:@"stop" json:[[NSString alloc] initWithData:stopData encoding:NSUTF8StringEncoding] timeout:15 error:&stopError];
+                if(runtime.unresponsive){[runtime.session invalidateAndCancel];runtime.session=nil;}
+                @synchronized(self){if(self.abandonedRuntimeCount>0)self.abandonedRuntimeCount--;}
             });
             if(callError.code==7 && savedStartJSON.length){
-                JSPluginRuntime *fresh=[[JSPluginRuntime alloc] initWithScriptURL:self.scriptURL configuration:self.networkConfiguration];
-                fresh.serviceIdentifier=runtime.serviceIdentifier?:session;
-                void(^logger)(NSString *)=[self.sessionLogHandlers[fresh.serviceIdentifier] copy]?:[self.logHandler copy];
-                fresh.logHandler=^(NSString *line){if(logger)logger(line);};
-                NSError *startErr=nil;
-                NSString *startAns=[fresh callOperation:@"start" json:savedStartJSON timeout:MAX(12.0,timeout) error:&startErr];
-                id startRep=startAns?[NSJSONSerialization JSONObjectWithData:[startAns dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL]:nil;
-                if(startAns && [startRep isKindOfClass:NSDictionary.class] && [startRep[@"ok"] boolValue]){
-                    @synchronized(self){self.sessionRuntimes[session]=fresh;}
-                    callError=nil;
-                    answer=[fresh callOperation:operation json:json timeout:timeout error:&callError];
+                BOOL tooManyAbandoned=NO;
+                @synchronized(self){tooManyAbandoned=(self.abandonedRuntimeCount>=3);}
+                if(tooManyAbandoned){
+                    callError=[NSError errorWithDomain:@"JSPluginRuntime" code:8 userInfo:@{NSLocalizedDescriptionKey:@"JS 插件无响应实例过多，请稍后重试"}];
+                }else{
+                    JSPluginRuntime *fresh=[[JSPluginRuntime alloc] initWithScriptURL:self.scriptURL configuration:self.networkConfiguration];
+                    fresh.serviceIdentifier=runtime.serviceIdentifier?:session;
+                    void(^logger)(NSString *)=[self.sessionLogHandlers[fresh.serviceIdentifier] copy]?:[self.logHandler copy];
+                    fresh.logHandler=^(NSString *line){if(logger)logger(line);};
+                    NSError *startErr=nil;
+                    NSString *startAns=[fresh callOperation:@"start" json:savedStartJSON timeout:MAX(12.0,timeout) error:&startErr];
+                    id startRep=startAns?[NSJSONSerialization JSONObjectWithData:[startAns dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL]:nil;
+                    if(startAns && [startRep isKindOfClass:NSDictionary.class] && [startRep[@"ok"] boolValue]){
+                        @synchronized(self){self.sessionRuntimes[session]=fresh;}
+                        callError=nil;
+                        answer=[fresh callOperation:operation json:json timeout:timeout error:&callError];
+                    }
                 }
             }
         }

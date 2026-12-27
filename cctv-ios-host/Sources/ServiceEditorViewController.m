@@ -1146,8 +1146,10 @@ static NSCache<NSString *,NSString *> *ServicePreviousCode(void) {
             if([options isKindOfClass:NSString.class]){
                 [(NSString *)options writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
             }else{
-                NSData *data=[NSJSONSerialization dataWithJSONObject:options options:NSJSONWritingPrettyPrinted|NSJSONWritingFragmentsAllowed error:NULL];
+                BOOL validOpt=[NSJSONSerialization isValidJSONObject:options]||[options isKindOfClass:NSNull.class]||([options isKindOfClass:NSNumber.class]&&isfinite([options doubleValue]));
+                NSData *data=validOpt?[NSJSONSerialization dataWithJSONObject:options options:NSJSONWritingPrettyPrinted|NSJSONWritingFragmentsAllowed error:NULL]:nil;
                 if(data.length)[data writeToFile:path atomically:YES];
+                else [@"{}" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
             }
         }
         __weak typeof(self) weakSelf=self;

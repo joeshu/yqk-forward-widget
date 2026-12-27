@@ -4,6 +4,26 @@
 static NSArray<NSString *> *booleanPreferenceKeys(void){return @[@"nativeChannelsEnabled",@"resumeLastChannel",@"rememberLastChannel",@"autoLoadEPG",@"allowBackgroundAudio",@"autoPiP",@"legacyNativePlayback",@"preloadNativeChannel",@"fastNativeStartup",@"nativeSDKVerboseLogs",@"runtimeDiagnosticsEnabled",@"cctv.adaptationMonitor.enabled",@"channelGridMode",@"nativeChannelLogoEnabled",@"nativePlayerCornerLogoEnabled",@"nativeChannelPreviewEnabled",@"nativeChannelTelemetryEnabled",@"cctv.restoreLastTab.v1",@"cctv.mediaAutoPlayNext",@"cctv.mediaAutoSkipIntroOutro",@"cctv.mediaKeepScreenAwake",@"cctv.mediaEpisodeShowBadge.v1",@"cctv.mediaEpisodeAutoExpand.v1",@"media.globalSearchHistoryEnabled.v1",@"hostDarkTheme",@"cctv.mediaStatsHUDEnabled.v1",@"cctv.shortDramaLoopEnabled.v1",@"cctv.mpvDisplaySync.v1",@"cctv.liveAllowMPV.v1",@"cctv.mpvDiskCacheEnabled.v1"];}
 static NSArray<NSString *> *numberPreferenceKeys(void){return @[@"cctv.mediaPlaybackRate",@"cctv.channelGridColumns.v1",@"cctv.channelSortMode.v1",@"cctv.mediaGridColumns.v1",@"cctv.mediaEpisodeLayoutStyle.v1",@"cctv.networkTimeout.v1",@"cctv.appFontSize.v1",@"cctv.streamMode.v1"];}
 static NSArray<NSString *> *stringPreferenceKeys(void){return @[@"cctv.mediaVideoGravity",@"cctv.mediaPreferredQuality.v1",@"hostThemeMode",@"cctv.themeIdentifier.v1",@"cctv.mediaDecodeMode.v1",@"cctv.nativePreferredRate.v2",@"cctv.mpvHDRMode.v1"];}
+#import <math.h>
+static id HostBackupJSONSafeValue(id value) {
+    if (!value || [value isKindOfClass:NSNull.class] || [value isKindOfClass:NSString.class]) return value ?: NSNull.null;
+    if ([value isKindOfClass:NSNumber.class]) return isfinite([value doubleValue]) ? value : @0;
+    if ([value isKindOfClass:NSDate.class]) return @([(NSDate *)value timeIntervalSince1970]);
+    if ([value isKindOfClass:NSData.class]) return [(NSData *)value base64EncodedStringWithOptions:0] ?: @"";
+    if ([value isKindOfClass:NSArray.class]) {
+        NSMutableArray *out = [NSMutableArray arrayWithCapacity:[(NSArray *)value count]];
+        for (id item in (NSArray *)value) [out addObject:HostBackupJSONSafeValue(item)];
+        return out;
+    }
+    if ([value isKindOfClass:NSDictionary.class]) {
+        NSMutableDictionary *out = [NSMutableDictionary dictionaryWithCapacity:[(NSDictionary *)value count]];
+        [(NSDictionary *)value enumerateKeysAndObjectsUsingBlock:^(id k, id v, BOOL *stop) {
+            if ([k isKindOfClass:NSString.class]) out[k] = HostBackupJSONSafeValue(v);
+        }];
+        return out;
+    }
+    return [value description] ?: @"";
+}
 @implementation HostBackup
 + (NSArray<NSString *> *)arrayPreferenceKeys {return @[@"disabledChannelLogoSources",@"disabledPlayerCornerLogoSources",@"disabledChannelPreviewSources",@"disabledChannelTelemetrySources",@"enabledChannelLogoSources",@"enabledPlayerCornerLogoSources",@"enabledChannelPreviewSources",@"enabledChannelTelemetrySources",@"resourceUnifiedOrder",@"cctv.mediaHome.modules.v1"];}
 + (NSDictionary *)snapshot {
@@ -15,6 +35,8 @@ static NSArray<NSString *> *stringPreferenceKeys(void){return @[@"cctv.mediaVide
     NSArray *subs=[d arrayForKey:@"subscriptions"]?:@[];NSMutableDictionary *profiles=[NSMutableDictionary dictionary];
     NSArray *profileKeys=@[@"name",@"epgURL",@"detectedEPGURL",@"text",@"status",@"updatedAt",@"cachedChannels",@"unsupportedProtocols",@"managedServiceID",@"tvboxCatalogID",@"tvboxLiveEntryName",@"userAgent",@"inlinePlaylist",@"importFingerprint",@"importSourceFilename",@"count"];
     for(NSString *s in subs){NSDictionary *m=[ProfileStore metadata:s];NSMutableDictionary *saved=[NSMutableDictionary dictionary];for(NSString *key in profileKeys)if(m[key])saved[key]=m[key];if(saved.count)profiles[s]=saved;}
+    if(![NSJSONSerialization isValidJSONObject:p])p=[HostBackupJSONSafeValue(p) mutableCopy];
+    if(![NSJSONSerialization isValidJSONObject:profiles])profiles=[HostBackupJSONSafeValue(profiles) mutableCopy];
     NSMutableDictionary *snap=[@{@"format":@"CCTVHost",@"version":@3,@"subscriptions":subs,@"favorites":[HostLibraryStore.shared allFavorites]?:@[],@"profiles":profiles,@"profileOrder":[d arrayForKey:@"profileOrder"]?:@[],@"disabledSubscriptions":[d arrayForKey:@"disabledSubscriptions"]?:@[],@"epgMappings":[d dictionaryForKey:@"epgMappings"]?:@{},@"preferences":p} mutableCopy];
     NSMutableArray *catalogs=[NSMutableArray array],*dependencies=[NSMutableArray array];
     for(id value in [d arrayForKey:@"tvboxCatalogs"]?:@[]) {
@@ -47,6 +69,7 @@ static NSArray<NSString *> *stringPreferenceKeys(void){return @[@"cctv.mediaVide
     if([skipPoints isKindOfClass:NSDictionary.class]&&[NSJSONSerialization isValidJSONObject:skipPoints])snap[@"skipPoints"]=skipPoints;
     NSDictionary *epgReminders=[d dictionaryForKey:@"cctv.epgReminders.v1"];
     if([epgReminders isKindOfClass:NSDictionary.class]&&[NSJSONSerialization isValidJSONObject:epgReminders])snap[@"epgReminders"]=epgReminders;
+    if(![NSJSONSerialization isValidJSONObject:snap])return HostBackupJSONSafeValue(snap);
     return snap.copy;
 }
 + (NSDictionary *)validatedBackup:(NSData *)data error:(NSError **)error {

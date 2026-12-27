@@ -44,7 +44,7 @@
     NSString *api=[site[@"api"] isKindOfClass:NSString.class]?site[@"api"]:@"";
     NSString *ext=[site[@"ext"] isKindOfClass:NSString.class]?site[@"ext"]:@"";
     NSDictionary *headers=[site[@"header"] isKindOfClass:NSDictionary.class]?site[@"header"]:@{};
-    NSData *headerData=[NSJSONSerialization dataWithJSONObject:headers options:NSJSONWritingSortedKeys error:NULL];
+    NSData *headerData=[NSJSONSerialization isValidJSONObject:headers]?[NSJSONSerialization dataWithJSONObject:headers options:NSJSONWritingSortedKeys error:NULL]:nil;
     NSString *headerKey=[headerData base64EncodedStringWithOptions:0]?:@"";
     NSString *playURL=[site[@"playUrl"] isKindOfClass:NSString.class]?site[@"playUrl"]:@"";
     return [NSString stringWithFormat:@"%@\n%@\n%@\n%@",api,ext,headerKey,playURL];

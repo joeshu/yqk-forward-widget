@@ -157,66 +157,71 @@ static void JARThread(void (^work)(void)) {
     static NSOperationQueue *queue;static dispatch_once_t once;
     static NSUInteger activeBridgeCalls;
     dispatch_once(&once,^{queue=[NSOperationQueue new];queue.name=@"CCTVHost JAR requests";queue.maxConcurrentOperationCount=2;});
-    if(queue.operationCount>=4){dispatch_async(dispatch_get_main_queue(),^{if(!ticket.cancelled&&completion)completion(nil,JARError(12,@"JAR 准备队列已满，请稍候重试"));});[ticket releaseRuntimeLease];return ticket;}
     dispatch_source_t watchdog=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
     ticket.watchdog=watchdog;
     dispatch_source_set_timer(watchdog,dispatch_time(DISPATCH_TIME_NOW,900*NSEC_PER_SEC),DISPATCH_TIME_FOREVER,NSEC_PER_SEC);
     __weak MediaJARRequest *weakTicket=ticket;
     dispatch_source_set_event_handler(watchdog,^{MediaJARRequest *active=weakTicket;if(!active||![active claimCompletion])return;[active cancel];if(completion)completion(nil,JARError(13,@"JAR 首次准备超过 15 分钟，已取消请求；已完成的转换缓存会保留"));});
-    dispatch_resume(watchdog);
     NSTimeInterval queuedAt=NSProcessInfo.processInfo.systemUptime;
-    // Cancelled queued requests perform no download, initialization or plugin work.
-    [queue addOperationWithBlock:^{
-        if(ticket.cancelled)return;
+    BOOL queueFull=NO;
+    @synchronized(queue){
+        if(queue.operationCount>=4){
+            queueFull=YES;
+        }else{
+            dispatch_resume(watchdog);
+            // Cancelled queued requests perform no download, initialization or plugin work.
+            [queue addOperationWithBlock:^{
+                if(ticket.cancelled)return;
 #if TARGET_OS_IOS && !defined(CCTV_JAR_SMOKE)
-        [RuntimeDiagnostics.shared recordEvent:@"jar_request_dequeued" category:@"media_api"
-            fields:@{@"operation":operation?:@"",@"correlation_id":ticket.requestID,
-            @"elapsed_ms":@((NSProcessInfo.processInfo.systemUptime-queuedAt)*1000)}];
+                [RuntimeDiagnostics.shared recordEvent:@"jar_request_dequeued" category:@"media_api"
+                    fields:@{@"operation":operation?:@"",@"correlation_id":ticket.requestID,
+                    @"elapsed_ms":@((NSProcessInfo.processInfo.systemUptime-queuedAt)*1000)}];
 #endif
-        @synchronized(queue){
-            if(activeBridgeCalls>=2){
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if(!ticket.cancelled&&[ticket claimCompletion]&&completion)completion(nil,JARError(12,@"JAR 正在结束此前的请求，请稍候重试"));
-                    [ticket cancel];
-                });
-                return;
-            }
-            activeBridgeCalls++;
-        }
-        // 180 秒等待只允许发生在后台队列；万一被调度到主线程则直接回报错误，不阻塞 UI。
-        if(NSThread.isMainThread){
-            @synchronized(queue){activeBridgeCalls--;}
-            dispatch_async(dispatch_get_main_queue(),^{if(ticket.watchdog){dispatch_source_cancel(ticket.watchdog);ticket.watchdog=nil;}if(!ticket.cancelled&&[ticket claimCompletion]&&completion)completion(nil,JARError(15,@"JAR 服务须从后台调用"));});
-            return;
-        }
-        dispatch_semaphore_t finished=dispatch_semaphore_create(0);
-        __block BOOL bridgeSlotReleased=NO;
-        void (^releaseBridgeSlot)(void)=^{
-            @synchronized(queue){
-                if(!bridgeSlotReleased){
-                    bridgeSlotReleased=YES;
-                    if(activeBridgeCalls>0)activeBridgeCalls--;
+                @synchronized(queue){
+                    if(activeBridgeCalls>=2){
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            if(!ticket.cancelled&&[ticket claimCompletion]&&completion)completion(nil,JARError(12,@"JAR 正在结束此前的请求，请稍候重试"));
+                            [ticket cancel];
+                        });
+                        return;
+                    }
+                    activeBridgeCalls++;
                 }
-            }
-        };
-        JARThread(^{@autoreleasepool {
-            NSError *error=nil;id result=nil;
-            @try {result=[self perform:source operation:operation arguments:arguments ticket:ticket error:&error];}
-            @catch(NSException *exception){NSLog(@"[CCTVHost] JAR runtime raised %@: %@",exception.name,exception.reason);error=JARError(3,@"JAR 运行时请求失败，请查看诊断日志");}
-            @finally {
-                dispatch_async(dispatch_get_main_queue(),^{if(ticket.watchdog){dispatch_source_cancel(ticket.watchdog);ticket.watchdog=nil;}if(!ticket.cancelled&&[ticket claimCompletion]&&completion)completion(result,error);});
-                releaseBridgeSlot();
-                dispatch_semaphore_signal(finished);
-            }
-        }});
-        if(dispatch_semaphore_wait(finished,dispatch_time(DISPATCH_TIME_NOW,(int64_t)(180*NSEC_PER_SEC)))!=0){
-            BOOL shouldNotifyTimeout=[ticket claimCompletion];
-            [ticket cancel];
-            releaseBridgeSlot();
-            if(shouldNotifyTimeout&&completion)dispatch_async(dispatch_get_main_queue(),^{completion(nil,JARError(14,@"JAR 请求执行超过 3 分钟，已超时取消"));});
-
+                // 180 秒等待只允许发生在后台队列；万一被调度到主线程则直接回报错误，不阻塞 UI。
+                if(NSThread.isMainThread){
+                    @synchronized(queue){activeBridgeCalls--;}
+                    dispatch_async(dispatch_get_main_queue(),^{if(ticket.watchdog){dispatch_source_cancel(ticket.watchdog);ticket.watchdog=nil;}if(!ticket.cancelled&&[ticket claimCompletion]&&completion)completion(nil,JARError(15,@"JAR 服务须从后台调用"));});
+                    return;
+                }
+                dispatch_semaphore_t finished=dispatch_semaphore_create(0);
+                __block BOOL bridgeSlotReleased=NO;
+                void (^releaseBridgeSlot)(void)=^{
+                    @synchronized(queue){
+                        if(!bridgeSlotReleased){
+                            bridgeSlotReleased=YES;
+                            if(activeBridgeCalls>0)activeBridgeCalls--;
+                        }
+                    }
+                };
+                JARThread(^{@autoreleasepool {
+                    NSError *error=nil;id result=nil;
+                    @try {result=[self perform:source operation:operation arguments:arguments ticket:ticket error:&error];}
+                    @catch(NSException *exception){NSLog(@"[CCTVHost] JAR runtime raised %@: %@",exception.name,exception.reason);error=JARError(3,@"JAR 运行时请求失败，请查看诊断日志");}
+                    @finally {
+                        dispatch_async(dispatch_get_main_queue(),^{if(ticket.watchdog){dispatch_source_cancel(ticket.watchdog);ticket.watchdog=nil;}if(!ticket.cancelled&&[ticket claimCompletion]&&completion)completion(result,error);});
+                        releaseBridgeSlot();
+                        dispatch_semaphore_signal(finished);
+                    }
+                }});
+                if(dispatch_semaphore_wait(finished,dispatch_time(DISPATCH_TIME_NOW,(int64_t)(180*NSEC_PER_SEC)))!=0){
+                    BOOL shouldNotifyTimeout=[ticket claimCompletion];
+                    [ticket cancel];
+                    if(shouldNotifyTimeout&&completion)dispatch_async(dispatch_get_main_queue(),^{completion(nil,JARError(14,@"JAR 请求执行超过 3 分钟，已超时取消"));});
+                }
+            }];
         }
-    }];
+    }
+    if(queueFull){dispatch_source_cancel(watchdog);dispatch_resume(watchdog);ticket.watchdog=nil;dispatch_async(dispatch_get_main_queue(),^{if(!ticket.cancelled&&completion)completion(nil,JARError(12,@"JAR 准备队列已满，请稍候重试"));});[ticket releaseRuntimeLease];return ticket;}
     return ticket;
 }
 + (id)perform:(NSDictionary *)source operation:(NSString *)operation arguments:(NSDictionary *)arguments ticket:(MediaJARRequest *)ticket error:(NSError **)error {

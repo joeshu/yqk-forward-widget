@@ -621,6 +621,8 @@ static NSString *ServiceResolvedVersionText(NSDictionary *service){
     NSString *path=manifestService?@"/health":(playlistPath?:@"/");
     NSURL *probeURL=[NSURL URLWithString:[[self baseURL] stringByAppendingString:path]];
     NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:probeURL];
+    NSString *probeHost=[[probeURL.host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]"]]?:@"";
+    if([@[@"127.0.0.1",@"localhost",@"::1"] containsObject:probeHost]){NSString *tok=PyHostControlToken();if(tok.length)[r setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];}
     r.timeoutInterval = 5;
     r.cachePolicy=NSURLRequestReloadIgnoringLocalCacheData;
     NSUInteger generation=++self.probeGeneration;

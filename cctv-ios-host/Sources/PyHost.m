@@ -582,6 +582,14 @@ static PyObject *pyHostFFmpegCall(PyObject *self, PyObject *args) {
             }
             url = resolved;
         }
+        if (networkURL) {
+            NSString *hostLow = [[components.host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]"]] ?: @"";
+            if ([hostLow hasPrefix:@"169.254."] || [hostLow hasPrefix:@"fe80:"] || [hostLow hasPrefix:@"0."] ||
+                [hostLow isEqualToString:@"0.0.0.0"] || [hostLow isEqualToString:@"::"]) {
+                PyErr_SetString(PyExc_PermissionError, "FFmpeg probe destination host is blocked");
+                return NULL;
+            }
+        }
         NSNumber *timeoutNumber = [request[@"timeout"] isKindOfClass:NSNumber.class] ? request[@"timeout"] : @12;
         double timeout = timeoutNumber.doubleValue;
         if (!isfinite(timeout) || timeout < 1 || timeout > 30) {
@@ -592,15 +600,18 @@ static PyObject *pyHostFFmpegCall(PyObject *self, PyObject *args) {
         if (headers.count > 64) { PyErr_SetString(PyExc_ValueError, "too many FFmpeg request headers"); return NULL; }
         NSMutableString *headerText = [NSMutableString string];
         NSCharacterSet *headerNameCharacters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"];
+        NSSet<NSString *> *blockedFFmpegHeaders = [NSSet setWithArray:@[@"host",@"connection",@"transfer-encoding",@"content-length",@"upgrade",@"proxy-authorization",@"proxy-authenticate"]];
         for (id rawKey in headers) {
             id rawValue = headers[rawKey];
             if (![rawKey isKindOfClass:NSString.class] || ![rawValue isKindOfClass:NSString.class]) {
                 PyErr_SetString(PyExc_ValueError, "FFmpeg headers must contain text names and values"); return NULL;
             }
             NSString *key = rawKey, *value = rawValue;
+            NSString *low = key.lowercaseString ?: @"";
             if (!key.length || key.length > 128 || value.length > 4096
                 || [key rangeOfCharacterFromSet:headerNameCharacters.invertedSet].location != NSNotFound
-                || [value containsString:@"\r"] || [value containsString:@"\n"]) {
+                || [value containsString:@"\r"] || [value containsString:@"\n"]
+                || [low hasPrefix:@"x-cctvhost-"] || [blockedFFmpegHeaders containsObject:low]) {
                 PyErr_SetString(PyExc_ValueError, "invalid FFmpeg request header"); return NULL;
             }
             [headerText appendFormat:@"%@: %@\r\n", key, value];

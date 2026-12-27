@@ -67,6 +67,7 @@
 
 @interface HostBoundedResponse : NSObject <NSURLSessionDataDelegate>
 @property(nonatomic) NSUInteger maximumBytes;
+@property(nonatomic) NSUInteger redirectCount;
 @property(nonatomic,strong) NSMutableData *body;
 @property(nonatomic,strong) NSError *limitError;
 @property(nonatomic,copy) void (^completion)(NSData *, NSURLResponse *, NSError *);
@@ -76,6 +77,21 @@
 - (void)setLimitReached {
     self.limitError=[NSError errorWithDomain:@"CCTVHost.ResponseLimit" code:1
         userInfo:@{NSLocalizedDescriptionKey:@"下载内容超过大小上限"}];
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
+    NSURL *target=request.URL;
+    NSString *scheme=target.scheme.lowercaseString?:@"";
+    NSString *sourceScheme=response.URL.scheme.lowercaseString?:@"";
+    BOOL downgrade=[sourceScheme isEqual:@"https"]&&![scheme isEqual:@"https"];
+    BOOL allowed=(++self.redirectCount<=5)&&([scheme isEqual:@"http"]||[scheme isEqual:@"https"])&&target.host.length>0&&!target.user.length&&!target.password.length&&!downgrade;
+    if(!allowed){completionHandler(nil);return;}
+    NSMutableURLRequest *redirect=[request mutableCopy];
+    NSDictionary<NSString *,NSString *> *filteredHeaders=HostRedirectHeaders(request.allHTTPHeaderFields?:@{},response.URL,target);
+    for(NSString *existingKey in redirect.allHTTPHeaderFields.allKeys)[redirect setValue:nil forHTTPHeaderField:existingKey];
+    for(NSString *keptKey in filteredHeaders)[redirect setValue:filteredHeaders[keptKey] forHTTPHeaderField:keptKey];
+    NSString *targetHost=[[target.host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]"]]?:@"";
+    if(![@[@"127.0.0.1",@"localhost",@"::1"] containsObject:targetHost])[redirect setValue:nil forHTTPHeaderField:@"X-CCTVHost-Token"];
+    completionHandler(redirect);
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task
  didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))handler {

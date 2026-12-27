@@ -22,6 +22,16 @@ static NSData *ResourceImportReadBounded(NSURL *url,NSUInteger limit) {
     @try{data=[file readDataUpToLength:limit+1 error:NULL];if(data.length>limit)data=nil;}@catch(NSException *exception){NSLog(@"[CCTVHost] resource import read raised %@",exception.name);data=nil;}@finally{[file closeAndReturnError:NULL];}return data;
 }
 
+static void ResourceImportCleanupUncommittedRow(NSDictionary *row) {
+    if (![row isKindOfClass:NSDictionary.class] || [row[@"saved"] boolValue]) return;
+    if ([row[@"service"] isKindOfClass:NSDictionary.class] && [row[@"service"][@"id"] isKindOfClass:NSString.class]) {
+        [ServiceStore remove:row[@"service"][@"id"]];
+    }
+    if ([row[@"catalog"] isKindOfClass:NSDictionary.class] && [row[@"catalog"][@"id"] isKindOfClass:NSString.class]) {
+        [TVBoxCatalogStore cleanupUncommittedBundleForCatalogID:row[@"catalog"][@"id"]];
+    }
+}
+
 static NSURL *ResourceImportNormalizedURL(NSString *raw) {
     if(![raw isKindOfClass:NSString.class])return nil;
     NSString *trimmed=[raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -572,7 +582,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
 - (void)discardUncommittedCandidatesForFreshRecognition {
     if(!self.candidates.count)return;
     for(NSDictionary *row in self.candidates){
-        if(row[@"service"]&&![row[@"saved"] boolValue])[ServiceStore remove:row[@"service"][@"id"]];
+        ResourceImportCleanupUncommittedRow(row);
     }
     [self.candidates removeAllObjects];
     self.finished=NO;
@@ -749,7 +759,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
         }
         [actions addObject:[UIAction actionWithTitle:@"复制名称与识别摘要" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(__unused UIAction *a){UIPasteboard.generalPasteboard.string=summary.length?[NSString stringWithFormat:@"%@ · %@",name,summary]:name;}]];
         if(!weakSelf.busy){
-            UIAction *remove=[UIAction actionWithTitle:@"从预览列表移除" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(__unused UIAction *a){ResourceImportWorkflowViewController *owner=weakSelf;if(!owner||owner.busy||index>=owner.candidates.count)return;NSDictionary *r=owner.candidates[index];if(r[@"service"]&&![r[@"saved"] boolValue])[ServiceStore remove:r[@"service"][@"id"]];[owner.candidates removeObjectAtIndex:index];[owner updateView];}];
+            UIAction *remove=[UIAction actionWithTitle:@"从预览列表移除" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(__unused UIAction *a){ResourceImportWorkflowViewController *owner=weakSelf;if(!owner||owner.busy||index>=owner.candidates.count)return;NSDictionary *r=owner.candidates[index];ResourceImportCleanupUncommittedRow(r);[owner.candidates removeObjectAtIndex:index];[owner updateView];}];
             remove.attributes=UIMenuElementAttributesDestructive;
             [actions addObject:remove];
         }
@@ -1142,7 +1152,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     self.navigationItem.prompt=category;[self.address becomeFirstResponder];
 }
 - (void)reset {
-    self.generation++;[self.fetcher cancel];[self.downloader cancel];self.batchRetrying=NO;self.activateAfterSaveRequested=NO;[self.batchRetryIndices removeAllObjects];for(NSDictionary *row in self.candidates)if(row[@"service"]&&![row[@"saved"] boolValue])[ServiceStore remove:row[@"service"][@"id"]];[self.candidates removeAllObjects];self.finished=NO;self.taskKind=@"";self.selectedImportCategory=-1;self.restoredAddress=@"";self.address.text=@"";self.addressPlaceholder.hidden=NO;self.addressPlaceholder.text=@"粘贴订阅地址、链接或源码";self.stage=@"粘贴地址，或选择本地文件";[self updateView];
+    self.generation++;[self.fetcher cancel];[self.downloader cancel];self.batchRetrying=NO;self.activateAfterSaveRequested=NO;[self.batchRetryIndices removeAllObjects];for(NSDictionary *row in self.candidates)ResourceImportCleanupUncommittedRow(row);[self.candidates removeAllObjects];self.finished=NO;self.taskKind=@"";self.selectedImportCategory=-1;self.restoredAddress=@"";self.address.text=@"";self.addressPlaceholder.hidden=NO;self.addressPlaceholder.text=@"粘贴订阅地址、链接或源码";self.stage=@"粘贴地址，或选择本地文件";[self updateView];
 }
 - (void)cancelWork {self.generation++;[self.fetcher cancel];[self.downloader cancel];self.batchRetrying=NO;self.activateAfterSaveRequested=NO;[self.batchRetryIndices removeAllObjects];self.retryCandidateIndex=NSNotFound;self.busy=NO;self.stage=@"任务已取消 · 已保存项目保留，可重试未保存项";[self updateView];}
 - (NSString *)runtimeHint {return self.runtime.selectedSegmentIndex==1?@"python":(self.runtime.selectedSegmentIndex==2?@"node":nil);}
@@ -1206,9 +1216,9 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
                     [owner decorateCandidate:candidate file:nil origin:url.absoluteString];
                     [NSFileManager.defaultManager removeItemAtPath:path error:NULL];
                     dispatch_async(dispatch_get_main_queue(),^{
-                        if(owner.generation!=generation){if(candidate[@"service"])[ServiceStore remove:candidate[@"service"][@"id"]];return;}
-                        if(!candidate[@"error"]&&index<owner.candidates.count){ResourceImportRecordRecentURL(url.absoluteString);candidate[@"selected"]=@YES;[owner.candidates replaceObjectAtIndex:index withObject:candidate];owner.stage=@"单项识别成功 · 已更新预览";}
-                        else{row[@"error"]=candidate[@"error"]?:@"重新识别失败";owner.stage=@"单项重试失败 · 可再次重试";}
+                        if(owner.generation!=generation){ResourceImportCleanupUncommittedRow(candidate);return;}
+                        if(!candidate[@"error"]&&index<owner.candidates.count){NSDictionary *oldRow=owner.candidates[index];NSString *oldCatID=[oldRow[@"catalog"] isKindOfClass:NSDictionary.class]?oldRow[@"catalog"][@"id"]:nil;NSString *newCatID=[candidate[@"catalog"] isKindOfClass:NSDictionary.class]?candidate[@"catalog"][@"id"]:nil;if(oldCatID.length&&![oldCatID isEqual:newCatID])ResourceImportCleanupUncommittedRow(oldRow);ResourceImportRecordRecentURL(url.absoluteString);candidate[@"selected"]=@YES;[owner.candidates replaceObjectAtIndex:index withObject:candidate];owner.stage=@"单项识别成功 · 已更新预览";}
+                        else{ResourceImportCleanupUncommittedRow(candidate);row[@"error"]=candidate[@"error"]?:@"重新识别失败";owner.stage=@"单项重试失败 · 可再次重试";}
                         owner.busy=NO;[owner updateView];if(owner.batchRetrying)[owner advanceBatchRetry];
                     });
                 });
@@ -1221,7 +1231,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     if(!data&&sourceURL){BOOL scope=[sourceURL startAccessingSecurityScopedResource];data=ResourceImportReadBounded(sourceURL,32*1024*1024);if(scope)[sourceURL stopAccessingSecurityScopedResource];}
     if(!data){self.retryCandidateIndex=(NSInteger)index;if(self.batchRetrying){self.busy=YES;self.stage=[NSString stringWithFormat:@"请重新选择 %@",filename];[self updateView];}UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];picker.allowsMultipleSelection=NO;picker.delegate=self;self.pickingFolder=NO;[self presentViewController:picker animated:YES completion:nil];return;}
     self.busy=YES;self.taskKind=@"file-retry";self.stage=[NSString stringWithFormat:@"正在重试 %@…",filename];NSUInteger generation=++self.generation;[self updateView];NSDictionary *companions=[row[@"retryCompanions"] isKindOfClass:NSDictionary.class]?row[@"retryCompanions"]:@{};NSString *origin=row[@"retryOrigin"]?:@"",*hint=row[@"retryHint"]?:@"";__weak typeof(self) weakSelf=self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{NSString *directory=[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"retry-%@",NSUUID.UUID.UUIDString]];[NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];NSString *path=[directory stringByAppendingPathComponent:filename.lastPathComponent.length?filename.lastPathComponent:@"resource.json"];[data writeToFile:path atomically:YES];NSMutableDictionary *candidate=[weakSelf candidateForData:data file:[NSURL fileURLWithPath:path] origin:origin companions:companions hint:hint];[NSFileManager.defaultManager removeItemAtPath:directory error:NULL];dispatch_async(dispatch_get_main_queue(),^{ResourceImportWorkflowViewController *owner=weakSelf;if(!owner||owner.generation!=generation){if(candidate[@"service"])[ServiceStore remove:candidate[@"service"][@"id"]];return;}if(!candidate[@"error"]){candidate[@"selected"]=@YES;[owner.candidates replaceObjectAtIndex:index withObject:candidate];}else{row[@"error"]=candidate[@"error"];row[@"retryData"]=data;if(candidate[@"localFileName"])row[@"localFileName"]=candidate[@"localFileName"];}owner.busy=NO;owner.stage=candidate[@"error"]?@"单项重试失败 · 可再次重试或重新选择文件":@"单项识别成功 · 已更新预览";[owner updateView];if(owner.batchRetrying)[owner advanceBatchRetry];});});
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{NSString *directory=[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"retry-%@",NSUUID.UUID.UUIDString]];[NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];NSString *path=[directory stringByAppendingPathComponent:filename.lastPathComponent.length?filename.lastPathComponent:@"resource.json"];[data writeToFile:path atomically:YES];NSMutableDictionary *candidate=[weakSelf candidateForData:data file:[NSURL fileURLWithPath:path] origin:origin companions:companions hint:hint];[NSFileManager.defaultManager removeItemAtPath:directory error:NULL];dispatch_async(dispatch_get_main_queue(),^{ResourceImportWorkflowViewController *owner=weakSelf;if(!owner||owner.generation!=generation){ResourceImportCleanupUncommittedRow(candidate);return;}if(!candidate[@"error"]&&index<owner.candidates.count){NSDictionary *oldRow=owner.candidates[index];NSString *oldCatID=[oldRow[@"catalog"] isKindOfClass:NSDictionary.class]?oldRow[@"catalog"][@"id"]:nil;NSString *newCatID=[candidate[@"catalog"] isKindOfClass:NSDictionary.class]?candidate[@"catalog"][@"id"]:nil;if(oldCatID.length&&![oldCatID isEqual:newCatID])ResourceImportCleanupUncommittedRow(oldRow);candidate[@"selected"]=@YES;[owner.candidates replaceObjectAtIndex:index withObject:candidate];}else{ResourceImportCleanupUncommittedRow(candidate);row[@"error"]=candidate[@"error"];row[@"retryData"]=data;if(candidate[@"localFileName"])row[@"localFileName"]=candidate[@"localFileName"];}owner.busy=NO;owner.stage=candidate[@"error"]?@"单项重试失败 · 可再次重试或重新选择文件":@"单项识别成功 · 已更新预览";[owner updateView];if(owner.batchRetrying)[owner advanceBatchRetry];});});
 }
 - (void)retrySaveCandidateAtIndex:(NSUInteger)index {
     if(self.busy||index>=self.candidates.count||!self.onSaveCandidate)return;NSMutableDictionary *row=self.candidates[index];self.busy=YES;self.taskKind=@"save";self.stage=[NSString stringWithFormat:@"正在重试保存 %@…",row[@"name"]?:@"资源"];NSUInteger generation=++self.generation;[self updateView];__weak typeof(self) weakSelf=self;
@@ -1379,7 +1389,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
             [owner decorateCandidate:row file:nil origin:url.absoluteString];
             [NSFileManager.defaultManager removeItemAtPath:path error:NULL];
             dispatch_async(dispatch_get_main_queue(),^{
-                if(owner.generation!=generation){if(row[@"service"])[ServiceStore remove:row[@"service"][@"id"]];return;}
+                if(owner.generation!=generation){ResourceImportCleanupUncommittedRow(row);return;}
                 if(!row[@"error"])ResourceImportRecordRecentURL(url.absoluteString);
                 [owner.candidates addObject:row];
                 [owner recognizeBatchURLs:urlStrings index:index+1 generation:generation hint:hint];
@@ -1407,7 +1417,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
             NSMutableDictionary *row=[weakSelf candidateForData:rawData file:[NSURL fileURLWithPath:tempPath] origin:nil companions:@{} hint:hint];
             [NSFileManager.defaultManager removeItemAtPath:tempPath error:NULL];
             dispatch_async(dispatch_get_main_queue(),^{ResourceImportWorkflowViewController *owner=weakSelf;
-                if(!owner||owner.generation!=generation){if(row[@"service"])[ServiceStore remove:row[@"service"][@"id"]];return;}
+                if(!owner||owner.generation!=generation){ResourceImportCleanupUncommittedRow(row);return;}
                 if(row)[owner.candidates addObject:row];owner.busy=NO;owner.stage=row[@"error"]?(row[@"error"]?:@"识别失败"):@"识别完成 · 请选择要保存的资源";[owner updateView];
             });
         });
@@ -1438,7 +1448,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
     }
     self.fetcher=[ResourceImportFetcher new];self.fetcher.fallbackDataProvider=^NSData *(NSURL *url){return ResourceImportBundledFallbackForURL(url);};self.fetcher.completion=^(NSData *data,NSURLResponse *response,NSError *error){ResourceImportWorkflowViewController *owner=weakSelf;if(!owner||owner.generation!=generation)return;if(error||!data.length){[owner showFailure:error.localizedDescription?:@"无法读取链接内容"];return;}
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{NSString *ext=ResourceContentExtension(data,response.suggestedFilename?:response.URL.lastPathComponent);NSString *path=[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"resource-%@.%@",NSUUID.UUID.UUIDString,ext]];[data writeToFile:path atomically:YES];NSMutableDictionary *row=[owner candidateForData:data file:[NSURL fileURLWithPath:path] origin:response.URL.absoluteString?:raw companions:@{} hint:hint];if([row[@"kind"] isEqual:@"catalog"]){NSMutableDictionary *catalog=[row[@"catalog"] mutableCopy];catalog[@"url"]=raw;row[@"catalog"]=catalog;}else if([row[@"kind"] isEqual:@"playlist"]){row[@"origin"]=raw;row[@"resolvedURL"]=response.URL.absoluteString?:raw;}else if(row[@"service"]){NSMutableDictionary *service=[row[@"service"] mutableCopy];service[@"url"]=raw;row[@"service"]=service;}[owner decorateCandidate:row file:nil origin:raw];[NSFileManager.defaultManager removeItemAtPath:path error:NULL];
-            dispatch_async(dispatch_get_main_queue(),^{if(owner.generation!=generation){if(row[@"service"])[ServiceStore remove:row[@"service"][@"id"]];return;}if(!row[@"error"])ResourceImportRecordRecentURL(raw);[owner.candidates addObject:row];owner.busy=NO;owner.stage=@"识别完成 · 请选择要保存的资源";[owner updateView];});
+            dispatch_async(dispatch_get_main_queue(),^{if(owner.generation!=generation){ResourceImportCleanupUncommittedRow(row);return;}if(!row[@"error"])ResourceImportRecordRecentURL(raw);[owner.candidates addObject:row];owner.busy=NO;owner.stage=@"识别完成 · 请选择要保存的资源";[owner updateView];});
         });
     };[self.fetcher load:url];
 }
@@ -1470,7 +1480,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
             NSMutableDictionary *companions=[NSMutableDictionary dictionary];if([@[@"js",@"hjs",@"mjs",@"cjs"] containsObject:file.pathExtension.lowercaseString]&&![file.lastPathComponent isEqual:@"index.config.js"]){for(NSURL *other in files)if([other.lastPathComponent isEqual:@"index.config.js"]&&[other.URLByDeletingLastPathComponent isEqual:file.URLByDeletingLastPathComponent]){BOOL access=[other startAccessingSecurityScopedResource];NSNumber *bytes=nil;[other getResourceValue:&bytes forKey:NSURLFileSizeKey error:NULL];if(bytes.unsignedLongLongValue<=65536){NSData *configuration=ResourceImportReadBounded(other,65536);if(configuration)companions[@"index.config.js"]=configuration;}if(access)[other stopAccessingSecurityScopedResource];break;}}
             NSMutableDictionary *row=data?[owner candidateForData:data file:file origin:nil companions:companions hint:hint]:[@{@"name":file.lastPathComponent,@"error":@"无法读取或超过本次导入大小上限",@"selected":@NO,@"localFileName":file.lastPathComponent?:@""} mutableCopy];if(!data){NSData *bookmark=[file bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:NULL];if(bookmark)row[@"retryBookmark"]=bookmark;row[@"retryFileName"]=file.lastPathComponent?:@"";row[@"retryHint"]=hint?:@"";}if([row[@"service"] isKindOfClass:NSDictionary.class]){NSMutableDictionary *svc=[row[@"service"] mutableCopy];NSInteger p=[svc[@"port"] integerValue];if(p<1024||[batchPorts containsObject:@(p)]){NSInteger nextP=18780;while([batchPorts containsObject:@(nextP)]&&nextP<65535)nextP++;svc[@"port"]=@(nextP);p=nextP;}[batchPorts addObject:@(p)];row[@"service"]=svc.copy;}[rows addObject:row];if(childScope)[file stopAccessingSecurityScopedResource];
         }
-        if(scoped)[root stopAccessingSecurityScopedResource];dispatch_async(dispatch_get_main_queue(),^{ResourceImportWorkflowViewController *owner=weakSelf;if(!owner||owner.generation!=generation){for(NSDictionary *row in rows)if(row[@"service"])[ServiceStore remove:row[@"service"][@"id"]];return;}if(retryIndex!=NSNotFound&&retryIndex>=0&&(NSUInteger)retryIndex<owner.candidates.count){NSMutableDictionary *prior=owner.candidates[(NSUInteger)retryIndex];NSMutableDictionary *replacement=rows.firstObject;if(replacement&&!replacement[@"error"]){replacement[@"selected"]=@YES;[owner.candidates replaceObjectAtIndex:(NSUInteger)retryIndex withObject:replacement];owner.stage=@"单项识别成功 · 已更新预览";}else{if(replacement)prior[@"error"]=replacement[@"error"]?:@"重新识别失败";prior[@"retryFileName"]=urls.firstObject.lastPathComponent?:prior[@"retryFileName"]?:@"";NSData *bookmark=[urls.firstObject bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:NULL];if(bookmark)prior[@"retryBookmark"]=bookmark;owner.stage=@"单项重试失败 · 可再次重试";}}else{[owner.candidates addObjectsFromArray:rows];owner.stage=truncated?@"扫描达到数量上限 · 部分文件未处理":(rows.count?@"本地文件识别完成 · 尚未保存":@"未发现支持的资源文件");}owner.busy=NO;[owner updateView];if(owner.batchRetrying&&retryIndex!=NSNotFound)[owner advanceBatchRetry];});
+        if(scoped)[root stopAccessingSecurityScopedResource];dispatch_async(dispatch_get_main_queue(),^{ResourceImportWorkflowViewController *owner=weakSelf;if(!owner||owner.generation!=generation){for(NSDictionary *row in rows)ResourceImportCleanupUncommittedRow(row);return;}if(retryIndex!=NSNotFound&&retryIndex>=0&&(NSUInteger)retryIndex<owner.candidates.count){NSMutableDictionary *prior=owner.candidates[(NSUInteger)retryIndex];NSMutableDictionary *replacement=rows.firstObject;if(replacement&&!replacement[@"error"]){NSString *oldCatID=[prior[@"catalog"] isKindOfClass:NSDictionary.class]?prior[@"catalog"][@"id"]:nil;NSString *newCatID=[replacement[@"catalog"] isKindOfClass:NSDictionary.class]?replacement[@"catalog"][@"id"]:nil;if(oldCatID.length&&![oldCatID isEqual:newCatID])ResourceImportCleanupUncommittedRow(prior);replacement[@"selected"]=@YES;[owner.candidates replaceObjectAtIndex:(NSUInteger)retryIndex withObject:replacement];owner.stage=@"单项识别成功 · 已更新预览";}else{if(replacement){ResourceImportCleanupUncommittedRow(replacement);prior[@"error"]=replacement[@"error"]?:@"重新识别失败";}prior[@"retryFileName"]=urls.firstObject.lastPathComponent?:prior[@"retryFileName"]?:@"";NSData *bookmark=[urls.firstObject bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:NULL];if(bookmark)prior[@"retryBookmark"]=bookmark;owner.stage=@"单项重试失败 · 可再次重试";}}else{[owner.candidates addObjectsFromArray:rows];owner.stage=truncated?@"扫描达到数量上限 · 部分文件未处理":(rows.count?@"本地文件识别完成 · 尚未保存":@"未发现支持的资源文件");}owner.busy=NO;[owner updateView];if(owner.batchRetrying&&retryIndex!=NSNotFound)[owner advanceBatchRetry];});
     }});
 }
 - (BOOL)hasConflictingSelections {

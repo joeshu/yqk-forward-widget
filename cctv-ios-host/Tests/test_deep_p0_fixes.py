@@ -190,6 +190,88 @@ class TestDeepP0Fixes(unittest.TestCase):
         pyhost = read(SOURCES / "PyHost.m")
         self.assertIn("ffmpegSlots = dispatch_semaphore_create(4);", pyhost)
 
+    def test_wave5_loopback_tokens_mpv_json_cleanup_and_runtime_limits(self):
+        sync = read(SOURCES / "HostSyncRequest.m")
+        self.assertIn("HostBoundedResponse", sync)
+        self.assertIn('@"X-CCTVHost-Token"', sync)
+        self.assertIn("HostRedirectHeaders(request.allHTTPHeaderFields?:@{}", sync)
+
+        subs = read(SOURCES / "RootViewController+Subscriptions.m")
+        replace_fn = subs.split("- (void)replaceSubscription:", 1)[1].split("\n- (void)editProfile:", 1)[0]
+        self.assertIn("PyHostControlToken()", replace_fn)
+        self.assertIn("HostBoundedDataTask(request,10*1024*1024", replace_fn)
+        self.assertNotIn("downloadTaskWithRequest:", replace_fn)
+
+        detail = read(SOURCES / "PluginResourceDetailViewController.m")
+        self.assertIn("healthProbeSession", detail)
+        self.assertIn("PluginHealthProbeRedirectGuard", detail)
+        self.assertIn("BOOL validFragment=", detail)
+        self.assertGreaterEqual(detail.count('forHTTPHeaderField:@"X-CCTVHost-Token"'), 3)
+
+        services = read(SOURCES / "ServicesViewController.m")
+        self.assertIn('forHTTPHeaderField:@"X-CCTVHost-Token"', services)
+
+        cfg = read(SOURCES / "ConfigCenterViewController.m")
+        self.assertIn("ResourceHeaderProbeIsLoopbackURL", cfg)
+        self.assertGreaterEqual(cfg.count('forHTTPHeaderField:@"X-CCTVHost-Token"'), 3)
+
+        for name in ("MediaChannelProbe.m", "HLSRouteProbe.m", "XMLTVStore.m", "HostChannelSpeedTester.m"):
+            src = read(SOURCES / name)
+            self.assertNotIn('#import "PyHost.h"', src)
+            self.assertIn('dlsym(RTLD_DEFAULT, "PyHostControlToken")', src)
+            self.assertIn('forHTTPHeaderField:@"X-CCTVHost-Token"', src)
+
+        speed = read(SOURCES / "HostChannelSpeedTester.m")
+        self.assertIn("HostSpeedTesterDelegateProxy", speed)
+        self.assertIn("completionHandler(NSURLSessionResponseCancel);", speed)
+        self.assertIn("cancelledAfterHeaders", speed)
+
+        modern_ui = read(SOURCES / "RootViewController+CatalogModernUI.m")
+        self.assertIn('"probeURL": probeURLByID[channelID]', modern_ui)
+
+        drama = read(SOURCES / "ShortDramaVerticalFeedController.m")
+        self.assertIn("MediaPlaybackCicadaAdapterDelegate>", drama)
+        self.assertIn("resolvedHeaders", drama)
+        self.assertIn("- (void)teardownMPVOnSlot:", drama)
+        self.assertIn("[neighbor.mpvAdapter pause];", drama)
+        self.assertIn("- (void)handleActiveEpisodeDidFinishPlayback", drama)
+        self.assertIn("- (void)cicadaAdapterDidComplete:(id)adapter", drama)
+        self.assertIn("- (void)cicadaAdapter:(id)adapter didFailWithError:(NSError *)error", drama)
+        self.assertIn("if (NSThread.isMainThread) [pv removeFromSuperview];", drama)
+        self.assertIn("[old.mpvAdapter.playerView removeFromSuperview];", drama)
+
+        backup = read(SOURCES / "HostBackup.m")
+        self.assertIn("HostBackupJSONSafeValue", backup)
+        importer = read(SOURCES / "TVBoxCatalogBulkImporter.m")
+        self.assertIn("isValidJSONObject:headers", importer)
+        jar_src = read(SOURCES / "MediaJARSource.h")
+        self.assertGreaterEqual(jar_src.count("isValidJSONObject:"), 2)
+        editor = read(SOURCES / "ServiceEditorViewController.m")
+        self.assertIn("BOOL validOpt=", editor)
+        tvbox_h = read(SOURCES / "TVBoxCatalogStore.h")
+        self.assertIn("cleanupUncommittedBundleForCatalogID:", tvbox_h)
+        tvbox = read(SOURCES / "TVBoxCatalogStore.m")
+        self.assertIn("TVBoxJSONSafeValue", tvbox)
+        self.assertIn("+ (void)cleanupUncommittedBundleForCatalogID:", tvbox)
+        workflow = read(SOURCES / "ResourceImportWorkflowViewController.m")
+        self.assertIn("ResourceImportCleanupUncommittedRow", workflow)
+        self.assertIn("[TVBoxCatalogStore cleanupUncommittedBundleForCatalogID:", workflow)
+        self.assertIn("[ServiceStore remove:", workflow)
+
+        jar = read(SOURCES / "MediaJARRuntime.m")
+        self.assertIn("@synchronized(queue){\n        if(queue.operationCount>=4)", jar)
+        timeout_slice = jar.split("180*NSEC_PER_SEC", 1)[1].split("if(queueFull)", 1)[0]
+        self.assertNotIn("releaseBridgeSlot();", timeout_slice)
+
+        js = read(SOURCES / "JSPluginRuntime.m")
+        self.assertIn("abandonedRuntimeCount", js)
+        self.assertIn('errorWithDomain:@"JSPluginRuntime" code:8', js)
+
+        pyhost = read(SOURCES / "PyHost.m")
+        self.assertIn('hasPrefix:@"169.254."', pyhost)
+        self.assertIn('hasPrefix:@"x-cctvhost-"', pyhost)
+        self.assertIn("blockedFFmpegHeaders", pyhost)
+
 
 if __name__ == "__main__":
     unittest.main()

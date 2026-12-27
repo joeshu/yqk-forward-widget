@@ -1,4 +1,22 @@
 #import "HLSRouteProbe.h"
+#include <dlfcn.h>
+
+static BOOL HLSRouteProbeIsLoopbackURL(NSURL *url) {
+    NSString *h = [[url.host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]"]];
+    return h.length > 0 && ([h isEqualToString:@"127.0.0.1"] || [h isEqualToString:@"localhost"] || [h isEqualToString:@"::1"]);
+}
+
+static NSString *HLSRouteProbeControlToken(void) {
+    typedef NSString *(*TokenFn)(void);
+    static TokenFn fn = NULL;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        fn = (TokenFn)dlsym(RTLD_DEFAULT, "PyHostControlToken");
+    });
+    NSString *tok = fn ? fn() : nil;
+    if (!tok.length) tok = NSProcessInfo.processInfo.environment[@"CCTVHOST_CONTROL_TOKEN"];
+    return tok.length ? tok : nil;
+}
 
 static NSOperationQueue *HLSRouteProbeQueue(void) {
     static NSOperationQueue *queue;
@@ -106,6 +124,7 @@ static NSMutableDictionary<NSString *, NSDictionary *> *HLSRouteProbeCacheStore(
         NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
         [request setValue:@"qqlive" forHTTPHeaderField:@"User-Agent"];
         [request setValue:@"https://live.cctv.cn/" forHTTPHeaderField:@"Referer"];
+        if (HLSRouteProbeIsLoopbackURL(url)) { NSString *tok = HLSRouteProbeControlToken(); if (tok.length) [request setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"]; }
         newTask = [self.session dataTaskWithRequest:request];
         self.task = newTask;
     }
@@ -222,7 +241,12 @@ static NSMutableDictionary<NSString *, NSDictionary *> *HLSRouteProbeCacheStore(
         BOOL downgrade = [response.URL.scheme.lowercaseString isEqualToString:@"https"] && [request.URL.scheme.lowercaseString isEqualToString:@"http"];
         allow = (task == self.task && !self.cancelled && [self validURL:request.URL] && !downgrade);
     }
-    completionHandler(allow ? request : nil);
+    if (!allow) { completionHandler(nil); return; }
+    NSMutableURLRequest *safe = [request mutableCopy];
+    if (!HLSRouteProbeIsLoopbackURL(request.URL)) {
+        [safe setValue:nil forHTTPHeaderField:@"X-CCTVHost-Token"];
+    }
+    completionHandler(safe);
 }
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {

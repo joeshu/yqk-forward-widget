@@ -312,23 +312,30 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
 @end
 
 // Connectivity only. Stop at response headers even if the origin ignores Range.
+static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
+    NSString *h=[[u.host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]"]]?:@"";
+    return h.length>0&&([h isEqualToString:@"127.0.0.1"]||[h isEqualToString:@"localhost"]||[h isEqualToString:@"::1"]);
+}
 @interface ResourceHeaderProbe : NSObject <NSURLSessionDataDelegate>
 @property(nonatomic,strong) NSURLSession *session;
 @property(nonatomic,copy) void (^finish)(NSDictionary *);
 @property(nonatomic) CFTimeInterval started;
 @property(nonatomic) NSInteger httpStatus;
+@property(nonatomic) NSUInteger redirectCount;
 @property(nonatomic,copy) NSURL *url;
 - (void)start;
 - (void)cancel;
 @end
 @implementation ResourceHeaderProbe
 - (void)start {
+    self.redirectCount=0;
     NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.timeoutIntervalForRequest=4;
     config.timeoutIntervalForResource=6;
     self.session=[NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:NSOperationQueue.mainQueue];
     NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:self.url];
     request.HTTPMethod=@"HEAD";
+    if(ResourceHeaderProbeIsLoopbackURL(self.url)){NSString *tok=PyHostControlToken();if(tok.length)[request setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];}
     self.started=CACurrentMediaTime();
     [[self.session dataTaskWithRequest:request] resume];
 }
@@ -336,6 +343,17 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     self.finish=nil;
     [self.session invalidateAndCancel];
     self.session=nil;
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
+    NSURL *target=request.URL;
+    NSString *scheme=target.scheme.lowercaseString?:@"";
+    NSString *sourceScheme=response.URL.scheme.lowercaseString?:@"";
+    BOOL downgrade=[sourceScheme isEqual:@"https"]&&![scheme isEqual:@"https"];
+    BOOL allowed=(++self.redirectCount<=5)&&([scheme isEqual:@"http"]||[scheme isEqual:@"https"])&&target.host.length>0&&!target.user.length&&!target.password.length&&!downgrade;
+    if(!allowed){completionHandler(nil);return;}
+    NSMutableURLRequest *safe=[request mutableCopy];
+    if(!ResourceHeaderProbeIsLoopbackURL(target))[safe setValue:nil forHTTPHeaderField:@"X-CCTVHost-Token"];
+    completionHandler(safe);
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))handler {
     self.httpStatus=[response isKindOfClass:NSHTTPURLResponse.class]?[(NSHTTPURLResponse *)response statusCode]:0;
@@ -346,8 +364,10 @@ static NSDateFormatter *CCTVResourceListDateFormatter(void) {
     NSInteger status=self.httpStatus;
     self.httpStatus=0;
     if((status==405||status==501)&&[task.originalRequest.HTTPMethod isEqual:@"HEAD"]){
+        self.redirectCount=0;
         NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:self.url];
         [request setValue:@"bytes=0-0" forHTTPHeaderField:@"Range"];
+        if(ResourceHeaderProbeIsLoopbackURL(self.url)){NSString *tok=PyHostControlToken();if(tok.length)[request setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];}
         [[session dataTaskWithRequest:request] resume];
         return;
     }

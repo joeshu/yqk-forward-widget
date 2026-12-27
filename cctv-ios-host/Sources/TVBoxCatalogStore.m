@@ -5,6 +5,27 @@
 #import <CommonCrypto/CommonCryptor.h>
 #import <objc/message.h>
 
+#import <math.h>
+static id TVBoxJSONSafeValue(id value) {
+    if (!value || [value isKindOfClass:NSNull.class] || [value isKindOfClass:NSString.class]) return value ?: NSNull.null;
+    if ([value isKindOfClass:NSNumber.class]) return isfinite([value doubleValue]) ? value : @0;
+    if ([value isKindOfClass:NSDate.class]) return @([(NSDate *)value timeIntervalSince1970]);
+    if ([value isKindOfClass:NSData.class]) return [(NSData *)value base64EncodedStringWithOptions:0] ?: @"";
+    if ([value isKindOfClass:NSArray.class]) {
+        NSMutableArray *out = [NSMutableArray arrayWithCapacity:[(NSArray *)value count]];
+        for (id item in (NSArray *)value) [out addObject:TVBoxJSONSafeValue(item)];
+        return out;
+    }
+    if ([value isKindOfClass:NSDictionary.class]) {
+        NSMutableDictionary *out = [NSMutableDictionary dictionaryWithCapacity:[(NSDictionary *)value count]];
+        [(NSDictionary *)value enumerateKeysAndObjectsUsingBlock:^(id k, id v, BOOL *stop) {
+            if ([k isKindOfClass:NSString.class]) out[k] = TVBoxJSONSafeValue(v);
+        }];
+        return out;
+    }
+    return [value description] ?: @"";
+}
+
 static NSError *TVBoxError(NSString *message) {
     return [NSError errorWithDomain:@"CCTVHostTVBox" code:1 userInfo:@{NSLocalizedDescriptionKey:message}];
 }
@@ -968,7 +989,8 @@ static void TVBoxNotifyAdaptationMonitorCatalog(NSString *name, NSString *source
         if([value[@"header"] isKindOfClass:NSDictionary.class]){NSUInteger headerCount=0;for(id headerKey in value[@"header"]){id headerValue=value[@"header"][headerKey];if(headerCount++>=24)break;if([headerKey isKindOfClass:NSString.class]&&[headerValue isKindOfClass:NSString.class]&&[headerKey length]<=128&&[headerValue length]<=4096)safeHeaders[headerKey]=headerValue;}}
         NSString *ext=TVBoxString(value[@"ext"],65536); id extObject=value[@"ext"];
         if ([extObject isKindOfClass:NSDictionary.class] || [extObject isKindOfClass:NSArray.class]) {
-            NSData *encoded=[NSJSONSerialization dataWithJSONObject:extObject options:0 error:NULL];
+            id safeExt=[NSJSONSerialization isValidJSONObject:extObject]?extObject:TVBoxJSONSafeValue(extObject);
+            NSData *encoded=[NSJSONSerialization isValidJSONObject:safeExt]?[NSJSONSerialization dataWithJSONObject:safeExt options:0 error:NULL]:nil;
             if (encoded.length<=65536) ext=[[NSString alloc] initWithData:encoded encoding:NSUTF8StringEncoding]; else ext=nil;
         }
         // Resolve relative ext paths (e.g. ./js/site.js, ./py/alist.py) against catalog sourceURL
@@ -1366,6 +1388,14 @@ static id TVBoxPlistSafeValue(id value) {
     // 行、查不到不读 sidecar，删除滞后不会被读到。
     if(TVBoxSafeCatalogID(identifier)){NSString *path=[TVBoxCatalogStorageDirectory() stringByAppendingPathComponent:[identifier stringByAppendingPathExtension:@"json"]];[NSFileManager.defaultManager removeItemAtPath:path error:NULL];NSString *bundleDir=[TVBoxCatalogBundlesDirectory() stringByAppendingPathComponent:identifier];[NSFileManager.defaultManager removeItemAtPath:bundleDir error:NULL];}
 }
++ (void)cleanupUncommittedBundleForCatalogID:(nullable NSString *)identifier {
+    if (![identifier isKindOfClass:NSString.class] || !identifier.length || !TVBoxSafeCatalogID(identifier)) return;
+    if ([self catalogForID:identifier] != nil) return;
+    NSString *bundleDir = [TVBoxCatalogBundlesDirectory() stringByAppendingPathComponent:identifier];
+    if ([NSFileManager.defaultManager fileExistsAtPath:bundleDir]) {
+        [NSFileManager.defaultManager removeItemAtPath:bundleDir error:NULL];
+    }
+}
 + (NSArray<NSDictionary *> *)liveSourcesInCatalog:(NSDictionary *)catalog { return [catalog[@"lives"] isKindOfClass:NSArray.class]?catalog[@"lives"]:@[]; }
 + (NSDictionary *)reconstructedConfigForCatalog:(NSDictionary *)catalog {
     NSMutableDictionary *config=[NSMutableDictionary dictionary];NSString *name=[catalog[@"name"] isKindOfClass:NSString.class]?catalog[@"name"]:@"资源合集";config[@"name"]=name;
@@ -1383,7 +1413,8 @@ static id TVBoxPlistSafeValue(id value) {
 + (nullable NSData *)exportDataForCatalogID:(NSString *)identifier error:(NSError **)error {
     NSDictionary *catalog=nil,*config=[self originalConfigForCatalogID:identifier catalog:&catalog error:error];if(!config)return nil;
     NSData *preserved=nil;if(TVBoxSafeCatalogID(identifier)){NSString *path=[TVBoxCatalogStorageDirectory() stringByAppendingPathComponent:[identifier stringByAppendingPathExtension:@"json"]];preserved=[NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:NULL];}if(!preserved.length&&[catalog[@"_sourceConfigData"] isKindOfClass:NSData.class])preserved=catalog[@"_sourceConfigData"];if(preserved.length){id original=[NSJSONSerialization JSONObjectWithData:preserved options:NSJSONReadingFragmentsAllowed error:NULL];if([original isKindOfClass:NSDictionary.class])return preserved;}
-    NSData *result=[NSJSONSerialization dataWithJSONObject:config options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:error];if(!result&&error&&!*error)*error=TVBoxError(@"无法生成资源合集 JSON");return result;
+    id safeConfig=[NSJSONSerialization isValidJSONObject:config]?config:TVBoxJSONSafeValue(config);
+    NSData *result=[NSJSONSerialization isValidJSONObject:safeConfig]?[NSJSONSerialization dataWithJSONObject:safeConfig options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:error]:nil;if(!result&&error&&!*error)*error=TVBoxError(@"无法生成资源合集 JSON");return result;
 }
 + (nullable NSData *)exportSingleResourceForCatalogID:(NSString *)identifier kind:(NSString *)kind index:(NSUInteger)index error:(NSError **)error {
     NSDictionary *catalog=nil,*original=[self originalConfigForCatalogID:identifier catalog:&catalog error:error];if(!original||!catalog)return nil;
@@ -1395,7 +1426,8 @@ static id TVBoxPlistSafeValue(id value) {
     if(isLive&&[raw isKindOfClass:NSString.class])raw=selected[@"url"]?:raw;
     else if([raw isKindOfClass:NSDictionary.class]){NSMutableDictionary *resolved=[raw mutableCopy];NSString *urlKey=isLive?@"url":@"api";if([selected[urlKey] isKindOfClass:NSString.class]&&[selected[urlKey] length])resolved[urlKey]=selected[urlKey];raw=resolved;}
     NSMutableDictionary *single=[original mutableCopy];single[@"sites"]=isLive?@[]:@[raw];single[@"lives"]=isLive?@[raw]:@[];
-    NSData *data=[NSJSONSerialization dataWithJSONObject:single options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:error];if(!data&&error&&!*error)*error=TVBoxError(@"无法生成单资源 JSON");return data;
+    id safeSingle=[NSJSONSerialization isValidJSONObject:single]?single:TVBoxJSONSafeValue(single);
+    NSData *data=[NSJSONSerialization isValidJSONObject:safeSingle]?[NSJSONSerialization dataWithJSONObject:safeSingle options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:error]:nil;if(!data&&error&&!*error)*error=TVBoxError(@"无法生成单资源 JSON");return data;
 }
 + (nullable NSURL *)writeZIPArchiveForCatalogID:(NSString *)identifier files:(NSDictionary<NSString *,NSData *> *)files error:(NSError **)error {
     if(![self catalogForID:identifier]){if(error)*error=TVBoxError(@"找不到此资源合集");return nil;}NSMutableDictionary *contents=[files mutableCopy]?:[NSMutableDictionary dictionary];if(!contents[@"config.json"]){NSData *json=[self exportDataForCatalogID:identifier error:error];if(!json)return nil;contents[@"config.json"]=json;}

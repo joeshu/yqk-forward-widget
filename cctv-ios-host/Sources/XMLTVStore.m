@@ -8,6 +8,25 @@
 #import <zlib.h>
 #import <float.h>
 #import <CommonCrypto/CommonDigest.h>
+#include <dlfcn.h>
+
+static BOOL XMLTVStoreIsLoopbackURL(NSURL *url) {
+    NSString *h = [[url.host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]"]];
+    return h.length > 0 && ([h isEqualToString:@"127.0.0.1"] || [h isEqualToString:@"localhost"] || [h isEqualToString:@"::1"]);
+}
+
+static NSString *XMLTVStoreControlToken(void) {
+    typedef NSString *(*TokenFn)(void);
+    static TokenFn fn = NULL;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        fn = (TokenFn)dlsym(RTLD_DEFAULT, "PyHostControlToken");
+    });
+    NSString *tok = fn ? fn() : nil;
+    if (!tok.length) tok = NSProcessInfo.processInfo.environment[@"CCTVHOST_CONTROL_TOKEN"];
+    return tok.length ? tok : nil;
+}
+
 @interface XMLTVReader : NSObject <NSXMLParserDelegate>
 @property(nonatomic,strong) NSMutableDictionary *channels;
 @property(nonatomic,strong) NSMutableDictionary *aliases;
@@ -140,6 +159,7 @@ invalid:
         NSURL *requestURL=[NSURL URLWithString:source];
         if(!requestURL){[self complete:source cache:cached error:[NSError errorWithDomain:@"XMLTV" code:2 userInfo:@{NSLocalizedDescriptionKey:@"请先配置有效的 XMLTV 地址。"}]];return;}
         NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:requestURL];request.timeoutInterval=20;
+        if(XMLTVStoreIsLoopbackURL(requestURL)){NSString *tok=XMLTVStoreControlToken();if(tok.length)[request setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];}
         NSURLSessionDataTask *task=HostBoundedDataTask(request, 64*1024*1024, ^(NSData *data,NSURLResponse *response,NSError *error){
             dispatch_async(self.diskQueue,^{NSError *parseError=error;NSDictionary *rows=nil;
                 NSInteger status=[response isKindOfClass:NSHTTPURLResponse.class]?[(NSHTTPURLResponse *)response statusCode]:0;
