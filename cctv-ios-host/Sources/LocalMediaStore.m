@@ -143,10 +143,11 @@ static NSMutableArray<NSData *> *LocalMediaLoadBookmarksStrict(NSURL *plistURL, 
     }
     NSError *readErr = nil;
     NSData *data = [NSData dataWithContentsOfURL:plistURL options:0 error:&readErr];
-    if (!data.length || readErr) {
+    if (readErr) {
         if (outCorrupt) *outCorrupt = YES;
         return nil;
     }
+    if (!data.length) return [NSMutableArray array];
     NSError *plistErr = nil;
     id obj = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListMutableContainers format:NULL error:&plistErr];
     if (plistErr || ![obj isKindOfClass:NSArray.class]) {

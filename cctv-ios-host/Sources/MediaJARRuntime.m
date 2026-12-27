@@ -62,6 +62,7 @@ static void JARThread(void (^work)(void)) {
 @property(nonatomic,strong) dispatch_semaphore_t downloaded;
 @property(nonatomic,copy) NSString *requestID;
 @property(nonatomic,strong,nullable) NSUUID *runtimeLease;
+@property(nonatomic) BOOL cancelDispatched;
 - (void)releaseRuntimeLease;
 @end
 @implementation MediaJARRequest
@@ -86,8 +87,8 @@ static void JARThread(void (^work)(void)) {
     @synchronized(self){
         self.cancelled=YES;
         if(self.watchdog){dispatch_source_cancel(self.watchdog);self.watchdog=nil;}
-        if(self.executing && !objc_getAssociatedObject(self, "cancelDispatched")){
-            objc_setAssociatedObject(self, "cancelDispatched", @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if(self.executing && !self.cancelDispatched){
+            self.cancelDispatched = YES;
             shouldDispatchCancel = YES;
         }
     }

@@ -20,12 +20,12 @@ class TestDeepP0Fixes(unittest.TestCase):
 
     def test_mpv_destroy_waits_for_pip_teardown_group_forever_on_timeout(self):
         src = read(SOURCES / "MediaPlaybackMPVAdapter.m")
-        self.assertIn("dispatch_group_wait(pipTeardownGroup, DISPATCH_TIME_FOREVER)", src)
+        self.assertIn("dispatch_group_notify(pipTeardownGroup, destroyQueue, finishDestroy)", src)
 
     def test_runtime_diagnostics_deadlock_and_nserror_apis(self):
         src = read(SOURCES / "RuntimeDiagnostics.m")
         set_enabled = src[src.index("- (void)setEnabled:(BOOL)enabled"):src.index("- (NSDictionary *)readSessionMarker")]
-        sync_block = set_enabled[set_enabled.index("@synchronized (self)"):set_enabled.index("if (!enabled)")]
+        sync_block = set_enabled[set_enabled.index("@synchronized (self)"):set_enabled.index("if (!changed)")]
         self.assertNotIn("recordEventSynchronously:", sync_block)
         self.assertNotIn("writeSessionMarker:", sync_block)
         self.assertIn("[reader seekToOffset:offset error:NULL]", src)
@@ -44,12 +44,13 @@ class TestDeepP0Fixes(unittest.TestCase):
         src = read(SOURCES / "AppDelegate.m")
         self.assertIn("cachedRootPlaybackActive", src)
         self.assertIn("if (NSThread.isMainThread)", src)
+        self.assertIn("#import <stdatomic.h>", src)
 
     def test_catalog_filter_safety_and_instance_version(self):
         src = read(SOURCES / "RootViewController+Catalog.m")
         self.assertIn("matchingOwnersSnapshot", src)
         self.assertNotIn("[owner subscriptionOwner:subOwner matchesLiveResourceSource:activeSource]", src)
-        self.assertIn("[strongOwner.table numberOfRowsInSection:0]==(NSInteger)oldShown.count", src)
+        self.assertIn("[strongOwner.table numberOfRowsInSection:0]!=(NSInteger)oldShown.count", src)
         self.assertNotIn("static NSUInteger sLastIndexedCatalogVersion", src)
         self.assertIn("CCTVCatalogLastIndexedVersionKey", src)
 
@@ -78,7 +79,7 @@ class TestDeepP0Fixes(unittest.TestCase):
         self.assertIn("key.integerValue == self.activeIndex && !slot.mpvTried", src)
         self.assertIn("[current.mpvAdapter pause];", src)
         self.assertGreaterEqual(src.count("[old.mpvAdapter.playerView removeFromSuperview];"), 1)
-        self.assertGreaterEqual(src.count("[slot.mpvAdapter.playerView removeFromSuperview];"), 2)
+        self.assertIn("if (NSThread.isMainThread) [pv removeFromSuperview];", src)
 
     def test_pyhost_null_arg_guard(self):
         src = read(SOURCES / "PyHost.m")
@@ -112,6 +113,7 @@ class TestDeepP0Fixes(unittest.TestCase):
 
     def test_media_service_location_response_close_and_route_headers(self):
         src = read(PLUGINS / "media-service.py")
+        self.assertIn("from host_media_url import http_url", src)
         self.assertIn("if response is not None:\n                    response.close()", src)
         self.assertIn("url = http_url(url)\n                self.send_response(302)", src)
         self.assertIn("blocked_route_headers", src)
@@ -120,6 +122,8 @@ class TestDeepP0Fixes(unittest.TestCase):
         src = read(PLUGINS / "node-plugin-host.cjs")
         self.assertIn("process.argv[3]=''", src)
         self.assertIn("writable?[owner.data]:[owner.data,owner.root,hostRuntimeDir]", src)
+        self.assertIn("isWritableOpenFlag", src)
+        self.assertIn("fromWritable=(name==='rename'||name==='link')", src)
         self.assertIn("maxOutputLength:32*1024*1024", src)
 
     def test_csp_adapter_jar_bomb_cap_and_set_dedup(self):
@@ -153,27 +157,30 @@ class TestDeepP0Fixes(unittest.TestCase):
         self.assertIn("URLByResolvingSymlinksInPath", editor)
         self.assertIn("![configPath hasPrefix:rootPrefix]", editor)
         xmltv = read(SOURCES / "XMLTVStore.m")
+        self.assertIn("#import <float.h>", xmltv)
         self.assertIn("self.cache.count>=4", xmltv)
 
     def test_jar_cancel_dedup_and_node_rebind_lock(self):
         jar = read(SOURCES / "MediaJARRuntime.m")
-        self.assertIn("cancelDispatched", jar)
+        self.assertIn("@property(nonatomic) BOOL cancelDispatched;", jar)
         self.assertIn("dispatch_semaphore_t dlSema=self.downloaded;if(dlSema)dispatch_semaphore_signal(dlSema);", jar)
         node = read(SOURCES / "NodePluginRuntime.m")
         self.assertIn("rebindLock", node)
+        self.assertIn("NSProcessInfo.processInfo.systemUptime", node)
 
     def test_second_wave_p0_fixes(self):
         diag = read(SOURCES / "RuntimeDiagnostics.m")
         self.assertIn("#import <fcntl.h>", diag)
         self.assertIn("#import <unistd.h>", diag)
-        self.assertIn("open(path, O_WRONLY | O_APPEND | O_CREAT, 0600)", diag)
+        self.assertIn("#import <stdatomic.h>", diag)
+        self.assertIn("RuntimeDiagnosticsWriteAll", diag)
         cicada = read(SOURCES / "MediaPlaybackCicadaAdapter.m")
-        self.assertIn('if (NSThread.isMainThread) {\n            CicadaCallVoidObject(player, NSSelectorFromString(@"setPlayerView:"), nil);', cicada)
+        self.assertIn("detachAndStop", cicada)
         mpv = read(SOURCES / "MediaPlaybackMPVAdapter.m")
-        self.assertIn("syms->command_async(ctx, 0, vidCmd);", mpv)
+        self.assertIn('operation:@"backgroundQuiesceTimeout"', mpv)
         svc = read(PLUGINS / "media-service.py")
         self.assertIn("if client_ip not in ('127.0.0.1', '::1', '::ffff:127.0.0.1'):", svc)
-        self.assertIn("if host_only not in ('127.0.0.1', 'localhost', '::1'):", svc)
+        self.assertIn("urllib.parse.urlsplit(f'http://{host_header}')", svc)
         relay = read(PLUGINS / "host_media_relay.py")
         self.assertIn("Redirect to private or loopback host blocked", relay)
         node_host = read(PLUGINS / "node-plugin-host.cjs")

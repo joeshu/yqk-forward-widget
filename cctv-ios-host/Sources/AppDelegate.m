@@ -10,6 +10,7 @@
 #import "RuntimeDiagnostics.h"
 #import "HostPerfMetrics.h"
 #import "PlaybackCoordinator.h"
+#import <stdatomic.h>
 #import "HostPlaybackNetworkMonitor.h"
 #import <UserNotifications/UserNotifications.h>
 #import <mach/mach.h>
@@ -59,20 +60,26 @@
     // 播放占用判定：回放期间运行时空闲回收绝不触发。在 AppDelegate 注册以避免
     // 撑大已逼近模块行数预算的 RootViewController.m。
     __weak RootViewController *weakVC = vc;
-    __block _Atomic(BOOL) cachedRootPlaybackActive = NO;
+    __block _Atomic(BOOL) cachedRootPlaybackActive = false;
+    __block _Atomic(BOOL) refreshPending = false;
     [HostRuntimeLifecycleCoordinator.shared registerPlaybackActiveProvider:^BOOL{
-        if (PlaybackCoordinator.shared.currentSession != nil) return YES;
+        BOOL active = (PlaybackCoordinator.shared.currentSession != nil);
+        if (active) return active;
         if (NSThread.isMainThread) {
             RootViewController *w = weakVC;
-            BOOL active = (w && (w.currentPlayer != nil || w.avPlayer != nil || w.cicadaPlayer != nil || w.remoteAdapter != nil));
-            cachedRootPlaybackActive = active;
+            active = (w && (w.currentPlayer != nil || w.avPlayer != nil || w.cicadaPlayer != nil || w.remoteAdapter != nil));
+            atomic_store(&cachedRootPlaybackActive, active);
             return active;
         }
-        BOOL snapshot = cachedRootPlaybackActive;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            RootViewController *w = weakVC;
-            cachedRootPlaybackActive = (w && (w.currentPlayer != nil || w.avPlayer != nil || w.cicadaPlayer != nil || w.remoteAdapter != nil));
-        });
+        BOOL snapshot = atomic_load(&cachedRootPlaybackActive);
+        if (!atomic_exchange(&refreshPending, true)) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                RootViewController *w = weakVC;
+                BOOL next = (w && (w.currentPlayer != nil || w.avPlayer != nil || w.cicadaPlayer != nil || w.remoteAdapter != nil));
+                atomic_store(&cachedRootPlaybackActive, next);
+                atomic_store(&refreshPending, false);
+            });
+        }
         return snapshot;
     }];
     UINavigationController *nav = [[HostNavigationController alloc] initWithRootViewController:vc];

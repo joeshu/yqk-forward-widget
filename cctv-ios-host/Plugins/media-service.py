@@ -40,6 +40,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from host_media_runtime import MediaRuntime, MediaError, NativeJS, PythonSpider, playback, report_runtime_stage
 from host_media_relay import MediaRelay, safe_error_summary, _is_missing_intermediate_ca_error, _resolve_aia_opener_for_host, _is_public_network_host, _CROSS_ORIGIN_SAFE_HEADERS
+from host_media_url import http_url
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -723,8 +724,14 @@ class Handler(BaseHTTPRequestHandler):
             return False
         host_header = (self.headers.get('Host', '') or '').strip().lower()
         if host_header:
-            host_only = host_header.split(']')[0].lstrip('[') if host_header.startswith('[') else host_header.rsplit(':', 1)[0]
-            if host_only not in ('127.0.0.1', 'localhost', '::1'):
+            parsed_host = urllib.parse.urlsplit(f'http://{host_header}')
+            try:
+                _ = parsed_host.port
+            except ValueError:
+                return False
+            if parsed_host.path or parsed_host.query or parsed_host.fragment or parsed_host.username or parsed_host.password:
+                return False
+            if (parsed_host.hostname or '') not in ('127.0.0.1', 'localhost', '::1'):
                 return False
         if not self.server.control_token:
             return True

@@ -24,6 +24,8 @@ static BOOL MediaWebHostIsLoopbackOrPrivate(NSString *rawHost) {
         if (a == 100 && b >= 64 && b <= 127) return YES;
         return NO;
     }
+    NSRange zoneRange = [host rangeOfString:@"%"];
+    if (zoneRange.location != NSNotFound) host = [host substringToIndex:zoneRange.location];
     struct in6_addr v6;
     if (inet_pton(AF_INET6, host.UTF8String, &v6) == 1) {
         if (IN6_IS_ADDR_LOOPBACK(&v6) || IN6_IS_ADDR_UNSPECIFIED(&v6) || IN6_IS_ADDR_LINKLOCAL(&v6)) return YES;

@@ -6,6 +6,7 @@
 #import <UIKit/UIKit.h>
 #endif
 #import <zlib.h>
+#import <float.h>
 #import <CommonCrypto/CommonDigest.h>
 @interface XMLTVReader : NSObject <NSXMLParserDelegate>
 @property(nonatomic,strong) NSMutableDictionary *channels;

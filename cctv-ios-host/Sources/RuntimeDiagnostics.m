@@ -5,6 +5,8 @@
 #import <mach/mach.h>
 #import <fcntl.h>
 #import <unistd.h>
+#import <stdatomic.h>
+#import <errno.h>
 
 static NSString * const RuntimeDiagnosticsPreferenceKey = @"runtimeDiagnosticsEnabled";
 static unsigned long long const RuntimeDiagnosticsMaximumBytes = 4 * 1024 * 1024;
@@ -16,6 +18,22 @@ static RuntimeDiagnostics *RuntimeDiagnosticsExceptionTarget;
 static NSUncaughtExceptionHandler *RuntimeDiagnosticsPreviousExceptionHandler;
 static BOOL RuntimeDiagnosticsExceptionHandlerInstalled;
 static BOOL RuntimeDiagnosticsHandlingException;
+static _Atomic(BOOL) RuntimeDiagnosticsCrashEnabled = false;
+static char RuntimeDiagnosticsCrashLogPath[2048];
+
+static void RuntimeDiagnosticsWriteAll(int fd, const char *buf, size_t len) {
+    size_t offset = 0;
+    while (offset < len) {
+        ssize_t written = write(fd, buf + offset, len - offset);
+        if (written > 0) {
+            offset += (size_t)written;
+        } else if (written < 0 && errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+}
 
 static NSString *RuntimeDiagnosticsStringValue(id value) {
     if ([value isKindOfClass:NSString.class]) return value;
@@ -59,32 +77,24 @@ static void RuntimeDiagnosticsCollectCallStackFrames(id value, NSMutableArray<NS
 static void RuntimeDiagnosticsHandleUncaughtException(NSException *exception) {
     if (!RuntimeDiagnosticsHandlingException) {
         RuntimeDiagnosticsHandlingException = YES;
-        @autoreleasepool {
-            RuntimeDiagnostics *diagnostics = RuntimeDiagnosticsExceptionTarget;
-            if (diagnostics && diagnostics->_diagnosticModeEnabled && diagnostics.logPath.length) {
-                NSArray<NSString *> *stack = exception.callStackSymbols ?: @[];
-                NSArray<NSString *> *topFrames = [stack subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)12, stack.count))];
-                NSDictionary *entry = @{
-                    @"ts": RuntimeDiagnosticsISO8601String(NSDate.date),
-                    @"event": @"uncaught_objc_exception",
-                    @"category": @"crash",
-                    @"fields": @{
-                        @"exception_name": exception.name ?: @"NSException",
-                        @"exception_reason": exception.reason ?: @"",
-                        @"stack_frame_count": @(stack.count),
-                        @"top_stack_frames": topFrames
-                    }
-                };
-                NSData *json = [NSJSONSerialization isValidJSONObject:entry] ? [NSJSONSerialization dataWithJSONObject:entry options:0 error:NULL] : nil;
-                if (json.length) {
-                    const char *path = diagnostics.logPath.fileSystemRepresentation;
-                    int fd = path ? open(path, O_WRONLY | O_APPEND | O_CREAT, 0600) : -1;
-                    if (fd >= 0) {
-                        (void)write(fd, json.bytes, json.length);
-                        (void)write(fd, "\n", 1);
-                        close(fd);
-                    }
+        if (atomic_load(&RuntimeDiagnosticsCrashEnabled) && RuntimeDiagnosticsCrashLogPath[0] != '\0') {
+            int fd = open(RuntimeDiagnosticsCrashLogPath, O_WRONLY | O_APPEND | O_CREAT, 0600);
+            if (fd >= 0) {
+                static const char prefix[] = "{\"event\":\"uncaught_objc_exception\",\"category\":\"crash\",\"exception_name\":\"";
+                static const char suffix[] = "\"}\n";
+                RuntimeDiagnosticsWriteAll(fd, prefix, sizeof(prefix) - 1);
+                const char *excName = exception ? exception.name.UTF8String : "NSException";
+                if (!excName) excName = "NSException";
+                char clean[128];
+                size_t ci = 0;
+                for (size_t i = 0; excName[i] != '\0' && ci < sizeof(clean) - 1; i++) {
+                    unsigned char ch = (unsigned char)excName[i];
+                    clean[ci++] = (ch >= 0x20 && ch < 0x7f && ch != '"' && ch != '\\') ? (char)ch : '_';
                 }
+                clean[ci] = '\0';
+                RuntimeDiagnosticsWriteAll(fd, clean, ci);
+                RuntimeDiagnosticsWriteAll(fd, suffix, sizeof(suffix) - 1);
+                close(fd);
             }
         }
         RuntimeDiagnosticsHandlingException = NO;
@@ -143,6 +153,11 @@ static NSString *RuntimeDiagnosticsISO8601String(NSDate *date) {
         dispatch_queue_set_specific(self.queue, RuntimeDiagnosticsQueueKey, (__bridge void *)self, NULL);
         _previousSessionTerminationState = @"unknown";
         _diagnosticModeEnabled = [NSUserDefaults.standardUserDefaults boolForKey:RuntimeDiagnosticsPreferenceKey];
+        if (self.logPath.length) {
+            const char *fsPath = self.logPath.fileSystemRepresentation;
+            if (fsPath) strlcpy(RuntimeDiagnosticsCrashLogPath, fsPath, sizeof(RuntimeDiagnosticsCrashLogPath));
+        }
+        atomic_store(&RuntimeDiagnosticsCrashEnabled, _diagnosticModeEnabled);
         RuntimeDiagnosticsExceptionTarget = self;
         if (!RuntimeDiagnosticsExceptionHandlerInstalled) {
             RuntimeDiagnosticsPreviousExceptionHandler = NSGetUncaughtExceptionHandler();
@@ -235,14 +250,28 @@ static NSString *RuntimeDiagnosticsISO8601String(NSDate *date) {
 }
 
 - (void)setEnabled:(BOOL)enabled {
+    static NSLock *toggleLock = nil;
+    static dispatch_once_t toggleOnce;
+    dispatch_once(&toggleOnce, ^{ toggleLock = [NSLock new]; });
+    [toggleLock lock];
     NSString *sessionID = nil;
+    NSString *logPath = nil;
+    BOOL changed = NO;
     @synchronized (self) {
-        if (_diagnosticModeEnabled == enabled) return;
-        sessionID = self.sessionID;
-        if (enabled) {
-            _diagnosticModeEnabled = YES;
-            [NSUserDefaults.standardUserDefaults setBool:YES forKey:RuntimeDiagnosticsPreferenceKey];
+        if (_diagnosticModeEnabled != enabled) {
+            changed = YES;
+            sessionID = self.sessionID;
+            logPath = self.logPath;
+            if (enabled) {
+                _diagnosticModeEnabled = YES;
+                [NSUserDefaults.standardUserDefaults setBool:YES forKey:RuntimeDiagnosticsPreferenceKey];
+            }
         }
+    }
+    if (!changed) { [toggleLock unlock]; return; }
+    if (logPath.length) {
+        const char *fsPath = logPath.fileSystemRepresentation;
+        if (fsPath) strlcpy(RuntimeDiagnosticsCrashLogPath, fsPath, sizeof(RuntimeDiagnosticsCrashLogPath));
     }
     if (!enabled) {
         [self recordEventSynchronously:@"diagnostics_disabled" category:@"diagnostics" fields:nil];
@@ -251,8 +280,12 @@ static NSString *RuntimeDiagnosticsISO8601String(NSDate *date) {
             _diagnosticModeEnabled = NO;
             [NSUserDefaults.standardUserDefaults setBool:NO forKey:RuntimeDiagnosticsPreferenceKey];
         }
+        atomic_store(&RuntimeDiagnosticsCrashEnabled, false);
+        [toggleLock unlock];
         return;
     }
+    atomic_store(&RuntimeDiagnosticsCrashEnabled, true);
+    [toggleLock unlock];
     NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"unknown";
     NSString *build = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"unknown";
     NSDictionary *fields = @{

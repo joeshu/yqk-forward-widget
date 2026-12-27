@@ -178,13 +178,24 @@ function fsPath(value,writable=false){
   return canonical
 }
 const writableFsOps=new Set(['appendFile','chmod','chown','mkdir','rm','rmdir','truncate','unlink','utimes','writeFile'])
+function isWritableOpenFlag(flags){
+  if(flags===undefined||flags===null)return false
+  if(typeof flags==='string')return /[wa+]/.test(flags)
+  if(typeof flags==='number'){
+    const C=fs.constants||{}
+    const mask=(C.O_WRONLY||1)|(C.O_RDWR||2)|(C.O_CREAT||64)|(C.O_TRUNC||512)|(C.O_APPEND||1024)
+    return (flags&mask)!==0
+  }
+  return true
+}
 for(const name of ['access','appendFile','chmod','chown','exists','lstat','mkdir','open','opendir','readFile','readdir','readlink','realpath','rm','rmdir','stat','truncate','unlink','utimes','watch','watchFile','writeFile']){
   const isWrite=writableFsOps.has(name)
-  for(const key of [name,name+'Sync'])if(typeof fs[key]==='function'){const operation=fs[key];fs[key]=Object.assign(function(file,...args){return operation.call(this,fsPath(file,isWrite),...args)},operation)}
-  if(typeof fs.promises[name]==='function'){const operation=fs.promises[name];fs.promises[name]=function(file,...args){return operation.call(this,fsPath(file,isWrite),...args)}}
+  const checkWrite=(file,args)=>(name==='open'?isWritableOpenFlag(args[0]):isWrite)
+  for(const key of [name,name+'Sync'])if(typeof fs[key]==='function'){const operation=fs[key];fs[key]=Object.assign(function(file,...args){return operation.call(this,fsPath(file,checkWrite(file,args)),...args)},operation)}
+  if(typeof fs.promises[name]==='function'){const operation=fs.promises[name];fs.promises[name]=function(file,...args){return operation.call(this,fsPath(file,checkWrite(file,args)),...args)}}
 }
 for(const name of ['copyFile','cp','link','rename','symlink']){
-  const fromWritable=(name==='rename')
+  const fromWritable=(name==='rename'||name==='link')
   for(const key of [name,name+'Sync'])if(typeof fs[key]==='function'){const operation=fs[key];fs[key]=function(from,to,...args){return operation.call(this,fsPath(from,fromWritable),fsPath(to,true),...args)}}
   if(typeof fs.promises[name]==='function'){const operation=fs.promises[name];fs.promises[name]=function(from,to,...args){return operation.call(this,fsPath(from,fromWritable),fsPath(to,true),...args)}}
 }

@@ -715,13 +715,12 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         dispatch_semaphore_signal(sem);
     }];
     if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC))) != 0) {
-        NSLog(@"[CCTVHost] MPV background quiesce timed out at 350ms; issuing command_async vid=no fallback");
+        NSLog(@"[CCTVHost] MPV background quiesce timed out at 350ms; setting vid=no directly under lock");
         [self.mpvLock lock];
         mpv_handle *ctx = self.mpvHandle;
         const CCTVMPVSymbolTable *syms = self.syms;
         if (ctx && syms && host_mpv_lifecycle_command_allowed(_lifecycle)) {
-            const char *vidCmd[] = {"set", "vid", "no", NULL};
-            syms->command_async(ctx, 0, vidCmd);
+            [self mpvSetPropertyString:ctx name:"vid" value:"no" operation:@"backgroundQuiesceTimeout"];
             self.videoDisabledForBackground = YES;
         }
         [self.mpvLock unlock];
@@ -1419,13 +1418,8 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         // wait_event, on a background queue so teardown never blocks
         // the caller or the UI. Keep the Metal view and its backing layer
         // alive until MoltenVK has finished destroying the swapchain.
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-            if (pipTeardownGroup) {
-                if (dispatch_group_wait(pipTeardownGroup, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC))) != 0) {
-                    NSLog(@"[CCTVHost] MPV PiP teardown wait timed out; deferring terminate_destroy until render context frees");
-                    dispatch_group_wait(pipTeardownGroup, DISPATCH_TIME_FOREVER);
-                }
-            }
+        dispatch_queue_t destroyQueue = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+        void (^finishDestroy)(void) = ^{
             int exited = host_mpv_lifecycle_wait_event_thread_exit(lc, MediaPlaybackMPVDestroyEventExitTimeoutMs);
             if (!exited) {
                 syms->wakeup(ctx);
@@ -1441,6 +1435,14 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
             }
             host_mpv_lifecycle_release(lc);
             dispatch_async(dispatch_get_main_queue(), ^{ (void)retainedMetalView; });
+        };
+        dispatch_async(destroyQueue, ^{
+            if (pipTeardownGroup && dispatch_group_wait(pipTeardownGroup, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC))) != 0) {
+                NSLog(@"[CCTVHost] MPV PiP teardown wait timed out; scheduling terminate_destroy via dispatch_group_notify");
+                dispatch_group_notify(pipTeardownGroup, destroyQueue, finishDestroy);
+                return;
+            }
+            finishDestroy();
         });
     } else {
         host_mpv_lifecycle_finish_destroy(lc);

@@ -1532,7 +1532,8 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
 
     void (^commitFiltered)(RootViewController *strongOwner, NSArray *sorted) = ^(RootViewController *strongOwner, NSArray *sorted) {
         strongOwner.shownChannels = sorted;
-        if(incremental&&!strongOwner.gridMode&&strongOwner.table.window&&oldShown!=nil&&strongOwner.table.numberOfSections>0&&[strongOwner.table numberOfRowsInSection:0]==(NSInteger)oldShown.count){
+        if(incremental&&!strongOwner.gridMode&&strongOwner.table.window){
+            if(oldShown==nil||strongOwner.table.numberOfSections==0||[strongOwner.table numberOfRowsInSection:0]!=(NSInteger)oldShown.count){[strongOwner.table reloadData];}else{
             HostListDiff *diff=[HostListDiffHelper diffFromOld:oldShown toNew:sorted identityBlock:^NSString *(NSDictionary *channel){
                 NSString *cid=[channel[@"id"] isKindOfClass:NSString.class]?channel[@"id"]:@"";
                 return cid.length?cid:[NSString stringWithFormat:@"__channel_ptr:%p",channel];
@@ -1541,7 +1542,7 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
                 if(diff.deletedOldIndexes.count){NSMutableArray<NSIndexPath *> *paths=[NSMutableArray array];for(NSNumber *i in diff.deletedOldIndexes)[paths addObject:[NSIndexPath indexPathForRow:i.unsignedIntegerValue inSection:0]];[strongOwner.table deleteRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationAutomatic];}
                 if(diff.insertedNewIndexes.count){NSMutableArray<NSIndexPath *> *paths=[NSMutableArray array];for(NSNumber *i in diff.insertedNewIndexes)[paths addObject:[NSIndexPath indexPathForRow:i.unsignedIntegerValue inSection:0]];[strongOwner.table insertRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationAutomatic];}
                 for(NSDictionary *move in diff.moves)[strongOwner.table moveRowAtIndexPath:[NSIndexPath indexPathForRow:[move[@"from"] unsignedIntegerValue] inSection:0] toIndexPath:[NSIndexPath indexPathForRow:[move[@"to"] unsignedIntegerValue] inSection:0]];
-            } completion:^(__unused BOOL finished){if(strongOwner.table.window&&diff.reloadedNewIndexes.count){NSMutableArray<NSIndexPath *> *paths=[NSMutableArray array];for(NSNumber *i in diff.reloadedNewIndexes)[paths addObject:[NSIndexPath indexPathForRow:i.unsignedIntegerValue inSection:0]];[strongOwner.table reloadRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationAutomatic];}}];
+            } completion:^(__unused BOOL finished){if(strongOwner.table.window&&diff.reloadedNewIndexes.count){NSMutableArray<NSIndexPath *> *paths=[NSMutableArray array];for(NSNumber *i in diff.reloadedNewIndexes)[paths addObject:[NSIndexPath indexPathForRow:i.unsignedIntegerValue inSection:0]];[strongOwner.table reloadRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationAutomatic];}}];}
         }else if (strongOwner.gridMode) {
             [strongOwner.channelGrid reloadData];
             [strongOwner.table reloadData];

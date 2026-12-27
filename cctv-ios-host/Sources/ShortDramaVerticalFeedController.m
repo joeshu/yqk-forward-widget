@@ -1269,7 +1269,11 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     for (ShortDramaPlayerSlot *slot in self.playerPool.allValues) {
         if (slot.resolveCancel) { slot.resolveCancel(); slot.resolveCancel = nil; }
-        [slot.mpvAdapter.playerView removeFromSuperview];
+        UIView *pv = slot.mpvAdapter.playerView;
+        if (pv) {
+            if (NSThread.isMainThread) [pv removeFromSuperview];
+            else dispatch_async(dispatch_get_main_queue(), ^{ [pv removeFromSuperview]; });
+        }
         [slot.mpvAdapter destroy];
         slot.mpvAdapter = nil;
         [slot.player pause];
