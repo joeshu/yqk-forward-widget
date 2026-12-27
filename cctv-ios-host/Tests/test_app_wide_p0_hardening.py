@@ -110,7 +110,9 @@ class WaveBLiveAndPiPTests(unittest.TestCase):
         self.assertNotIn("runOnCommandQueueSync:", mpv[snap_idx : snap_idx + 1200])
         stat_idx = mpv.find("- (NSDictionary<NSString *, id> *)playbackStatistics {")
         self.assertNotEqual(stat_idx, -1)
-        self.assertNotIn("runOnCommandQueueSync:", mpv[stat_idx : stat_idx + 1400])
+        stat_body = mpv[stat_idx : stat_idx + 1600]
+        self.assertIn("if (NSThread.isMainThread)", stat_body)
+        self.assertIn("[self scheduleAsyncPlaybackStatsRefreshIfNeeded];", stat_body)
 
 
 class WaveCPersistenceAndDLNATests(unittest.TestCase):
@@ -128,7 +130,7 @@ class WaveCPersistenceAndDLNATests(unittest.TestCase):
         lib = read_text(SOURCES / "HostLibraryStore.m")
         self.assertIn("HostLibraryTimestamp(", lib)
         self.assertIn("HostLibraryPlistSafeValue(", lib)
-        self.assertGreaterEqual(lib.count("applyFallback();"), 5)
+        self.assertGreaterEqual(lib.count("HostLibraryFallbackPendingKey"), 8)
 
     def test_c3_channel_sqlite_index_checks_steps_and_rolls_back(self):
         idx_src = read_text(SOURCES / "ChannelSQLiteIndex.m")

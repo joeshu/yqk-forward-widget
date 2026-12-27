@@ -2329,22 +2329,59 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     id hwdec = @"unknown", videoBitrate = @"unknown", audioBitrate = @"unknown";
     id fps = @"unknown", droppedFrames = @"unknown", cacheSeconds = @"unknown";
     id videoCodec = @"unknown", audioCodec = @"unknown";
-    // 非阻塞读取最近一次后台命令队列刷新的快照，并按需触发异步刷新，
-    // 避免主线程 1.5s/2.0s 定时轮询在 loadfile/seek 期间被 commandQueue 阻塞。
-    [self scheduleAsyncPlaybackStatsRefreshIfNeeded];
-    NSDictionary<NSString *, id> *cached = nil;
-    @synchronized(self) {
-        cached = self.cachedMPVStats;
-    }
-    if (cached.count) {
-        if (cached[@"hwdec"]) hwdec = cached[@"hwdec"];
-        if (cached[@"videoBitrate"]) videoBitrate = cached[@"videoBitrate"];
-        if (cached[@"audioBitrate"]) audioBitrate = cached[@"audioBitrate"];
-        if (cached[@"fps"]) fps = cached[@"fps"];
-        if (cached[@"droppedFrames"]) droppedFrames = cached[@"droppedFrames"];
-        if (cached[@"cacheSeconds"]) cacheSeconds = cached[@"cacheSeconds"];
-        if ([cached[@"videoCodec"] isKindOfClass:NSString.class] && [cached[@"videoCodec"] length]) videoCodec = cached[@"videoCodec"];
-        if ([cached[@"audioCodec"] isKindOfClass:NSString.class] && [cached[@"audioCodec"] length]) audioCodec = cached[@"audioCodec"];
+    // 主线程非阻塞读取最近一次后台命令队列刷新的快照并按需触发异步刷新，
+    // 避免主线程 1.5s/2.0s 定时轮询在 loadfile/seek 期间被 commandQueue 阻塞；
+    // 非主线程直接调用时走命令队列同步读取最新引擎属性。
+    if (NSThread.isMainThread) {
+        [self scheduleAsyncPlaybackStatsRefreshIfNeeded];
+        NSDictionary<NSString *, id> *cached = nil;
+        @synchronized(self) {
+            cached = self.cachedMPVStats;
+        }
+        if (cached.count) {
+            if (cached[@"hwdec"]) hwdec = cached[@"hwdec"];
+            if (cached[@"videoBitrate"]) videoBitrate = cached[@"videoBitrate"];
+            if (cached[@"audioBitrate"]) audioBitrate = cached[@"audioBitrate"];
+            if (cached[@"fps"]) fps = cached[@"fps"];
+            if (cached[@"droppedFrames"]) droppedFrames = cached[@"droppedFrames"];
+            if (cached[@"cacheSeconds"]) cacheSeconds = cached[@"cacheSeconds"];
+            if ([cached[@"videoCodec"] isKindOfClass:NSString.class] && [cached[@"videoCodec"] length]) videoCodec = cached[@"videoCodec"];
+            if ([cached[@"audioCodec"] isKindOfClass:NSString.class] && [cached[@"audioCodec"] length]) audioCodec = cached[@"audioCodec"];
+        }
+    } else {
+        BOOL handleLive = NO;
+        if (host_mpv_lifecycle_command_allowed(_lifecycle)) {
+            [self.mpvLock lock];
+            handleLive = (self.mpvHandle != NULL);
+            [self.mpvLock unlock];
+        }
+        if (handleLive) {
+        __block id blockHwdec = @"unknown", blockVideoBitrate = @"unknown", blockAudioBitrate = @"unknown";
+        __block id blockFps = @"unknown", blockDroppedFrames = @"unknown", blockCacheSeconds = @"unknown";
+        [self runOnCommandQueueSync:^{
+            if (!host_mpv_lifecycle_command_allowed(_lifecycle)) return;
+            [self.mpvLock lock];
+            mpv_handle *ctx = self.mpvHandle;
+            const CCTVMPVSymbolTable *syms = self.syms;
+            if (ctx && syms) {
+                char *hw = syms->get_property_string(ctx, "hwdec-current");
+                if (hw) { blockHwdec = [NSString stringWithUTF8String:hw] ?: @"unknown"; syms->free_mem(hw); }
+                int64_t vbr = -1;
+                if (syms->get_property(ctx, "video-bitrate", MPV_FORMAT_INT64, &vbr) >= 0 && vbr >= 0) blockVideoBitrate = @(vbr);
+                int64_t abr = -1;
+                if (syms->get_property(ctx, "audio-bitrate", MPV_FORMAT_INT64, &abr) >= 0 && abr >= 0) blockAudioBitrate = @(abr);
+                double f = 0;
+                if (syms->get_property(ctx, "estimated-vf-fps", MPV_FORMAT_DOUBLE, &f) >= 0 && f > 0) blockFps = @(f);
+                int64_t drop = -1;
+                if (syms->get_property(ctx, "decoder-frame-drop-count", MPV_FORMAT_INT64, &drop) >= 0 && drop >= 0) blockDroppedFrames = @(drop);
+                double cache = 0;
+                if (syms->get_property(ctx, "demuxer-cache-duration", MPV_FORMAT_DOUBLE, &cache) >= 0 && cache >= 0) blockCacheSeconds = @(cache);
+            }
+            [self.mpvLock unlock];
+        }];
+        hwdec = blockHwdec; videoBitrate = blockVideoBitrate; audioBitrate = blockAudioBitrate;
+        fps = blockFps; droppedFrames = blockDroppedFrames; cacheSeconds = blockCacheSeconds;
+        }
     }
     NSTimeInterval ahead = MAX(0, self.bufferedPosition - self.currentPosition);
     return @{@"engine": @"mpv",

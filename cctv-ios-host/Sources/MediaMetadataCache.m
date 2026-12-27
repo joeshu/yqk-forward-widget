@@ -217,9 +217,11 @@ static id MediaMetadataPersistentSafeValue(id value, NSString *key, NSUInteger d
     NSMutableDictionary *loaded=[NSMutableDictionary dictionary];
     for(NSDictionary *entry in [valid reverseObjectEnumerator]){NSUInteger cost=[entry[@"cost"] unsignedIntegerValue];if(loaded.count>=MediaMetadataPersistentEntryLimit||total+cost>MediaMetadataPersistentByteLimit)continue;loaded[entry[@"key"]]=entry[@"record"];total+=cost;}
     // T19/PERF-09：发布走协调队列，且只补不存在的 key——加载期间若发生 clear/remove 则跳过合并，避免旧盘值回魂。
-    __block BOOL merged=NO;
-    dispatch_sync(self.queue, ^{if(self.clearEpoch!=loadEpoch)return;for(NSString *key in loaded)if(!self.persistentRecords[key])self.persistentRecords[key]=loaded[key];merged=YES;});
-    if(merged&&([root[@"version"] integerValue]!=1||loaded.count!=records.count))[self schedulePersistentWrite];
+    __block BOOL clearedDuringLoad=NO;
+    dispatch_sync(self.queue, ^{clearedDuringLoad=(self.clearEpoch!=loadEpoch);});
+    if(clearedDuringLoad)return;
+    dispatch_sync(self.queue, ^{for(NSString *key in loaded)if(!self.persistentRecords[key])self.persistentRecords[key]=loaded[key];});
+    if([root[@"version"] integerValue]!=1||loaded.count!=records.count)[self schedulePersistentWrite];
 }
 - (void)schedulePersistentWrite {
     if(!self.persistentPath.length)return;

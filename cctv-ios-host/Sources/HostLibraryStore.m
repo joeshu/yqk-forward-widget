@@ -694,11 +694,6 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
     if (![key isKindOfClass:NSString.class] || !key.length) return;
     NSString *favoriteKey = [key copy];
     [self performWrite:^{
-        void (^applyFallback)(void) = ^{
-            NSMutableArray *favorites = [[self.defaults arrayForKey:HostLibraryLegacyFavoritesKey] ?: @[] mutableCopy];
-            if (![favorites containsObject:favoriteKey]) [favorites addObject:favoriteKey];
-            [self.defaults setObject:favorites forKey:HostLibraryLegacyFavoritesKey];
-        };
         if ([self prepareLocked]) {
             if ([self stepLocked:"SELECT 1 FROM favorites WHERE key = ? LIMIT 1;" text:favoriteKey] == SQLITE_ROW) return;
             sqlite3_int64 position = [self int64Locked:"SELECT COALESCE(MAX(position), -1) + 1 FROM favorites;"];
@@ -708,10 +703,14 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
             if (!ok) {
                 [self closeLocked];
                 [self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];
-                applyFallback();
+                NSMutableArray *favorites = [[self.defaults arrayForKey:HostLibraryLegacyFavoritesKey] ?: @[] mutableCopy];
+                if (![favorites containsObject:favoriteKey]) [favorites addObject:favoriteKey];
+                [self.defaults setObject:favorites forKey:HostLibraryLegacyFavoritesKey];
             }
         } else {
-            applyFallback();
+            NSMutableArray *favorites = [[self.defaults arrayForKey:HostLibraryLegacyFavoritesKey] ?: @[] mutableCopy];
+            if (![favorites containsObject:favoriteKey]) [favorites addObject:favoriteKey];
+            [self.defaults setObject:favorites forKey:HostLibraryLegacyFavoritesKey];
         }
     }];
 }
@@ -720,20 +719,19 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
     if (![key isKindOfClass:NSString.class] || !key.length) return;
     NSString *favoriteKey = [key copy];
     [self performWrite:^{
-        void (^applyFallback)(void) = ^{
-            NSMutableArray *favorites = [[self.defaults arrayForKey:HostLibraryLegacyFavoritesKey] ?: @[] mutableCopy];
-            [favorites removeObject:favoriteKey];
-            [self.defaults setObject:favorites forKey:HostLibraryLegacyFavoritesKey];
-        };
         if ([self prepareLocked]) {
             int rc = [self stepLocked:"DELETE FROM favorites WHERE key = ?;" text:favoriteKey];
             if (rc != SQLITE_DONE) {
                 [self closeLocked];
                 [self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];
-                applyFallback();
+                NSMutableArray *favorites = [[self.defaults arrayForKey:HostLibraryLegacyFavoritesKey] ?: @[] mutableCopy];
+                [favorites removeObject:favoriteKey];
+                [self.defaults setObject:favorites forKey:HostLibraryLegacyFavoritesKey];
             }
         } else {
-            applyFallback();
+            NSMutableArray *favorites = [[self.defaults arrayForKey:HostLibraryLegacyFavoritesKey] ?: @[] mutableCopy];
+            [favorites removeObject:favoriteKey];
+            [self.defaults setObject:favorites forKey:HostLibraryLegacyFavoritesKey];
         }
     }];
 }
@@ -815,18 +813,19 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
         NSArray<NSDictionary *> *normalized = HostLibraryNormalizedRecents(snapshot);
         // 与 replaceMediaWatchHistory 一致：按 Store 上限裁剪，确保备份恢复路径与 appendRecent /
         // reconcileFallbackDataLocked 的 24 条上限一致，避免超大导入在 SQLite 或回退镜像中残留超限条目。
-        NSMutableArray<NSDictionary *> *bounded = [NSMutableArray array];
-        for (NSUInteger i = 0; i < normalized.count && i < HostLibraryRecentsLimit; i++) [bounded addObject:normalized[i]];
+        NSMutableArray<NSDictionary *> *rawBounded = [NSMutableArray array];
+        for (NSUInteger i = 0; i < normalized.count && i < HostLibraryRecentsLimit; i++) [rawBounded addObject:normalized[i]];
+        NSArray<NSDictionary *> *bounded = HostLibraryPlistSafeValue(rawBounded) ?: @[];
         if ([self prepareLocked]) {
             if (![self transactionLocked:^BOOL{
                 return [self writeRecentsLocked:bounded];
             }]) {
                 [self closeLocked];
                 [self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];
-                [self.defaults setObject:HostLibraryPlistSafeValue(bounded) ?: @[] forKey:HostLibraryLegacyRecentsKey];
+                [self.defaults setObject:bounded forKey:HostLibraryLegacyRecentsKey];
             }
         } else {
-            [self.defaults setObject:HostLibraryPlistSafeValue(bounded) ?: @[] forKey:HostLibraryLegacyRecentsKey];
+            [self.defaults setObject:bounded forKey:HostLibraryLegacyRecentsKey];
         }
     }];
 }
@@ -845,7 +844,7 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
     }];
     return [out mutableCopy];
 }
-- (void)replaceMediaFavorites:(NSDictionary *)favorites { NSDictionary *copy=[favorites isKindOfClass:NSDictionary.class]?[favorites copy]:@{}; [self performWrite:^{ id safeCopy=HostLibraryPlistSafeValue(copy)?:@{}; if([self prepareLocked]) { if(![self transactionLocked:^BOOL{return [self writeMediaFavoritesLocked:copy];}]){[self closeLocked];[self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];[self.defaults setObject:safeCopy forKey:HostMediaFavoritesKey];} } else [self.defaults setObject:safeCopy forKey:HostMediaFavoritesKey]; }]; }
+- (void)replaceMediaFavorites:(NSDictionary *)favorites { NSDictionary *rawCopy=[favorites isKindOfClass:NSDictionary.class]?[favorites copy]:@{}; [self performWrite:^{ NSDictionary *copy=HostLibraryPlistSafeValue(rawCopy)?:@{}; if([self prepareLocked]) { if(![self transactionLocked:^BOOL{return [self writeMediaFavoritesLocked:copy];}]){[self closeLocked];[self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];[self.defaults setObject:copy forKey:HostMediaFavoritesKey];} } else [self.defaults setObject:copy forKey:HostMediaFavoritesKey]; }]; }
 - (NSArray<NSDictionary *> *)mediaWatchHistory {
     NSArray *snapshot = self.snapshotMediaHistory;
     if (snapshot && self.loadedSnapshotEpoch == self.snapshotEpoch && ![self hasPendingWrites]) return [snapshot mutableCopy];
@@ -856,7 +855,7 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
     }];
     return [out mutableCopy];
 }
-- (void)replaceMediaWatchHistory:(NSArray *)history { NSArray *copy=[history isKindOfClass:NSArray.class]?[history copy]:@[]; [self performWrite:^{ NSMutableArray *(^boundedHistory)(void)=^NSMutableArray *{NSMutableArray *bounded=[NSMutableArray array]; NSMutableSet *seen=[NSMutableSet set]; for(id raw in copy){ if(![raw isKindOfClass:NSDictionary.class])continue; NSString *key=[raw[@"key"] isKindOfClass:NSString.class]?raw[@"key"]:nil; if(!key.length||[seen containsObject:key])continue; [seen addObject:key]; [bounded addObject:raw]; if(bounded.count>=HostMediaWatchHistoryLimit)break; } return bounded;}; if([self prepareLocked]) {if(![self transactionLocked:^BOOL{return [self writeMediaHistoryLocked:boundedHistory()];}]){[self closeLocked];[self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];[self.defaults setObject:HostLibraryPlistSafeValue(boundedHistory())?:@[] forKey:HostMediaHistoryKey];}} else [self.defaults setObject:HostLibraryPlistSafeValue(boundedHistory())?:@[] forKey:HostMediaHistoryKey]; }]; }
+- (void)replaceMediaWatchHistory:(NSArray *)history { NSArray *copy=[history isKindOfClass:NSArray.class]?[history copy]:@[]; [self performWrite:^{ NSMutableArray *(^boundedHistory)(void)=^NSMutableArray *{NSMutableArray *bounded=[NSMutableArray array]; NSMutableSet *seen=[NSMutableSet set]; for(id raw in copy){ if(![raw isKindOfClass:NSDictionary.class])continue; NSString *key=[raw[@"key"] isKindOfClass:NSString.class]?raw[@"key"]:nil; if(!key.length||[seen containsObject:key])continue; [seen addObject:key]; id safeRaw=HostLibraryPlistSafeValue(raw); if([safeRaw isKindOfClass:NSDictionary.class])[bounded addObject:safeRaw]; if(bounded.count>=HostMediaWatchHistoryLimit)break; } return bounded;}; if([self prepareLocked]) {if(![self transactionLocked:^BOOL{return [self writeMediaHistoryLocked:boundedHistory()];}]){[self closeLocked];[self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];[self.defaults setObject:boundedHistory() forKey:HostMediaHistoryKey];}} else [self.defaults setObject:boundedHistory() forKey:HostMediaHistoryKey]; }]; }
 - (void)clearMediaWatchHistory { [self replaceMediaWatchHistory:@[]]; }
 - (void)upsertMediaWatchHistoryEntry:(NSDictionary *)entry replacingKey:(NSString *)previousKey {
     if (![entry isKindOfClass:NSDictionary.class]) return;
