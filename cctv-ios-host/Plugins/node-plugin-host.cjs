@@ -131,14 +131,43 @@ const closedLogs=new Map()
 const hostLogs=[]
 function scopedGlobal(name){let fallback=global[name];Object.defineProperty(global,name,{configurable:true,enumerable:true,get(){const owner=scope.getStore();return owner&&Object.prototype.hasOwnProperty.call(owner.globals,name)?owner.globals[name]:fallback},set(value){const owner=scope.getStore();if(owner)owner.globals[name]=value;else fallback=value}})}
 for(const name of ['Pans','local','req','request','net','getProxy','getProxyUrl','catServerFactory','catDartServerPort','getPanName','getPanEnabled','messageToDart','websiteBundle','danmuBundle','webBundle','webHtml','webStyle','__CAT_JS_UTIL','__EXPORTED_SPIDER__','lastDanmuProxyName'])scopedGlobal(name)
-let baseEnvironment=process.env
+let baseEnvironment={...process.env}
+delete baseEnvironment.CCTVHOST_CONTROL_TOKEN
+try{delete process.env.CCTVHOST_CONTROL_TOKEN}catch{}
 try{Object.defineProperty(process,'env',{configurable:true,enumerable:true,get(){return scope.getStore()?.env||baseEnvironment},set(value){const owner=scope.getStore();if(owner)owner.env=value;else baseEnvironment=value}})}catch{}
 const original={setTimeout,clearTimeout,setInterval,clearInterval,setImmediate,clearImmediate}
 const infoPath=process.argv[2],token=process.argv[3],allowedRoot=fs.realpathSync(process.argv[4])
 const nativeCwd=process.cwd.bind(process)
 process.cwd=()=>scope.getStore()?.cwd||nativeCwd()
 process.chdir=directory=>{const owner=scope.getStore();if(!owner)throw Error('宿主不允许改变 App 的进程工作目录');const resolved=fs.realpathSync(path.resolve(owner.cwd,directory));if(resolved!==owner.data && !resolved.startsWith(owner.data+path.sep))throw Error('插件工作目录超出资源数据目录');owner.cwd=resolved}
-function fsPath(value){const owner=scope.getStore();return owner && typeof value==='string' && !path.isAbsolute(value)?path.resolve(owner.cwd,value):value}
+const nativeRealpathSync=fs.realpathSync.bind(fs)
+const hostRuntimeDir=nativeRealpathSync(__dirname)
+function canonicalCandidate(target){
+  const abs=path.resolve(target)
+  try{return nativeRealpathSync(abs)}catch{}
+  let cur=abs,suffix=[]
+  while(true){
+    const parent=path.dirname(cur)
+    if(parent===cur)return abs
+    suffix.unshift(path.basename(cur))
+    cur=parent
+    try{return path.join(nativeRealpathSync(cur),...suffix)}catch{}
+  }
+}
+function fsPath(value){
+  const owner=scope.getStore()
+  if(!owner)return value
+  let raw=value
+  if(value instanceof URL && value.protocol==='file:'){raw=require('node:url').fileURLToPath(value)}
+  else if(Buffer.isBuffer(value)){raw=value.toString('utf8')}
+  if(typeof raw!=='string')return value
+  const resolved=path.isAbsolute(raw)?path.resolve(raw):path.resolve(owner.cwd,raw)
+  const canonical=canonicalCandidate(resolved)
+  const roots=[owner.data,owner.root,hostRuntimeDir]
+  const allowed=roots.some(r=>r&&(canonical===r||canonical.startsWith(r+path.sep)))
+  if(!allowed)throw Error('插件文件访问超出资源沙盒目录')
+  return canonical
+}
 for(const name of ['access','appendFile','chmod','chown','exists','lstat','mkdir','open','opendir','readFile','readdir','readlink','realpath','rm','rmdir','stat','truncate','unlink','utimes','watch','watchFile','writeFile']){
   for(const key of [name,name+'Sync'])if(typeof fs[key]==='function'){const operation=fs[key];fs[key]=Object.assign(function(file,...args){return operation.call(this,fsPath(file),...args)},operation)}
   if(typeof fs.promises[name]==='function'){const operation=fs.promises[name];fs.promises[name]=function(file,...args){return operation.call(this,fsPath(file),...args)}}
@@ -295,8 +324,29 @@ net.Socket.prototype.connect=function(...args){
 const listen=net.Server.prototype.listen
 net.Server.prototype.listen=function(...args){
   const owner=scope.getStore()
-  if(owner?.protocol==='catpaw-http'&&args[0]&&typeof args[0]==='object')args[0]={...args[0],host:'127.0.0.1'}
-  if(owner){if(owner.closed)throw Error('插件已停止');if(owner.servers.size>=4)throw Error('插件监听服务超过 4 个');owner.servers.add(this);this.on('connection',socket=>{owner.sockets.add(socket);socket.once('close',()=>owner.sockets.delete(socket))});this.once('close',()=>owner.servers.delete(this))}
+  if(owner){
+    if(owner.closed)throw Error('插件已停止')
+    if(owner.servers.size>=4)throw Error('插件监听服务超过 4 个')
+    if(args.length===0){
+      args=[{port:0,host:'127.0.0.1'}]
+    }else if(args[0]&&typeof args[0]==='object'){
+      args[0]={...args[0],host:'127.0.0.1'}
+    }else if(typeof args[0]==='number'||(typeof args[0]==='string'&&/^\d+$/.test(args[0]))){
+      const port=Number(args[0])
+      const cb=typeof args[args.length-1]==='function'?args[args.length-1]:undefined
+      const rest=cb?args.slice(1,-1):args.slice(1)
+      let backlog
+      for(const item of rest){if(typeof item==='number')backlog=item}
+      const opts={port,host:'127.0.0.1'}
+      if(backlog!==undefined)opts.backlog=backlog
+      args=cb?[opts,cb]:[opts]
+    }else if(typeof args[0]==='function'){
+      args=[{port:0,host:'127.0.0.1'},args[0]]
+    }
+    owner.servers.add(this)
+    this.on('connection',socket=>{owner.sockets.add(socket);socket.once('close',()=>owner.sockets.delete(socket))})
+    this.once('close',()=>owner.servers.delete(this))
+  }
   return listen.apply(this,args)
 }
 function cancelHandles(owner,closeServers=true){

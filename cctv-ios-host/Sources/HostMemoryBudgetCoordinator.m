@@ -163,9 +163,10 @@ static NSTimeInterval const HostMemoryTrimMinimumInterval = 10.0;
         [MediaMetadataCache.shared evictMemoryCache];
     }
     NSString *level = pressure == HostMemoryBudgetPressureCritical ? @"critical" : @"warning";
-    [NSNotificationCenter.defaultCenter postNotificationName:HostMemoryBudgetDidTrimNotification
-                                                      object:self
-                                                    userInfo:@{@"level": level, @"operation": operation ?: @"", @"available_bytes": @(available)}];
+    NSDictionary *noteInfo = @{@"level": level, @"operation": operation ?: @"", @"available_bytes": @(available)};
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:HostMemoryBudgetDidTrimNotification object:self userInfo:noteInfo];
+    });
     [RuntimeDiagnostics.shared recordEvent:(pressure == HostMemoryBudgetPressureCritical ? @"memory_budget_critical_trim" : @"memory_budget_trim")
                                   category:@"runtime"
                                     fields:@{

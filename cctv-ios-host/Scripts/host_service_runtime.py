@@ -48,6 +48,7 @@ _global_response_reads = threading.BoundedSemaphore(8)
 _last_error = ''
 _last_errors = {}
 _base_environment = os.environ
+_host_control_token = _base_environment.get('CCTVHOST_CONTROL_TOKEN', '')
 _original_thread_excepthook = threading.excepthook
 
 
@@ -137,7 +138,7 @@ class Session:
         self.response_rejection_reported = {}
         self.response_rejection_details = {}
         self.previous_hooks = {}
-        self.environment = dict(_base_environment)
+        self.environment = {k: v for k, v in _base_environment.items() if k != 'CCTVHOST_CONTROL_TOKEN'}
 
     def load_local_module(self, name):
         qualified = self.package_prefix + '.' + name

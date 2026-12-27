@@ -60,8 +60,54 @@ static NSString * _Nullable HostDLNAExtractTag(NSString *xml, NSString *tagName)
 }
 @end
 
+static const NSUInteger kHostDLNAMaxLocations = 32;
+static const NSUInteger kHostDLNAMaxDescriptionBytes = 256 * 1024;
+static const NSUInteger kHostDLNAMaxElementTextLength = 8192;
+
+@interface HostDLNABoundedFetch : NSObject <NSURLSessionDataDelegate>
+@property (nonatomic, strong) NSMutableData *buffer;
+@property (nonatomic, assign) BOOL exceeded;
+@property (nonatomic, copy) void (^completion)(NSData * _Nullable data, NSError * _Nullable error);
+@end
+
+@implementation HostDLNABoundedFetch
+- (instancetype)initWithCompletion:(void (^)(NSData * _Nullable, NSError * _Nullable))completion {
+    if ((self = [super init])) {
+        _buffer = [NSMutableData data];
+        _completion = [completion copy];
+    }
+    return self;
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
+    if (response.expectedContentLength > (long long)kHostDLNAMaxDescriptionBytes) {
+        self.exceeded = YES;
+        completionHandler(NSURLSessionResponseCancel);
+        return;
+    }
+    completionHandler(NSURLSessionResponseAllow);
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
+    if (self.exceeded) return;
+    if (self.buffer.length + data.length > kHostDLNAMaxDescriptionBytes) {
+        self.exceeded = YES;
+        [task cancel];
+        return;
+    }
+    [self.buffer appendData:data];
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+    void (^cb)(NSData * _Nullable, NSError * _Nullable) = self.completion;
+    self.completion = nil;
+    if (cb) {
+        if (error || self.exceeded) cb(nil, error);
+        else cb([self.buffer copy], nil);
+    }
+    [session finishTasksAndInvalidate];
+}
+@end
+
 @interface HostDLNADescriptionParser : NSObject <NSXMLParserDelegate>
-@property (nonatomic, copy) NSString *currentText;
+@property (nonatomic, strong) NSMutableString *currentText;
 @property (nonatomic, copy) NSString *friendlyName;
 @property (nonatomic, copy) NSString *udn;
 @property (nonatomic, assign) BOOL inService;
@@ -75,9 +121,13 @@ static NSString * _Nullable HostDLNAExtractTag(NSString *xml, NSString *tagName)
 @implementation HostDLNADescriptionParser
 
 - (nullable HostDLNADevice *)parseData:(NSData *)data locationURL:(NSURL *)locationURL {
-    if (!data.length || !locationURL) return nil;
-    self.currentText = @"";
+    if (!data.length || data.length > kHostDLNAMaxDescriptionBytes || !locationURL) return nil;
+    self.currentText = [NSMutableString string];
     NSXMLParser *parser = [[NSXMLParser alloc] initWithData:data];
+    parser.shouldResolveExternalEntities = NO;
+    if (@available(iOS 13.0, *)) {
+        parser.externalEntityResolvingPolicy = NSXMLParserResolveExternalEntitiesNever;
+    }
     parser.delegate = self;
     [parser parse];
     if (!self.matchedControlURL.length) return nil;
@@ -90,7 +140,7 @@ static NSString * _Nullable HostDLNAExtractTag(NSString *xml, NSString *tagName)
 }
 
 - (void)parser:(NSXMLParser *)parser didStartElement:(NSString *)elementName namespaceURI:(NSString *)namespaceURI qualifiedName:(NSString *)qName attributes:(NSDictionary<NSString *, NSString *> *)attributeDict {
-    self.currentText = @"";
+    [self.currentText setString:@""];
     NSString *local = [elementName componentsSeparatedByString:@":"].lastObject ?: elementName;
     if ([local isEqualToString:@"service"]) {
         self.inService = YES;
@@ -100,7 +150,10 @@ static NSString * _Nullable HostDLNAExtractTag(NSString *xml, NSString *tagName)
 }
 
 - (void)parser:(NSXMLParser *)parser foundCharacters:(NSString *)string {
-    self.currentText = [self.currentText stringByAppendingString:string];
+    if (!string.length || self.currentText.length >= kHostDLNAMaxElementTextLength) return;
+    NSUInteger remaining = kHostDLNAMaxElementTextLength - self.currentText.length;
+    if (string.length <= remaining) [self.currentText appendString:string];
+    else [self.currentText appendString:[string substringToIndex:remaining]];
 }
 
 - (void)parser:(NSXMLParser *)parser didEndElement:(NSString *)elementName namespaceURI:(NSString *)namespaceURI qualifiedName:(NSString *)qName {
@@ -122,7 +175,7 @@ static NSString * _Nullable HostDLNAExtractTag(NSString *xml, NSString *tagName)
         }
         self.inService = NO;
     }
-    self.currentText = @"";
+    [self.currentText setString:@""];
 }
 
 @end
@@ -190,9 +243,9 @@ static NSString * _Nullable HostDLNAExtractTag(NSString *xml, NSString *tagName)
             NSData *packet = [probe dataUsingEncoding:NSUTF8StringEncoding];
             sendto(fd, packet.bytes, packet.length, 0, (struct sockaddr *)&dest, sizeof(dest));
 
-            NSTimeInterval deadline = [NSDate date].timeIntervalSince1970 + clamped;
+            CFTimeInterval deadline = CACurrentMediaTime() + clamped;
             char buffer[4096];
-            while ([NSDate date].timeIntervalSince1970 < deadline) {
+            while (CACurrentMediaTime() < deadline && locations.count < kHostDLNAMaxLocations) {
                 struct sockaddr_in sender;
                 socklen_t senderLen = sizeof(sender);
                 ssize_t n = recvfrom(fd, buffer, sizeof(buffer) - 1, 0, (struct sockaddr *)&sender, &senderLen);
@@ -201,6 +254,7 @@ static NSString * _Nullable HostDLNAExtractTag(NSString *xml, NSString *tagName)
                 NSString *resp = [[NSString alloc] initWithBytes:buffer length:(NSUInteger)n encoding:NSUTF8StringEncoding];
                 if (!resp.length) continue;
                 for (NSString *line in [resp componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+                    if (locations.count >= kHostDLNAMaxLocations) break;
                     NSRange colon = [line rangeOfString:@":"];
                     if (colon.location == NSNotFound) continue;
                     NSString *key = [[line substringToIndex:colon.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].lowercaseString;
@@ -233,7 +287,10 @@ static NSString * _Nullable HostDLNAExtractTag(NSString *xml, NSString *tagName)
     NSObject *lock = [NSObject new];
     for (NSURL *loc in locations) {
         dispatch_group_enter(group);
-        NSURLSessionDataTask *task = [self.session dataTaskWithURL:loc completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+        cfg.timeoutIntervalForRequest = 4.0;
+        cfg.timeoutIntervalForResource = 6.0;
+        HostDLNABoundedFetch *fetcher = [[HostDLNABoundedFetch alloc] initWithCompletion:^(NSData * _Nullable data, NSError * _Nullable error) {
             if (!error && data.length) {
                 HostDLNADescriptionParser *parser = [HostDLNADescriptionParser new];
                 HostDLNADevice *device = [parser parseData:data locationURL:loc];
@@ -248,6 +305,8 @@ static NSString * _Nullable HostDLNAExtractTag(NSString *xml, NSString *tagName)
             }
             dispatch_group_leave(group);
         }];
+        NSURLSession *boundedSession = [NSURLSession sessionWithConfiguration:cfg delegate:fetcher delegateQueue:nil];
+        NSURLSessionDataTask *task = [boundedSession dataTaskWithURL:loc];
         [task resume];
     }
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{

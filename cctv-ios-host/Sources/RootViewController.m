@@ -1508,6 +1508,9 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
 - (void)showPlaybackFailureOverlayWithMessage:(NSString *)message {
     self.playbackFailureLabel.text = message.length ? message : @"当前频道暂不可播";
     self.playbackFailureRetryBtn.backgroundColor = HostAccentFill();
+    if (self.playbackFailureOverlay && self.playbackFailureOverlay.superview != self.playerBox) {
+        [self.playerBox addSubview:self.playbackFailureOverlay];
+    }
     self.playbackFailureOverlay.frame = self.playerBox.bounds;
     self.playbackFailureOverlay.hidden = NO;
     [self.playerBox bringSubviewToFront:self.playbackFailureOverlay];

@@ -1388,6 +1388,11 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 }
 
 - (void)trimOffscreenSlotsForMemoryPressure {
+    if (!NSThread.isMainThread) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf trimOffscreenSlotsForMemoryPressure]; });
+        return;
+    }
     for (NSNumber *key in self.playerPool.allKeys.copy) {
         if (key.integerValue == self.activeIndex) continue;
         ShortDramaPlayerSlot *evicted = self.playerPool[key];

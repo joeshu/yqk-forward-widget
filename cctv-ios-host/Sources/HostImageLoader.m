@@ -81,6 +81,9 @@ static NSUInteger HostImageBitmapCost(UIImage *image);
 @property(nonatomic) NSUInteger diskHitCount;
 @property(atomic) NSUInteger diskEvictionCount;
 @property(atomic) NSUInteger diskTrimmedBytes;
+@property(atomic) NSInteger pendingDiskWrites;
+@property(nonatomic) NSTimeInterval lastDiskTrimAt;
+@property(nonatomic) NSUInteger diskWritesSinceTrim;
 - (void)loadURL:(NSString *)url intoImageView:(UIImageView *)imageView maximumPixelSize:(NSUInteger)maximumPixelSize completion:(nullable HostImageLoadCompletion)completion;
 - (void)startPending;
 - (void)enqueueImageRequestForURL:(NSString *)url cacheKey:(NSString *)cacheKey maximumPixelSize:(NSUInteger)maximumPixelSize view:(UIImageView *)view completion:(nullable HostImageLoadCompletion)completion generation:(NSUInteger)generation;
@@ -514,15 +517,24 @@ static NSUInteger HostImageBitmapCost(UIImage *image) {
         [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
     });
 }
-// T18/PERF-01：写盘（JPEG 编码也在磁盘队列做）+ 写后触发 LRU 清理；epoch 不符直接丢弃。
+// T18/PERF-01：写盘（JPEG 编码也在磁盘队列做）+ 节流触发 LRU 清理；epoch 不符或积压超上限直接丢弃。
 - (void)scheduleDiskWriteForImage:(UIImage *)image cacheKey:(NSString *)cacheKey url:(NSString *)url maximumPixelSize:(NSUInteger)maximumPixelSize diskEpoch:(NSUInteger)diskEpoch {
     NSString *diskPath=[self diskThumbnailPathForCacheKey:cacheKey url:url maximumPixelSize:maximumPixelSize];
     if(!diskPath.length)return;
+    if(self.pendingDiskWrites>=16)return;
+    self.pendingDiskWrites++;
     dispatch_async(self.diskQueue, ^{
+        self.pendingDiskWrites=MAX(0,self.pendingDiskWrites-1);
         if(diskEpoch!=self.diskEpoch)return;
         NSData *jpegData=UIImageJPEGRepresentation(image,0.82);
         if(jpegData.length && jpegData.length<=512*1024)[jpegData writeToFile:diskPath options:NSDataWritingAtomic error:NULL];
-        [self trimDiskCacheOnDiskQueue];
+        self.diskWritesSinceTrim++;
+        NSTimeInterval now=CACurrentMediaTime();
+        if(self.diskWritesSinceTrim>=50 || self.lastDiskTrimAt<=0 || (now-self.lastDiskTrimAt)>=30.0){
+            self.diskWritesSinceTrim=0;
+            self.lastDiskTrimAt=now;
+            [self trimDiskCacheOnDiskQueue];
+        }
     });
 }
 // T18/PERF-01：磁盘 LRU（只在磁盘队列上调用）。删过期（30 天）文件；总量超 128 MiB

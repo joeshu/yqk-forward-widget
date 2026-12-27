@@ -510,6 +510,26 @@ static NSCache<NSString *,NSDictionary *> *ServiceEntryAnalysisCache(void){
     }
     return nil;
 }
+static id ServiceStorePlistSafeValue(id v) {
+    if (!v || v == NSNull.null) return nil;
+    if ([v isKindOfClass:NSString.class] || [v isKindOfClass:NSData.class] || [v isKindOfClass:NSDate.class]) return v;
+    if ([v isKindOfClass:NSNumber.class]) return isfinite([(NSNumber *)v doubleValue]) ? v : nil;
+    if ([v isKindOfClass:NSArray.class]) {
+        NSMutableArray *a = [NSMutableArray arrayWithCapacity:[(NSArray *)v count]];
+        for (id item in (NSArray *)v) { id clean = ServiceStorePlistSafeValue(item); if (clean) [a addObject:clean]; }
+        return a.copy;
+    }
+    if ([v isKindOfClass:NSDictionary.class]) {
+        NSMutableDictionary *d = [NSMutableDictionary dictionaryWithCapacity:[(NSDictionary *)v count]];
+        for (id k in (NSDictionary *)v) {
+            if (![k isKindOfClass:NSString.class]) continue;
+            id clean = ServiceStorePlistSafeValue(((NSDictionary *)v)[k]);
+            if (clean) d[k] = clean;
+        }
+        return d.copy;
+    }
+    return nil;
+}
 + (void)save:(NSDictionary *)service {
     @synchronized(self){
     if(![service isKindOfClass:NSDictionary.class]||!ServiceRelativePath(service[@"id"])||[service[@"id"] pathComponents].count!=1)return;
@@ -530,7 +550,9 @@ static NSCache<NSString *,NSDictionary *> *ServiceEntryAnalysisCache(void){
             mutableService[@"port"]=@(nextPort);
         }
     }
-    [rows addObject:mutableService.copy];
+    NSDictionary *safeService = ServiceStorePlistSafeValue(mutableService);
+    if (![safeService isKindOfClass:NSDictionary.class]) return;
+    [rows addObject:safeService];
     [NSUserDefaults.standardUserDefaults setObject:rows forKey:@"pythonServices"];
 
     }

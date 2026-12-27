@@ -433,6 +433,10 @@
     NSURL *url = sourceURL;
     if (!url) return;
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    if ([@[@"127.0.0.1", @"localhost", @"::1"] containsObject:(url.host.lowercaseString ?: @"")]) {
+        NSString *tok = PyHostControlToken();
+        if (tok.length) [req setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];
+    }
     NSString *playlistUserAgent=[ProfileStore metadata:sourceKey][@"userAgent"];
     if([playlistUserAgent isKindOfClass:NSString.class]&&playlistUserAgent.length<=1024&&[playlistUserAgent rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"\r\n"]].location==NSNotFound)[req setValue:playlistUserAgent forHTTPHeaderField:@"User-Agent"];
     req.timeoutInterval = 12;

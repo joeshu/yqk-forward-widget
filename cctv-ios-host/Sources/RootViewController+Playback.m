@@ -438,7 +438,7 @@
     self.liveStallCount = 0;
     [self updateLiveQualityBadge];
     for (UIView *v in self.playerBox.subviews.copy) {
-        if (v == self.titleLabel || v == self.infoLabel || v == self.spinner || v == self.controlBar || v == self.playerChannelLogo || v == self.playerTopScrim || v == self.playerBottomScrim) continue;
+        if (v == self.titleLabel || v == self.infoLabel || v == self.spinner || v == self.controlBar || v == self.playerChannelLogo || v == self.playerTopScrim || v == self.playerBottomScrim || v == self.playbackFailureOverlay || v == self.hiddenRoutePicker || [v isKindOfClass:MPVolumeView.class]) continue;
         [v removeFromSuperview];
     }
     [self updateLiveScreenAwakeState];
@@ -750,14 +750,15 @@
     else self.avPlayer.automaticallyWaitsToMinimizeStalling=NO;
     self.avPlayer.allowsExternalPlayback=YES;self.avPlayer.usesExternalPlaybackWhileExternalScreenIsActive=YES;self.remotePlaybackWanted=YES;
     self.avLayer=[AVPlayerLayer playerLayerWithPlayer:self.avPlayer];self.avLayer.frame=self.playerBox.bounds;self.avLayer.videoGravity=AVLayerVideoGravityResizeAspect;[self.playerBox.layer insertSublayer:self.avLayer atIndex:0];
-    [item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionInitial|NSKeyValueObservingOptionNew context:kAVItemStatusContext];
-    self.avKeepUpObserved=YES;
-    [item addObserver:self forKeyPath:@"playbackLikelyToKeepUp" options:NSKeyValueObservingOptionNew context:kAVItemStatusContext];
-    self.avLayerObserved=YES;
-    [self.avLayer addObserver:self forKeyPath:@"readyForDisplay" options:NSKeyValueObservingOptionInitial|NSKeyValueObservingOptionNew context:kAVLayerFrameContext];
+    if(AVPictureInPictureController.isPictureInPictureSupported){self.pip=[[AVPictureInPictureController alloc] initWithPlayerLayer:self.avLayer];if(@available(iOS 14.2,*))self.pip.canStartPictureInPictureAutomaticallyFromInline=CCTVBoolPreference(@"autoPiP",NO);}
+    [item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew context:kAVItemStatusContext];self.avKeepUpObserved=YES;
+    [item addObserver:self forKeyPath:@"playbackLikelyToKeepUp" options:NSKeyValueObservingOptionNew context:kAVItemStatusContext];self.avLayerObserved=YES;
+    [self.avLayer addObserver:self forKeyPath:@"readyForDisplay" options:NSKeyValueObservingOptionNew context:kAVLayerFrameContext];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(avItemFailed:) name:AVPlayerItemFailedToPlayToEndTimeNotification object:item];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(avItemStalled:) name:AVPlayerItemPlaybackStalledNotification object:item];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(avItemDidPlayToEnd:) name:AVPlayerItemDidPlayToEndTimeNotification object:item];
+    if(item.status!=AVPlayerItemStatusUnknown){[self observeValueForKeyPath:@"status" ofObject:item change:@{NSKeyValueChangeNewKey:@(item.status)} context:kAVItemStatusContext];if(generation!=self.playbackGeneration||item!=self.avPlayer.currentItem)return;}
+    if(self.avLayer.readyForDisplay)[self observeValueForKeyPath:@"readyForDisplay" ofObject:self.avLayer change:@{NSKeyValueChangeNewKey:@YES} context:kAVLayerFrameContext];
     if(generation!=self.playbackGeneration || item!=self.avPlayer.currentItem)return;[self startRemoteProgressWatchdogForItem:item generation:generation];[self recordStartupStage:@"prepareCall"];
     if(mode==HostStreamStable)[self.avPlayer play];else [self.avPlayer playImmediatelyAtRate:1.0];
     __weak typeof(self) w=self;
@@ -1058,16 +1059,15 @@
 }
 
 - (void)player:(id)player programPubicChanged:(BOOL)isPublic {
-    if (player != self.currentPlayer) return;
-    [self.timeshiftController noteCopyrightChanged:isPublic error:nil];
+    if (![NSThread isMainThread]) { NSUInteger generation=self.playbackGeneration; dispatch_async(dispatch_get_main_queue(), ^{ if(generation!=self.playbackGeneration)return; [self player:player programPubicChanged:isPublic]; }); return; }
+    if (player == self.currentPlayer) [self.timeshiftController noteCopyrightChanged:isPublic error:nil];
 }
-
 - (void)player:(id)player programPubicChanged:(BOOL)isPublic type:(NSUInteger)sourceType error:(NSError *)error {
-    if (player != self.currentPlayer) return;
-    [self.timeshiftController noteCopyrightChanged:isPublic error:error];
+    if (![NSThread isMainThread]) { NSUInteger generation=self.playbackGeneration; dispatch_async(dispatch_get_main_queue(), ^{ if(generation!=self.playbackGeneration)return; [self player:player programPubicChanged:isPublic type:sourceType error:error]; }); return; }
+    if (player == self.currentPlayer) [self.timeshiftController noteCopyrightChanged:isPublic error:error];
 }
-
 - (void)playerPeriodicTimeEvent:(id)player {
+    if (![NSThread isMainThread]) { NSUInteger generation=self.playbackGeneration; dispatch_async(dispatch_get_main_queue(), ^{ if(generation!=self.playbackGeneration)return; [self playerPeriodicTimeEvent:player]; }); return; }
     if (player != self.currentPlayer) return;
     [self.timeshiftController notePeriodicTick];
     NSString *tickRateNote=[self.nativeRateController notePeriodicTickForPlayer:player channelID:self.channelID isPlaying:(self.firstRender && !self.nativeUserPaused) isTimeshifting:self.nativeTimeShiftActive now:CACurrentMediaTime() reconfigFallback:nil];if(tickRateNote.length){[self log:@"%@",tickRateNote];[self updateLiveQualityBadge];}

@@ -129,7 +129,9 @@ static BOOL MediaWebIsOfficialWatchPageURL(NSURL *url) {
     dispatch_group_t group=dispatch_group_create();
     for(NSString *part in [cookie componentsSeparatedByString:@";"]){NSRange equals=[part rangeOfString:@"="];if(equals.location==NSNotFound)continue;
         NSString *name=[[part substringToIndex:equals.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];NSString *value=[part substringFromIndex:equals.location+1];if(!name.length||[name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location!=NSNotFound||[value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location!=NSNotFound)continue;
-        NSHTTPCookie *item=[NSHTTPCookie cookieWithProperties:@{NSHTTPCookieName:name,NSHTTPCookieValue:value,NSHTTPCookieDomain:url.host,NSHTTPCookiePath:@"/"}];
+        NSMutableDictionary *cookieProps=[@{NSHTTPCookieName:name,NSHTTPCookieValue:value,NSHTTPCookieDomain:url.host,NSHTTPCookiePath:@"/"} mutableCopy];
+        if([url.scheme.lowercaseString isEqualToString:@"https"])cookieProps[NSHTTPCookieSecure]=@"TRUE";
+        NSHTTPCookie *item=[NSHTTPCookie cookieWithProperties:cookieProps];
         if(item){dispatch_group_enter(group);[self.web.configuration.websiteDataStore.httpCookieStore setCookie:item completionHandler:^{dispatch_group_leave(group);}];}}
     dispatch_group_notify(group,dispatch_get_main_queue(),^{if(completion)completion();});
 }
@@ -199,7 +201,15 @@ static BOOL MediaWebIsOfficialWatchPageURL(NSURL *url) {
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {if(object==self.web){if([keyPath isEqualToString:@"estimatedProgress"]){float p=(float)self.web.estimatedProgress;self.webProgressView.hidden=(p>=1.0f);[self.webProgressView setProgress:MAX(0.12f,p) animated:YES];return;}if([keyPath isEqualToString:@"title"]){NSString *t=[self.web.title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if(t.length&&!self.title.length)self.title=t;return;}}[super observeValueForKeyPath:keyPath ofObject:object change:change context:context];}
 - (void)dealloc {[self removeWebKVOIfNeeded];self.web.navigationDelegate=nil;[self.web stopLoading];}
 - (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
-    NSURL *url=action.request.URL;NSString *scheme=url.scheme.lowercaseString?:@"";BOOL allowed=[@[@"http",@"https",@"about"] containsObject:scheme];if(self.configurationPage&&(action.targetFrame.isMainFrame||!action.targetFrame)){NSURL *base=self.resultURL;allowed=allowed&&base&&[url.scheme.lowercaseString isEqual:base.scheme.lowercaseString]&&[url.host.lowercaseString isEqual:base.host.lowercaseString]&&[(url.port?:@0) isEqual:(base.port?:@0)];if(!allowed)self.navigationItem.prompt=@"此操作需要离开源配置页，当前未打开";}
+    NSURL *url=action.request.URL;NSString *scheme=url.scheme.lowercaseString?:@"";BOOL allowed=[@[@"http",@"https",@"about"] containsObject:scheme];
+    if(allowed && !self.configurationPage && ![@"about" isEqualToString:scheme]){
+        NSString *targetHost=url.host.lowercaseString?:@"";
+        NSString *originHost=self.resultURL.host.lowercaseString?:@"";
+        BOOL targetLoopback=[targetHost isEqualToString:@"localhost"]||[targetHost isEqualToString:@"::1"]||[targetHost isEqualToString:@"[::1]"]||[targetHost hasPrefix:@"127."]||[targetHost hasPrefix:@"169.254."]||[targetHost hasPrefix:@"0."];
+        BOOL originLoopback=[originHost isEqualToString:@"localhost"]||[originHost isEqualToString:@"::1"]||[originHost isEqualToString:@"[::1]"]||[originHost hasPrefix:@"127."];
+        if(targetLoopback && !originLoopback)allowed=NO;
+    }
+    if(self.configurationPage&&(action.targetFrame.isMainFrame||!action.targetFrame)){NSURL *base=self.resultURL;allowed=allowed&&base&&[url.scheme.lowercaseString isEqual:base.scheme.lowercaseString]&&[url.host.lowercaseString isEqual:base.host.lowercaseString]&&[(url.port?:@0) isEqual:(base.port?:@0)];if(!allowed)self.navigationItem.prompt=@"此操作需要离开源配置页，当前未打开";}
     decisionHandler(allowed?WKNavigationActionPolicyAllow:WKNavigationActionPolicyCancel);
     if(allowed && !action.targetFrame)[webView loadRequest:action.request];
 }

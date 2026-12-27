@@ -57,7 +57,7 @@
     self.db = handle;
     sqlite3_busy_timeout(self.db, 2000);
     [self execSQL:"PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;"];
-    [self execSQL:
+    if (![self execSQL:
         "CREATE TABLE IF NOT EXISTS channels ("
         "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
         "  source_id TEXT NOT NULL,"
@@ -84,7 +84,11 @@
         "  end_ts REAL NOT NULL"
         ");"
         "CREATE INDEX IF NOT EXISTS idx_epg_channel_time ON epg_programs(channel_key, start_ts, end_ts);"
-    ];
+    ]) {
+        sqlite3_close(self.db);
+        self.db = NULL;
+        return NO;
+    }
     return YES;
 }
 
@@ -95,15 +99,16 @@
     dispatch_sync(self.dbQueue, ^{
         if (![self openIfNeededLocked]) return;
         if (![self execSQL:"BEGIN IMMEDIATE;"]) return;
+        BOOL stepOK = NO;
         sqlite3_stmt *delStmt = NULL;
         if (sqlite3_prepare_v2(self.db, "DELETE FROM channels WHERE source_id = ?;", -1, &delStmt, NULL) == SQLITE_OK) {
             sqlite3_bind_text(delStmt, 1, src.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_step(delStmt);
+            stepOK = (sqlite3_step(delStmt) == SQLITE_DONE);
             sqlite3_finalize(delStmt);
         }
         sqlite3_stmt *insStmt = NULL;
         const char *insSQL = "INSERT INTO channels(source_id, name, group_name, url, logo, tvg_id) VALUES(?, ?, ?, ?, ?, ?);";
-        if (sqlite3_prepare_v2(self.db, insSQL, -1, &insStmt, NULL) == SQLITE_OK) {
+        if (stepOK && sqlite3_prepare_v2(self.db, insSQL, -1, &insStmt, NULL) == SQLITE_OK) {
             for (NSDictionary *ch in snapshot) {
                 if (![ch isKindOfClass:NSDictionary.class]) continue;
                 NSString *name = [ch[@"name"] isKindOfClass:NSString.class] ? ch[@"name"] : @"";
@@ -120,11 +125,19 @@
                 sqlite3_bind_text(insStmt, 4, url.UTF8String, -1, SQLITE_TRANSIENT);
                 sqlite3_bind_text(insStmt, 5, logo.UTF8String, -1, SQLITE_TRANSIENT);
                 sqlite3_bind_text(insStmt, 6, tvgId.UTF8String, -1, SQLITE_TRANSIENT);
-                sqlite3_step(insStmt);
+                if (sqlite3_step(insStmt) != SQLITE_DONE) {
+                    stepOK = NO;
+                    break;
+                }
             }
             sqlite3_finalize(insStmt);
-            ok = [self execSQL:"COMMIT;"];
         } else {
+            stepOK = NO;
+        }
+        if (stepOK) {
+            ok = [self execSQL:"COMMIT;"];
+        }
+        if (!ok) {
             [self execSQL:"ROLLBACK;"];
         }
     });
@@ -199,30 +212,43 @@
     dispatch_sync(self.dbQueue, ^{
         if (![self openIfNeededLocked]) return;
         if (![self execSQL:"BEGIN IMMEDIATE;"]) return;
+        BOOL stepOK = NO;
         sqlite3_stmt *delStmt = NULL;
         if (sqlite3_prepare_v2(self.db, "DELETE FROM epg_programs WHERE channel_key = ?;", -1, &delStmt, NULL) == SQLITE_OK) {
             sqlite3_bind_text(delStmt, 1, channelKey.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_step(delStmt);
+            stepOK = (sqlite3_step(delStmt) == SQLITE_DONE);
             sqlite3_finalize(delStmt);
         }
         sqlite3_stmt *insStmt = NULL;
-        if (sqlite3_prepare_v2(self.db, "INSERT INTO epg_programs(channel_key, title, start_ts, end_ts) VALUES(?, ?, ?, ?);", -1, &insStmt, NULL) == SQLITE_OK) {
-            for (NSDictionary *prog in snapshot) {
+        if (stepOK && sqlite3_prepare_v2(self.db, "INSERT INTO epg_programs(channel_key, title, start_ts, end_ts) VALUES(?, ?, ?, ?);", -1, &insStmt, NULL) == SQLITE_OK) {
+            for (id rawProg in snapshot) {
+                if (![rawProg isKindOfClass:NSDictionary.class]) continue;
+                NSDictionary *prog = (NSDictionary *)rawProg;
                 NSString *title = [prog[@"title"] isKindOfClass:NSString.class] ? prog[@"title"] : @"";
-                double startTs = [prog[@"start"] doubleValue];
-                double endTs = [prog[@"end"] doubleValue];
-                if (!title.length || endTs <= startTs) continue;
+                id rawStart = prog[@"start"], rawEnd = prog[@"end"];
+                if (![rawStart respondsToSelector:@selector(doubleValue)] || ![rawEnd respondsToSelector:@selector(doubleValue)]) continue;
+                double startTs = [rawStart doubleValue];
+                double endTs = [rawEnd doubleValue];
+                if (!title.length || !isfinite(startTs) || !isfinite(endTs) || endTs <= startTs) continue;
                 sqlite3_reset(insStmt);
                 sqlite3_clear_bindings(insStmt);
                 sqlite3_bind_text(insStmt, 1, channelKey.UTF8String, -1, SQLITE_TRANSIENT);
                 sqlite3_bind_text(insStmt, 2, title.UTF8String, -1, SQLITE_TRANSIENT);
                 sqlite3_bind_double(insStmt, 3, startTs);
                 sqlite3_bind_double(insStmt, 4, endTs);
-                sqlite3_step(insStmt);
+                if (sqlite3_step(insStmt) != SQLITE_DONE) {
+                    stepOK = NO;
+                    break;
+                }
             }
             sqlite3_finalize(insStmt);
-            ok = [self execSQL:"COMMIT;"];
         } else {
+            stepOK = NO;
+        }
+        if (stepOK) {
+            ok = [self execSQL:"COMMIT;"];
+        }
+        if (!ok) {
             [self execSQL:"ROLLBACK;"];
         }
     });

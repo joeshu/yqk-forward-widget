@@ -742,8 +742,10 @@ static void TVBoxNotifyAdaptationMonitorCatalog(NSString *name, NSString *source
                 if(relExt.length&&normalizedEntries[relExt]){
                     NSString *inlineText=[[NSString alloc] initWithData:normalizedEntries[relExt] encoding:NSUTF8StringEncoding];
                     if(inlineText.length&&inlineText.length<=65536)mSite[@"ext"]=inlineText;
+                }else if(!extStr.length&&jarClassConfigs[sApi.lowercaseString]){
+                    mSite[@"ext"]=jarClassConfigs[sApi.lowercaseString];
                 }
-            }else if((!sExt||sExt==NSNull.null||(![sExt isKindOfClass:NSDictionary.class]&&![sExt isKindOfClass:NSArray.class]&&![(NSString *)sExt length]))&&jarClassConfigs[sApi.lowercaseString]){
+            }else if((!sExt||sExt==NSNull.null)&&jarClassConfigs[sApi.lowercaseString]){
                 mSite[@"ext"]=jarClassConfigs[sApi.lowercaseString];
             }
             [enrichedSites addObject:mSite];
@@ -763,9 +765,9 @@ static void TVBoxNotifyAdaptationMonitorCatalog(NSString *name, NSString *source
         }
     }
 
-    NSData *mergedData=[NSJSONSerialization dataWithJSONObject:mergedJSON options:0 error:NULL]?:mainSanitizedData;
+    NSData *mergedData=[NSJSONSerialization isValidJSONObject:mergedJSON]?([NSJSONSerialization dataWithJSONObject:mergedJSON options:0 error:NULL]?:mainSanitizedData):mainSanitizedData;
     NSMutableDictionary *catalog=[[self parseData:mergedData sourceURL:effectiveOrigin error:error] mutableCopy];
-    if(!catalog)return nil;
+    if(!catalog){[NSFileManager.defaultManager removeItemAtPath:bundleDir error:NULL];return nil;}
     catalog[@"id"]=catalogID;
     NSData *manifestData=normalizedEntries[@"source-manifest.json"];
     id manifest=manifestData.length?[NSJSONSerialization JSONObjectWithData:manifestData options:0 error:NULL]:nil;
@@ -1295,6 +1297,22 @@ static NSArray<NSDictionary *> *gCachedCatalogs = nil;
     NSData *data=[NSJSONSerialization dataWithJSONObject:rules options:0 error:NULL];
     return data.length?[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]:nil;
 }
+static id TVBoxPlistSafeValue(id value) {
+    if(!value||value==NSNull.null)return nil;
+    if([value isKindOfClass:NSString.class]||[value isKindOfClass:NSData.class]||[value isKindOfClass:NSDate.class])return value;
+    if([value isKindOfClass:NSNumber.class])return isfinite([(NSNumber *)value doubleValue])?value:nil;
+    if([value isKindOfClass:NSArray.class]){
+        NSMutableArray *out=[NSMutableArray arrayWithCapacity:[(NSArray *)value count]];
+        for(id item in (NSArray *)value){id clean=TVBoxPlistSafeValue(item);if(clean)[out addObject:clean];}
+        return out.copy;
+    }
+    if([value isKindOfClass:NSDictionary.class]){
+        NSMutableDictionary *out=[NSMutableDictionary dictionaryWithCapacity:[(NSDictionary *)value count]];
+        for(id k in (NSDictionary *)value){if(![k isKindOfClass:NSString.class])continue;id clean=TVBoxPlistSafeValue(((NSDictionary *)value)[k]);if(clean)out[k]=clean;}
+        return out.copy;
+    }
+    return nil;
+}
 + (void)saveCatalog:(NSDictionary *)catalog {
     if(![catalog isKindOfClass:NSDictionary.class]||![catalog[@"id"] isKindOfClass:NSString.class]||![catalog[@"id"] length])return;
     NSString *identifier=[catalog[@"id"] isKindOfClass:NSString.class]?catalog[@"id"]:@"";
@@ -1307,14 +1325,25 @@ static NSArray<NSDictionary *> *gCachedCatalogs = nil;
     NSMutableDictionary *storedCatalog=[catalog mutableCopy];
     if(sourceData.length){if(sidecarSaved)[storedCatalog removeObjectForKey:@"_sourceConfigData"];else storedCatalog[@"_sourceConfigData"]=sourceData;}
     else [storedCatalog removeObjectForKey:@"_sourceConfigData"];
+    NSDictionary *safeCatalog=TVBoxPlistSafeValue(storedCatalog);
+    if(![safeCatalog isKindOfClass:NSDictionary.class])return;
+    NSMutableArray<NSString *> *evictedIDs=[NSMutableArray array];
     @synchronized(self){
     NSMutableArray *rows=[[self catalogs] mutableCopy];
-    for(NSUInteger i=0;i<rows.count;i++) if([rows[i][@"id"] isEqual:identifier]) { NSMutableDictionary *merged=[rows[i] mutableCopy]; [merged addEntriesFromDictionary:storedCatalog]; rows[i]=merged; [NSUserDefaults.standardUserDefaults setObject:rows forKey:@"tvboxCatalogs"]; [self invalidateCatalogsCache]; return; }
-    [rows addObject:storedCatalog];
+    for(NSUInteger i=0;i<rows.count;i++) if([rows[i][@"id"] isEqual:identifier]) { NSMutableDictionary *merged=[rows[i] mutableCopy]; [merged addEntriesFromDictionary:safeCatalog]; id safeMerged=TVBoxPlistSafeValue(merged); if([safeMerged isKindOfClass:NSDictionary.class])rows[i]=safeMerged; [NSUserDefaults.standardUserDefaults setObject:rows forKey:@"tvboxCatalogs"]; [self invalidateCatalogsCache]; return; }
+    [rows addObject:safeCatalog];
     // 有界：最多保留 64 个目录，按 updatedAt 丢弃最旧（无时间戳的视为最旧）。
-    while(rows.count>64){NSUInteger oldest=0;for(NSUInteger i=1;i<rows.count;i++)if([rows[i][@"updatedAt"] doubleValue]<[rows[oldest][@"updatedAt"] doubleValue])oldest=i;[rows removeObjectAtIndex:oldest];}
+    while(rows.count>64){NSUInteger oldest=0;for(NSUInteger i=1;i<rows.count;i++)if([rows[i][@"updatedAt"] doubleValue]<[rows[oldest][@"updatedAt"] doubleValue])oldest=i;NSString *evictedID=[rows[oldest][@"id"] isKindOfClass:NSString.class]?rows[oldest][@"id"]:nil;if(evictedID.length)[evictedIDs addObject:evictedID];[rows removeObjectAtIndex:oldest];}
     [NSUserDefaults.standardUserDefaults setObject:rows forKey:@"tvboxCatalogs"]; [self invalidateCatalogsCache];
 
+    }
+    for(NSString *evictedID in evictedIDs){
+        if(TVBoxSafeCatalogID(evictedID)){
+            NSString *path=[TVBoxCatalogStorageDirectory() stringByAppendingPathComponent:[evictedID stringByAppendingPathExtension:@"json"]];
+            [NSFileManager.defaultManager removeItemAtPath:path error:NULL];
+            NSString *bundleDir=[TVBoxCatalogBundlesDirectory() stringByAppendingPathComponent:evictedID];
+            [NSFileManager.defaultManager removeItemAtPath:bundleDir error:NULL];
+        }
     }
 }
 + (NSDictionary *)catalogForID:(NSString *)identifier { for(NSDictionary *row in [self catalogs])if([row[@"id"] isEqual:identifier])return row; return nil; }

@@ -1386,6 +1386,9 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
     NSDictionary *telemetrySnapshot = [self.channelTelemetryStore copy] ?: @{};
     NSTimeInterval sampleNow=NSDate.date.timeIntervalSince1970;
     NSUInteger catalogVersion = CCTVCurrentCatalogVersion(self);
+    [self ensureChannelLookupIndexes];
+    NSDictionary<NSString *, NSArray<NSDictionary *> *> *catchupGroupSnapshot = [self.catchupIndexByGroupKey copy] ?: @{};
+    NSDictionary<NSString *, NSArray<NSDictionary *> *> *catchupCanonicalSnapshot = [self.catchupIndexByCanonical copy] ?: @{};
 
     NSUInteger generation = [objc_getAssociatedObject(self, &CCTVCatalogFilterGenerationKey) unsignedIntegerValue] + 1;
     objc_setAssociatedObject(self, &CCTVCatalogFilterGenerationKey, @(generation), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1459,7 +1462,22 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
         }
         if (catchupOnly) {
             base = [base filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *o, NSDictionary *b) {
-                return [owner channelSupportsCatchup:o];
+                if (![o isKindOfClass:NSDictionary.class]) return NO;
+                if (![o[@"remoteURL"] length]) return YES;
+                if ([o[@"catchupSource"] isKindOfClass:NSString.class] && [o[@"catchupSource"] length] > 0 && CCTVCatchupSourceEnabled(o, disabled)) return YES;
+                NSString *groupKey = CCTVRouteGroupKey(o);
+                if (groupKey.length) {
+                    for (NSDictionary *candidate in catchupGroupSnapshot[groupKey]) {
+                        if (CCTVCatchupSourceEnabled(candidate, disabled) && CCTVCatchupIdentityCompatible(o, candidate)) return YES;
+                    }
+                }
+                NSString *canonical = [ProfileStore canonicalStationIDForChannel:o];
+                if (canonical.length) {
+                    for (NSDictionary *candidate in catchupCanonicalSnapshot[canonical]) {
+                        if (CCTVCatchupSourceEnabled(candidate, disabled) && CCTVCatchupIdentityCompatible(o, candidate)) return YES;
+                    }
+                }
+                return NO;
             }]];
         }
         if (hideDead) {

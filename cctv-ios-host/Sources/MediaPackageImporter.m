@@ -260,6 +260,7 @@ static BOOL ExtractZip(NSData *data,NSString *directory,NSError **error){
 
 @implementation MediaPackageImporter
 + (void)migrateLegacyRuntimeMetadata {
+    @synchronized(ServiceStore.class){
     [ServiceStore services]; // Resolve sandbox-relative package paths first.
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
     NSMutableArray *services=[[defaults arrayForKey:@"pythonServices"] mutableCopy];
@@ -294,6 +295,7 @@ static BOOL ExtractZip(NSData *data,NSString *directory,NSError **error){
         services[index]=updatedService;changed=YES;
     }
     if(changed)[defaults setObject:services forKey:@"pythonServices"];
+    }
 }
 
 + (NSDictionary *)inspectDirectory:(NSString *)directory error:(NSError **)error {
@@ -473,7 +475,7 @@ static BOOL ExtractZip(NSData *data,NSString *directory,NSError **error){
     if(result[@"capabilities"]){if(![result[@"capabilities"] isKindOfClass:NSArray.class]){PackageError(error,@"capabilities 必须是字符串数组");return nil;}for(id value in result[@"capabilities"])if(![value isKindOfClass:NSString.class]){PackageError(error,@"capabilities 包含无效类型");return nil;}clean[@"capabilities"]=result[@"capabilities"];}
     else if(weboxSource||hamoSourceV3){clean[@"capabilities"]=@[@"home",@"category",@"search",@"detail",@"play"];}
     if([protocol isEqual:@"idj1"]){NSDictionary *idj=PackageIDJStoredMetadata(result[@"idjManifest"],error);if(!idj)return nil;clean[@"idjManifest"]=idj;clean[@"name"]=idj[@"name"];clean[@"pluginID"]=idj[@"id"];clean[@"pluginVersion"]=idj[@"version"];clean[@"pluginType"]=idj[@"type"];clean[@"adult"]=idj[@"adult"];clean[@"permissions"]=idj[@"permissions"];clean[@"capabilities"]=idj[@"capabilities"];}
-    if([protocol isEqual:@"iplayr-rule"]){NSData *ruleData=ReadBounded([NSURL fileURLWithPath:[root stringByAppendingPathComponent:@"rule.json"]],512*1024,error);id rule=ruleData?[NSJSONSerialization JSONObjectWithData:ruleData options:0 error:NULL]:nil;if(!PackageIPlayrRule(rule,error))return nil;clean[@"capabilities"]=@[@"home",@"category",@"search",@"detail",@"play"];clean[@"name"]=rule[@"title"]?:clean[@"name"]?:@"WeBox iPlayr";}
+    if([protocol isEqual:@"iplayr-rule"]){NSData *ruleData=ReadBounded([NSURL fileURLWithPath:[root stringByAppendingPathComponent:@"rule.json"]],512*1024,error);id rule=ruleData?[NSJSONSerialization JSONObjectWithData:ruleData options:0 error:NULL]:nil;if(!PackageIPlayrRule(rule,error))return nil;clean[@"capabilities"]=@[@"home",@"category",@"search",@"detail",@"play"];NSString *ruleTitle=[rule[@"title"] isKindOfClass:NSString.class]?rule[@"title"]:nil;clean[@"name"]=ruleTitle.length?ruleTitle:(clean[@"name"]?:@"WeBox iPlayr");}
     if(nanoServiceV2){clean[@"name"]=[nanoManifest[@"name"] isKindOfClass:NSString.class]?nanoManifest[@"name"]:clean[@"name"];clean[@"capabilities"]=nanoCapabilities;clean[@"pluginVersion"]=[nanoManifest[@"version"] isKindOfClass:NSString.class]?nanoManifest[@"version"]:@"";clean[@"apiVersion"]=@2;}
     if(verifiedLocalChecksums.count)clean[@"verifiedLocalChecksums"]=verifiedLocalChecksums;
     if([result[@"options"] isKindOfClass:NSDictionary.class] || [result[@"options"] isKindOfClass:NSString.class])clean[@"options"]=result[@"options"];

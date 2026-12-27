@@ -116,7 +116,8 @@ static id MediaMetadataPersistentSafeValue(id value, NSString *key, NSUInteger d
         if(!MediaMetadataKeyIsPublicImage(key?:@"")&&([lower containsString:@"token="]||[lower containsString:@"signature="]||[lower containsString:@"sign="]))return nil;
         return string;
     }
-    if([value isKindOfClass:NSNumber.class]||value==NSNull.null)return value;
+    if([value isKindOfClass:NSNumber.class])return isfinite([(NSNumber *)value doubleValue])?value:nil;
+    if(value==NSNull.null)return value;
     return nil;
 }
 
@@ -138,6 +139,7 @@ static id MediaMetadataPersistentSafeValue(id value, NSString *key, NSUInteger d
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *persistentRecords;
 @property(nonatomic, copy) NSString *persistentPath;
 @property(nonatomic) BOOL persistenceWriteScheduled;
+@property(nonatomic) NSUInteger clearEpoch;
 @property(nonatomic, strong) dispatch_group_t initialLoadGroup;
 -  (void)waitForInitialLoad;
 -  (void)loadPersistentRecordsAsync;
@@ -190,6 +192,8 @@ static id MediaMetadataPersistentSafeValue(id value, NSString *key, NSUInteger d
 }
 - (void)loadPersistentRecords {
     if(!self.persistentPath.length)return;
+    __block NSUInteger loadEpoch=0;
+    dispatch_sync(self.queue, ^{loadEpoch=self.clearEpoch;});
     NSDictionary *attributes=[NSFileManager.defaultManager attributesOfItemAtPath:self.persistentPath error:NULL];
     if([attributes[NSFileSize] unsignedLongLongValue]>MediaMetadataPersistentByteLimit+256*1024){[NSFileManager.defaultManager removeItemAtPath:self.persistentPath error:NULL];return;}
     NSData *data=[NSData dataWithContentsOfFile:self.persistentPath options:NSDataReadingMappedIfSafe error:NULL];
@@ -204,7 +208,7 @@ static id MediaMetadataPersistentSafeValue(id value, NSString *key, NSUInteger d
         id safeResult=MediaMetadataPersistentSafeValue(result,@"",0);
         if(!safeResult)continue;
         NSUInteger savedCost=[record[@"cost"] isKindOfClass:NSNumber.class]?[record[@"cost"] unsignedIntegerValue]:0;
-        NSData *safeData=(savedCost>0&&savedCost<=MediaMetadataCacheSingleEntryLimit&&[safeResult isEqual:result])?nil:[NSJSONSerialization dataWithJSONObject:safeResult options:0 error:NULL];
+        NSData *safeData=(savedCost>0&&savedCost<=MediaMetadataCacheSingleEntryLimit&&[safeResult isEqual:result])?nil:([NSJSONSerialization isValidJSONObject:safeResult]?[NSJSONSerialization dataWithJSONObject:safeResult options:0 error:NULL]:nil);
         NSUInteger resolvedCost=safeData?safeData.length:savedCost;
         if(!resolvedCost||resolvedCost>MediaMetadataCacheSingleEntryLimit)continue;
         [valid addObject:@{@"key":key,@"record":@{@"source_id":sourceID,@"stored_at":@(storedAt),@"operation":operation,@"result":safeResult,@"cost":@(resolvedCost)},@"cost":@(resolvedCost)}];
@@ -212,10 +216,10 @@ static id MediaMetadataPersistentSafeValue(id value, NSString *key, NSUInteger d
     [valid sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){return [(a[@"record"][@"last_access"] ?: a[@"record"][@"stored_at"]) compare:(b[@"record"][@"last_access"] ?: b[@"record"][@"stored_at"])];}];
     NSMutableDictionary *loaded=[NSMutableDictionary dictionary];
     for(NSDictionary *entry in [valid reverseObjectEnumerator]){NSUInteger cost=[entry[@"cost"] unsignedIntegerValue];if(loaded.count>=MediaMetadataPersistentEntryLimit||total+cost>MediaMetadataPersistentByteLimit)continue;loaded[entry[@"key"]]=entry[@"record"];total+=cost;}
-    // T19/PERF-09：发布走协调队列，且只补不存在的 key——加载期间 storeResult 已写入
-    // 的新记录不被磁盘旧值覆盖。
-    dispatch_sync(self.queue, ^{for(NSString *key in loaded)if(!self.persistentRecords[key])self.persistentRecords[key]=loaded[key];});
-    if([root[@"version"] integerValue]!=1||loaded.count!=records.count)[self schedulePersistentWrite];
+    // T19/PERF-09：发布走协调队列，且只补不存在的 key——加载期间若发生 clear/remove 则跳过合并，避免旧盘值回魂。
+    __block BOOL merged=NO;
+    dispatch_sync(self.queue, ^{if(self.clearEpoch!=loadEpoch)return;for(NSString *key in loaded)if(!self.persistentRecords[key])self.persistentRecords[key]=loaded[key];merged=YES;});
+    if(merged&&([root[@"version"] integerValue]!=1||loaded.count!=records.count))[self schedulePersistentWrite];
 }
 - (void)schedulePersistentWrite {
     if(!self.persistentPath.length)return;
@@ -224,7 +228,7 @@ static id MediaMetadataPersistentSafeValue(id value, NSString *key, NSUInteger d
         self.persistenceWriteScheduled=YES;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,120*NSEC_PER_MSEC),self.persistenceQueue,^{
             __block NSDictionary *records=nil;dispatch_sync(self.queue,^{records=[self.persistentRecords copy];});
-            NSDictionary *root=@{@"version":@1,@"records":records?:@{}};NSData *data=[NSJSONSerialization dataWithJSONObject:root options:0 error:NULL];
+            NSDictionary *root=@{@"version":@1,@"records":records?:@{}};NSData *data=[NSJSONSerialization isValidJSONObject:root]?[NSJSONSerialization dataWithJSONObject:root options:0 error:NULL]:nil;
             if(data.length&&data.length<=MediaMetadataPersistentByteLimit+256*1024)[data writeToFile:self.persistentPath options:NSDataWritingAtomic error:NULL];
             self.persistenceWriteScheduled=NO;
         });
@@ -253,7 +257,9 @@ static NSString *MediaSourceSHA256Hex(NSData *data) {
 }
 NSString *MediaSourceConnectionFingerprint(NSDictionary *source) {
     if(![source isKindOfClass:NSDictionary.class])return @"";
-    NSData *data=[NSJSONSerialization dataWithJSONObject:MediaSourceConnectionIdentity(source) options:NSJSONWritingSortedKeys error:NULL];
+    NSDictionary *identity=MediaSourceConnectionIdentity(source);
+    if(![NSJSONSerialization isValidJSONObject:identity])return @"";
+    NSData *data=[NSJSONSerialization dataWithJSONObject:identity options:NSJSONWritingSortedKeys error:NULL];
     return MediaSourceSHA256Hex(data);
 }
 NSUInteger MediaSourceConnectionRevision(NSDictionary *source) {
@@ -274,6 +280,7 @@ NSUInteger MediaSourceConnectionRevision(NSDictionary *source) {
     NSMutableDictionary *identity=[MediaSourceConnectionIdentity(source) mutableCopy];
     identity[@"operation"]=operation?:@"";
     identity[@"arguments"]=cleanArgs;
+    if(![NSJSONSerialization isValidJSONObject:identity])return nil;
     NSData *data=[NSJSONSerialization dataWithJSONObject:identity options:NSJSONWritingSortedKeys error:NULL];
     if(!data.length)return nil;
     return MediaSourceSHA256Hex(data);
@@ -324,7 +331,7 @@ NSUInteger MediaSourceConnectionRevision(NSDictionary *source) {
         return;
     }
     MediaMetadataCacheEntry *entry=[MediaMetadataCacheEntry new];entry.result=result;entry.sourceID=[source[@"id"] isKindOfClass:NSString.class]?source[@"id"]:@"";entry.storedAt=NSDate.date.timeIntervalSince1970;entry.cost=data.length;
-    BOOL persist=[@[@"home",@"category"] containsObject:operation];id persistentResult=persist?MediaMetadataPersistentSafeValue(result,@"",0):nil;NSData *persistentData=persistentResult?([persistentResult isEqual:result]?data:[NSJSONSerialization dataWithJSONObject:persistentResult options:0 error:NULL]):nil;persist=persist&&persistentData.length&&persistentData.length<=MediaMetadataCacheSingleEntryLimit;
+    BOOL persist=[@[@"home",@"category"] containsObject:operation];id persistentResult=persist?MediaMetadataPersistentSafeValue(result,@"",0):nil;NSData *persistentData=persistentResult?([persistentResult isEqual:result]?data:([NSJSONSerialization isValidJSONObject:persistentResult]?[NSJSONSerialization dataWithJSONObject:persistentResult options:0 error:NULL]:nil)):nil;persist=persist&&persistentData.length&&persistentData.length<=MediaMetadataCacheSingleEntryLimit;
     __block BOOL persistenceChanged=NO;
     dispatch_sync(self.queue, ^{
         [self.entries setObject:entry forKey:key cost:entry.cost];self.order[key]=@(entry.storedAt);
@@ -359,6 +366,7 @@ NSUInteger MediaSourceConnectionRevision(NSDictionary *source) {
     if(!key.length)return;
     __block BOOL removedPersistent=NO;
     dispatch_sync(self.queue, ^{
+        self.clearEpoch++;
         [self.entries removeObjectForKey:key];
         [self.order removeObjectForKey:key];
         if(self.persistentRecords[key]){
@@ -371,18 +379,18 @@ NSUInteger MediaSourceConnectionRevision(NSDictionary *source) {
 - (void)removeResultsForSourceID:(NSString *)sourceID {
     [self waitForInitialLoad];
     if(!sourceID.length)return;
-    dispatch_sync(self.queue, ^{for(NSString *key in self.order.allKeys.copy){MediaMetadataCacheEntry *entry=[self.entries objectForKey:key];if(!entry||[entry.sourceID isEqual:sourceID]){[self.entries removeObjectForKey:key];[self.order removeObjectForKey:key];}}for(NSString *key in self.persistentRecords.allKeys.copy)if([self.persistentRecords[key][@"source_id"] isEqual:sourceID])[self.persistentRecords removeObjectForKey:key];});
+    dispatch_sync(self.queue, ^{self.clearEpoch++;for(NSString *key in self.order.allKeys.copy){MediaMetadataCacheEntry *entry=[self.entries objectForKey:key];if(!entry||[entry.sourceID isEqual:sourceID]){[self.entries removeObjectForKey:key];[self.order removeObjectForKey:key];}}for(NSString *key in self.persistentRecords.allKeys.copy)if([self.persistentRecords[key][@"source_id"] isEqual:sourceID])[self.persistentRecords removeObjectForKey:key];});
     [self schedulePersistentWrite];
 }
 - (NSDictionary<NSString *,NSNumber *> *)summary {
     [self waitForInitialLoad];
     __block NSUInteger bytes=0,count=0;
     dispatch_sync(self.queue, ^{
-        for(NSString *key in self.persistentRecords){NSDictionary *record=self.persistentRecords[key];NSUInteger cost=[record[@"cost"] unsignedIntegerValue];if(!cost){NSData *data=[NSJSONSerialization dataWithJSONObject:record[@"result"] options:0 error:NULL];cost=data.length;}if(cost){count++;bytes+=cost;}}
+        for(NSString *key in self.persistentRecords){NSDictionary *record=self.persistentRecords[key];NSUInteger cost=[record[@"cost"] unsignedIntegerValue];if(!cost&&[NSJSONSerialization isValidJSONObject:record[@"result"]]){NSData *data=[NSJSONSerialization dataWithJSONObject:record[@"result"] options:0 error:NULL];cost=data.length;}if(cost){count++;bytes+=cost;}}
         for(NSString *key in self.order){if(self.persistentRecords[key])continue;MediaMetadataCacheEntry *entry=[self.entries objectForKey:key];if(!entry)continue;count++;bytes+=entry.cost;}
     });
     return @{@"entries":@(count),@"bytes":@(bytes)};
 }
 - (void)evictMemoryCache { dispatch_async(self.queue, ^{[self.entries removeAllObjects];[self.order removeAllObjects];}); }
-- (void)clear { [self waitForInitialLoad]; dispatch_sync(self.queue, ^{[self.entries removeAllObjects];[self.order removeAllObjects];[self.persistentRecords removeAllObjects];});[self schedulePersistentWrite]; }
+- (void)clear { [self waitForInitialLoad]; dispatch_sync(self.queue, ^{self.clearEpoch++;[self.entries removeAllObjects];[self.order removeAllObjects];[self.persistentRecords removeAllObjects];});[self schedulePersistentWrite]; }
 @end

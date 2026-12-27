@@ -5,6 +5,7 @@
 #import "HostRuntimeLifecycleCoordinator.h"
 #import "RuntimeDiagnostics.h"
 #import "PluginLogStore.h"
+#import "ServiceStore.h"
 #import <pthread.h>
 #import <stdlib.h>
 #import <stdio.h>
@@ -367,7 +368,12 @@ static PyObject *pyHostWrite(PyObject *self, PyObject *args) {
         const char *bytes = NULL, *session = NULL; Py_ssize_t length = 0;
         if (!PyArg_ParseTuple(args, "y#|s", &bytes, &length, &session)) return NULL;
         NSString *text = [[NSString alloc] initWithBytes:bytes length:(NSUInteger)length encoding:NSUTF8StringEncoding];
-        if (text) emitLogForIdentifier(session ? [NSString stringWithUTF8String:session] : nil, text);
+        NSString *ident = session ? [NSString stringWithUTF8String:session] : nil;
+        if (text) {
+            Py_BEGIN_ALLOW_THREADS
+            emitLogForIdentifier(ident, text);
+            Py_END_ALLOW_THREADS
+        }
         return PyLong_FromSsize_t(length);
     }
 }
@@ -563,6 +569,19 @@ static PyObject *pyHostFFmpegCall(PyObject *self, PyObject *args) {
             PyErr_SetString(PyExc_ValueError, "FFmpeg probe accepts a local file or HTTP(S) URL");
             return NULL;
         }
+        if (localPath || fileURL) {
+            NSString *rawPath = fileURL ? (components.path ?: @"") : url;
+            NSString *resolved = [[rawPath stringByStandardizingPath] stringByResolvingSymlinksInPath];
+            NSString *servicesRoot = [[ServiceStore.directory stringByStandardizingPath] stringByResolvingSymlinksInPath];
+            NSString *tmpRoot = [[NSTemporaryDirectory() stringByStandardizingPath] stringByResolvingSymlinksInPath];
+            BOOL inServices = servicesRoot.length && ([resolved isEqualToString:servicesRoot] || [resolved hasPrefix:[servicesRoot stringByAppendingString:@"/"]]);
+            BOOL inTmp = tmpRoot.length && ([resolved isEqualToString:tmpRoot] || [resolved hasPrefix:[tmpRoot stringByAppendingString:@"/"]]);
+            if (!resolved.length || !(inServices || inTmp)) {
+                PyErr_SetString(PyExc_PermissionError, "FFmpeg probe local path must stay inside service data or temporary directory");
+                return NULL;
+            }
+            url = resolved;
+        }
         NSNumber *timeoutNumber = [request[@"timeout"] isKindOfClass:NSNumber.class] ? request[@"timeout"] : @12;
         double timeout = timeoutNumber.doubleValue;
         if (!isfinite(timeout) || timeout < 1 || timeout > 30) {
@@ -592,7 +611,9 @@ static PyObject *pyHostFFmpegCall(PyObject *self, PyObject *args) {
         AVDictionary *options = NULL;
         char timeoutText[32];
         snprintf(timeoutText, sizeof(timeoutText), "%lld", (long long)(timeout * 1000000.0));
+        const char *whitelist = (localPath || fileURL) ? "file" : "http,https,tcp,tls,crypto";
         if (av_dict_set(&options, "rw_timeout", timeoutText, 0) < 0
+            || av_dict_set(&options, "protocol_whitelist", whitelist, 0) < 0
             || av_dict_set(&options, "probesize", "2097152", 0) < 0
             || av_dict_set(&options, "analyzeduration", "5000000", 0) < 0
             || av_dict_set(&options, "max_probe_packets", "256", 0) < 0
@@ -652,7 +673,7 @@ static PyMethodDef jsMethod = {"_cctvhost_js_call", pyHostJSCall, METH_VARARGS, 
 static PyMethodDef nodeMethod = {"_cctvhost_node_call", pyHostNodeCall, METH_VARARGS, "Call the Node.js Mobile plugin host."};
 static PyMethodDef ffmpegMethod = {"_cctvhost_ffmpeg_call", pyHostFFmpegCall, METH_VARARGS, "Use the bundled in-process FFmpeg libraries."};
 
-typedef struct { PyObject_HEAD CCCryptorRef cryptor; } PyHostCryptoCTR;
+typedef struct { PyObject_HEAD CCCryptorRef cryptor; pthread_mutex_t lock; BOOL lockReady; } PyHostCryptoCTR;
 static int pyHostCryptoCTRInit(PyHostCryptoCTR *self, PyObject *args, PyObject *kwargs) {
     PyObject *keyObject = NULL, *ivObject = NULL;
     static char *keywords[] = {"key", "iv", NULL};
@@ -665,25 +686,31 @@ static int pyHostCryptoCTRInit(PyHostCryptoCTR *self, PyObject *args, PyObject *
         PyErr_SetString(PyExc_ValueError, "AES_CTR requires a 16-byte AES-128 key and a 16-byte counter block");
         return -1;
     }
+    CCCryptorStatus status = kCCSuccess;
+    Py_BEGIN_ALLOW_THREADS
+    if (self->lockReady) pthread_mutex_lock(&self->lock);
     if (self->cryptor) { CCCryptorRelease(self->cryptor); self->cryptor = NULL; }
-    CCCryptorStatus status = CCCryptorCreateWithMode(kCCEncrypt, kCCModeCTR, kCCAlgorithmAES,
+    status = CCCryptorCreateWithMode(kCCEncrypt, kCCModeCTR, kCCAlgorithmAES,
         ccNoPadding, iv.buf, key.buf, (size_t)key.len, NULL, 0, 0, kCCModeOptionCTR_BE, &self->cryptor);
+    if (status != kCCSuccess) self->cryptor = NULL;
+    if (self->lockReady) pthread_mutex_unlock(&self->lock);
+    Py_END_ALLOW_THREADS
     PyBuffer_Release(&iv); PyBuffer_Release(&key);
     if (status != kCCSuccess) {
-        self->cryptor = NULL;
         PyErr_Format(PyExc_RuntimeError, "CommonCrypto AES-CTR initialization failed (%d)", (int)status);
         return -1;
     }
     return 0;
 }
 static void pyHostCryptoCTRDealloc(PyHostCryptoCTR *self) {
+    if (self->lockReady) pthread_mutex_lock(&self->lock);
     if (self->cryptor) { CCCryptorRelease(self->cryptor); self->cryptor = NULL; }
+    if (self->lockReady) { pthread_mutex_unlock(&self->lock); pthread_mutex_destroy(&self->lock); self->lockReady = NO; }
     Py_TYPE(self)->tp_free((PyObject *)self);
 }
 static PyObject *pyHostCryptoCTRUpdate(PyHostCryptoCTR *self, PyObject *args) {
     PyObject *inputObject = NULL;
     if (!PyArg_ParseTuple(args, "O:update", &inputObject)) return NULL;
-    if (!self->cryptor) { PyErr_SetString(PyExc_RuntimeError, "AES_CTR context is closed"); return NULL; }
     Py_buffer input = {0};
     if (PyObject_GetBuffer(inputObject, &input, PyBUF_SIMPLE) < 0) return NULL;
     PyObject *output = PyBytes_FromStringAndSize(NULL, input.len);
@@ -691,11 +718,23 @@ static PyObject *pyHostCryptoCTRUpdate(PyHostCryptoCTR *self, PyObject *args) {
     size_t inputLength = (size_t)input.len;
     size_t moved = 0;
     CCCryptorStatus status = kCCSuccess;
+    BOOL closed = NO;
     Py_BEGIN_ALLOW_THREADS
-    status = CCCryptorUpdate(self->cryptor, input.buf, inputLength,
-        PyBytes_AS_STRING(output), inputLength, &moved);
+    if (self->lockReady) pthread_mutex_lock(&self->lock);
+    if (!self->cryptor) {
+        closed = YES;
+    } else {
+        status = CCCryptorUpdate(self->cryptor, input.buf, inputLength,
+            PyBytes_AS_STRING(output), inputLength, &moved);
+    }
+    if (self->lockReady) pthread_mutex_unlock(&self->lock);
     Py_END_ALLOW_THREADS
     PyBuffer_Release(&input);
+    if (closed) {
+        Py_DECREF(output);
+        PyErr_SetString(PyExc_RuntimeError, "AES_CTR context is closed");
+        return NULL;
+    }
     if (status != kCCSuccess || moved != inputLength) {
         Py_DECREF(output);
         if (status != kCCSuccess) PyErr_Format(PyExc_RuntimeError, "CommonCrypto AES-CTR update failed (%d)", (int)status);
@@ -705,7 +744,11 @@ static PyObject *pyHostCryptoCTRUpdate(PyHostCryptoCTR *self, PyObject *args) {
     return output;
 }
 static PyObject *pyHostCryptoCTRClose(PyHostCryptoCTR *self, PyObject *Py_UNUSED(ignored)) {
+    Py_BEGIN_ALLOW_THREADS
+    if (self->lockReady) pthread_mutex_lock(&self->lock);
     if (self->cryptor) { CCCryptorRelease(self->cryptor); self->cryptor = NULL; }
+    if (self->lockReady) pthread_mutex_unlock(&self->lock);
+    Py_END_ALLOW_THREADS
     Py_RETURN_NONE;
 }
 static PyMethodDef pyHostCryptoCTRMethods[] = {
@@ -715,7 +758,10 @@ static PyMethodDef pyHostCryptoCTRMethods[] = {
 };
 static PyObject *pyHostCryptoCTRNew(PyTypeObject *type, PyObject *args, PyObject *kwargs) {
     PyHostCryptoCTR *self = (PyHostCryptoCTR *)type->tp_alloc(type, 0);
-    if (self) self->cryptor = NULL;
+    if (self) {
+        self->cryptor = NULL;
+        self->lockReady = (pthread_mutex_init(&self->lock, NULL) == 0);
+    }
     return (PyObject *)self;
 }
 static PyObject *pyHostCryptoAESCBCDecrypt(PyObject *Py_UNUSED(module), PyObject *args) {
@@ -915,9 +961,9 @@ static void *pyThread(void *rawTask) {
         PyObject *idle = idleFunction && serviceID ? PyObject_CallFunctionObjArgs(idleFunction, serviceID, NULL) : NULL;
         BOOL clean = idle && PyObject_IsTrue(idle) > 0;
         Py_XDECREF(idleFunction); Py_XDECREF(serviceID); Py_XDECREF(idle); PyErr_Clear();
+        if (initialize) PyEval_SaveThread(); else PyGILState_Release(gil);
         recordPythonBreadcrumb(task, clean ? @"script_returned_idle" : @"background_work_active");
         taskFinished(task, !clean, failure);
-        if (initialize) PyEval_SaveThread(); else PyGILState_Release(gil);
         return NULL;
     }
 }

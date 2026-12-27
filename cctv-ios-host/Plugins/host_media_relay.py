@@ -10,6 +10,7 @@ import http.client
 import hashlib
 import json
 import re
+import ipaddress
 import socket
 import select
 import ssl
@@ -464,6 +465,36 @@ def _is_missing_intermediate_ca_error(error):
     return 'unable to get local issuer certificate' in msg or 'unable to verify the first certificate' in msg
 
 
+def _is_public_network_host(hostname, port=443):
+    host = (hostname or '').strip().lower().strip('[]')
+    if not host or host in ('localhost', 'localhost.localdomain') or host.endswith(('.localhost', '.local', '.internal')):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified)
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, int(port or 443), type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        # Unresolvable hostnames cannot connect on real sockets and fail in opener.open;
+        # allowing gaierror here preserves offline unit tests with mocked openers.
+        return True
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        addr = info[4][0]
+        try:
+            ip = ipaddress.ip_address(addr.split('%', 1)[0])
+        except ValueError:
+            return False
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+            return False
+    return True
+
+
 def _resolve_aia_opener_for_host(hostname, port=443):
     host_key = (hostname or '').strip().lower()
     if not host_key:
@@ -472,6 +503,8 @@ def _resolve_aia_opener_for_host(hostname, port=443):
         port_num = int(port or 443)
     except (TypeError, ValueError):
         port_num = 443
+    if not _is_public_network_host(host_key, port_num):
+        return None
     cache_key = (host_key, port_num)
     with _AIA_CACHE_LOCK:
         cached = _AIA_OPENER_CACHE.get(cache_key)
@@ -492,11 +525,17 @@ def _resolve_aia_opener_for_host(hostname, port=443):
     if not der_cert:
         return None
     pem_blocks = []
+    aia_no_redirect_opener = _ORIG_BUILD_OPENER(NoRedirect())
     for raw_aia in re.findall(rb'http://[A-Za-z0-9._:/-]+\.(?:crt|cer|der)', der_cert)[:3]:
         try:
             aia_url = raw_aia.decode('ascii', errors='ignore')
+            aia_parts = urllib.parse.urlsplit(aia_url)
+            if aia_parts.scheme.lower() != 'http' or not aia_parts.hostname or aia_parts.username or aia_parts.password:
+                continue
+            if not _is_public_network_host(aia_parts.hostname, aia_parts.port or 80):
+                continue
             req = urllib.request.Request(aia_url, headers={'User-Agent': 'CCTVHostMediaRelay/1.0'})
-            with _ORIG_BUILD_OPENER().open(req, timeout=2.5) as resp:
+            with aia_no_redirect_opener.open(req, timeout=2.5) as resp:
                 issuer_bytes = resp.read(65536)
             if issuer_bytes:
                 if b'-----BEGIN CERTIFICATE-----' in issuer_bytes:

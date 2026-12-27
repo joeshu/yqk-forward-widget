@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from host_media_runtime import MediaRuntime, MediaError, NativeJS, PythonSpider, playback, report_runtime_stage
-from host_media_relay import MediaRelay, safe_error_summary, _is_missing_intermediate_ca_error, _resolve_aia_opener_for_host, _CROSS_ORIGIN_SAFE_HEADERS
+from host_media_relay import MediaRelay, safe_error_summary, _is_missing_intermediate_ca_error, _resolve_aia_opener_for_host, _is_public_network_host, _CROSS_ORIGIN_SAFE_HEADERS
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -114,8 +114,13 @@ class Server(ThreadingHTTPServer):
         self.cenc_sessions = collections.OrderedDict()
         self.host_fetch_token = uuid.uuid4().hex
         self.control_token = os.environ.get('CCTVHOST_CONTROL_TOKEN', '')
+        if not self.control_token:
+            _hsr = sys.modules.get('host_service_runtime')
+            if _hsr is not None:
+                self.control_token = getattr(_hsr, '_host_control_token', '') or ''
         self.slots = threading.BoundedSemaphore(16)
         self.media_slots = threading.BoundedSemaphore(24)
+        self.host_fetch_slots = threading.BoundedSemaphore(4)
         self._host_workers = None
         super().__init__(address, Handler)
         self._host_workers = None
@@ -527,6 +532,9 @@ class Handler(BaseHTTPRequestHandler):
         if not hmac.compare_digest(supplied, self.server.host_fetch_token):
             self.send_host_fetch_response(403, b'', reason='Forbidden')
             return
+        if not self.server.host_fetch_slots.acquire(blocking=False):
+            self.send_host_fetch_response(429, b'too many concurrent host fetch requests', [('Content-Type', 'text/plain; charset=utf-8')], 'Too Many Requests')
+            return
         try:
             length = int(self.headers.get('Content-Length', '0'))
             if not 0 <= length <= 2 * 1024 * 1024:
@@ -541,6 +549,8 @@ class Handler(BaseHTTPRequestHandler):
             parts.port
             if parts.scheme.lower() != 'https' or not parts.hostname or parts.username or parts.password:
                 raise ValueError('host HTTPS fallback only accepts valid HTTPS URLs')
+            if not _is_public_network_host(parts.hostname, parts.port or 443):
+                raise ValueError('host HTTPS target resolves to a non-public or blocked address')
             method = str(payload.get('method') or 'GET').upper()
             if method not in ('GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'):
                 raise ValueError('host HTTPS method is unsupported')
@@ -602,6 +612,8 @@ class Handler(BaseHTTPRequestHandler):
                             break
                         if next_parts.scheme.lower() != 'https' or not next_parts.hostname or next_parts.username or next_parts.password:
                             break
+                        if not _is_public_network_host(next_parts.hostname, next_port):
+                            raise ValueError('host HTTPS redirect resolves to a non-public or blocked address')
                         prev_origin = (prev_parts.scheme.lower(), (prev_parts.hostname or '').lower(), prev_port)
                         next_origin = (next_parts.scheme.lower(), (next_parts.hostname or '').lower(), next_port)
                         if next_origin != prev_origin:
@@ -642,7 +654,7 @@ class Handler(BaseHTTPRequestHandler):
                     prev_stream_flag = getattr(cur_thread, '_host_media_stream_read', False)
                     cur_thread._host_media_stream_read = True
                     try:
-                        max_fetch_bytes = 32 * 1024 * 1024
+                        max_fetch_bytes = 8 * 1024 * 1024
                         if hasattr(response, 'fileno') and hasattr(response, 'fp'):
                             chunks = []
                             total_bytes = 0
@@ -652,13 +664,13 @@ class Handler(BaseHTTPRequestHandler):
                                     break
                                 total_bytes += len(chunk)
                                 if total_bytes > max_fetch_bytes:
-                                    raise ValueError('host HTTPS response exceeds 32 MB')
+                                    raise ValueError('host HTTPS response exceeds 8 MB')
                                 chunks.append(chunk)
                             response_body = b''.join(chunks)
                         else:
                             response_body = response.read(max_fetch_bytes + 1)
                             if len(response_body) > max_fetch_bytes:
-                                raise ValueError('host HTTPS response exceeds 32 MB')
+                                raise ValueError('host HTTPS response exceeds 8 MB')
                     finally:
                         cur_thread._host_media_stream_read = prev_stream_flag
                 response_headers = list(raw_response_headers.raw_items()) if hasattr(raw_response_headers, 'raw_items') else list(raw_response_headers.items())
@@ -670,6 +682,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as error:
             message = safe_error_summary(str(error)).encode('utf-8')[:2048]
             self.send_host_fetch_response(502, message, [('Content-Type', 'text/plain; charset=utf-8')], 'Bad Gateway')
+        finally:
+            self.server.host_fetch_slots.release()
 
     def send_host_fetch_response(self, status, body, headers=(), reason=''):
         status = max(100, min(599, int(status)))
@@ -817,7 +831,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.send_host_fetch_response(405, b'', [('Allow', 'POST')], 'Method Not Allowed')
             return
-        if path.startswith(('/artwork/', '/cenc/', '/media/', '/spider/')):
+        if path.startswith(('/artwork/', '/cenc/', '/media/', '/spider/')) or path == '/proxy' or path.startswith('/proxy/') or path.endswith(('.m3u', '.m3u8')) or path == '/m3u':
             if not self._check_control_token():
                 self.send(403, {'ok': False, 'error': 'forbidden'}, True)
                 return
@@ -854,7 +868,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Connection', self._connection_header(has_content_length=True))
             self.end_headers()
             return
-        # Probes never run source code or resolve a playback ticket.
+        # Probes never run source code or resolve a playback ticket, but still require control token when configured.
+        if not self._check_control_token():
+            self.send(403, {'ok': False, 'error': 'forbidden'}, True)
+            return
         self.send(200, {'ok': not self.server.runtime.stopping.is_set()}, True)
 
     def do_GET(self):
@@ -935,7 +952,10 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self.serve_host_fetch()
                 return
-            if parts.path.startswith(('/artwork/', '/cenc/', '/media/', '/spider/')):
+            if (parts.path.startswith(('/artwork/', '/cenc/', '/media/', '/spider/'))
+                    or parts.path == '/proxy' or parts.path.startswith('/proxy/')
+                    or parts.path in ('/all.m3u', '/all.m3u8', '/m3u')
+                    or (parts.path.startswith('/live/') and parts.path.endswith('.m3u8'))):
                 if not self._check_control_token():
                     self.send(403, {'ok': False, 'error': 'forbidden'})
                     return

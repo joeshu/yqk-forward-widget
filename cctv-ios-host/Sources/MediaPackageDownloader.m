@@ -231,8 +231,13 @@ static BOOL PackageSameCredentialScope(NSURL *origin,NSURL *target) {
 - (NSUInteger)limit {NSString *extension=self.targetURL.pathExtension.lowercaseString;if(self.phase==PackageChecksum||self.phase==PackageConfigChecksum)return 4096;if(self.phase==PackageConfig)return 65536;if([extension isEqual:@"zip"])return 24*1024*1024;if([extension isEqual:@"idjplugin"])return 2*1024*1024;if([extension isEqual:@"json"])return 512*1024;if([@[@"js",@"hjs",@"mjs",@"cjs"] containsObject:extension])return 16*1024*1024;return 8*1024*1024;}
 - (NSString *)stage {return @[@"读取资源校验值",@"下载主脚本 / 资源包",@"检查配套配置校验值",@"下载配套配置"][(NSUInteger)self.phase];}
 - (void)progress:(NSString *)stage {
-    NSTimeInterval now=NSDate.timeIntervalSinceReferenceDate;BOOL stageChanged=![self.lastProgressStage isEqual:stage];if(!stageChanged&&self.lastProgressTime>0&&now-self.lastProgressTime<0.12)return;self.lastProgressTime=now;self.lastProgressStage=[stage copy];
-    void(^callback)(NSString *,int64_t,int64_t)=[self.onProgress copy];int64_t received=self.body.length,expected=self.expectedBytes;
+    void(^callback)(NSString *,int64_t,int64_t)=nil;
+    int64_t received=0,expected=-1;
+    @synchronized(self){
+        if(self.finished)return;
+        NSTimeInterval now=NSDate.timeIntervalSinceReferenceDate;BOOL stageChanged=![self.lastProgressStage isEqual:stage];if(!stageChanged&&self.lastProgressTime>0&&now-self.lastProgressTime<0.12)return;self.lastProgressTime=now;self.lastProgressStage=[stage copy];
+        callback=[self.onProgress copy];received=(int64_t)self.body.length;expected=self.expectedBytes;
+    }
     if(callback)dispatch_async(dispatch_get_main_queue(),^{callback(stage,received,expected);});
 }
 - (void)importURL:(NSURL *)url completion:(void (^)(NSDictionary *,NSError *))completion {

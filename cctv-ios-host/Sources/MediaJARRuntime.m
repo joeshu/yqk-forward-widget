@@ -89,22 +89,36 @@ static void JARThread(void (^work)(void)) {
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completion {
     NSInteger status=[response isKindOfClass:NSHTTPURLResponse.class]?[(NSHTTPURLResponse *)response statusCode]:0;
-    if(status<200||status>=300){self.downloadError=JARError(status,[NSString stringWithFormat:@"JAR 下载返回 HTTP %ld",(long)status]);completion(NSURLSessionResponseCancel);return;}
-    if(response.expectedContentLength>64*1024*1024){self.downloadError=JARError(2,@"JAR 超过 64 MiB 限制");completion(NSURLSessionResponseCancel);return;}
+    if(status<200||status>=300){@synchronized(self){self.downloadError=JARError(status,[NSString stringWithFormat:@"JAR 下载返回 HTTP %ld",(long)status]);}completion(NSURLSessionResponseCancel);return;}
+    if(response.expectedContentLength>64*1024*1024){@synchronized(self){self.downloadError=JARError(2,@"JAR 超过 64 MiB 限制");}completion(NSURLSessionResponseCancel);return;}
     completion(NSURLSessionResponseAllow);
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
-    if(self.bytes.length+data.length>64*1024*1024){self.downloadError=JARError(2,@"JAR 超过 64 MiB 限制");[task cancel];return;}
-    [self.bytes appendData:data];
+    BOOL exceeded=NO;
+    @synchronized(self){
+        if(!self.bytes)return;
+        if(self.bytes.length+data.length>64*1024*1024){self.downloadError=JARError(2,@"JAR 超过 64 MiB 限制");exceeded=YES;}
+        else[self.bytes appendData:data];
+    }
+    if(exceeded)[task cancel];
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
-    if(!self.downloadError)self.downloadError=error;dispatch_semaphore_signal(self.downloaded);
+    dispatch_semaphore_t sema=nil;
+    @synchronized(self){
+        if(!self.downloadError)self.downloadError=error;
+        sema=self.downloaded;
+    }
+    if(sema)dispatch_semaphore_signal(sema);
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completion {
     NSURL *from=task.originalRequest.URL,*to=request.URL;
-    if(![@[@"http",@"https"] containsObject:to.scheme.lowercaseString]||to.user.length||to.password.length||([from.scheme isEqual:@"https"]&&![to.scheme isEqual:@"https"])){completion(nil);return;}
+    NSString *fromScheme=from.scheme.lowercaseString?:@"",*toScheme=to.scheme.lowercaseString?:@"";
+    NSString *toHost=to.host.lowercaseString?:@"";
+    BOOL toPrivate=[toHost isEqualToString:@"localhost"]||[toHost isEqualToString:@"::1"]||[toHost isEqualToString:@"[::1]"]||[toHost hasPrefix:@"127."]||[toHost hasPrefix:@"10."]||[toHost hasPrefix:@"192.168."]||[toHost hasPrefix:@"169.254."]||[toHost hasPrefix:@"0."]||[toHost hasPrefix:@"fc"]||[toHost hasPrefix:@"fd"];
+    if(!toPrivate&&[toHost hasPrefix:@"172."]){NSArray<NSString *> *parts=[toHost componentsSeparatedByString:@"."];if(parts.count==4){NSInteger second=[parts[1] integerValue];if(second>=16&&second<=31)toPrivate=YES;}}
+    if(![@[@"http",@"https"] containsObject:toScheme]||!toHost.length||toPrivate||to.user.length||to.password.length||([fromScheme isEqualToString:@"https"]&&![toScheme isEqualToString:@"https"])){completion(nil);return;}
     NSMutableURLRequest *safe=[request mutableCopy];
-    BOOL same=[from.scheme.lowercaseString isEqual:to.scheme.lowercaseString]&&[from.host.lowercaseString isEqual:to.host.lowercaseString]&&[(from.port?:([from.scheme isEqual:@"https"]?@443:@80)) isEqual:(to.port?:([to.scheme isEqual:@"https"]?@443:@80))];
+    BOOL same=[fromScheme isEqualToString:toScheme]&&[from.host.lowercaseString isEqualToString:toHost]&&[(from.port?:([fromScheme isEqualToString:@"https"]?@443:@80)) isEqual:(to.port?:([toScheme isEqualToString:@"https"]?@443:@80))];
     if(!same)for(NSString *name in safe.allHTTPHeaderFields.allKeys)if(![@[@"user-agent",@"accept"] containsObject:name.lowercaseString])[safe setValue:nil forHTTPHeaderField:name];
     completion(safe);
 }
@@ -166,19 +180,29 @@ static void JARThread(void (^work)(void)) {
             return;
         }
         dispatch_semaphore_t finished=dispatch_semaphore_create(0);
+        __block BOOL bridgeSlotReleased=NO;
+        void (^releaseBridgeSlot)(void)=^{
+            @synchronized(queue){
+                if(!bridgeSlotReleased){
+                    bridgeSlotReleased=YES;
+                    if(activeBridgeCalls>0)activeBridgeCalls--;
+                }
+            }
+        };
         JARThread(^{@autoreleasepool {
             NSError *error=nil;id result=nil;
             @try {result=[self perform:source operation:operation arguments:arguments ticket:ticket error:&error];}
             @catch(NSException *exception){NSLog(@"[CCTVHost] JAR runtime raised %@: %@",exception.name,exception.reason);error=JARError(3,@"JAR 运行时请求失败，请查看诊断日志");}
             @finally {
                 dispatch_async(dispatch_get_main_queue(),^{if(ticket.watchdog){dispatch_source_cancel(ticket.watchdog);ticket.watchdog=nil;}if(!ticket.cancelled&&[ticket claimCompletion]&&completion)completion(result,error);});
-                @synchronized(queue){activeBridgeCalls--;}
+                releaseBridgeSlot();
                 dispatch_semaphore_signal(finished);
             }
         }});
         if(dispatch_semaphore_wait(finished,dispatch_time(DISPATCH_TIME_NOW,(int64_t)(180*NSEC_PER_SEC)))!=0){
             BOOL shouldNotifyTimeout=[ticket claimCompletion];
             [ticket cancel];
+            releaseBridgeSlot();
             if(shouldNotifyTimeout&&completion)dispatch_async(dispatch_get_main_queue(),^{completion(nil,JARError(14,@"JAR 请求执行超过 3 分钟，已超时取消"));});
 
         }
@@ -214,22 +238,32 @@ static void JARThread(void (^work)(void)) {
     NSTimeInterval archiveStarted=NSProcessInfo.processInfo.systemUptime;
     if(!cached){
         NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:url] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:45];
-        for(id name in headers){id value=headers[name];if([name isKindOfClass:NSString.class]&&[value isKindOfClass:NSString.class]&&[name length]<=128&&[value length]<=4096&&[name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location==NSNotFound&&[value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location==NSNotFound&&![name isEqual:@"Host"])[request setValue:value forHTTPHeaderField:name];}
+        for(id name in headers){id value=headers[name];if([name isKindOfClass:NSString.class]&&[value isKindOfClass:NSString.class]&&[name length]<=128&&[value length]<=4096&&[name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location==NSNotFound&&[value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location==NSNotFound&&[name caseInsensitiveCompare:@"Host"]!=NSOrderedSame)[request setValue:value forHTTPHeaderField:name];}
         if(ticket.cancelled){if(error)*error=JARError(NSURLErrorCancelled,@"请求已取消");return nil;}
-        ticket.bytes=[NSMutableData data];ticket.downloaded=dispatch_semaphore_create(0);
+        dispatch_semaphore_t dlSema=dispatch_semaphore_create(0);
+        @synchronized(ticket){ticket.bytes=[NSMutableData data];ticket.downloadError=nil;ticket.downloaded=dlSema;}
         NSURLSessionConfiguration *configuration=NSURLSessionConfiguration.ephemeralSessionConfiguration;configuration.URLCache=nil;configuration.timeoutIntervalForResource=60;
         NSURLSession *session=[NSURLSession sessionWithConfiguration:configuration delegate:ticket delegateQueue:nil];
         @try {
             ticket.download=[session dataTaskWithRequest:request];
-            if(!ticket.cancelled)[ticket.download resume];else{dispatch_semaphore_signal(ticket.downloaded);[ticket.download cancel];}
-            if(dispatch_semaphore_wait(ticket.downloaded,dispatch_time(DISPATCH_TIME_NOW,(int64_t)(65*NSEC_PER_SEC)))!=0){
-                ticket.downloadError=JARError(NSURLErrorTimedOut,@"JAR 下载超时");[ticket.download cancel];
+            if(!ticket.cancelled)[ticket.download resume];else{[ticket.download cancel];dispatch_semaphore_signal(dlSema);}
+            if(dispatch_semaphore_wait(dlSema,dispatch_time(DISPATCH_TIME_NOW,(int64_t)(65*NSEC_PER_SEC)))!=0){
+                @synchronized(ticket){if(!ticket.downloadError)ticket.downloadError=JARError(NSURLErrorTimedOut,@"JAR 下载超时");}
+                [ticket.download cancel];
             }
         } @finally {
             [session invalidateAndCancel];ticket.download=nil;
         }
-        if(ticket.downloadError||ticket.cancelled){if(error)*error=ticket.downloadError?:JARError(NSURLErrorCancelled,@"请求已取消");return nil;}
-        data=ticket.bytes;ticket.bytes=nil;
+        NSError *dlError=nil;
+        NSData *downloadedData=nil;
+        @synchronized(ticket){
+            dlError=ticket.downloadError;
+            downloadedData=[ticket.bytes copy];
+            ticket.bytes=nil;
+            ticket.downloaded=nil;
+        }
+        if(dlError||ticket.cancelled){if(error)*error=dlError?:JARError(NSURLErrorCancelled,@"请求已取消");return nil;}
+        data=downloadedData;
         if(data.length<4||memcmp(data.bytes,"PK\003\004",4)!=0){if(error)*error=JARError(7,@"JAR 下载未返回 ZIP/JAR 文件，可能是登录页或访问限制");return nil;}
         digest=JARHash(data,NO);jar=[root stringByAppendingPathComponent:[digest stringByAppendingString:@".jar"]];
     }
