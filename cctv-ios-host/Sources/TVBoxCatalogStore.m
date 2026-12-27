@@ -991,7 +991,7 @@ static void TVBoxNotifyAdaptationMonitorCatalog(NSString *name, NSString *source
         if ([extObject isKindOfClass:NSDictionary.class] || [extObject isKindOfClass:NSArray.class]) {
             id safeExt=[NSJSONSerialization isValidJSONObject:extObject]?extObject:TVBoxJSONSafeValue(extObject);
             NSData *encoded=[NSJSONSerialization isValidJSONObject:safeExt]?[NSJSONSerialization dataWithJSONObject:safeExt options:0 error:NULL]:nil;
-            if (encoded.length<=65536) ext=[[NSString alloc] initWithData:encoded encoding:NSUTF8StringEncoding]; else ext=nil;
+            if (encoded && encoded.length<=65536) ext=[[NSString alloc] initWithData:encoded encoding:NSUTF8StringEncoding]; else ext=nil;
         }
         // Resolve relative ext paths (e.g. ./js/site.js, ./py/alist.py) against catalog sourceURL
         if (ext.length && TVBoxWebURL(sourceURL) && ([ext hasPrefix:@"./"] || [ext hasPrefix:@"../"])) {

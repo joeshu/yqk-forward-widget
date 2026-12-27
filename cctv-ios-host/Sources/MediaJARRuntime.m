@@ -157,17 +157,17 @@ static void JARThread(void (^work)(void)) {
     static NSOperationQueue *queue;static dispatch_once_t once;
     static NSUInteger activeBridgeCalls;
     dispatch_once(&once,^{queue=[NSOperationQueue new];queue.name=@"CCTVHost JAR requests";queue.maxConcurrentOperationCount=2;});
-    dispatch_source_t watchdog=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
-    ticket.watchdog=watchdog;
-    dispatch_source_set_timer(watchdog,dispatch_time(DISPATCH_TIME_NOW,900*NSEC_PER_SEC),DISPATCH_TIME_FOREVER,NSEC_PER_SEC);
-    __weak MediaJARRequest *weakTicket=ticket;
-    dispatch_source_set_event_handler(watchdog,^{MediaJARRequest *active=weakTicket;if(!active||![active claimCompletion])return;[active cancel];if(completion)completion(nil,JARError(13,@"JAR 首次准备超过 15 分钟，已取消请求；已完成的转换缓存会保留"));});
     NSTimeInterval queuedAt=NSProcessInfo.processInfo.systemUptime;
     BOOL queueFull=NO;
     @synchronized(queue){
         if(queue.operationCount>=4){
             queueFull=YES;
         }else{
+            dispatch_source_t watchdog=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
+            ticket.watchdog=watchdog;
+            dispatch_source_set_timer(watchdog,dispatch_time(DISPATCH_TIME_NOW,900*NSEC_PER_SEC),DISPATCH_TIME_FOREVER,NSEC_PER_SEC);
+            __weak MediaJARRequest *weakTicket=ticket;
+            dispatch_source_set_event_handler(watchdog,^{MediaJARRequest *active=weakTicket;if(!active||![active claimCompletion])return;[active cancel];if(completion)completion(nil,JARError(13,@"JAR 首次准备超过 15 分钟，已取消请求；已完成的转换缓存会保留"));});
             dispatch_resume(watchdog);
             // Cancelled queued requests perform no download, initialization or plugin work.
             [queue addOperationWithBlock:^{
@@ -221,7 +221,7 @@ static void JARThread(void (^work)(void)) {
             }];
         }
     }
-    if(queueFull){dispatch_source_cancel(watchdog);dispatch_resume(watchdog);ticket.watchdog=nil;dispatch_async(dispatch_get_main_queue(),^{if(!ticket.cancelled&&completion)completion(nil,JARError(12,@"JAR 准备队列已满，请稍候重试"));});[ticket releaseRuntimeLease];return ticket;}
+    if(queueFull){dispatch_async(dispatch_get_main_queue(),^{if(!ticket.cancelled&&completion)completion(nil,JARError(12,@"JAR 准备队列已满，请稍候重试"));});[ticket releaseRuntimeLease];return ticket;}
     return ticket;
 }
 + (id)perform:(NSDictionary *)source operation:(NSString *)operation arguments:(NSDictionary *)arguments ticket:(MediaJARRequest *)ticket error:(NSError **)error {
