@@ -2024,6 +2024,7 @@ typedef NS_ENUM(NSInteger, MediaContentMode) { MediaContentModeFeatured, MediaCo
 - (void)recordPreviousSiteForRollback;
 - (void)updateSiteSwitchBannerTitle:(nullable NSString *)title loading:(BOOL)loading showRollback:(BOOL)showRollback;
 - (void)finishSiteSwitchWithFailure:(BOOL)failed;
+- (void)reloadThemeAppearance;
 - (void)rollbackToPreviousSite;
 -  (NSDictionary *)cachedHomeResultForSelectedProvider:(NSString **)providerOut;
 -  (CGFloat)stableTopSafeAreaInset;
