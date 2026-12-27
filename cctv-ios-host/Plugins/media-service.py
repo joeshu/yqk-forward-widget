@@ -677,7 +677,8 @@ class Handler(BaseHTTPRequestHandler):
                 response_headers.append(('X-CCTVHost-Final-URL', url))
                 reason = str(getattr(response, 'reason', '') or '')[:128]
             finally:
-                response.close()
+                if response is not None:
+                    response.close()
             self.send_host_fetch_response(status, response_body, response_headers, reason)
         except Exception as error:
             message = safe_error_summary(str(error)).encode('utf-8')[:2048]
@@ -904,9 +905,18 @@ class Handler(BaseHTTPRequestHandler):
             raise MediaError('RESULT_TOO_LARGE', 'Spider 代理响应超过 8 MB')
         self.send_response(status)
         route_headers = result.get('headers') if isinstance(result.get('headers'), dict) else {}
-        for name, value in route_headers.items():
-            if str(name).lower() not in ('connection', 'content-length', 'transfer-encoding', 'host') and '\r' not in str(name) + str(value) and '\n' not in str(name) + str(value):
-                self.send_header(str(name), str(value))
+        blocked_route_headers = {'connection', 'content-length', 'transfer-encoding', 'host', 'keep-alive',
+                                 'trailer', 'upgrade', 'proxy-authenticate', 'proxy-authorization'}
+        for index, (name, value) in enumerate(route_headers.items()):
+            if index >= 128:
+                break
+            hname, hval = str(name), str(value)
+            if (len(hname) > 128 or len(hval) > 16384 or
+                    not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", hname) or
+                    hname.lower() in blocked_route_headers or
+                    re.search(r'[\x00-\x1f\x7f]', hval)):
+                continue
+            self.send_header(hname, hval)
         if not any(str(name).lower() == 'content-type' for name in route_headers):
             self.send_header('Content-Type', 'application/json; charset=utf-8' if isinstance(result.get('body'), dict) else 'application/octet-stream')
         self.send_header('Content-Length', str(len(body)))
@@ -1042,6 +1052,7 @@ class Handler(BaseHTTPRequestHandler):
                     url = f'http://127.0.0.1:{self.server.server_port}/media/' + self.server.relay.register(
                         url, result['headers'], diagnostic_id=correlation_id or request_id,
                         refresh=refresh,refresh_after=refresh_after,refresh_interval=refresh_interval)
+                url = http_url(url)
                 self.send_response(302)
                 self.send_header('Location', url)
                 self.send_header('Content-Length', '0')

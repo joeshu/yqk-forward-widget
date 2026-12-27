@@ -132,10 +132,23 @@ static const NSUInteger kHostDLNAMaxElementTextLength = 8192;
     [parser parse];
     if (!self.matchedControlURL.length) return nil;
     NSURL *control = [NSURL URLWithString:self.matchedControlURL relativeToURL:locationURL].absoluteURL;
-    if (!control || !control.host.length) return nil;
+    NSString *ctrlScheme = control.scheme.lowercaseString ?: @"";
+    NSString *locScheme = locationURL.scheme.lowercaseString ?: @"";
+    NSNumber *ctrlPort = control.port ?: ([ctrlScheme isEqualToString:@"https"] ? @443 : @80);
+    NSNumber *locPort = locationURL.port ?: ([locScheme isEqualToString:@"https"] ? @443 : @80);
+    if (!control || !control.host.length ||
+        (![ctrlScheme isEqualToString:@"http"] && ![ctrlScheme isEqualToString:@"https"]) ||
+        ![ctrlScheme isEqualToString:locScheme] ||
+        ![control.host.lowercaseString isEqualToString:(locationURL.host.lowercaseString ?: @"")] ||
+        ![ctrlPort isEqualToNumber:locPort]) {
+        return nil;
+    }
     NSString *name = self.friendlyName.length ? self.friendlyName : (locationURL.host ?: @"DLNA 设备");
     NSString *udn = self.udn.length ? self.udn : locationURL.absoluteString;
     NSString *svc = self.matchedServiceType.length ? self.matchedServiceType : kHostDLNAAVTransportType;
+    if ([svc rangeOfString:@"^urn:[A-Za-z0-9._:-]+$" options:NSRegularExpressionSearch].location == NSNotFound) {
+        svc = kHostDLNAAVTransportType;
+    }
     return [[HostDLNADevice alloc] initWithUDN:udn friendlyName:name locationURL:locationURL controlURL:control serviceType:svc];
 }
 
@@ -332,6 +345,9 @@ static const NSUInteger kHostDLNAMaxElementTextLength = 8192;
         return;
     }
     NSString *svc = device.serviceType.length ? device.serviceType : kHostDLNAAVTransportType;
+    if ([svc rangeOfString:@"^urn:[A-Za-z0-9._:-]+$" options:NSRegularExpressionSearch].location == NSNotFound) {
+        svc = kHostDLNAAVTransportType;
+    }
     NSString *envelope = [NSString stringWithFormat:
         @"<?xml version=\"1.0\" encoding=\"utf-8\"?>"
         @"<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
@@ -347,6 +363,10 @@ static const NSUInteger kHostDLNAMaxElementTextLength = 8192;
         NSError *outErr = error;
         if (!outErr && http && (http.statusCode < 200 || http.statusCode >= 300)) {
             outErr = [NSError errorWithDomain:@"HostDLNA" code:http.statusCode userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"DLNA 请求失败 (HTTP %ld)", (long)http.statusCode]}];
+        }
+        if (data.length > kHostDLNAMaxDescriptionBytes) {
+            if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, [NSError errorWithDomain:@"HostDLNA" code:-3 userInfo:@{NSLocalizedDescriptionKey: @"DLNA 响应超过安全大小上限"}]); });
+            return;
         }
         NSString *xml = data.length ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
         if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(xml, outErr); });

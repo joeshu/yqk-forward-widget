@@ -77,7 +77,9 @@ static const NSUInteger MediaPlaybackSniffMaximumBytes=2*1024*1024;
         completionHandler(nil);[self finishWithError:[NSError errorWithDomain:@"MediaPlaybackSniffFetch" code:3 userInfo:@{NSLocalizedDescriptionKey:@"Media page redirect was rejected"}]];return;
     }
     NSMutableURLRequest *safe=[request mutableCopy];
-    safe.allHTTPHeaderFields=MediaPlaybackHeadersScopedToURL(request.allHTTPHeaderFields?:@{},from,to);
+    NSDictionary<NSString *, NSString *> *scopedHeaders = MediaPlaybackHeadersScopedToURL(request.allHTTPHeaderFields?:@{},from,to);
+    for (NSString *existingKey in safe.allHTTPHeaderFields.allKeys) [safe setValue:nil forHTTPHeaderField:existingKey];
+    for (NSString *keptKey in scopedHeaders) [safe setValue:scopedHeaders[keptKey] forHTTPHeaderField:keptKey];
     safe.HTTPShouldHandleCookies=NO;
     completionHandler(safe);
 }

@@ -176,7 +176,10 @@ static NSTimeInterval const JSIdleEvictionSeconds = 120.0;
     NSString *origURL=[record[@"originalURL"] isKindOfClass:NSString.class]?record[@"originalURL"]:@"";
     if(error && self.genericMode && ![self.activeProtocol isEqual:@"idj1"] && self.session && self.hostFetchURL.length && self.hostFetchToken.length && ![record[@"retriedHostFetch"] boolValue] && ![record[@"aborted"] boolValue] && [origURL.lowercaseString hasPrefix:@"https://"]){
         NSURL *bridgeURL=[NSURL URLWithString:self.hostFetchURL];
-        if(bridgeURL){
+        NSURLComponents *bridgeParts=bridgeURL?[NSURLComponents componentsWithURL:bridgeURL resolvingAgainstBaseURL:NO]:nil;
+        NSString *bridgeHost=bridgeParts.host.lowercaseString?:@"";
+        BOOL bridgeLoopback=bridgeParts&&[bridgeParts.scheme.lowercaseString isEqual:@"http"]&&([bridgeHost isEqual:@"127.0.0.1"]||[bridgeHost isEqual:@"localhost"]||[bridgeHost isEqual:@"::1"]||[bridgeHost isEqual:@"[::1]"])&&[bridgeParts.path isEqual:@"/_cctvhost/host-fetch"]&&!bridgeParts.user.length&&!bridgeParts.password.length&&!bridgeParts.query.length&&!bridgeParts.fragment.length;
+        if(bridgeURL&&bridgeLoopback){
             record[@"retriedHostFetch"]=@YES;
             record[@"data"]=[NSMutableData data];
             [record removeObjectForKey:@"response"];

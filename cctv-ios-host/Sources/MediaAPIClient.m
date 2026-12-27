@@ -1886,14 +1886,15 @@ static id MediaJARBridgeNormalize(NSString *operation,NSDictionary *arguments,NS
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
     [self.contextLock lock];MediaAPIRequestContext *context=[self.requestContexts objectForKey:task];NSUInteger redirectCount=context?++context.redirectCount:NSUIntegerMax;[self.contextLock unlock];
     NSURLComponents *to=[NSURLComponents componentsWithURL:request.URL resolvingAgainstBaseURL:NO];
-    BOOL valid=context&&redirectCount<=5&&to.scheme.length&&[@[@"http",@"https"] containsObject:to.scheme.lowercaseString]&&to.host.length&&!to.user.length&&!to.password.length;
+    BOOL downgrade=[response.URL.scheme.lowercaseString isEqual:@"https"]&&[to.scheme.lowercaseString isEqual:@"http"];
+    BOOL valid=context&&!downgrade&&redirectCount<=5&&to.scheme.length&&[@[@"http",@"https"] containsObject:to.scheme.lowercaseString]&&to.host.length&&!to.user.length&&!to.password.length;
     if(valid&&![self sameOrigin:response.URL as:request.URL]){
         NSMutableURLRequest *safe=[request mutableCopy];NSURL *sourceURL=[NSURL URLWithString:MediaTVBoxString(self.tvboxSource[@"api"])];BOOL sameHostUpgrade=!context.parserRequest&&[self sameCredentialScope:sourceURL as:response.URL]&&[self sameCredentialScope:sourceURL as:request.URL]&&[response.URL.scheme.lowercaseString isEqual:@"http"]&&[request.URL.scheme.lowercaseString isEqual:@"https"];
         if(sameHostUpgrade){
             NSDictionary *headers=[self.tvboxSource[@"header"] isKindOfClass:NSDictionary.class]?self.tvboxSource[@"header"]:@{};
             for(id rawName in headers){if(![rawName isKindOfClass:NSString.class])continue;NSString *name=rawName;if(MediaTVBoxHeaderIsSensitive(name)&&[headers[name] isKindOfClass:NSString.class]&&MediaTVBoxHeaderAllowed(name,headers[name]))[safe setValue:headers[name] forHTTPHeaderField:name];}
         }else{
-            for(NSString *name in safe.allHTTPHeaderFields?:@{})if(MediaTVBoxHeaderIsSensitive(name))[safe setValue:nil forHTTPHeaderField:name];
+            for(NSString *name in safe.allHTTPHeaderFields?:@{})if(MediaTVBoxHeaderIsSensitive(name)||[@[@"referer",@"origin"] containsObject:name.lowercaseString])[safe setValue:nil forHTTPHeaderField:name];
         }
         request=safe;
     }

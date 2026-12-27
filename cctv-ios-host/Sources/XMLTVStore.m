@@ -131,7 +131,7 @@ invalid:
         BOOL effectiveForce=force;
         @synchronized(self){
             if(generation!=self.generation||_paused)return;
-            if(cached)self.cache[source]=cached;
+            if(cached){while(self.cache.count>=4&&!self.cache[source]){NSString *oldestKey=nil;double oldestTS=DBL_MAX;for(NSString *k in self.cache){double t=[self.cache[k][@"ts"] doubleValue];if(t<oldestTS){oldestTS=t;oldestKey=k;}}if(!oldestKey)break;[self.cache removeObjectForKey:oldestKey];}self.cache[source]=cached;}
             if([self.forcedSources containsObject:source])effectiveForce=YES;
         }
         NSTimeInterval age=NSDate.date.timeIntervalSince1970-[cached[@"ts"] doubleValue];
@@ -145,7 +145,7 @@ invalid:
                 if(!error&&status>=200&&status<300)rows=[XMLTVStore parseData:data error:&parseError];
                 else if(!parseError)parseError=[NSError errorWithDomain:@"XMLTV" code:status userInfo:@{NSLocalizedDescriptionKey:@"节目单下载失败，保留上次缓存。"}];
                 NSDictionary *entry=rows?@{@"rows":rows,@"ts":@(NSDate.date.timeIntervalSince1970)}:cached;
-                dispatch_async(dispatch_get_main_queue(),^{if(generation!=self.generation)return;if(entry){@synchronized(self){self.cache[source]=entry;}}[self complete:source cache:entry error:parseError];if(rows)dispatch_async(self.diskQueue,^{NSData *encoded=[NSPropertyListSerialization dataWithPropertyList:entry format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];if(encoded.length&&encoded.length<=XMLTVDiskEntryLimit){[encoded writeToFile:path options:NSDataWritingAtomic error:NULL];[self evictDiskCacheLocked];}});});
+                dispatch_async(dispatch_get_main_queue(),^{if(generation!=self.generation)return;if(entry){@synchronized(self){while(self.cache.count>=4&&!self.cache[source]){NSString *oldestKey=nil;double oldestTS=DBL_MAX;for(NSString *k in self.cache){double t=[self.cache[k][@"ts"] doubleValue];if(t<oldestTS){oldestTS=t;oldestKey=k;}}if(!oldestKey)break;[self.cache removeObjectForKey:oldestKey];}self.cache[source]=entry;}}[self complete:source cache:entry error:parseError];if(rows)dispatch_async(self.diskQueue,^{NSData *encoded=[NSPropertyListSerialization dataWithPropertyList:entry format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];if(encoded.length&&encoded.length<=XMLTVDiskEntryLimit){[encoded writeToFile:path options:NSDataWritingAtomic error:NULL];[self evictDiskCacheLocked];}});});
             });
         });
         BOOL shouldResume=NO;

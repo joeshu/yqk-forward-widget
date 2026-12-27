@@ -1259,6 +1259,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
         [self persistSlotProgress:current completed:NO];
         [current.player pause];
+        [current.mpvAdapter pause];
     }
 }
 
@@ -1268,6 +1269,9 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     for (ShortDramaPlayerSlot *slot in self.playerPool.allValues) {
         if (slot.resolveCancel) { slot.resolveCancel(); slot.resolveCancel = nil; }
+        [slot.mpvAdapter.playerView removeFromSuperview];
+        [slot.mpvAdapter destroy];
+        slot.mpvAdapter = nil;
         [slot.player pause];
         [slot.player replaceCurrentItemWithPlayerItem:nil];
     }
@@ -1600,8 +1604,10 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     for (ShortDramaPlayerSlot *slot in self.playerPool.allValues) {
         if (slot.resolveCancel) { slot.resolveCancel(); slot.resolveCancel = nil; }
         slot.state = ShortDramaSlotStateCancelled;
+        [slot.mpvAdapter.playerView removeFromSuperview];
         [slot.mpvAdapter destroy];
         slot.mpvAdapter = nil;
+        [slot.playerLayer removeFromSuperlayer];
         [slot.player pause];
         [slot.player replaceCurrentItemWithPlayerItem:nil];
     }
@@ -1623,6 +1629,10 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     ShortDramaPlayerSlot *old = self.playerPool[@(index)];
     if (old.resolveCancel) { old.resolveCancel(); old.resolveCancel = nil; }
     if (old) {
+        [old.mpvAdapter.playerView removeFromSuperview];
+        [old.mpvAdapter destroy];
+        old.mpvAdapter = nil;
+        [old.playerLayer removeFromSuperlayer];
         [old.player pause];
         [old.player replaceCurrentItemWithPlayerItem:nil];
         [self.playerPool removeObjectForKey:@(index)];
@@ -2039,7 +2049,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         ShortDramaPlayerSlot *slot = self.playerPool[key];
         if (slot.player.currentItem == note.object) {
             ShortDramaFeedCell *cell = (ShortDramaFeedCell *)[self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:key.integerValue inSection:0]];
-            if (!slot.mpvTried && slot.resolvedURL && [MediaPlaybackMPVAdapter isAvailable] && cell) {
+            if (key.integerValue == self.activeIndex && !slot.mpvTried && slot.resolvedURL && [MediaPlaybackMPVAdapter isAvailable] && cell) {
                 slot.mpvTried = YES;
                 [slot.player pause];
                 [slot.playerLayer removeFromSuperlayer];

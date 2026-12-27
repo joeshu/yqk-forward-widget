@@ -135,9 +135,11 @@ static NSInteger const HostRuntimeDefaultIdleSeconds = 600;
 }
 
 - (BOOL)isPlaybackActive {
+    BOOL (^provider)(void) = nil;
     @synchronized(self) {
-        return self.playbackProvider ? self.playbackProvider() : NO;
+        provider = self.playbackProvider;
     }
+    return provider ? provider() : NO;
 }
 
 #pragma mark - Leases

@@ -59,9 +59,21 @@
     // 播放占用判定：回放期间运行时空闲回收绝不触发。在 AppDelegate 注册以避免
     // 撑大已逼近模块行数预算的 RootViewController.m。
     __weak RootViewController *weakVC = vc;
+    __block _Atomic(BOOL) cachedRootPlaybackActive = NO;
     [HostRuntimeLifecycleCoordinator.shared registerPlaybackActiveProvider:^BOOL{
-        RootViewController *w = weakVC;
-        return (w && (w.currentPlayer != nil || w.avPlayer != nil || w.cicadaPlayer != nil || w.remoteAdapter != nil)) || PlaybackCoordinator.shared.currentSession != nil;
+        if (PlaybackCoordinator.shared.currentSession != nil) return YES;
+        if (NSThread.isMainThread) {
+            RootViewController *w = weakVC;
+            BOOL active = (w && (w.currentPlayer != nil || w.avPlayer != nil || w.cicadaPlayer != nil || w.remoteAdapter != nil));
+            cachedRootPlaybackActive = active;
+            return active;
+        }
+        BOOL snapshot = cachedRootPlaybackActive;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            RootViewController *w = weakVC;
+            cachedRootPlaybackActive = (w && (w.currentPlayer != nil || w.avPlayer != nil || w.cicadaPlayer != nil || w.remoteAdapter != nil));
+        });
+        return snapshot;
     }];
     UINavigationController *nav = [[HostNavigationController alloc] initWithRootViewController:vc];
     self.window.rootViewController = nav;

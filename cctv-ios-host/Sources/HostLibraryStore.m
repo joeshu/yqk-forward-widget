@@ -348,21 +348,34 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
 - (BOOL)prepareLocked {
     if (self.db) return YES;
     if (self.openAttempted) return NO;
-    self.openAttempted = YES;
     NSString *dir = self.databasePath.stringByDeletingLastPathComponent;
     if (dir.length) {
         [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
     }
     sqlite3 *handle = NULL;
-    if (sqlite3_open_v2(self.databasePath.UTF8String, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL) != SQLITE_OK) {
+    int rc = sqlite3_open_v2(self.databasePath.UTF8String, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL);
+    if (rc != SQLITE_OK) {
         if (handle) sqlite3_close(handle);
-        NSLog(@"[HostLibraryStore] sqlite open failed, fallback to NSUserDefaults");
+        if (rc != SQLITE_BUSY && rc != SQLITE_LOCKED) {
+            self.openAttempted = YES;
+        }
+        NSLog(@"[HostLibraryStore] sqlite open failed (rc=%d), fallback to NSUserDefaults", rc);
         [self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];
         return NO;
     }
+    self.openAttempted = YES;
     self.db = handle;
     sqlite3_busy_timeout(self.db, 2000);
     [self execLocked:"PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;"];
+    sqlite3_stmt *uv = NULL;
+    int userVersion = 0;
+    if (sqlite3_prepare_v2(self.db, "PRAGMA user_version;", -1, &uv, NULL) == SQLITE_OK) {
+        if (sqlite3_step(uv) == SQLITE_ROW) userVersion = sqlite3_column_int(uv, 0);
+        sqlite3_finalize(uv);
+    }
+    if (userVersion < 1) {
+        [self execLocked:"PRAGMA user_version=1;"];
+    }
     BOOL created = [self execLocked:
         "CREATE TABLE IF NOT EXISTS favorites ("
         "  key TEXT PRIMARY KEY NOT NULL,"

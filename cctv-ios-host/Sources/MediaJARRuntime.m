@@ -82,9 +82,18 @@ static void JARThread(void (^work)(void)) {
     }
 }
 - (void)cancel {
-    self.cancelled=YES;if(self.watchdog){dispatch_source_cancel(self.watchdog);self.watchdog=nil;}[self.download cancel];
+    BOOL shouldDispatchCancel = NO;
+    @synchronized(self){
+        self.cancelled=YES;
+        if(self.watchdog){dispatch_source_cancel(self.watchdog);self.watchdog=nil;}
+        if(self.executing && !objc_getAssociatedObject(self, "cancelDispatched")){
+            objc_setAssociatedObject(self, "cancelDispatched", @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            shouldDispatchCancel = YES;
+        }
+    }
+    [self.download cancel];
     dispatch_semaphore_t dlSema=self.downloaded;if(dlSema)dispatch_semaphore_signal(dlSema);
-    if(self.executing){NSString *requestID=self.requestID;JARThread(^{JARInvoke(@{@"command":@"cancel",@"request":requestID});});}
+    if(shouldDispatchCancel){NSString *requestID=self.requestID;JARThread(^{JARInvoke(@{@"command":@"cancel",@"request":requestID});});}
     [self releaseRuntimeLease];
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completion {

@@ -156,7 +156,7 @@ static NSMutableDictionary<NSString *, NSDictionary *> *HLSRouteProbeCacheStore(
         __weak typeof(self) weakSelf = self;
         dispatch_async(dispatch_get_main_queue(), ^{
             HLSRouteProbe *owner = weakSelf;
-            if ((!owner || !owner.cancelled) && done) done(plain);
+            if (owner && !owner.cancelled && done) done(plain);
         });
     }
 }

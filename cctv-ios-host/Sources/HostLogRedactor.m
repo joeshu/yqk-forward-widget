@@ -30,7 +30,7 @@
         NSArray *patterns=@[
             @"(?im)(\\b(?:authorization|proxy-authorization|cookie|set-cookie)\\s*:\\s*)[^\\r\\n]+",
             @"(?i)(https?://)[^/@\\s]+@",
-            @"(?i)(/(?:live|movie|series)/)[^/?#\\s]+/[^/?#\\s]+/",
+            @"(?i)(/(?:live|movie|series)/)[^/?#\\s]+/[^/?#\\s]+(?:/|$|(?=[?#\\s]))",
             @"(?i)([?&][^=&#\\s]*(?:access[_-]?token|refresh[_-]?token|token|auth|signature|sign|ticket|api[_-]?key|secret|password|passwd|cookie|session|credential)[^=&#\\s]*=)[^&#\\s]*",
             @"(?i)\\b((?:access[_-]?token|refresh[_-]?token|token|auth(?:orization)?|signature|sign|ticket|api[_-]?key|secret|password|passwd|cookie|session(?:id)?|credential)s?)(\\s*[:=]\\s*)(?:\\\"[^\\\"]*\\\"|'[^']*'|[^\\s,;&]+)",
             @"(?i)\\b(Bearer\\s+)[A-Za-z0-9._~+/-]+=*"

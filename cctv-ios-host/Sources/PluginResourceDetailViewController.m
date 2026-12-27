@@ -460,7 +460,10 @@ static NSString *PluginResourceFormattedTimestamp(NSTimeInterval ts) {
     [self.navigationController pushViewController:viewer animated:YES];
 }
 - (void)openOptionsJSONEditor {
-    NSString *identifier=self.service[@"id"]?:@"plugin";
+    NSString *rawIdentifier=[self.service[@"id"] isKindOfClass:NSString.class]?self.service[@"id"]:@"plugin";
+    NSCharacterSet *allowed=[[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"] invertedSet];
+    NSString *identifier=[[rawIdentifier componentsSeparatedByCharactersInSet:allowed] componentsJoinedByString:@"_"];
+    if(!identifier.length||[identifier isEqualToString:@"."]||[identifier isEqualToString:@".."])identifier=@"plugin";
     NSString *optPath=[[ServiceStore directory] stringByAppendingPathComponent:[identifier stringByAppendingString:@"-detail-options.json"]];
     self.tempOptionsPath=optPath;
     id options=[self serviceManifest][@"options"]?:@{};
@@ -523,7 +526,11 @@ static NSString *PluginResourceFormattedTimestamp(NSTimeInterval ts) {
     NSString *configEntry=[[self serviceManifest][@"configEntry"] isKindOfClass:NSString.class]?[self serviceManifest][@"configEntry"]:@"";
     NSString *pkgRoot=[self.service[@"packageRoot"] isKindOfClass:NSString.class]?self.service[@"packageRoot"]:@"";
     if(!configEntry.length||!pkgRoot.length){[self showError:@"此资源未声明配套配置文件路径"];return;}
-    NSString *configPath=[pkgRoot stringByAppendingPathComponent:configEntry];
+    NSString *canonicalRoot = [NSURL fileURLWithPath:pkgRoot].URLByResolvingSymlinksInPath.URLByStandardizingPath.path ?: pkgRoot.stringByStandardizingPath;
+    NSString *rawConfigPath = [canonicalRoot stringByAppendingPathComponent:configEntry];
+    NSString *configPath = [NSURL fileURLWithPath:rawConfigPath].URLByResolvingSymlinksInPath.URLByStandardizingPath.path ?: rawConfigPath.stringByStandardizingPath;
+    NSString *rootPrefix = [canonicalRoot hasSuffix:@"/"] ? canonicalRoot : [canonicalRoot stringByAppendingString:@"/"];
+    if(![configPath hasPrefix:rootPrefix]){[self showError:@"配套配置文件路径超出资源目录"];return;}
     if(![NSFileManager.defaultManager fileExistsAtPath:configPath]){[self showError:@"配套配置文件不存在，请检查资源更新"];return;}
     ServiceCodeViewController *viewer=[ServiceCodeViewController new];
     viewer.path=configPath;

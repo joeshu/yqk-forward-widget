@@ -219,24 +219,31 @@ static NSString *RuntimeDiagnosticsISO8601String(NSDate *date) {
 }
 
 - (void)setEnabled:(BOOL)enabled {
+    NSString *sessionID = nil;
     @synchronized (self) {
         if (_diagnosticModeEnabled == enabled) return;
-        if (!enabled) {
-            [self recordEventSynchronously:@"diagnostics_disabled" category:@"diagnostics" fields:nil];
-            [self writeSessionMarker:@{@"open":@NO, @"session_id":self.sessionID ?: @"unknown", @"last_checkpoint":@"diagnostics_disabled", @"last_checkpoint_at":RuntimeDiagnosticsISO8601String(NSDate.date)}];
+        sessionID = self.sessionID;
+        if (enabled) {
+            _diagnosticModeEnabled = YES;
+            [NSUserDefaults.standardUserDefaults setBool:YES forKey:RuntimeDiagnosticsPreferenceKey];
         }
-        _diagnosticModeEnabled = enabled;
-        [NSUserDefaults.standardUserDefaults setBool:enabled forKey:RuntimeDiagnosticsPreferenceKey];
     }
-    if (enabled) {
-        NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"unknown";
-        NSString *build = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"unknown";
-        NSDictionary *fields = @{
-            @"app_version":version, @"app_build":build, @"ios_version":UIDevice.currentDevice.systemVersion ?: @"unknown"
-        };
-        [self recordEventSynchronously:@"diagnostics_enabled" category:@"diagnostics" fields:fields];
-        [self recordLifecycleCheckpoint:@"diagnostics_session_opened" fields:fields];
+    if (!enabled) {
+        [self recordEventSynchronously:@"diagnostics_disabled" category:@"diagnostics" fields:nil];
+        [self writeSessionMarker:@{@"open":@NO, @"session_id":sessionID ?: @"unknown", @"last_checkpoint":@"diagnostics_disabled", @"last_checkpoint_at":RuntimeDiagnosticsISO8601String(NSDate.date)}];
+        @synchronized (self) {
+            _diagnosticModeEnabled = NO;
+            [NSUserDefaults.standardUserDefaults setBool:NO forKey:RuntimeDiagnosticsPreferenceKey];
+        }
+        return;
     }
+    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"unknown";
+    NSString *build = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"unknown";
+    NSDictionary *fields = @{
+        @"app_version":version, @"app_build":build, @"ios_version":UIDevice.currentDevice.systemVersion ?: @"unknown"
+    };
+    [self recordEventSynchronously:@"diagnostics_enabled" category:@"diagnostics" fields:fields];
+    [self recordLifecycleCheckpoint:@"diagnostics_session_opened" fields:fields];
 }
 
 - (NSDictionary *)readSessionMarker {
@@ -519,9 +526,9 @@ static NSString *RuntimeDiagnosticsISO8601String(NSDate *date) {
     if (!reader) return;
     unsigned long long size = [[NSFileManager.defaultManager attributesOfItemAtPath:self.logPath error:NULL] fileSize];
     unsigned long long offset = size > RuntimeDiagnosticsRetainedBytes ? size - RuntimeDiagnosticsRetainedBytes : 0;
-    [reader seekToFileOffset:offset];
-    NSData *tail = [reader readDataToEndOfFile];
-    [reader closeFile];
+    [reader seekToOffset:offset error:NULL];
+    NSData *tail = [reader readDataToEndOfFileAndReturnError:NULL] ?: [NSData data];
+    [reader closeAndReturnError:NULL];
     NSData *newline = [@"\n" dataUsingEncoding:NSUTF8StringEncoding];
     NSRange boundary = [tail rangeOfData:newline options:0 range:NSMakeRange(0, tail.length)];
     NSData *retained = boundary.location == NSNotFound ? tail : [tail subdataWithRange:NSMakeRange(NSMaxRange(boundary), tail.length - NSMaxRange(boundary))];
@@ -777,8 +784,8 @@ static NSString *RuntimeDiagnosticsISO8601String(NSDate *date) {
             errorCount++;
             if (serviceID.length && ![serviceID isEqualToString:@"unknown"]) [failedServices addObject:serviceID];
         }
-        if ([name isEqualToString:@"image_domain_backoff_entered"]) {
-            NSString *host = [fields[@"host"] isKindOfClass:NSString.class] ? fields[@"host"] : @"";
+        if ([name isEqualToString:@"image_domain_backoff_started"] || [name isEqualToString:@"image_domain_backoff_entered"]) {
+            NSString *host = [fields[@"image_host"] isKindOfClass:NSString.class] ? fields[@"image_host"] : ([fields[@"host"] isKindOfClass:NSString.class] ? fields[@"host"] : @"");
             if (host.length) [backoffHosts addObject:host];
         }
         if ([name isEqualToString:@"plugin_bridge_failed"] || [name isEqualToString:@"media_api_request_failed"] || [name isEqualToString:@"media_detail_failed"] || [name isEqualToString:@"media_home_failed"]) {

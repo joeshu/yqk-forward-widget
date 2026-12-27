@@ -4,6 +4,42 @@
 #import "MediaPlaybackHeaders.h"
 #import "TVBoxCatalogStore.h"
 #import <WebKit/WebKit.h>
+#import <arpa/inet.h>
+static BOOL MediaWebHostIsLoopbackOrPrivate(NSString *rawHost) {
+    NSString *host = [[rawHost ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
+    while ([host hasSuffix:@"."]) host = [host substringToIndex:host.length - 1];
+    if ([host hasPrefix:@"["] && [host hasSuffix:@"]"] && host.length >= 2) {
+        host = [host substringWithRange:NSMakeRange(1, host.length - 2)];
+    }
+    if (!host.length) return NO;
+    if ([host isEqualToString:@"localhost"] || [host isEqualToString:@"localhost.localdomain"] || [host hasSuffix:@".localhost"] || [host hasSuffix:@".local"]) return YES;
+    struct in_addr v4;
+    if (inet_aton(host.UTF8String, &v4) == 1) {
+        uint32_t addr = ntohl(v4.s_addr);
+        uint8_t a = (addr >> 24) & 0xff, b = (addr >> 16) & 0xff;
+        if (a == 0 || a == 127 || a == 10) return YES;
+        if (a == 169 && b == 254) return YES;
+        if (a == 172 && b >= 16 && b <= 31) return YES;
+        if (a == 192 && b == 168) return YES;
+        if (a == 100 && b >= 64 && b <= 127) return YES;
+        return NO;
+    }
+    struct in6_addr v6;
+    if (inet_pton(AF_INET6, host.UTF8String, &v6) == 1) {
+        if (IN6_IS_ADDR_LOOPBACK(&v6) || IN6_IS_ADDR_UNSPECIFIED(&v6) || IN6_IS_ADDR_LINKLOCAL(&v6)) return YES;
+        if (v6.s6_addr[0] == 0xfc || v6.s6_addr[0] == 0xfd) return YES;
+        if (IN6_IS_ADDR_V4MAPPED(&v6)) {
+            uint8_t a = v6.s6_addr[12], b = v6.s6_addr[13];
+            if (a == 0 || a == 127 || a == 10) return YES;
+            if (a == 169 && b == 254) return YES;
+            if (a == 172 && b >= 16 && b <= 31) return YES;
+            if (a == 192 && b == 168) return YES;
+            if (a == 100 && b >= 64 && b <= 127) return YES;
+        }
+        return NO;
+    }
+    return NO;
+}
 static BOOL MediaWebIsOfficialWatchPageURL(NSURL *url) {
     if (![url.scheme.lowercaseString isEqual:@"https"]) return NO;
     NSString *host=url.host.lowercaseString?:@"";
@@ -168,8 +204,8 @@ static BOOL MediaWebIsOfficialWatchPageURL(NSURL *url) {
         MediaWebViewController *owner=weakSelf;if(!owner||owner.didClose||owner.mediaGeneration!=generation)return;
         NSString *raw=[value isKindOfClass:NSString.class]?value:@"";NSURL *url=[NSURL URLWithString:raw];
         NSString *targetHost=url.host.lowercaseString?:@"",*pageHost=owner.web.URL.host.lowercaseString?:@"";
-        BOOL targetLoopback=[targetHost isEqualToString:@"localhost"]||[targetHost isEqualToString:@"::1"]||[targetHost isEqualToString:@"[::1]"]||[targetHost hasPrefix:@"127."]||[targetHost hasPrefix:@"169.254."]||[targetHost hasPrefix:@"0."];
-        BOOL pageLoopback=[pageHost isEqualToString:@"localhost"]||[pageHost isEqualToString:@"::1"]||[pageHost isEqualToString:@"[::1]"]||[pageHost hasPrefix:@"127."];
+        BOOL targetLoopback=MediaWebHostIsLoopbackOrPrivate(targetHost);
+        BOOL pageLoopback=MediaWebHostIsLoopbackOrPrivate(pageHost);
         if(error||raw.length>8192||![@[@"http",@"https"] containsObject:url.scheme.lowercaseString]||!url.host.length||url.user.length||url.password.length||(targetLoopback&&!pageLoopback)||[raw rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location!=NSNotFound){[owner recordMediaEvent:@"web_media_extraction_failed" fields:@{@"failure_stage":error?@"javascript_evaluation":@"no_valid_http_media",@"result_has_media_url":@(raw.length>0),@"error_domain":error.domain?:@"",@"error_code":@(error.code)}];owner.resolvingMedia=NO;owner.nativeButton.enabled=YES;owner.navigationItem.prompt=@"尚未取得可交给原生播放器的地址，请先在网页内开始播放";return;}
         NSURL *originalURL=owner.resultURL;
         NSURL *pageURL=owner.web.URL;
@@ -205,8 +241,8 @@ static BOOL MediaWebIsOfficialWatchPageURL(NSURL *url) {
     if(allowed && !self.configurationPage && ![@"about" isEqualToString:scheme]){
         NSString *targetHost=url.host.lowercaseString?:@"";
         NSString *originHost=self.resultURL.host.lowercaseString?:@"";
-        BOOL targetLoopback=[targetHost isEqualToString:@"localhost"]||[targetHost isEqualToString:@"::1"]||[targetHost isEqualToString:@"[::1]"]||[targetHost hasPrefix:@"127."]||[targetHost hasPrefix:@"169.254."]||[targetHost hasPrefix:@"0."];
-        BOOL originLoopback=[originHost isEqualToString:@"localhost"]||[originHost isEqualToString:@"::1"]||[originHost isEqualToString:@"[::1]"]||[originHost hasPrefix:@"127."];
+        BOOL targetLoopback=MediaWebHostIsLoopbackOrPrivate(targetHost);
+        BOOL originLoopback=MediaWebHostIsLoopbackOrPrivate(originHost);
         if(targetLoopback && !originLoopback)allowed=NO;
     }
     if(self.configurationPage&&(action.targetFrame.isMainFrame||!action.targetFrame)){NSURL *base=self.resultURL;allowed=allowed&&base&&[url.scheme.lowercaseString isEqual:base.scheme.lowercaseString]&&[url.host.lowercaseString isEqual:base.host.lowercaseString]&&[(url.port?:@0) isEqual:(base.port?:@0)];if(!allowed)self.navigationItem.prompt=@"此操作需要离开源配置页，当前未打开";}

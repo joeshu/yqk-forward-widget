@@ -136,11 +136,36 @@ NSNotificationName const LocalMediaStoreDidChangeNotification = @"LocalMediaStor
 - (NSURL *)bookmarksFileURL {
     return [self.directory URLByAppendingPathComponent:@".bookmarks.plist"];
 }
+static NSMutableArray<NSData *> *LocalMediaLoadBookmarksStrict(NSURL *plistURL, BOOL *outCorrupt) {
+    if (outCorrupt) *outCorrupt = NO;
+    if (!plistURL || ![NSFileManager.defaultManager fileExistsAtPath:plistURL.path]) {
+        return [NSMutableArray array];
+    }
+    NSError *readErr = nil;
+    NSData *data = [NSData dataWithContentsOfURL:plistURL options:0 error:&readErr];
+    if (!data.length || readErr) {
+        if (outCorrupt) *outCorrupt = YES;
+        return nil;
+    }
+    NSError *plistErr = nil;
+    id obj = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListMutableContainers format:NULL error:&plistErr];
+    if (plistErr || ![obj isKindOfClass:NSArray.class]) {
+        if (outCorrupt) *outCorrupt = YES;
+        return nil;
+    }
+    return [obj isKindOfClass:NSMutableArray.class] ? obj : [NSMutableArray arrayWithArray:obj];
+}
 - (void)mountExternalURLs:(NSArray<NSURL *> *)urls completion:(void (^)(NSArray<NSURL *> *, NSArray<NSDictionary<NSString *, NSString *> *> *))completion {
     NSArray<NSURL *> *items=[[NSArray alloc] initWithArray:urls copyItems:NO];
     dispatch_async(self.queue,^{
         NSURL *plistURL=[self bookmarksFileURL];
-        NSMutableArray<NSData *> *bookmarks=[NSMutableArray arrayWithContentsOfURL:plistURL]?:[NSMutableArray array];
+        BOOL corrupt=NO;
+        NSMutableArray<NSData *> *bookmarks=LocalMediaLoadBookmarksStrict(plistURL, &corrupt);
+        if(corrupt||!bookmarks){
+            NSArray *failures=@[@{@"fileName":plistURL.lastPathComponent?:@".bookmarks.plist",@"error":@"外部引用书签文件损坏或无法读取，已中止写入以防止数据丢失"}];
+            if(completion)dispatch_async(dispatch_get_main_queue(),^{completion(@[],failures);});
+            return;
+        }
         NSMutableSet<NSString *> *existingPaths=[NSMutableSet set];
         for(NSData *existingData in bookmarks){
             if(![existingData isKindOfClass:NSData.class])continue;
@@ -173,7 +198,12 @@ NSNotificationName const LocalMediaStoreDidChangeNotification = @"LocalMediaStor
     NSURL *target=url.URLByStandardizingPath;
     dispatch_async(self.queue,^{
         NSURL *plistURL=[self bookmarksFileURL];
-        NSMutableArray<NSData *> *bookmarks=[NSMutableArray arrayWithContentsOfURL:plistURL]?:[NSMutableArray array];
+        BOOL corrupt=NO;
+        NSMutableArray<NSData *> *bookmarks=LocalMediaLoadBookmarksStrict(plistURL, &corrupt);
+        if(corrupt||!bookmarks){
+            if(completion)dispatch_async(dispatch_get_main_queue(),^{completion(NO);});
+            return;
+        }
         BOOL removed=NO;
         NSMutableArray<NSData *> *kept=[NSMutableArray array];
         for(NSData *data in bookmarks){

@@ -420,16 +420,15 @@ static const void *kHostPreviewSeqKey = &kHostPreviewSeqKey;
         AVPlayer *player = EnhGetValue(o, @"player");
         AVAsset *asset = player.currentItem.asset;
         if (!asset) { completion(nil); return; }
-        AVAsset *cachedAsset = objc_getAssociatedObject(o, kHostPreviewAssetKey);
         AVAssetImageGenerator *gen = objc_getAssociatedObject(o, kHostPreviewGenKey);
-        if (!gen || cachedAsset != asset) {
+        if (!gen || gen.asset != asset) {
             [gen cancelAllCGImageGeneration];
             gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
             gen.appliesPreferredTrackTransform = YES;
             gen.maximumSize = CGSizeMake(320, 180);
             gen.requestedTimeToleranceBefore = CMTimeMakeWithSeconds(2.0, 600);
             gen.requestedTimeToleranceAfter = CMTimeMakeWithSeconds(2.0, 600);
-            objc_setAssociatedObject(o, kHostPreviewAssetKey, asset, OBJC_ASSOCIATION_ASSIGN);
+            objc_setAssociatedObject(o, kHostPreviewAssetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             objc_setAssociatedObject(o, kHostPreviewGenKey, gen, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         } else {
             [gen cancelAllCGImageGeneration];

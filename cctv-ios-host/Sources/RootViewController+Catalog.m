@@ -11,6 +11,7 @@ static char CCTVCatalogIncrementalRefreshKey;
 static char CCTVCatalogFilterQueueKey;
 static char CCTVCatalogFilterGenerationKey;
 static char CCTVCatalogVersionKey;
+static char CCTVCatalogLastIndexedVersionKey;
 
 static NSUInteger CCTVBumpCatalogVersion(id owner) {
     NSUInteger next = [objc_getAssociatedObject(owner, &CCTVCatalogVersionKey) unsignedIntegerValue] + 1;
@@ -1390,10 +1391,24 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
     NSDictionary<NSString *, NSArray<NSDictionary *> *> *catchupGroupSnapshot = [self.catchupIndexByGroupKey copy] ?: @{};
     NSDictionary<NSString *, NSArray<NSDictionary *> *> *catchupCanonicalSnapshot = [self.catchupIndexByCanonical copy] ?: @{};
 
+    NSMutableSet<NSString *> *matchingOwnersSnapshot = nil;
+    if (activeSource.length) {
+        matchingOwnersSnapshot = [NSMutableSet set];
+        for (NSDictionary *c in allChannelsSnapshot) {
+            for (NSString *subOwner in CCTVStringArrayValue(c[@"subscriptionSources"])) {
+                if (![disabled containsObject:subOwner] && ![matchingOwnersSnapshot containsObject:subOwner] && [self subscriptionOwner:subOwner matchesLiveResourceSource:activeSource]) {
+                    [matchingOwnersSnapshot addObject:subOwner];
+                }
+            }
+        }
+    }
+    NSSet<NSString *> *matchingOwners = [matchingOwnersSnapshot copy];
+
     NSUInteger generation = [objc_getAssociatedObject(self, &CCTVCatalogFilterGenerationKey) unsignedIntegerValue] + 1;
     objc_setAssociatedObject(self, &CCTVCatalogFilterGenerationKey, @(generation), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     NSArray *(^computeFiltered)(RootViewController *owner) = ^NSArray *(RootViewController *owner) {
+        (void)owner;
         NSArray *base=[allChannelsSnapshot filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *c,NSDictionary *bindings){
             BOOL remote=[c[@"remoteURL"] length]>0;
             if(!favoritesOnly && !isFavoritesSegment && !isRecentsSegment && remote!=subscriptionCatalog)return NO;
@@ -1401,7 +1416,7 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
             NSSet *owners=[NSSet setWithArray:CCTVStringArrayValue(c[@"subscriptionSources"])];NSMutableSet *enabled=[owners mutableCopy];[enabled minusSet:disabled];
             if(!enabled.count)return NO;
             if(!activeSource.length)return YES;
-            for(NSString *subOwner in enabled)if([owner subscriptionOwner:subOwner matchesLiveResourceSource:activeSource])return YES;
+            for(NSString *subOwner in enabled)if([matchingOwners containsObject:subOwner])return YES;
             return NO;
         }]];
         if (favoritesOnly) {
@@ -1517,7 +1532,7 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
 
     void (^commitFiltered)(RootViewController *strongOwner, NSArray *sorted) = ^(RootViewController *strongOwner, NSArray *sorted) {
         strongOwner.shownChannels = sorted;
-        if(incremental&&!strongOwner.gridMode&&strongOwner.table.window){
+        if(incremental&&!strongOwner.gridMode&&strongOwner.table.window&&oldShown!=nil&&strongOwner.table.numberOfSections>0&&[strongOwner.table numberOfRowsInSection:0]==(NSInteger)oldShown.count){
             HostListDiff *diff=[HostListDiffHelper diffFromOld:oldShown toNew:sorted identityBlock:^NSString *(NSDictionary *channel){
                 NSString *cid=[channel[@"id"] isKindOfClass:NSString.class]?channel[@"id"]:@"";
                 return cid.length?cid:[NSString stringWithFormat:@"__channel_ptr:%p",channel];
@@ -1549,9 +1564,9 @@ static CGFloat CCTVChannelHeaderHeight(CGFloat width, UIFont *font) {
         filterQueue = dispatch_queue_create("com.cctvhost.catalog.filter", DISPATCH_QUEUE_SERIAL);
         objc_setAssociatedObject(self, &CCTVCatalogFilterQueueKey, filterQueue, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    static NSUInteger sLastIndexedCatalogVersion = 0;
-    if (sLastIndexedCatalogVersion != catalogVersion) {
-        sLastIndexedCatalogVersion = catalogVersion;
+    NSUInteger lastIndexedVersion = [objc_getAssociatedObject(self, &CCTVCatalogLastIndexedVersionKey) unsignedIntegerValue];
+    if (lastIndexedVersion != catalogVersion) {
+        objc_setAssociatedObject(self, &CCTVCatalogLastIndexedVersionKey, @(catalogVersion), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         dispatch_async(filterQueue, ^{
             NSMutableArray<NSDictionary *> *rows = [NSMutableArray arrayWithCapacity:allChannelsSnapshot.count];
             for (NSDictionary *ch in allChannelsSnapshot) {

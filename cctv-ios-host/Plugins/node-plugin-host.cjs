@@ -102,9 +102,16 @@ function createPureJSWebTransport(){
       let stream=incoming
       const enc=String(respHeaders.get('content-encoding')||'').toLowerCase()
       if(method!=='HEAD'&&status!==204&&status!==304){
-        if(enc==='gzip'||enc==='x-gzip')stream=incoming.pipe(zlib.createGunzip())
-        else if(enc==='deflate')stream=incoming.pipe(zlib.createInflate())
-        else if(enc==='br')stream=incoming.pipe(zlib.createBrotliDecompress())
+        const zOpts={maxOutputLength:32*1024*1024}
+        let decoder=null
+        if(enc==='gzip'||enc==='x-gzip')decoder=zlib.createGunzip(zOpts)
+        else if(enc==='deflate')decoder=zlib.createInflate(zOpts)
+        else if(enc==='br')decoder=zlib.createBrotliDecompress(zOpts)
+        if(decoder){
+          incoming.on('error',err=>{try{decoder.destroy(err)}catch{}})
+          decoder.on('error',()=>{try{incoming.destroy()}catch{}})
+          stream=incoming.pipe(decoder)
+        }
       }
       if(reqObj.signal){
         const onStreamAbort=()=>{try{incoming.destroy(makeAbortError());stream.destroy?.(makeAbortError())}catch{}}
@@ -137,6 +144,7 @@ try{delete process.env.CCTVHOST_CONTROL_TOKEN}catch{}
 try{Object.defineProperty(process,'env',{configurable:true,enumerable:true,get(){return scope.getStore()?.env||baseEnvironment},set(value){const owner=scope.getStore();if(owner)owner.env=value;else baseEnvironment=value}})}catch{}
 const original={setTimeout,clearTimeout,setInterval,clearInterval,setImmediate,clearImmediate}
 const infoPath=process.argv[2],token=process.argv[3],allowedRoot=fs.realpathSync(process.argv[4])
+try{if(process.argv.length>3)process.argv[3]=''}catch{}
 const nativeCwd=process.cwd.bind(process)
 process.cwd=()=>scope.getStore()?.cwd||nativeCwd()
 process.chdir=directory=>{const owner=scope.getStore();if(!owner)throw Error('宿主不允许改变 App 的进程工作目录');const resolved=fs.realpathSync(path.resolve(owner.cwd,directory));if(resolved!==owner.data && !resolved.startsWith(owner.data+path.sep))throw Error('插件工作目录超出资源数据目录');owner.cwd=resolved}
@@ -154,29 +162,33 @@ function canonicalCandidate(target){
     try{return path.join(nativeRealpathSync(cur),...suffix)}catch{}
   }
 }
-function fsPath(value){
+function fsPath(value,writable=false){
   const owner=scope.getStore()
   if(!owner)return value
   let raw=value
   if(value instanceof URL && value.protocol==='file:'){raw=require('node:url').fileURLToPath(value)}
   else if(Buffer.isBuffer(value)){raw=value.toString('utf8')}
-  if(typeof raw!=='string')return value
+  else if(ArrayBuffer.isView(value)){raw=Buffer.from(value.buffer,value.byteOffset,value.byteLength).toString('utf8')}
+  if(typeof raw!=='string')throw Error('插件文件路径类型不受支持')
   const resolved=path.isAbsolute(raw)?path.resolve(raw):path.resolve(owner.cwd,raw)
   const canonical=canonicalCandidate(resolved)
-  const roots=[owner.data,owner.root,hostRuntimeDir]
+  const roots=writable?[owner.data]:[owner.data,owner.root,hostRuntimeDir]
   const allowed=roots.some(r=>r&&(canonical===r||canonical.startsWith(r+path.sep)))
-  if(!allowed)throw Error('插件文件访问超出资源沙盒目录')
+  if(!allowed)throw Error(writable?'插件文件写入超出数据目录':'插件文件访问超出资源沙盒目录')
   return canonical
 }
+const writableFsOps=new Set(['appendFile','chmod','chown','mkdir','rm','rmdir','truncate','unlink','utimes','writeFile'])
 for(const name of ['access','appendFile','chmod','chown','exists','lstat','mkdir','open','opendir','readFile','readdir','readlink','realpath','rm','rmdir','stat','truncate','unlink','utimes','watch','watchFile','writeFile']){
-  for(const key of [name,name+'Sync'])if(typeof fs[key]==='function'){const operation=fs[key];fs[key]=Object.assign(function(file,...args){return operation.call(this,fsPath(file),...args)},operation)}
-  if(typeof fs.promises[name]==='function'){const operation=fs.promises[name];fs.promises[name]=function(file,...args){return operation.call(this,fsPath(file),...args)}}
+  const isWrite=writableFsOps.has(name)
+  for(const key of [name,name+'Sync'])if(typeof fs[key]==='function'){const operation=fs[key];fs[key]=Object.assign(function(file,...args){return operation.call(this,fsPath(file,isWrite),...args)},operation)}
+  if(typeof fs.promises[name]==='function'){const operation=fs.promises[name];fs.promises[name]=function(file,...args){return operation.call(this,fsPath(file,isWrite),...args)}}
 }
 for(const name of ['copyFile','cp','link','rename','symlink']){
-  for(const key of [name,name+'Sync'])if(typeof fs[key]==='function'){const operation=fs[key];fs[key]=function(from,to,...args){return operation.call(this,fsPath(from),fsPath(to),...args)}}
-  if(typeof fs.promises[name]==='function'){const operation=fs.promises[name];fs.promises[name]=function(from,to,...args){return operation.call(this,fsPath(from),fsPath(to),...args)}}
+  const fromWritable=(name==='rename')
+  for(const key of [name,name+'Sync'])if(typeof fs[key]==='function'){const operation=fs[key];fs[key]=function(from,to,...args){return operation.call(this,fsPath(from,fromWritable),fsPath(to,true),...args)}}
+  if(typeof fs.promises[name]==='function'){const operation=fs.promises[name];fs.promises[name]=function(from,to,...args){return operation.call(this,fsPath(from,fromWritable),fsPath(to,true),...args)}}
 }
-for(const key of ['createReadStream','createWriteStream']){const operation=fs[key];fs[key]=function(file,...args){const stream=operation.call(this,fsPath(file),...args),owner=scope.getStore();if(owner){owner.streams.add(stream);stream.once('close',()=>owner.streams.delete(stream))}return stream}}
+for(const key of ['createReadStream','createWriteStream']){const isWrite=(key==='createWriteStream');const operation=fs[key];fs[key]=function(file,...args){const stream=operation.call(this,fsPath(file,isWrite),...args),owner=scope.getStore();if(owner){owner.streams.add(stream);stream.once('close',()=>owner.streams.delete(stream))}return stream}}
 const watch=fs.watch
 fs.watch=function(...args){const owner=scope.getStore();if(owner&&(owner.closed||owner.watchers.size>=32))throw Error('插件文件监听超过限制或已停止');const watcher=watch.apply(this,args);if(owner){owner.watchers.add(watcher);watcher.once('close',()=>owner.watchers.delete(watcher))}return watcher}
 let inflight=0

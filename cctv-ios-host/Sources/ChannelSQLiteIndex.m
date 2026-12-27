@@ -89,6 +89,15 @@
         self.db = NULL;
         return NO;
     }
+    sqlite3_stmt *uv = NULL;
+    int userVersion = 0;
+    if (sqlite3_prepare_v2(self.db, "PRAGMA user_version;", -1, &uv, NULL) == SQLITE_OK) {
+        if (sqlite3_step(uv) == SQLITE_ROW) userVersion = sqlite3_column_int(uv, 0);
+        sqlite3_finalize(uv);
+    }
+    if (userVersion < 1) {
+        [self execSQL:"PRAGMA user_version=1;"];
+    }
     return YES;
 }
 
@@ -153,7 +162,15 @@
     __block NSMutableArray<NSDictionary *> *results = [NSMutableArray array];
     dispatch_sync(self.dbQueue, ^{
         if (![self openIfNeededLocked]) return;
-        NSString *escaped = [[trimmed stringByReplacingOccurrencesOfString:@"\"" withString:@""] stringByAppendingString:@"*"];
+        NSArray<NSString *> *rawTokens = [trimmed componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        NSMutableArray<NSString *> *quotedTokens = [NSMutableArray arrayWithCapacity:rawTokens.count];
+        for (NSString *tok in rawTokens) {
+            if (!tok.length) continue;
+            NSString *safeTok = [tok stringByReplacingOccurrencesOfString:@"\"" withString:@"\"\""];
+            [quotedTokens addObject:[NSString stringWithFormat:@"\"%@\"*", safeTok]];
+        }
+        if (!quotedTokens.count) return;
+        NSString *escaped = [quotedTokens componentsJoinedByString:@" "];
         const char *sql = sourceID.length
             ? "SELECT c.source_id, c.name, c.group_name, c.url, c.logo, c.tvg_id "
               "FROM channels_fts f JOIN channels c ON c.id = f.rowid "

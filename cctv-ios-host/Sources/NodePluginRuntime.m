@@ -109,25 +109,41 @@
     return [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding];
 }
 - (void)triggerControlRebindSynchronously {
-    NSString *infoPath=nil;
-    @synchronized(self){if(!self.launched||!self.infoPath.length)return;infoPath=self.infoPath;}
-    NSData *prevData=[NSData dataWithContentsOfFile:infoPath];
-    id prevObj=prevData?[NSJSONSerialization JSONObjectWithData:prevData options:0 error:NULL]:nil;
-    NSNumber *prevStamp=[prevObj isKindOfClass:NSDictionary.class]?prevObj[@"reboundAt"]:nil;
-    NSString *triggerPath=[infoPath stringByAppendingString:@".rebind"];
-    NSString *stamp=[NSString stringWithFormat:@"%.0f",NSDate.date.timeIntervalSince1970*1000.0];
-    [stamp writeToFile:triggerPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
-    for(NSUInteger i=0;i<25;i++){
-        [NSThread sleepForTimeInterval:0.08];
-        NSData *curData=[NSData dataWithContentsOfFile:infoPath];
-        id curObj=curData?[NSJSONSerialization JSONObjectWithData:curData options:0 error:NULL]:nil;
-        if([curObj isKindOfClass:NSDictionary.class]&&[curObj[@"port"] integerValue]>0){
-            NSNumber *curStamp=curObj[@"reboundAt"];
-            if(!prevStamp||(curStamp&&![curStamp isEqual:prevStamp])){
-                @synchronized(self){self.controlPort=[curObj[@"port"] integerValue];}
-                return;
+    static NSLock *rebindLock = nil;
+    static NSTimeInterval lastRebindAttempt = 0;
+    static dispatch_once_t rebindOnce;
+    dispatch_once(&rebindOnce, ^{ rebindLock = [NSLock new]; });
+    if (![rebindLock tryLock]) {
+        [rebindLock lock];
+        [rebindLock unlock];
+        return;
+    }
+    @try {
+        NSTimeInterval now = CACurrentMediaTime();
+        if (lastRebindAttempt > 0 && now - lastRebindAttempt < 1.5) return;
+        lastRebindAttempt = now;
+        NSString *infoPath=nil;
+        @synchronized(self){if(!self.launched||!self.infoPath.length)return;infoPath=self.infoPath;}
+        NSData *prevData=[NSData dataWithContentsOfFile:infoPath];
+        id prevObj=prevData?[NSJSONSerialization JSONObjectWithData:prevData options:0 error:NULL]:nil;
+        NSNumber *prevStamp=[prevObj isKindOfClass:NSDictionary.class]?prevObj[@"reboundAt"]:nil;
+        NSString *triggerPath=[infoPath stringByAppendingString:@".rebind"];
+        NSString *stamp=[NSString stringWithFormat:@"%.0f",NSDate.date.timeIntervalSince1970*1000.0];
+        [stamp writeToFile:triggerPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        for(NSUInteger i=0;i<25;i++){
+            [NSThread sleepForTimeInterval:0.08];
+            NSData *curData=[NSData dataWithContentsOfFile:infoPath];
+            id curObj=curData?[NSJSONSerialization JSONObjectWithData:curData options:0 error:NULL]:nil;
+            if([curObj isKindOfClass:NSDictionary.class]&&[curObj[@"port"] integerValue]>0){
+                NSNumber *curStamp=curObj[@"reboundAt"];
+                if(!prevStamp||(curStamp&&![curStamp isEqual:prevStamp])){
+                    @synchronized(self){self.controlPort=[curObj[@"port"] integerValue];}
+                    return;
+                }
             }
         }
+    } @finally {
+        [rebindLock unlock];
     }
 }
 - (void)refreshListenersAfterForeground {

@@ -84,8 +84,21 @@ def scoped_headers(headers, origin, url):
     """Keep source-specific headers on their origin and safe transport headers elsewhere."""
     if _origin_identity(origin) == _origin_identity(url):
         return dict(headers)
-    return {name: value for name, value in headers.items()
-            if name.lower() in _CROSS_ORIGIN_SAFE_HEADERS}
+    out = {}
+    for name, value in headers.items():
+        lower = name.lower()
+        if lower not in _CROSS_ORIGIN_SAFE_HEADERS:
+            continue
+        if lower == 'referer' and isinstance(value, str):
+            parts = urllib.parse.urlsplit(value)
+            if parts.scheme in ('http', 'https') and parts.hostname:
+                host = parts.hostname
+                if ':' in host and not host.startswith('['):
+                    host = f'[{host}]'
+                netloc = f'{host}:{parts.port}' if parts.port else host
+                value = f'{parts.scheme}://{netloc}{parts.path or "/"}'
+        out[name] = value
+    return out
 
 
 class ScopedRedirect(urllib.request.HTTPRedirectHandler):
@@ -465,13 +478,20 @@ def _is_missing_intermediate_ca_error(error):
     return 'unable to get local issuer certificate' in msg or 'unable to verify the first certificate' in msg
 
 
+def _is_global_public_ip(ip):
+    mapped = getattr(ip, 'ipv4_mapped', None)
+    if mapped is not None:
+        ip = mapped
+    return bool(ip.is_global) and not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified)
+
+
 def _is_public_network_host(hostname, port=443):
     host = (hostname or '').strip().lower().strip('[]')
     if not host or host in ('localhost', 'localhost.localdomain') or host.endswith(('.localhost', '.local', '.internal')):
         return False
     try:
         ip = ipaddress.ip_address(host)
-        return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified)
+        return _is_global_public_ip(ip)
     except ValueError:
         pass
     try:
@@ -490,7 +510,7 @@ def _is_public_network_host(hostname, port=443):
             ip = ipaddress.ip_address(addr.split('%', 1)[0])
         except ValueError:
             return False
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+        if not _is_global_public_ip(ip):
             return False
     return True
 
@@ -1980,17 +2000,26 @@ class MediaRelay:
                 prefix = b''
                 received_bytes = len(first_chunk)
                 if first_chunk.startswith(b'\x89PNG\r\n\x1a\n') and (b'roUd' in first_chunk[:256] or 'rou.video' in final_url.lower()):
-                    png_parts = [first_chunk]
-                    png_total = len(first_chunk)
-                    png_limit = 16 * 1024 * 1024
-                    while png_total <= png_limit:
-                        piece = read_stream_chunk(65536)
-                        if not piece:
-                            break
-                        png_total += len(piece)
-                        png_parts.append(piece)
-                    raw_png = b''.join(png_parts)
-                    unwrapped = self._unwrap_rou_png_bytes(raw_png) if png_total <= png_limit else None
+                    sem = getattr(self, '_png_unwrap_slots', None)
+                    if sem is None:
+                        sem = threading.BoundedSemaphore(2)
+                        self._png_unwrap_slots = sem
+                    unwrapped = None
+                    if sem.acquire(timeout=2.0):
+                        try:
+                            png_parts = [first_chunk]
+                            png_total = len(first_chunk)
+                            png_limit = 8 * 1024 * 1024
+                            while png_total <= png_limit:
+                                piece = read_stream_chunk(65536)
+                                if not piece:
+                                    break
+                                png_total += len(piece)
+                                png_parts.append(piece)
+                            raw_png = b''.join(png_parts)
+                            unwrapped = self._unwrap_rou_png_bytes(raw_png) if png_total <= png_limit else None
+                        finally:
+                            sem.release()
                     if unwrapped is not None:
                         resource_event('byte', len(unwrapped))
                         u_mime = 'video/mp2t' if (len(unwrapped) > 376 and unwrapped[0] == 0x47 and unwrapped[188] == 0x47) else ('video/mp4' if unwrapped[4:8] in (b'ftyp', b'styp', b'moof', b'moov') else 'application/octet-stream')

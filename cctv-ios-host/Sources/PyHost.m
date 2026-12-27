@@ -942,7 +942,14 @@ static void *pyThread(void *rawTask) {
         PyObject *dataDir = PyUnicode_FromString(task.dataDir.UTF8String);
         PyObject *port = PyLong_FromLong((long)task.port);
         PyObject *arguments = PyList_New((Py_ssize_t)task.arguments.count);
-        for (NSUInteger index = 0; index < task.arguments.count; index++) PyList_SET_ITEM(arguments, (Py_ssize_t)index, PyUnicode_FromString(task.arguments[index].UTF8String));
+        BOOL argumentsOK = (arguments != NULL);
+        for (NSUInteger index = 0; argumentsOK && index < task.arguments.count; index++) {
+            const char *utf8Arg = task.arguments[index].UTF8String;
+            PyObject *pyArg = utf8Arg ? PyUnicode_FromString(utf8Arg) : NULL;
+            if (!pyArg) { argumentsOK = NO; break; }
+            PyList_SET_ITEM(arguments, (Py_ssize_t)index, pyArg);
+        }
+        if (!argumentsOK) { Py_XDECREF(arguments); arguments = NULL; }
         emitLogForIdentifier(task.identifier, @"Python 服务启动请求已交给运行时");
         PyObject *run = PyObject_GetAttrString(gServiceRuntime, "run_script");
         PyObject *result = (run && path && identifier && dataDir && port && arguments)

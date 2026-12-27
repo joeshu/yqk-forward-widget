@@ -58,7 +58,9 @@
     // A 307/308 may retain an authentication-bearing POST body. Header
     // filtering alone cannot make such a cross-origin redirect safe.
     if(!trusted && (![@[@"GET",@"HEAD"] containsObject:method] || redirect.HTTPBody.length || redirect.HTTPBodyStream))allowed=NO;
-    redirect.allHTTPHeaderFields=HostRedirectHeaders(request.allHTTPHeaderFields?:@{},response.URL,request.URL);
+    NSDictionary<NSString *, NSString *> *filteredHeaders = HostRedirectHeaders(request.allHTTPHeaderFields?:@{},response.URL,request.URL);
+    for (NSString *existingKey in redirect.allHTTPHeaderFields.allKeys) [redirect setValue:nil forHTTPHeaderField:existingKey];
+    for (NSString *keptKey in filteredHeaders) [redirect setValue:filteredHeaders[keptKey] forHTTPHeaderField:keptKey];
     completion(allowed?redirect:nil);
 }
 @end

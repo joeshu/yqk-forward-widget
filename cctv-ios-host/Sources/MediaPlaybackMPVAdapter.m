@@ -1410,7 +1410,10 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         // alive until MoltenVK has finished destroying the swapchain.
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             if (pipTeardownGroup) {
-                dispatch_group_wait(pipTeardownGroup, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)));
+                if (dispatch_group_wait(pipTeardownGroup, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC))) != 0) {
+                    NSLog(@"[CCTVHost] MPV PiP teardown wait timed out; deferring terminate_destroy until render context frees");
+                    dispatch_group_wait(pipTeardownGroup, DISPATCH_TIME_FOREVER);
+                }
             }
             int exited = host_mpv_lifecycle_wait_event_thread_exit(lc, MediaPlaybackMPVDestroyEventExitTimeoutMs);
             if (!exited) {

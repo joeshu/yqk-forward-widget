@@ -1678,18 +1678,32 @@ class DEXParser:
                 class_map = {}
                 all_class_strs = []
                 with zipfile.ZipFile(io.BytesIO(jar_bytes), 'r') as zf:
-                    for name in zf.namelist():
+                    total_bytes = 0
+                    for info in zf.infolist():
+                        name = info.filename
+                        if info.file_size > 16 * 1024 * 1024 or total_bytes + info.file_size > 32 * 1024 * 1024:
+                            continue
                         if name.endswith('.dex') and not dex_data:
-                            dex_data = zf.read(name)
+                            with zf.open(info, 'r') as fp:
+                                chunk = fp.read(16 * 1024 * 1024 + 1)
+                            if len(chunk) <= 16 * 1024 * 1024:
+                                dex_data = chunk
+                                total_bytes += len(chunk)
                         elif name.startswith('com/github/catvod/spider/') and name.endswith('.class') and '$' not in name:
-                            short_name = name.rsplit('/', 1)[-1][:-6].lower()
-                            c_strs = cls._extract_java_class_utf8(zf.read(name))
-                            if c_strs:
-                                class_map[short_name] = c_strs
-                                all_class_strs.extend(c_strs)
+                            with zf.open(info, 'r') as fp:
+                                chunk = fp.read(16 * 1024 * 1024 + 1)
+                            if len(chunk) <= 16 * 1024 * 1024:
+                                total_bytes += len(chunk)
+                                short_name = name.rsplit('/', 1)[-1][:-6].lower()
+                                c_strs = cls._extract_java_class_utf8(chunk)
+                                if c_strs:
+                                    class_map[short_name] = c_strs
+                                    all_class_strs.extend(c_strs)
                 inst = cls(dex_data, class_map)
+                seen_strs = set(inst.strings)
                 for s in all_class_strs:
-                    if s not in inst.strings:
+                    if s not in seen_strs:
+                        seen_strs.add(s)
                         inst.strings.append(s)
                 return inst
             except Exception:

@@ -371,16 +371,23 @@ static NSDictionary<NSString *,NSData *> *TVBoxExtractZIPEntries(NSData *archive
     NSUInteger p=offset,totalExpanded=0;
     for(NSUInteger idx=0;idx<count;idx++){
         if(p+46>offset+size||TVBoxReadLE32(b,p)!=0x02014b50)return nil;
-        NSUInteger flags=TVBoxReadLE16(b,p+8),method=TVBoxReadLE16(b,p+10),compressed=TVBoxReadLE32(b,p+20),expanded=TVBoxReadLE32(b,p+24),nameLen=TVBoxReadLE16(b,p+28),extra=TVBoxReadLE16(b,p+30),comment=TVBoxReadLE16(b,p+32),local=TVBoxReadLE32(b,p+42);
+        NSUInteger flags=TVBoxReadLE16(b,p+8),method=TVBoxReadLE16(b,p+10),expectedCRC=TVBoxReadLE32(b,p+16),compressed=TVBoxReadLE32(b,p+20),expanded=TVBoxReadLE32(b,p+24),nameLen=TVBoxReadLE16(b,p+28),extra=TVBoxReadLE16(b,p+30),comment=TVBoxReadLE16(b,p+32),extAttrs=TVBoxReadLE32(b,p+38),local=TVBoxReadLE32(b,p+42);
         if(p+46+nameLen+extra+comment>offset+size||!nameLen||(flags&1)||(method!=0&&method!=8)||expanded>24*1024*1024||totalExpanded+expanded>48*1024*1024||local>=offset)return nil;
         NSData *nameData=[archiveData subdataWithRange:NSMakeRange(p+46,nameLen)];
         NSString *name=[[NSString alloc] initWithData:nameData encoding:NSUTF8StringEncoding];
         if(!name.length)name=[[NSString alloc] initWithData:nameData encoding:NSISOLatin1StringEncoding];
         p+=46+nameLen+extra+comment;
-        if(!name.length||[name hasSuffix:@"/"]||[name hasPrefix:@"/"]||[name containsString:@".."]||[name containsString:@"__MACOSX"]||[name.lastPathComponent hasPrefix:@"."])continue;
+        if(((extAttrs>>16)&0170000)==0120000)continue;
+        if(!name.length||[name hasSuffix:@"/"]||[name hasPrefix:@"/"]||[name containsString:@"\\"]||[name containsString:@":"]||memchr(nameData.bytes,0,nameData.length)!=NULL||[name containsString:@"__MACOSX"]||[name.lastPathComponent hasPrefix:@"."])continue;
+        BOOL badSegment=NO;
+        for(NSString *seg in [name componentsSeparatedByString:@"/"]){
+            if(!seg.length||[seg isEqualToString:@"."]||[seg isEqualToString:@".."]){badSegment=YES;break;}
+        }
+        if(badSegment)continue;
         if(local+30>offset||TVBoxReadLE32(b,local)!=0x04034b50)return nil;
         NSUInteger localName=TVBoxReadLE16(b,local+26),localExtra=TVBoxReadLE16(b,local+28),body=local+30+localName+localExtra;
         if(body>offset||compressed>offset-body)return nil;
+        if(localName!=nameLen||memcmp(b+local+30,nameData.bytes,nameLen)!=0)return nil;
         NSMutableData *out=[NSMutableData dataWithLength:expanded];
         if(method==0){
             if(compressed!=expanded)continue;
@@ -397,6 +404,9 @@ static NSDictionary<NSString *,NSData *> *TVBoxExtractZIPEntries(NSData *archive
             inflateEnd(&strm);
             if(zres!=Z_STREAM_END||strm.total_out!=expanded)continue;
         }
+        uLong actualCRC=crc32(0L,Z_NULL,0);
+        if(expanded)actualCRC=crc32(actualCRC,(const Bytef *)out.bytes,(uInt)expanded);
+        if((uint32_t)actualCRC!=(uint32_t)expectedCRC)continue;
         totalExpanded+=expanded;
         entries[name]=out;
     }
@@ -754,11 +764,13 @@ static void TVBoxNotifyAdaptationMonitorCatalog(NSString *name, NSString *source
     }
 
     // Persist companion files under Bundles/<catalogID>/
-    NSString *bundleDir=[TVBoxCatalogBundlesDirectory() stringByAppendingPathComponent:catalogID];
+    NSString *bundleDir=[[TVBoxCatalogBundlesDirectory() stringByAppendingPathComponent:catalogID] stringByStandardizingPath];
+    NSString *bundlePrefix=[bundleDir hasSuffix:@"/"]?bundleDir:[bundleDir stringByAppendingString:@"/"];
     [NSFileManager.defaultManager createDirectoryAtPath:bundleDir withIntermediateDirectories:YES attributes:nil error:NULL];
     NSMutableArray<NSString *> *savedFiles=[NSMutableArray array];
     for(NSString *relPath in normalizedEntries){
-        NSString *dest=[bundleDir stringByAppendingPathComponent:relPath];
+        NSString *dest=[[bundleDir stringByAppendingPathComponent:relPath] stringByStandardizingPath];
+        if(![dest hasPrefix:bundlePrefix])continue;
         [NSFileManager.defaultManager createDirectoryAtPath:dest.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:NULL];
         if([normalizedEntries[relPath] writeToFile:dest options:NSDataWritingAtomic error:NULL]){
             [savedFiles addObject:relPath];
