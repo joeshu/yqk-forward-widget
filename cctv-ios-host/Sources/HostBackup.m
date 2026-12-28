@@ -1,7 +1,7 @@
 #import "HostBackup.h"
 #import "ProfileStore.h"
 #import "HostLibraryStore.h"
-#import "TVBoxCatalogStore.h"
+#import <objc/message.h>
 static NSArray<NSString *> *booleanPreferenceKeys(void){return @[@"nativeChannelsEnabled",@"resumeLastChannel",@"rememberLastChannel",@"autoLoadEPG",@"allowBackgroundAudio",@"autoPiP",@"legacyNativePlayback",@"preloadNativeChannel",@"fastNativeStartup",@"nativeSDKVerboseLogs",@"runtimeDiagnosticsEnabled",@"cctv.adaptationMonitor.enabled",@"channelGridMode",@"nativeChannelLogoEnabled",@"nativePlayerCornerLogoEnabled",@"nativeChannelPreviewEnabled",@"nativeChannelTelemetryEnabled",@"cctv.restoreLastTab.v1",@"cctv.mediaAutoPlayNext",@"cctv.mediaAutoSkipIntroOutro",@"cctv.mediaKeepScreenAwake",@"cctv.mediaEpisodeShowBadge.v1",@"cctv.mediaEpisodeAutoExpand.v1",@"media.globalSearchHistoryEnabled.v1",@"hostDarkTheme",@"cctv.mediaStatsHUDEnabled.v1",@"cctv.shortDramaLoopEnabled.v1",@"cctv.mpvDisplaySync.v1",@"cctv.liveAllowMPV.v1",@"cctv.mpvDiskCacheEnabled.v1"];}
 static NSArray<NSString *> *numberPreferenceKeys(void){return @[@"cctv.mediaPlaybackRate",@"cctv.channelGridColumns.v1",@"cctv.channelSortMode.v1",@"cctv.mediaGridColumns.v1",@"cctv.mediaEpisodeLayoutStyle.v1",@"cctv.networkTimeout.v1",@"cctv.appFontSize.v1",@"cctv.streamMode.v1"];}
 static NSArray<NSString *> *stringPreferenceKeys(void){return @[@"cctv.mediaVideoGravity",@"cctv.mediaPreferredQuality.v1",@"hostThemeMode",@"cctv.themeIdentifier.v1",@"cctv.mediaDecodeMode.v1",@"cctv.nativePreferredRate.v2",@"cctv.mpvHDRMode.v1"];}
@@ -40,7 +40,11 @@ static id HostBackupJSONSafeValue(id value) {
     if(![NSJSONSerialization isValidJSONObject:profiles])profiles=[HostBackupJSONSafeValue(profiles) mutableCopy];
     NSMutableDictionary *snap=[@{@"format":@"CCTVHost",@"version":@3,@"subscriptions":subs,@"favorites":[HostLibraryStore.shared allFavorites]?:@[],@"profiles":profiles,@"profileOrder":[d arrayForKey:@"profileOrder"]?:@[],@"disabledSubscriptions":[d arrayForKey:@"disabledSubscriptions"]?:@[],@"epgMappings":[d dictionaryForKey:@"epgMappings"]?:@{},@"preferences":p} mutableCopy];
     NSMutableArray *catalogs=[NSMutableArray array],*dependencies=[NSMutableArray array];
-    for(id value in [TVBoxCatalogStore catalogs]) {
+    Class catalogStoreCls = NSClassFromString(@"TVBoxCatalogStore");
+    NSArray *catalogSource = [catalogStoreCls respondsToSelector:NSSelectorFromString(@"catalogs")]
+        ? ((NSArray *(*)(id, SEL))objc_msgSend)(catalogStoreCls, NSSelectorFromString(@"catalogs"))
+        : ([d arrayForKey:@"tvboxCatalogs"] ?: @[]);
+    for(id value in catalogSource) {
         if(![value isKindOfClass:NSDictionary.class]||![value[@"id"] isKindOfClass:NSString.class]||![value[@"id"] length])continue;
         NSMutableDictionary *catalog=[value mutableCopy];[catalog removeObjectForKey:@"_sourceConfigData"];
         if([NSJSONSerialization isValidJSONObject:catalog]&&[NSPropertyListSerialization propertyList:catalog isValidForFormat:NSPropertyListBinaryFormat_v1_0])[catalogs addObject:catalog];
@@ -152,9 +156,21 @@ invalid:
         return NO;
     }
     if ([backup[@"catalogs"] isKindOfClass:NSArray.class]) {
-        if (![TVBoxCatalogStore mergeBackupCatalogs:backup[@"catalogs"] replaceExisting:NO error:error]) {
-            [ProfileStore replaceBackupMetadata:preRestoreSnapshot[@"profiles"]?:@{} error:NULL];
-            return NO;
+        Class catalogStoreCls = NSClassFromString(@"TVBoxCatalogStore");
+        SEL mergeSel = NSSelectorFromString(@"mergeBackupCatalogs:replaceExisting:error:");
+        if (catalogStoreCls && [catalogStoreCls respondsToSelector:mergeSel]) {
+            BOOL merged = ((BOOL (*)(id, SEL, NSArray *, BOOL, NSError **))objc_msgSend)(catalogStoreCls, mergeSel, backup[@"catalogs"], NO, error);
+            if (!merged) {
+                [ProfileStore replaceBackupMetadata:preRestoreSnapshot[@"profiles"]?:@{} error:NULL];
+                return NO;
+            }
+        } else {
+            NSUserDefaults *cd = [NSUserDefaults standardUserDefaults];
+            NSMutableArray *catalogs = [[cd arrayForKey:@"tvboxCatalogs"] mutableCopy] ?: [NSMutableArray array];
+            NSMutableSet *existing = [NSMutableSet set];
+            for (id catalog in catalogs) if ([catalog isKindOfClass:NSDictionary.class] && [catalog[@"id"] isKindOfClass:NSString.class]) [existing addObject:catalog[@"id"]];
+            for (NSDictionary *catalog in backup[@"catalogs"]) if (![existing containsObject:catalog[@"id"]] && catalogs.count < 64) { [catalogs addObject:catalog]; [existing addObject:catalog[@"id"]]; }
+            [cd setObject:catalogs forKey:@"tvboxCatalogs"];
         }
     }
     NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setObject:backup[@"subscriptions"] forKey:@"subscriptions"];[d setObject:backup[@"favorites"] forKey:@"favorites"];[HostLibraryStore.shared replaceFavorites:backup[@"favorites"]];

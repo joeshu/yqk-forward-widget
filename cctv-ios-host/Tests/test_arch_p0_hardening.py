@@ -113,8 +113,8 @@ class ArchP0HardeningTests(unittest.TestCase):
     def test_arch6_and_7_transactional_backup_and_external_tvbox_bodies(self):
         backup = read(SOURCES / "HostBackup.m")
         self.assertIn("preRestoreSnapshot", backup)
-        self.assertIn("TVBoxCatalogStore mergeBackupCatalogs:", backup)
-        self.assertIn("[TVBoxCatalogStore catalogs]", backup)
+        self.assertIn("mergeBackupCatalogs:replaceExisting:error:", backup)
+        self.assertIn('NSClassFromString(@"TVBoxCatalogStore")', backup)
 
         store = read(SOURCES / "TVBoxCatalogStore.m")
         self.assertIn("TVBoxCatalogBodiesDirectory", store)
