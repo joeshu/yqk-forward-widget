@@ -128,7 +128,7 @@ class PinnedHTTPHandler(urllib.request.HTTPHandler):
 
 class PinnedHTTPSHandler(urllib.request.HTTPSHandler):
     def https_open(self, req):
-        return self.do_open(PinnedHTTPSConnection, req, context=self._context, check_hostname=self._check_hostname)
+        return self.do_open(PinnedHTTPSConnection, req, context=self._context)
 
 
 def build_pinned_opener(*extra_handlers, context=None):

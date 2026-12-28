@@ -488,10 +488,10 @@ class KeepAliveHTTPSHandler(_KeepAliveHandlerMixin, urllib.request.HTTPSHandler)
     _scheme = 'https'
 
     def __init__(self, debuglevel=0, context=None, check_hostname=None):
-        super().__init__(debuglevel=debuglevel, context=context, check_hostname=check_hostname)
+        super().__init__(debuglevel=debuglevel, context=context)
 
     def https_open(self, req):
-        return self.do_open(_RelayPinnedHTTPSConnection, req, context=self._context, check_hostname=self._check_hostname)
+        return self.do_open(_RelayPinnedHTTPSConnection, req, context=self._context)
 
 
 _ORIG_BUILD_OPENER = urllib.request.build_opener

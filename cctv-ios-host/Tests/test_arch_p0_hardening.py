@@ -84,6 +84,23 @@ class ArchP0HardeningTests(unittest.TestCase):
         relay = read(PLUGINS / "host_media_relay.py")
         self.assertIn("PinnedHTTPConnection", relay)
         self.assertIn("PinnedHTTPSConnection", relay)
+        self.assertNotIn("_check_hostname", relay)
+        self.assertNotIn("_check_hostname", read(PLUGINS / "host_media_url.py"))
+
+        # Verify PinnedHTTPSHandler.https_open works when _check_hostname is absent (Python 3.13+)
+        import urllib.request as _ur
+        handler = hmu.PinnedHTTPSHandler()
+        if hasattr(handler, "_check_hostname"):
+            delattr(handler, "_check_hostname")
+        captured = {}
+        def fake_do_open(http_class, req, **kwargs):
+            captured["cls"] = http_class
+            captured["kwargs"] = kwargs
+            return "ok"
+        handler.do_open = fake_do_open
+        self.assertEqual(handler.https_open(_ur.Request("https://1.1.1.1/test.m3u8")), "ok")
+        self.assertIs(captured["cls"], hmu.PinnedHTTPSConnection)
+        self.assertNotIn("check_hostname", captured["kwargs"])
 
     def test_arch4_and_5_root_decomposed_and_audio_session_unified(self):
         self.assertTrue((SOURCES / "RootHostUtilities.h").is_file())
