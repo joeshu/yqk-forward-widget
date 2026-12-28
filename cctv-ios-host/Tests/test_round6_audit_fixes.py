@@ -89,7 +89,7 @@ class Round6PrincipalArchitectAuditFixesTests(unittest.TestCase):
     def test_iss49_subscription_replacement_uses_mapped_file_read_without_url_loader_risk(self):
         sub_m = (SOURCES / "RootViewController+Subscriptions.m").read_text(encoding="utf-8")
         self.assertNotIn("dataWithContentsOfURL:", sub_m)
-        self.assertIn("dataWithContentsOfFile:location.path options:NSDataReadingMappedIfSafe error:NULL", sub_m)
+        self.assertIn("HostBoundedDataTask(request,10*1024*1024", sub_m)
 
     def test_iss50_media_playback_state_store_synchronizes_all_readers(self):
         store_m = (SOURCES / "MediaPlaybackStateStore.m").read_text(encoding="utf-8")
