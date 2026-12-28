@@ -16,6 +16,8 @@ NS_ASSUME_NONNULL_BEGIN
                                            headers:(nullable NSDictionary<NSString *, NSString *> *)headers
                                     networkTimeout:(NSTimeInterval)timeout
                                     liveStreamHint:(BOOL)isLive;
+/// 统一销毁任意实现 CCTVPlaybackEngine 的引擎实例：清空 delegate、停止并释放资源。
++ (void)teardownEngine:(nullable id<CCTVPlaybackEngine>)engine;
 /// 睡眠定时截止时间（nil 表示未开启）。
 @property (nonatomic, strong, nullable) NSDate *sleepTimerFireDate;
 /// 剩余睡眠定时秒数（0 表示未开启或已到期）。

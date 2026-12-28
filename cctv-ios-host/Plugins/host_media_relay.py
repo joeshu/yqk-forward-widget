@@ -448,8 +448,40 @@ class _KeepAliveHandlerMixin:
         return r
 
 
+from host_media_url import (
+    PinnedHTTPConnection,
+    PinnedHTTPSConnection,
+    PinnedHTTPSHandler,
+    http_url,
+    is_global_public_ip,
+)
+
+
+class _RelayPinnedHTTPConnection(PinnedHTTPConnection):
+    def connect(self):
+        host_only = (self.host or '').strip().lower().strip('[]')
+        if host_only in ('127.0.0.1', 'localhost', '::1') or (
+            _is_public_network_host is not _ORIG_IS_PUBLIC_NETWORK_HOST and _is_public_network_host(self.host, self.port or 80)
+        ):
+            return http.client.HTTPConnection.connect(self)
+        return super().connect()
+
+
+class _RelayPinnedHTTPSConnection(PinnedHTTPSConnection):
+    def connect(self):
+        host_only = (self.host or '').strip().lower().strip('[]')
+        if host_only in ('127.0.0.1', 'localhost', '::1') or (
+            _is_public_network_host is not _ORIG_IS_PUBLIC_NETWORK_HOST and _is_public_network_host(self.host, self.port or 443)
+        ):
+            return http.client.HTTPSConnection.connect(self)
+        return super().connect()
+
+
 class KeepAliveHTTPHandler(_KeepAliveHandlerMixin, urllib.request.HTTPHandler):
     _scheme = 'http'
+
+    def http_open(self, req):
+        return self.do_open(_RelayPinnedHTTPConnection, req)
 
 
 class KeepAliveHTTPSHandler(_KeepAliveHandlerMixin, urllib.request.HTTPSHandler):
@@ -457,6 +489,9 @@ class KeepAliveHTTPSHandler(_KeepAliveHandlerMixin, urllib.request.HTTPSHandler)
 
     def __init__(self, debuglevel=0, context=None, check_hostname=None):
         super().__init__(debuglevel=debuglevel, context=context, check_hostname=check_hostname)
+
+    def https_open(self, req):
+        return self.do_open(_RelayPinnedHTTPSConnection, req, context=self._context, check_hostname=self._check_hostname)
 
 
 _ORIG_BUILD_OPENER = urllib.request.build_opener
@@ -483,10 +518,7 @@ def _is_missing_intermediate_ca_error(error):
 
 
 def _is_global_public_ip(ip):
-    mapped = getattr(ip, 'ipv4_mapped', None)
-    if mapped is not None:
-        ip = mapped
-    return bool(ip.is_global) and not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified)
+    return is_global_public_ip(ip)
 
 
 def _is_public_network_host(hostname, port=443):
@@ -501,7 +533,7 @@ def _is_public_network_host(hostname, port=443):
     try:
         infos = socket.getaddrinfo(host, int(port or 443), type=socket.SOCK_STREAM)
     except socket.gaierror:
-        # Unresolvable hostnames cannot connect on real sockets and fail in opener.open;
+        # Real sockets fail closed in _RelayPinnedHTTP(S)Connection.connect();
         # allowing gaierror here preserves offline unit tests with mocked openers.
         return True
     except OSError:
@@ -517,6 +549,9 @@ def _is_public_network_host(hostname, port=443):
         if not _is_global_public_ip(ip):
             return False
     return True
+
+
+_ORIG_IS_PUBLIC_NETWORK_HOST = _is_public_network_host
 
 
 def _resolve_aia_opener_for_host(hostname, port=443):

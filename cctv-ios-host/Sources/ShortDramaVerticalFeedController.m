@@ -1,4 +1,5 @@
 #import "MediaPlaybackBackdrop.h"
+#import "HostAudioSessionCoordinator.h"
 #import "ShortDramaVerticalFeedController.h"
 #import "PyHost.h"
 #import "HostGlassActionSheetViewController.h"
@@ -1648,8 +1649,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
     [self persistSlotProgress:current completed:NO];
     if (self.pictureInPictureActive || self.pipController.isPictureInPictureActive) {
-        [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:nil];
-        [[AVAudioSession sharedInstance] setActive:YES error:nil];
+        [[HostAudioSessionCoordinator shared] activateMoviePlaybackSessionForOwner:@"short_drama_pip" error:NULL];
         [self updateNowPlayingInfo];
         return;
     }
@@ -1658,8 +1658,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         self.backgroundAudioSuspendedVideo = YES;
         ShortDramaFeedCell *cell = (ShortDramaFeedCell *)[self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:self.activeIndex inSection:0]];
         if (cell) [cell attachPlayerLayer:nil];
-        [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:nil];
-        [[AVAudioSession sharedInstance] setActive:YES error:nil];
+        [[HostAudioSessionCoordinator shared] activateMoviePlaybackSessionForOwner:@"short_drama_bg" error:NULL];
         [self updateNowPlayingInfo];
     } else {
         self.pausedForBackground = [self sessionIsPlaying];

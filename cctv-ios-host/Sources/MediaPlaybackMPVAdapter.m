@@ -1,4 +1,5 @@
 #import "HostStreamPolicy.h"
+#import "HostAudioSessionCoordinator.h"
 #import "MediaPlaybackMPVAdapter.h"
 #import "HostMPVLifecycle.h"
 #import "RuntimeDiagnostics.h"
@@ -2580,9 +2581,7 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     if (![self isPictureInPictureSupported]) return;
     if (self.pipController.isPictureInPictureActive) return;
 
-    AVAudioSession *session = [AVAudioSession sharedInstance];
-    [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:nil];
-    [session setActive:YES error:nil];
+    [[HostAudioSessionCoordinator shared] activateMoviePlaybackSessionForOwner:@"mpv_pip" error:NULL];
 
     self.pipStartRequested = YES;
     self.pipFirstFrameEnqueued = NO;

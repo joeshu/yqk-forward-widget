@@ -14,6 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSArray<NSString *> *)adBlockDomainsForCatalogID:(nullable NSString *)catalogID;
 + (nullable NSString *)adBlockContentRuleListJSONForCatalogID:(nullable NSString *)catalogID;
 + (void)saveCatalog:(NSDictionary *)catalog;
++ (BOOL)mergeBackupCatalogs:(NSArray<NSDictionary *> *)catalogs replaceExisting:(BOOL)replace error:(NSError **)error;
 + (nullable NSDictionary *)catalogForID:(NSString *)identifier;
 + (void)removeCatalog:(NSString *)identifier;
 + (void)cleanupUncommittedBundleForCatalogID:(nullable NSString *)identifier;

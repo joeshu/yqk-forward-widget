@@ -281,7 +281,10 @@ class Spider:
     def evalJS(self, code, func_name=None, args=None):
         """Invoke the host JSCore bridge when embedded inside CCTVHost (pyjs hybrid support)."""
         import builtins as _builtins
-        bridge = getattr(_builtins, '_cctvhost_js_call', None)
+        import sys as _sys
+        _hsr = _sys.modules.get('host_service_runtime')
+        _scoped = _hsr.get_host_bridge('_cctvhost_js_call') if _hsr is not None and hasattr(_hsr, 'get_host_bridge') else None
+        bridge = _scoped or getattr(_builtins, '_cctvhost_js_call', None)
         if not callable(bridge):
             raise RuntimeError('当前环境未提供 JSCore evalJS 桥接')
         payload = {'code': str(code or '')}
@@ -300,8 +303,14 @@ class Spider:
             req_headers = dict(headers or {})
             if isinstance(cookies, dict) and cookies and not any(k.lower() == 'cookie' for k in req_headers):
                 req_headers['Cookie'] = '; '.join(f'{k}={v}' for k, v in cookies.items())
-            with urllib.request.urlopen(urllib.request.Request(url, headers=req_headers), timeout=min(float(timeout or 8), 10)) as response:
-                return _Response(response)
+            req = urllib.request.Request(url, headers=req_headers)
+            try:
+                from host_media_url import build_pinned_opener as _build_pinned_opener
+                with _build_pinned_opener().open(req, timeout=min(float(timeout or 8), 10)) as response:
+                    return _Response(response)
+            except ImportError:
+                with urllib.request.urlopen(req, timeout=min(float(timeout or 8), 10)) as response:
+                    return _Response(response)
         return requests.get(url, headers=headers, cookies=cookies, timeout=min(float(timeout or 8), 10), **kwargs)
 
     def post(self, url, data=None, headers=None, cookies=None, timeout=8, **kwargs):
@@ -314,8 +323,14 @@ class Spider:
             body = urllib.parse.urlencode(data).encode() if isinstance(data, dict) else data
             if isinstance(body, str):
                 body = body.encode()
-            with urllib.request.urlopen(urllib.request.Request(url, data=body or b'', headers=req_headers, method='POST'), timeout=min(float(timeout or 8), 10)) as response:
-                return _Response(response)
+            req = urllib.request.Request(url, data=body or b'', headers=req_headers, method='POST')
+            try:
+                from host_media_url import build_pinned_opener as _build_pinned_opener
+                with _build_pinned_opener().open(req, timeout=min(float(timeout or 8), 10)) as response:
+                    return _Response(response)
+            except ImportError:
+                with urllib.request.urlopen(req, timeout=min(float(timeout or 8), 10)) as response:
+                    return _Response(response)
         return requests.post(url, data=data, headers=headers, cookies=cookies, timeout=min(float(timeout or 8), 10), **kwargs)
 
     def postJson(self, url, json_obj=None, headers=None, cookies=None, timeout=8, **kwargs):

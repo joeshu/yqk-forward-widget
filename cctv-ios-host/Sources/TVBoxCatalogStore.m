@@ -73,6 +73,48 @@ static BOOL TVBoxSafeCatalogID(NSString *identifier) {
     return [identifier rangeOfCharacterFromSet:allowed.invertedSet].location==NSNotFound;
 }
 
+static NSString *TVBoxCatalogBodiesDirectory(void) {
+    NSString *dir=[TVBoxCatalogStorageDirectory() stringByAppendingPathComponent:@"Bodies"];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    return dir;
+}
+
+static NSString *TVBoxCatalogBodyPath(NSString *identifier) {
+    if(!TVBoxSafeCatalogID(identifier))return nil;
+    return [TVBoxCatalogBodiesDirectory() stringByAppendingPathComponent:[identifier stringByAppendingPathExtension:@"plist"]];
+}
+
+static BOOL TVBoxCatalogHasHeavyFields(NSDictionary *catalog) {
+    return catalog[@"sites"] != nil || catalog[@"lives"] != nil || catalog[@"tvboxConfig"] != nil || catalog[@"depots"] != nil;
+}
+
+static NSDictionary *TVBoxCatalogIndexStub(NSDictionary *catalog) {
+    NSMutableDictionary *stub=[NSMutableDictionary dictionary];
+    for(NSString *k in @[@"id",@"name",@"updatedAt",@"url",@"catalogKind",@"builtin"]){
+        if(catalog[k])stub[k]=catalog[k];
+    }
+    stub[@"_externalBody"]=@YES;
+    return stub.copy;
+}
+
+static BOOL TVBoxWriteCatalogBody(NSDictionary *catalog) {
+    NSString *identifier=[catalog[@"id"] isKindOfClass:NSString.class]?catalog[@"id"]:@"";
+    NSString *path=TVBoxCatalogBodyPath(identifier);
+    if(!path.length)return NO;
+    NSData *data=[NSPropertyListSerialization dataWithPropertyList:catalog format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+    if(!data.length)return NO;
+    return [data writeToFile:path options:NSDataWritingAtomic error:NULL];
+}
+
+static NSDictionary *TVBoxReadCatalogBody(NSString *identifier) {
+    NSString *path=TVBoxCatalogBodyPath(identifier);
+    if(!path.length)return nil;
+    NSData *data=[NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:NULL];
+    if(!data.length)return nil;
+    id obj=[NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:NULL];
+    return [obj isKindOfClass:NSDictionary.class]?obj:nil;
+}
+
 static NSString *TVBoxHashHex(NSData *data, BOOL md5) {
     if(!data.length)return @"";
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
@@ -1167,11 +1209,25 @@ static NSArray<NSDictionary *> *gCachedCatalogs = nil;
     NSArray *rows=[NSUserDefaults.standardUserDefaults arrayForKey:@"tvboxCatalogs"];
     if(![rows isKindOfClass:NSArray.class]){gCachedRawCatalogs=nil;gCachedCatalogs=@[];return @[];}
     BOOL upgraded=NO;
+    BOOL migratedToFiles=NO;
     NSMutableArray *updatedCatalogs=[NSMutableArray arrayWithCapacity:rows.count];
     for(id rawCat in rows){
         if(![rawCat isKindOfClass:NSString.class]&&![rawCat isKindOfClass:NSDictionary.class]){continue;}
         if(![rawCat isKindOfClass:NSDictionary.class]||![rawCat[@"id"] isKindOfClass:NSString.class]||![rawCat[@"id"] length]){continue;}
         NSDictionary *cat=(NSDictionary *)rawCat;
+        if([cat[@"_externalBody"] boolValue] && !TVBoxCatalogHasHeavyFields(cat)){
+            NSDictionary *body=TVBoxReadCatalogBody(cat[@"id"]);
+            if(body){
+                NSMutableDictionary *merged=[cat mutableCopy];
+                [merged removeObjectForKey:@"_externalBody"];
+                [merged addEntriesFromDictionary:body];
+                cat=merged.copy;
+            }
+        }else if(TVBoxCatalogHasHeavyFields(cat)){
+            if(TVBoxWriteCatalogBody(cat)){
+                migratedToFiles=YES;
+            }
+        }
         NSArray *sites=[cat[@"sites"] isKindOfClass:NSArray.class]?cat[@"sites"]:nil;
         if(!sites.count){[updatedCatalogs addObject:cat];continue;}
         BOOL catChanged=NO;
@@ -1228,7 +1284,14 @@ static NSArray<NSDictionary *> *gCachedCatalogs = nil;
             [updatedCatalogs addObject:cat];
         }
     }
-    if(upgraded)[NSUserDefaults.standardUserDefaults setObject:updatedCatalogs forKey:@"tvboxCatalogs"];
+    if(upgraded || migratedToFiles){
+        NSMutableArray *indexRows=[NSMutableArray arrayWithCapacity:updatedCatalogs.count];
+        for(NSDictionary *cat in updatedCatalogs){
+            if(upgraded && TVBoxCatalogHasHeavyFields(cat)) TVBoxWriteCatalogBody(cat);
+            [indexRows addObject:(TVBoxCatalogBodyPath(cat[@"id"]).length ? TVBoxCatalogIndexStub(cat) : cat)];
+        }
+        [NSUserDefaults.standardUserDefaults setObject:indexRows forKey:@"tvboxCatalogs"];
+    }
     gCachedCatalogs=updatedCatalogs.copy;
     gCachedRawCatalogs=[[NSUserDefaults.standardUserDefaults arrayForKey:@"tvboxCatalogs"] copy];
     return gCachedCatalogs;
@@ -1363,11 +1426,31 @@ static id TVBoxPlistSafeValue(id value) {
     if(![safeCatalog isKindOfClass:NSDictionary.class])return;
     NSMutableArray<NSString *> *evictedIDs=[NSMutableArray array];
     @synchronized(self){
-    NSMutableArray *rows=[[self catalogs] mutableCopy];
-    for(NSUInteger i=0;i<rows.count;i++) if([rows[i][@"id"] isEqual:identifier]) { NSMutableDictionary *merged=[rows[i] mutableCopy]; [merged addEntriesFromDictionary:safeCatalog]; id safeMerged=TVBoxPlistSafeValue(merged); if([safeMerged isKindOfClass:NSDictionary.class])rows[i]=safeMerged; [NSUserDefaults.standardUserDefaults setObject:rows forKey:@"tvboxCatalogs"]; [self invalidateCatalogsCache]; return; }
-    [rows addObject:safeCatalog];
+    NSMutableArray *fullRows=[[self catalogs] mutableCopy];
+    BOOL updatedExisting=NO;
+    for(NSUInteger i=0;i<fullRows.count;i++){
+        if([fullRows[i][@"id"] isEqual:identifier]){
+            NSMutableDictionary *merged=[fullRows[i] mutableCopy];
+            [merged addEntriesFromDictionary:safeCatalog];
+            id safeMerged=TVBoxPlistSafeValue(merged);
+            if([safeMerged isKindOfClass:NSDictionary.class]){
+                fullRows[i]=safeMerged;
+                TVBoxWriteCatalogBody(safeMerged);
+            }
+            updatedExisting=YES;
+            break;
+        }
+    }
+    if(!updatedExisting){
+        TVBoxWriteCatalogBody(safeCatalog);
+        [fullRows addObject:safeCatalog];
+    }
     // 有界：最多保留 64 个目录，按 updatedAt 丢弃最旧（无时间戳的视为最旧）。
-    while(rows.count>64){NSUInteger oldest=0;for(NSUInteger i=1;i<rows.count;i++)if([rows[i][@"updatedAt"] doubleValue]<[rows[oldest][@"updatedAt"] doubleValue])oldest=i;NSString *evictedID=[rows[oldest][@"id"] isKindOfClass:NSString.class]?rows[oldest][@"id"]:nil;if(evictedID.length)[evictedIDs addObject:evictedID];[rows removeObjectAtIndex:oldest];}
+    while(fullRows.count>64){NSUInteger oldest=0;for(NSUInteger i=1;i<fullRows.count;i++)if([fullRows[i][@"updatedAt"] doubleValue]<[fullRows[oldest][@"updatedAt"] doubleValue])oldest=i;NSString *evictedID=[fullRows[oldest][@"id"] isKindOfClass:NSString.class]?fullRows[oldest][@"id"]:nil;if(evictedID.length)[evictedIDs addObject:evictedID];[fullRows removeObjectAtIndex:oldest];}
+    NSMutableArray *rows=[NSMutableArray arrayWithCapacity:fullRows.count];
+    for(NSDictionary *cat in fullRows){
+        [rows addObject:(TVBoxCatalogBodyPath(cat[@"id"]).length ? TVBoxCatalogIndexStub(cat) : cat)];
+    }
     [NSUserDefaults.standardUserDefaults setObject:rows forKey:@"tvboxCatalogs"]; [self invalidateCatalogsCache];
 
     }
@@ -1375,18 +1458,56 @@ static id TVBoxPlistSafeValue(id value) {
         if(TVBoxSafeCatalogID(evictedID)){
             NSString *path=[TVBoxCatalogStorageDirectory() stringByAppendingPathComponent:[evictedID stringByAppendingPathExtension:@"json"]];
             [NSFileManager.defaultManager removeItemAtPath:path error:NULL];
+            NSString *bodyPath=TVBoxCatalogBodyPath(evictedID);
+            if(bodyPath.length)[NSFileManager.defaultManager removeItemAtPath:bodyPath error:NULL];
             NSString *bundleDir=[TVBoxCatalogBundlesDirectory() stringByAppendingPathComponent:evictedID];
             [NSFileManager.defaultManager removeItemAtPath:bundleDir error:NULL];
         }
     }
 }
++ (BOOL)mergeBackupCatalogs:(NSArray<NSDictionary *> *)catalogs replaceExisting:(BOOL)replace error:(NSError **)error {
+    if(![catalogs isKindOfClass:NSArray.class]){
+        if(error)*error=TVBoxError(@"备份合集格式无效");
+        return NO;
+    }
+    NSMutableArray *normalized=[NSMutableArray array];
+    for(id item in catalogs){
+        if(![item isKindOfClass:NSDictionary.class])continue;
+        NSString *identifier=[item[@"id"] isKindOfClass:NSString.class]?item[@"id"]:@"";
+        if(!identifier.length)continue;
+        id safeItem=TVBoxPlistSafeValue(item);
+        if([safeItem isKindOfClass:NSDictionary.class])[normalized addObject:safeItem];
+    }
+    @synchronized(self){
+        NSMutableArray *fullRows=replace ? [NSMutableArray array] : [[self catalogs] mutableCopy];
+        NSMutableSet *existing=[NSMutableSet set];
+        for(NSDictionary *cat in fullRows)if([cat[@"id"] isKindOfClass:NSString.class])[existing addObject:cat[@"id"]];
+        for(NSDictionary *cat in normalized){
+            if(![existing containsObject:cat[@"id"]] && fullRows.count<64){
+                if(TVBoxCatalogBodyPath(cat[@"id"]).length && !TVBoxWriteCatalogBody(cat)){
+                    if(error)*error=TVBoxError(@"写入合集正文文件失败");
+                    return NO;
+                }
+                [fullRows addObject:cat];
+                [existing addObject:cat[@"id"]];
+            }
+        }
+        NSMutableArray *rows=[NSMutableArray arrayWithCapacity:fullRows.count];
+        for(NSDictionary *cat in fullRows){
+            [rows addObject:(TVBoxCatalogBodyPath(cat[@"id"]).length ? TVBoxCatalogIndexStub(cat) : cat)];
+        }
+        [NSUserDefaults.standardUserDefaults setObject:rows forKey:@"tvboxCatalogs"];
+        [self invalidateCatalogsCache];
+    }
+    return YES;
+}
 + (NSDictionary *)catalogForID:(NSString *)identifier { for(NSDictionary *row in [self catalogs])if([row[@"id"] isEqual:identifier])return row; return nil; }
 + (void)removeCatalog:(NSString *)identifier {
-    @synchronized(self){ NSMutableArray *rows=[[self catalogs] mutableCopy]; NSIndexSet *remove=[rows indexesOfObjectsPassingTest:^BOOL(NSDictionary *row,NSUInteger idx,BOOL *stop){return [row[@"id"] isEqual:identifier];}]; [rows removeObjectsAtIndexes:remove]; [NSUserDefaults.standardUserDefaults setObject:rows forKey:@"tvboxCatalogs"]; [self invalidateCatalogsCache];
+    @synchronized(self){ NSMutableArray *rows=[[NSUserDefaults.standardUserDefaults arrayForKey:@"tvboxCatalogs"] mutableCopy]?:[NSMutableArray array]; NSIndexSet *remove=[rows indexesOfObjectsPassingTest:^BOOL(NSDictionary *row,NSUInteger idx,BOOL *stop){return [row isKindOfClass:NSDictionary.class]&&[row[@"id"] isEqual:identifier];}]; [rows removeObjectsAtIndexes:remove]; [NSUserDefaults.standardUserDefaults setObject:rows forKey:@"tvboxCatalogs"]; [self invalidateCatalogsCache];
     }
     // T19/PERF-10：文件删除在锁外做。行已删，originalConfigForCatalogID 先查
     // 行、查不到不读 sidecar，删除滞后不会被读到。
-    if(TVBoxSafeCatalogID(identifier)){NSString *path=[TVBoxCatalogStorageDirectory() stringByAppendingPathComponent:[identifier stringByAppendingPathExtension:@"json"]];[NSFileManager.defaultManager removeItemAtPath:path error:NULL];NSString *bundleDir=[TVBoxCatalogBundlesDirectory() stringByAppendingPathComponent:identifier];[NSFileManager.defaultManager removeItemAtPath:bundleDir error:NULL];}
+    if(TVBoxSafeCatalogID(identifier)){NSString *path=[TVBoxCatalogStorageDirectory() stringByAppendingPathComponent:[identifier stringByAppendingPathExtension:@"json"]];[NSFileManager.defaultManager removeItemAtPath:path error:NULL];NSString *bodyPath=TVBoxCatalogBodyPath(identifier);if(bodyPath.length)[NSFileManager.defaultManager removeItemAtPath:bodyPath error:NULL];NSString *bundleDir=[TVBoxCatalogBundlesDirectory() stringByAppendingPathComponent:identifier];[NSFileManager.defaultManager removeItemAtPath:bundleDir error:NULL];}
 }
 + (void)cleanupUncommittedBundleForCatalogID:(nullable NSString *)identifier {
     if (![identifier isKindOfClass:NSString.class] || !identifier.length || !TVBoxSafeCatalogID(identifier)) return;

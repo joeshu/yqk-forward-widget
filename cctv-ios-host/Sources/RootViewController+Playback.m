@@ -19,15 +19,9 @@
 }
 
 - (void)activateAudioSession {
-    Class sessionCls = NSClassFromString(@"AVAudioSession");
-    if (!sessionCls) return;
-    id session = ((id (*)(id, SEL))objc_msgSend)(sessionCls, NSSelectorFromString(@"sharedInstance"));
-    if (!session) return;
-    BOOL (*setCategory)(id, SEL, NSString *, NSString *, NSUInteger, NSError **) = (void *)objc_msgSend;
-    BOOL (*setActive)(id, SEL, BOOL, NSError **) = (void *)objc_msgSend;
-    NSString *category=CCTVBoolPreference(@"allowBackgroundAudio",YES)?@"AVAudioSessionCategoryPlayback":@"AVAudioSessionCategoryAmbient";
-    setCategory(session, NSSelectorFromString(@"setCategory:mode:options:error:"), category, @"AVAudioSessionModeMoviePlayback", 0, NULL);
-    setActive(session, NSSelectorFromString(@"setActive:error:"), YES, NULL);
+    [HostAudioSessionCoordinator.shared activatePlaybackSessionForOwner:@"live"
+                                                   allowBackgroundAudio:CCTVBoolPreference(@"allowBackgroundAudio", YES)
+                                                                  error:NULL];
 }
 
 - (void)configureSDKLogging {
@@ -1584,12 +1578,8 @@
 }
 
 - (NSString *)activeAirPlayDeviceName {
-    AVAudioSessionRouteDescription *route = [AVAudioSession sharedInstance].currentRoute;
-    for (AVAudioSessionPortDescription *output in route.outputs) {
-        if ([output.portType isEqualToString:AVAudioSessionPortAirPlay]) {
-            return output.portName.length ? output.portName : @"AirPlay 设备";
-        }
-    }
+    NSString *name = [HostAudioSessionCoordinator.shared activeAirPlayDeviceName];
+    if (name.length) return name;
     if (self.avPlayer && self.avPlayer.isExternalPlaybackActive) return @"AirPlay 电视";
     return nil;
 }

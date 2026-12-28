@@ -48,14 +48,40 @@ _global_response_reads = threading.BoundedSemaphore(8)
 _last_error = ''
 _last_errors = {}
 _base_environment = os.environ
+_host_capabilities = {}
 _host_control_token = _base_environment.get('CCTVHOST_CONTROL_TOKEN', '')
 _original_thread_excepthook = threading.excepthook
+
+
+def configure_host_capabilities(capabilities):
+    """Receive native bridges and control token from PyHost without polluting builtins or os.environ."""
+    global _host_control_token
+    if not isinstance(capabilities, dict):
+        return
+    token = capabilities.get('control_token')
+    if isinstance(token, str) and token:
+        _host_control_token = token
+    for key in ('_cctvhost_js_call', '_cctvhost_node_call', '_cctvhost_ffmpeg_call',
+                '_cctvhost_python_stage', '_cctvhost_python_exception',
+                '_cctvhost_python_resource_limit', '_cctvhost_python_http_worker_rejected'):
+        fn = capabilities.get(key)
+        if callable(fn):
+            _host_capabilities[key] = fn
+
+
+def get_host_bridge(name):
+    """Look up a native host bridge from scoped capabilities, falling back to builtins in unit tests."""
+    fn = _host_capabilities.get(name)
+    if callable(fn):
+        return fn
+    fn = vars(builtins).get(name)
+    return fn if callable(fn) else None
 
 
 def report_runtime_stage(stage):
     """Save an allow-listed host phase so recovery can locate a hard exit."""
     owner = getattr(threading.current_thread(), '_host_session', None)
-    callback = vars(builtins).get('_cctvhost_python_stage')
+    callback = get_host_bridge('_cctvhost_python_stage')
     if owner is None or not callable(callback):
         return
     try:
@@ -80,7 +106,7 @@ def _thread_excepthook(args):
     try:
         formatted = ''.join(traceback.format_exception(args.exc_type, args.exc_value,
                                                        args.exc_traceback))[-16000:]
-        callback = vars(builtins).get('_cctvhost_python_exception')
+        callback = get_host_bridge('_cctvhost_python_exception')
         if callable(callback):
             callback(owner.identifier, threading.current_thread().name,
                      args.exc_type.__name__, source_file, line_number,
@@ -454,7 +480,7 @@ def _report_http_worker_limit(owner, reason):
     count, suppressed, should_report = _advance_rejection_summary(owner, 'http_worker', reason)
     if not should_report:
         return
-    callback = vars(builtins).get('_cctvhost_python_http_worker_rejected')
+    callback = get_host_bridge('_cctvhost_python_http_worker_rejected')
     if callable(callback):
         try:
             callback(owner.identifier, reason, count, suppressed)
@@ -466,7 +492,7 @@ def _report_http_worker_limit(owner, reason):
 
 
 def _report_response_limit(owner, reason, observed):
-    callback = vars(builtins).get('_cctvhost_python_resource_limit')
+    callback = get_host_bridge('_cctvhost_python_resource_limit')
     limit = max(1, int(_max_http_response_bytes))
     count, suppressed, should_report = _advance_rejection_summary(
         owner, 'response_read', reason, (int(observed), limit))
@@ -533,7 +559,7 @@ def _flush_http_rejection_summaries(owner):
                 reports.append((kind, reason, count, suppressed, details))
     for kind, reason, count, suppressed, details in reports:
         if kind == 'http_worker':
-            callback = vars(builtins).get('_cctvhost_python_http_worker_rejected')
+            callback = get_host_bridge('_cctvhost_python_http_worker_rejected')
             try:
                 if callable(callback):
                     callback(owner.identifier, reason, count, suppressed)
@@ -544,7 +570,7 @@ def _flush_http_rejection_summaries(owner):
                 print('[宿主] HTTP 请求并发保护汇总：%s，累计拒绝 %d 次' % (reason, count))
         else:
             observed, limit = details
-            callback = vars(builtins).get('_cctvhost_python_resource_limit')
+            callback = get_host_bridge('_cctvhost_python_resource_limit')
             try:
                 if callable(callback):
                     callback(owner.identifier, reason, observed, limit, count, suppressed)

@@ -537,10 +537,68 @@ async function widgetHTTP(method,url,body,options={}){
   const bytes=await readLimited(response)
   return {statusCode:response.status,status:response.status,headers:Object.fromEntries(response.headers),data:options.base64Data?bytes.toString('base64'):bytes.toString('utf8')}
 }
-function widgetSource(sandbox,source){
-  vm.runInNewContext(source,sandbox,{timeout:1500,displayErrors:true})
-  if(typeof sandbox.loadResource!=='function')throw Error('Widget 脚本未提供 loadResource(params)')
-  return sandbox.loadResource
+function createHardenedSandbox(hostBridges={},extraGlobals={}){
+  const sandbox=Object.assign(Object.create(null),extraGlobals)
+  const bridgeNames=[]
+  for(const [name,fn] of Object.entries(hostBridges)){
+    if(typeof fn==='function'){
+      const key='__bridge_'+name
+      bridgeNames.push([name,key])
+      sandbox[key]=Object.setPrototypeOf((...args)=>fn(...args),null)
+    }
+  }
+  const ctx=vm.createContext(sandbox,{codeGeneration:{strings:false,wasm:false}})
+  const bridgeSetup=bridgeNames.map(([name,key])=>`const ${name}=globalThis[${JSON.stringify(key)}];delete globalThis[${JSON.stringify(key)}];`).join('\n')
+  vm.runInContext(`(function(){\n${bridgeSetup}\n`+
+    `const _parseJSON=JSON.parse,_stringifyJSON=JSON.stringify;\n`+
+    `if(typeof __widgetHTTPBridge==='function'){\n`+
+    `  const _makeReq=(method)=>(url,a,b)=>new Promise((resolve,reject)=>{\n`+
+    `    const body=method==='GET'||method==='HEAD'?undefined:a;\n`+
+    `    const opts=(method==='GET'||method==='HEAD'?a:b)||{};\n`+
+    `    __widgetHTTPBridge(String(method),String(url||''),body===undefined?null:body,_stringifyJSON(opts),(json)=>resolve(_parseJSON(json)),(err)=>reject(new Error(String(err||'HTTP error'))));\n`+
+    `  });\n`+
+    `  globalThis.Widget={http:{get:_makeReq('GET'),post:_makeReq('POST')}};\n`+
+    `}\n`+
+    `if(typeof __nanoLogBridge==='function'){\n`+
+    `  const _log=(...v)=>__nanoLogBridge(v.map(x=>typeof x==='string'?x:(()=>{try{return _stringifyJSON(x)}catch{return String(x)}})()).join(' '));\n`+
+    `  globalThis.console={log:_log,info:_log,warn:_log,error:_log};\n`+
+    `}else if(typeof __widgetLogBridge==='function'){\n`+
+    `  const _log=(...v)=>__widgetLogBridge(v.map(x=>String(x)).join(' '));\n`+
+    `  globalThis.console={log:_log,info:_log,warn:_log,error:_log};\n`+
+    `}\n`+
+    `if(typeof __nanoRandomHexBridge==='function'||typeof __nanoHttpBridge==='function'){\n`+
+    `  globalThis.native={};\n`+
+    `  if(typeof __nanoRandomHexBridge==='function')globalThis.native.randomHex=(n)=>__nanoRandomHexBridge(Number(n)||0);\n`+
+    `  if(typeof __nanoLogBridge==='function')globalThis.native.log=(v)=>__nanoLogBridge(String(v??''));\n`+
+    `  if(typeof __nanoHttpBridge==='function')globalThis.native.http=(raw,cb)=>__nanoHttpBridge(String(raw||''),typeof cb==='function'?(res)=>cb(String(res)):()=>{});\n`+
+    `}\n`+
+    `if(typeof __widgetRandomHexBridge==='function'||typeof __widgetRandomUUIDBridge==='function'){\n`+
+    `  globalThis.crypto={};\n`+
+    `  if(typeof __widgetRandomUUIDBridge==='function')globalThis.crypto.randomUUID=()=>__widgetRandomUUIDBridge();\n`+
+    `  if(typeof __widgetRandomHexBridge==='function')globalThis.crypto.getRandomValues=(arr)=>{\n`+
+    `    const hex=__widgetRandomHexBridge(arr.byteLength||arr.length||0);\n`+
+    `    const view=new Uint8Array(arr.buffer,arr.byteOffset,arr.byteLength);\n`+
+    `    for(let i=0;i<view.length;i++)view[i]=parseInt(hex.slice(i*2,i*2+2),16)||0;\n`+
+    `    return arr;\n`+
+    `  };\n`+
+    `}\n`+
+    `globalThis.globalThis=globalThis;\n`+
+  `})();`,ctx,{timeout:1000})
+  return ctx
+}
+function widgetSource(owner,source){
+  const ctx=createHardenedSandbox({
+    __widgetHTTPBridge:(method,url,body,optsJSON,onOk,onErr)=>{
+      let opts={};try{opts=JSON.parse(optsJSON||'{}')}catch{}
+      widgetHTTP(method,url,body==null?undefined:body,opts).then(v=>onOk(JSON.stringify(v)),e=>onErr(e?.message||String(e)))
+    },
+    __widgetLogBridge:(msg)=>appendLog(owner,safeLog(msg)),
+    __widgetRandomHexBridge:(n)=>nodeCrypto.randomBytes(Math.max(0,Math.min(65536,Number(n)||0))).toString('hex'),
+    __widgetRandomUUIDBridge:()=>nodeCrypto.randomUUID()
+  },{URL:Object.setPrototypeOf(function(u,b){return new URL(u,b)},null),URLSearchParams:Object.setPrototypeOf(function(i){return new URLSearchParams(i)},null)})
+  vm.runInContext(source,ctx,{timeout:1500,displayErrors:true})
+  if(typeof ctx.loadResource!=='function')throw Error('Widget 脚本未提供 loadResource(params)')
+  return ctx.loadResource
 }
 function widgetRows(owner,value){
   const source=Array.isArray(value)?value:Array.isArray(value?.list)?value.list:[]
@@ -904,17 +962,9 @@ function createNodeWeBoxPlugin(owner,spec){
     },
     compute:{
       async run(options={}){
-        const {code,input,binaries}=options
+        const {input}=options
         if(input&&input.dataid!==undefined&&input.playKey!==undefined)return weboxNodeBuild4kvmPlayUrl(input)
-        if(typeof globalThis.WebAssembly!=='undefined'&&globalThis.WebAssembly&&typeof globalThis.WebAssembly.instantiate==='function'&&code){
-          try{
-            const decodedBins={}
-            for(const [k,v] of Object.entries(binaries||{}))decodedBins[k]=typeof v==='string'?Uint8Array.from(Buffer.from(v,'base64')):v
-            const fn=new Function('input','binaries',`return (${code})(input, binaries);`)
-            return await fn(input,decodedBins)
-          }catch(_e){}
-        }
-        throw new Error('当前运行环境不支持 WebAssembly 动态计算')
+        throw new Error('当前运行环境已禁用不安全的动态脚本计算 (new Function)')
       }
     },
     binary:{
@@ -1118,11 +1168,7 @@ async function start(payload){
     if(owner.protocol==='widget-extractor'){
       const source=fs.readFileSync(entry,'utf8')
       if(Buffer.byteLength(source,'utf8')>8*1024*1024)throw Error('Widget 脚本超过 8 MB')
-      const sandbox={URL,URLSearchParams,TextEncoder,TextDecoder,console,crypto:require('node:crypto').webcrypto,Widget:{http:{
-        get:(url,options={})=>widgetHTTP('GET',url,undefined,options),
-        post:(url,body,options={})=>widgetHTTP('POST',url,body,options)
-      }}}
-      const loadResource=widgetSource(sandbox,source)
+      const loadResource=widgetSource(owner,source)
       owner.module={loadResource};owner.widgetItems=new Map();owner.widgetSearchToken=0
       owner.metadata={engine:'Node.js Mobile',protocol:'widget-extractor',capabilities:['search','detail','play']}
       return owner.metadata
@@ -1131,14 +1177,13 @@ async function start(payload){
       const source=fs.readFileSync(entry,'utf8')
       if(Buffer.byteLength(source,'utf8')>8*1024*1024)throw Error('NanoTV 服务脚本超过 8 MB')
       const declared=nanoDeclaration(source),host=nanoHost(owner,declared.manifest)
-      const sandbox={URL,URLSearchParams,TextEncoder,TextDecoder,Buffer,native:host.native,console:{
-        log:(...values)=>host.log(values.join(' ')),info:(...values)=>host.log(values.join(' ')),
-        warn:(...values)=>host.log(values.join(' ')),error:(...values)=>host.log(values.join(' '))
-      }}
-      sandbox.globalThis=sandbox
-      vm.createContext(sandbox)
-      vm.runInContext(source,sandbox,{timeout:5000,displayErrors:true,filename:payload.entry||'nanotv-service.js'})
-      const service=sandbox.nanoService
+      const ctx=createHardenedSandbox({
+        __nanoLogBridge:(msg)=>host.log(msg),
+        __nanoRandomHexBridge:(n)=>host.native.randomHex(n),
+        __nanoHttpBridge:(raw,cb)=>host.native.http(raw,cb)
+      },{URL:Object.setPrototypeOf(function(u,b){return new URL(u,b)},null),URLSearchParams:Object.setPrototypeOf(function(i){return new URLSearchParams(i)},null)})
+      vm.runInContext(source,ctx,{timeout:5000,displayErrors:true,filename:payload.entry||'nanotv-service.js'})
+      const service=ctx.nanoService
       if(!service||service.manifest?.apiVersion!==2||typeof service.start!=='function'||typeof service.channels!=='function'||typeof service.resolve!=='function'||typeof service.stop!=='function')throw Error('NanoTV 入口未提供 apiVersion 2 的 start/channels/resolve/stop 接口')
       if(service.manifest.id!==declared.manifest.id)throw Error('NanoTV 代码声明与头部 manifest 不一致')
       owner.nanoService=service;owner.nanoHost=host

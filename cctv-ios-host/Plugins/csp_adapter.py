@@ -87,8 +87,14 @@ except ImportError:
             elif isinstance(data, (bytes, bytearray)):
                 body = bytes(data)
             req = _ureq.Request(u, data=body, headers=hdrs, method=str(method or 'GET').upper())
-            with _ureq.urlopen(req, timeout=float(timeout or 8)) as resp:
-                return _FallbackResp(resp)
+            try:
+                from host_media_url import build_pinned_opener as _build_pinned_opener
+                _opener = _build_pinned_opener()
+                with _opener.open(req, timeout=float(timeout or 8)) as resp:
+                    return _FallbackResp(resp)
+            except ImportError:
+                with _ureq.urlopen(req, timeout=float(timeout or 8)) as resp:
+                    return _FallbackResp(resp)
         def get(self, url, **kw): return self.request('GET', url, **kw)
         def post(self, url, data=None, json=None, **kw): return self.request('POST', url, data=data, json=json, **kw)
     class _FallbackRequestsModule:

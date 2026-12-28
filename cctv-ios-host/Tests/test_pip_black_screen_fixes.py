@@ -92,9 +92,11 @@ class TestCoordinatorAndDetailInlinePiPFixes(unittest.TestCase):
 
     def test_coordinator_waits_for_pip_possible_before_starting_aux_pip(self) -> None:
         coord_m = read(SOURCES / "HostPictureInPictureCoordinator.m")
+        audio_m = read(SOURCES / "HostAudioSessionCoordinator.m")
         self.assertIn("startAuxiliaryPiPWhenPossible:", coord_m)
         self.assertIn("aux.isPictureInPicturePossible", coord_m)
-        self.assertIn("AVAudioSessionCategoryPlayback", coord_m)
+        self.assertIn("HostAudioSessionCoordinator", coord_m)
+        self.assertIn("AVAudioSessionCategoryPlayback", audio_m)
 
     def test_media_playback_vc_handles_engine_pip_and_stays_under_budget(self) -> None:
         mpvc_path = SOURCES / "MediaPlaybackViewController.m"

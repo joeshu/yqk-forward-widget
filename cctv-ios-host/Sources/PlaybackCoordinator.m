@@ -1,4 +1,5 @@
 #import "PlaybackCoordinator.h"
+#import "HostAudioSessionCoordinator.h"
 #import <AVFoundation/AVFoundation.h>
 @interface PlaybackCoordinator ()
 @property(nonatomic,weak,readwrite) id<PlaybackSession> currentSession;
@@ -123,7 +124,7 @@
     NSDictionary *info=note.userInfo;
     void (^apply)(void)=^{
         if([info[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]==AVAudioSessionInterruptionTypeBegan){self.interruptedSession=self.currentSession;self.resumeAfterInterruption=[self.currentSession respondsToSelector:@selector(sessionWantsPlayback)]?[self.currentSession sessionWantsPlayback]:[self.currentSession sessionIsPlaying];[self.currentSession sessionPause];}
-        else {BOOL resume=self.resumeAfterInterruption&&self.interruptedSession==self.currentSession&&([info[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue]&AVAudioSessionInterruptionOptionShouldResume);self.resumeAfterInterruption=NO;self.interruptedSession=nil;if(resume){[AVAudioSession.sharedInstance setActive:YES error:nil];[self.currentSession sessionPlay];}}
+        else {BOOL resume=self.resumeAfterInterruption&&self.interruptedSession==self.currentSession&&([info[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue]&AVAudioSessionInterruptionOptionShouldResume);self.resumeAfterInterruption=NO;self.interruptedSession=nil;if(resume){[[HostAudioSessionCoordinator shared] activateMoviePlaybackSessionForOwner:@"interruption_resume" error:NULL];[self.currentSession sessionPlay];}}
     };
     if(NSThread.isMainThread)apply();else dispatch_async(dispatch_get_main_queue(),apply);
 }

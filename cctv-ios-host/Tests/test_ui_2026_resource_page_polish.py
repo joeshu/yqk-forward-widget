@@ -97,8 +97,10 @@ class ResourcePage2026PolishTests(unittest.TestCase):
         self.assertIn("self.videoTopScrim.frame=CGRectZero;self.videoTopScrim.hidden=YES;", mp)
         self.assertNotIn("CGRectGetHeight(self.videoView.bounds)*0.58", mp)
 
-        self.assertIn("AVAudioSessionCategoryPlayback", mp)
-        self.assertIn("AVAudioSessionModeMoviePlayback", mp)
+        audio_m = read_source("HostAudioSessionCoordinator.m")
+        self.assertIn("HostAudioSessionCoordinator", mp)
+        self.assertIn("AVAudioSessionCategoryPlayback", audio_m)
+        self.assertIn("AVAudioSessionModeMoviePlayback", audio_m)
         self.assertIn("AVPlayerAudiovisualBackgroundPlaybackPolicyContinuesIfPossible", mp)
         self.assertIn('beginBackgroundTaskWithName:@"cctv.media.autoAdvanceEpisode"', mp)
         self.assertIn("- (void)activateBackgroundAudioSessionIfNeeded", mp)
@@ -112,6 +114,7 @@ class ResourcePage2026PolishTests(unittest.TestCase):
 
     def test_10_cctv_and_channel_pages_segments_recents_casting_center_and_empty_state_actions(self):
         root = read_source("RootViewController.m")
+        root_util = read_source("RootHostUtilities.m")
         # 1. Dynamic segments replace 熊猫/订阅 with 收藏/最近, and table list no longer inserts Section 0 recents
         self.assertIn('@[@"全部", @"央视", @"卫视", @"地方", @"其他", @"收藏", @"最近"]', root)
         self.assertIn('@[@"全部", @"央视", @"卫视", @"地方", @"教育", @"收藏", @"最近"]', root)
@@ -124,7 +127,7 @@ class ResourcePage2026PolishTests(unittest.TestCase):
         self.assertIn("- (void)showCastingCenter", root)
         self.assertIn("- (BOOL)switchToAirPlayCompatibleRouteIfPossible", root)
         self.assertIn("- (NSString *)castableStreamURLForCurrentChannel", root)
-        self.assertIn("static NSString *CCTVDeviceLANIPv4Address(void)", root)
+        self.assertIn("NSString *CCTVDeviceLANIPv4Address(void)", root_util)
         self.assertIn("self.avPlayer.allowsExternalPlayback=YES;self.avPlayer.usesExternalPlaybackWhileExternalScreenIsActive=YES;", root)
 
         # 3. Actionable empty state & overlay toggle fix

@@ -1,4 +1,5 @@
 #import "HostStreamPolicy.h"
+#import "HostAudioSessionCoordinator.h"
 #import "MediaPlaybackAVSession.h"
 #import "MediaPlaybackBackdrop.h"
 #import "ForADMSource.h"
@@ -1099,10 +1100,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
     self.lastPersistedPosition=position;[self reportRemotePlaybackProgress:position duration:duration paused:NO completed:NO];
 }
 - (void)activateBackgroundAudioSessionIfNeeded {
-    AVAudioSession *session=[AVAudioSession sharedInstance];
-    // 两个调用均经 NSError 报告失败，不抛 ObjC 异常。
-    [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:nil];
-    [session setActive:YES error:nil];
+    [[HostAudioSessionCoordinator shared] activateMoviePlaybackSessionForOwner:@"vod" error:NULL];
 }
 - (void)beginBackgroundAutoAdvanceTaskIfNeeded {
     UIApplication *app=UIApplication.sharedApplication;

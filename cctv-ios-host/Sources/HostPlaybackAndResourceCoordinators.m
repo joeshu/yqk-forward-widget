@@ -32,6 +32,17 @@
     return engine;
 }
 
++ (void)teardownEngine:(nullable id<CCTVPlaybackEngine>)engine {
+    if (!engine) return;
+    void (^cleanup)(void) = ^{
+        engine.delegate = nil;
+        if ([engine respondsToSelector:@selector(stop)]) [engine stop];
+        if ([engine respondsToSelector:@selector(destroy)]) [engine destroy];
+    };
+    if (NSThread.isMainThread) cleanup();
+    else dispatch_async(dispatch_get_main_queue(), cleanup);
+}
+
 - (NSTimeInterval)remainingSleepSeconds {
     if (!self.sleepTimerFireDate) return 0;
     return MAX(0, [self.sleepTimerFireDate timeIntervalSinceNow]);

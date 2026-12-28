@@ -1,4 +1,5 @@
 #import "HostPictureInPictureCoordinator.h"
+#import "HostAudioSessionCoordinator.h"
 #import "HostImageLoader.h"
 #import "MediaPlaybackMPVAdapter.h"
 #import "MediaPlaybackCicadaAdapter.h"
@@ -182,9 +183,7 @@ static const void *kHostPlayerControllerPiPActiveKey = &kHostPlayerControllerPiP
     }
 
     // 3. AVPlayer 路径（A1 / A2）
-    AVAudioSession *session = [AVAudioSession sharedInstance];
-    [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:nil];
-    [session setActive:YES error:nil];
+    [[HostAudioSessionCoordinator shared] activateMoviePlaybackSessionForOwner:@"avplayer_pip" error:NULL];
     AVPictureInPictureController *aux = [self auxiliaryPiPControllerForOwner:owner];
     if (aux.isPictureInPictureActive) {
         [aux stopPictureInPicture];

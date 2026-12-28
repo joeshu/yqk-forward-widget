@@ -18,3 +18,122 @@ def http_url(value):
     path = urllib.parse.quote(parts.path, safe="/%:@!$&'()*+,;=-._~")
     query = urllib.parse.quote(parts.query, safe="%/?@!$&'()*+,;=:-._~[]")
     return urllib.parse.urlunsplit((parts.scheme, host, path, query, ''))
+
+
+import http.client
+import ipaddress
+import socket
+import ssl
+import urllib.request
+
+_CGNAT_NET = ipaddress.ip_network('100.64.0.0/10')
+
+
+def is_global_public_ip(ip):
+    mapped = getattr(ip, 'ipv4_mapped', None)
+    if mapped is not None:
+        ip = mapped
+    if getattr(ip, 'version', None) == 4 and ip in _CGNAT_NET:
+        return False
+    return bool(ip.is_global) and not (
+        ip.is_private or ip.is_loopback or ip.is_link_local
+        or ip.is_multicast or ip.is_reserved or ip.is_unspecified
+    )
+
+
+def resolve_public_ips(hostname, port=443, resolver=None):
+    host = (hostname or '').strip().lower().strip('[]')
+    if not host or host in ('localhost', 'localhost.localdomain') or host.endswith(('.localhost', '.local', '.internal')):
+        raise ValueError(f'blocked non-public host: {hostname}')
+    try:
+        ip = ipaddress.ip_address(host)
+        if not is_global_public_ip(ip):
+            raise ValueError(f'blocked non-public IP: {hostname}')
+        return [str(ip)]
+    except ValueError as err:
+        if 'blocked non-public' in str(err):
+            raise
+    lookup = resolver or socket.getaddrinfo
+    try:
+        infos = lookup(host, int(port or 443), 0, socket.SOCK_STREAM)
+    except OSError as err:
+        raise ValueError(f'DNS resolution failed for {hostname}: {err}') from err
+    if not infos:
+        raise ValueError(f'DNS resolution returned no addresses for {hostname}')
+    ips = []
+    for info in infos:
+        addr = info[4][0]
+        clean = addr.split('%', 1)[0]
+        try:
+            ip = ipaddress.ip_address(clean)
+        except ValueError as err:
+            raise ValueError(f'invalid resolved IP {clean} for {hostname}') from err
+        if not is_global_public_ip(ip):
+            raise ValueError(f'blocked non-public resolved IP {clean} for {hostname}')
+        if clean not in ips:
+            ips.append(clean)
+    return ips
+
+
+class PinnedHTTPConnection(http.client.HTTPConnection):
+    """HTTPConnection that resolves DNS once, validates every IP is public, and connects to the pinned IP."""
+
+    def connect(self):
+        ips = resolve_public_ips(self.host, self.port or 80)
+        last_err = None
+        for ip in ips:
+            try:
+                self.sock = socket.create_connection(
+                    (ip, self.port), self.timeout, self.source_address
+                )
+                if self._tunnel_host:
+                    self._tunnel()
+                return
+            except OSError as err:
+                last_err = err
+        if last_err is not None:
+            raise last_err
+
+
+class PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPSConnection that connects to a validated pinned IP while preserving TLS SNI and hostname verification."""
+
+    def connect(self):
+        ips = resolve_public_ips(self.host, self.port or 443)
+        last_err = None
+        raw_sock = None
+        for ip in ips:
+            try:
+                raw_sock = socket.create_connection(
+                    (ip, self.port), self.timeout, self.source_address
+                )
+                break
+            except OSError as err:
+                last_err = err
+        if raw_sock is None:
+            raise last_err or OSError(f'unable to connect to {self.host}')
+        if self._tunnel_host:
+            self.sock = raw_sock
+            self._tunnel()
+            server_hostname = self._tunnel_host
+        else:
+            server_hostname = self.host
+        self.sock = self._context.wrap_socket(raw_sock, server_hostname=server_hostname)
+
+
+class PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(PinnedHTTPConnection, req)
+
+
+class PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(PinnedHTTPSConnection, req, context=self._context, check_hostname=self._check_hostname)
+
+
+def build_pinned_opener(*extra_handlers, context=None):
+    return urllib.request.build_opener(
+        *extra_handlers,
+        PinnedHTTPHandler(),
+        PinnedHTTPSHandler(context=context),
+    )

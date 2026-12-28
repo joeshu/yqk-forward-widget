@@ -577,7 +577,8 @@ class Handler(BaseHTTPRequestHandler):
             timeout = max(1.0, min(float(timeout_ms) / 1000.0, 120.0))
             follow_redirects = bool(payload.get('followRedirects'))
             request = urllib.request.Request(url, data=body, headers=headers, method=method)
-            opener = urllib.request.build_opener(NoRedirect())
+            from host_media_url import PinnedHTTPHandler, PinnedHTTPSHandler
+            opener = urllib.request.build_opener(NoRedirect(), PinnedHTTPHandler(), PinnedHTTPSHandler())
             response = None
             try:
                 response = opener.open(request, timeout=timeout)
@@ -588,7 +589,7 @@ class Handler(BaseHTTPRequestHandler):
                     aia_opener = _resolve_aia_opener_for_host(parts.hostname, parts.port or 443)
                     if aia_opener is not None:
                         aia_ctx = getattr(aia_opener, 'aia_ssl_context', None)
-                        aia_no_redir = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=aia_ctx)) if aia_ctx is not None else aia_opener
+                        aia_no_redir = urllib.request.build_opener(NoRedirect(), PinnedHTTPSHandler(context=aia_ctx)) if aia_ctx is not None else aia_opener
                         try:
                             response = aia_no_redir.open(request, timeout=timeout)
                         except urllib.error.HTTPError as error:
@@ -638,7 +639,7 @@ class Handler(BaseHTTPRequestHandler):
                                 aia_opener = _resolve_aia_opener_for_host(next_parts.hostname, next_port)
                                 if aia_opener is not None:
                                     aia_ctx = getattr(aia_opener, 'aia_ssl_context', None)
-                                    aia_no_redir = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=aia_ctx)) if aia_ctx is not None else aia_opener
+                                    aia_no_redir = urllib.request.build_opener(NoRedirect(), PinnedHTTPSHandler(context=aia_ctx)) if aia_ctx is not None else aia_opener
                                     try:
                                         response = aia_no_redir.open(next_req, timeout=timeout)
                                     except urllib.error.HTTPError as error:

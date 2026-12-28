@@ -131,8 +131,8 @@ class Round5PrincipalArchitectAuditFixesTests(unittest.TestCase):
         router_m = (SOURCES / "MediaPlaybackDecodeRouter.m").read_text(encoding="utf-8")
         self.assertIn("dispatch_once(&mpdOnce", router_m)
 
-        rvc_h = (SOURCES / "RootViewController_Internal.h").read_text(encoding="utf-8")
-        self.assertIn("dispatch_once(&pathReOnce", rvc_h)
+        rvc_util = (SOURCES / "RootHostUtilities.m").read_text(encoding="utf-8")
+        self.assertIn("dispatch_once(&pathReOnce", rvc_util)
 
         wf_m = (SOURCES / "ResourceImportWorkflowViewController.m").read_text(encoding="utf-8")
         self.assertIn("dispatch_once(&splitOnce", wf_m)

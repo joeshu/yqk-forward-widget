@@ -65,7 +65,9 @@ class PythonFFmpegBridgeTests(unittest.TestCase):
                 api.probe(*args)
 
     def test_native_bridge_is_registered_and_uses_bundled_framework_without_subprocess(self):
-        self.assertIn('PyDict_SetItemString(builtins, "_cctvhost_ffmpeg_call", ffmpegFunction)', PYHOST)
+        self.assertIn('PyDict_SetItemString(caps, "_cctvhost_ffmpeg_call", ffmpegFunction)', PYHOST)
+        self.assertIn('configure_host_capabilities', PYHOST)
+        self.assertNotIn('PyDict_SetItemString(builtins, "_cctvhost_ffmpeg_call"', PYHOST)
         self.assertIn('avformat_open_input(&context', PYHOST)
         self.assertIn('avformat_find_stream_info(context', PYHOST)
         self.assertIn('Py_BEGIN_ALLOW_THREADS', PYHOST)

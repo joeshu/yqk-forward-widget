@@ -611,7 +611,7 @@ class AndroidJARProgressiveSupportTests(unittest.TestCase):
         self.assertEqual(extracted[2].lower(), 'https://sub.lytvs.top/hamo/duanju_tk_95f9cbf6.hawk')
 
         # Verify token extraction regex from /hamo/*tk_<token>.hawk paths
-        root_code = "\n".join((p.read_text(encoding="utf-8").split("\n- (BOOL)sessionHasContent;", 1)[0] if p.name.endswith(".h") else p.read_text(encoding="utf-8")) for p in ([SOURCES / "RootViewController_Internal.h", *sorted(SOURCES.glob("RootViewController*.m"))]))
+        root_code = "\n".join((p.read_text(encoding="utf-8").split("\n- (BOOL)sessionHasContent;", 1)[0] if p.name.endswith(".h") else p.read_text(encoding="utf-8")) for p in ([SOURCES / "RootViewController_Internal.h", SOURCES / "RootHostUtilities.m", *sorted(SOURCES.glob("RootViewController*.m"))]))
         self.assertIn('tk_([A-Za-z0-9]{6,64})', root_code)
         for hawk_url in extracted:
             m = re.search(r'(?:^|[_/-])tk_([A-Za-z0-9]{6,64})(?:\.[A-Za-z0-9]+|$)', hawk_url, flags=re.I)
@@ -821,7 +821,7 @@ class AndroidJARProgressiveSupportTests(unittest.TestCase):
         self.assertIn('MediaJARBridgeSaveWorkingBase', api_m)
         self.assertNotIn('if([from.scheme.lowercaseString isEqual:@"https"]&&[to.scheme.lowercaseString isEqual:@"http"])valid=NO;', api_m)
 
-        root_m = "\n".join((p.read_text(encoding="utf-8").split("\n- (BOOL)sessionHasContent;", 1)[0] if p.name.endswith(".h") else p.read_text(encoding="utf-8")) for p in ([SOURCES / "RootViewController_Internal.h", *sorted(SOURCES.glob("RootViewController*.m"))]))
+        root_m = "\n".join((p.read_text(encoding="utf-8").split("\n- (BOOL)sessionHasContent;", 1)[0] if p.name.endswith(".h") else p.read_text(encoding="utf-8")) for p in ([SOURCES / "RootViewController_Internal.h", SOURCES / "RootHostUtilities.m", *sorted(SOURCES.glob("RootViewController*.m"))]))
         self.assertNotIn('return @"95f9cbf6";', root_m)
         self.assertIn('MediaLytvsSubscriptionToken(stored)', root_m)
 

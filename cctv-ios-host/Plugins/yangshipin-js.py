@@ -16,7 +16,10 @@ from xml.sax.saxutils import escape
 
 class JSAdapter:
     def __init__(self, bridge=None):
-        self.bridge = bridge or getattr(builtins, '_cctvhost_js_call', None)
+        import sys as _sys
+        _hsr = _sys.modules.get('host_service_runtime')
+        _scoped = _hsr.get_host_bridge('_cctvhost_js_call') if _hsr is not None and hasattr(_hsr, 'get_host_bridge') else None
+        self.bridge = bridge or _scoped or getattr(builtins, '_cctvhost_js_call', None)
         if not self.bridge:
             raise RuntimeError('需要包含 JavaScriptCore 桥接的 CCTVHost；此文件仅为 HTTP 适配器')
         self.session = uuid.uuid4().hex

@@ -5,8 +5,10 @@ It does not provide or launch an ffmpeg command-line executable.
 """
 import json
 import builtins
+import sys
 
-_native_call = getattr(builtins, "_cctvhost_ffmpeg_call", None)
+_hsr = sys.modules.get("host_service_runtime")
+_native_call = (_hsr.get_host_bridge("_cctvhost_ffmpeg_call") if _hsr is not None and hasattr(_hsr, "get_host_bridge") else None) or getattr(builtins, "_cctvhost_ffmpeg_call", None)
 
 
 class FFmpegError(RuntimeError):

@@ -1680,7 +1680,10 @@ def _install_python_spider_compatibility():
 
 class NativeJS:
     def __init__(self, root, manifest, node=False, bridge=None):
-        self.bridge = bridge or getattr(builtins, '_cctvhost_node_call' if node else '_cctvhost_js_call', None)
+        _bridge_name = '_cctvhost_node_call' if node else '_cctvhost_js_call'
+        _hsr = sys.modules.get('host_service_runtime')
+        _scoped = _hsr.get_host_bridge(_bridge_name) if _hsr is not None and hasattr(_hsr, 'get_host_bridge') else None
+        self.bridge = bridge or _scoped or getattr(builtins, _bridge_name, None)
         if not self.bridge:
             raise MediaError('RUNTIME_MISSING', '此版本未包含所需的本机 JS 运行时')
         self.session = uuid.uuid4().hex

@@ -21,7 +21,6 @@ static NSString *gPyHostControlToken(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         token = [[NSUUID.UUID.UUIDString stringByReplacingOccurrencesOfString:@"-" withString:@""] lowercaseString];
-        setenv("CCTVHOST_CONTROL_TOKEN", token.UTF8String, 1);
     });
     return token;
 }
@@ -882,17 +881,19 @@ static BOOL initializeInterpreter(PyHostTask *task, NSError **failure) {
     NSString *vendor = [home stringByAppendingPathComponent:@"lib/python3.13/site-packages"];
     if ([NSFileManager.defaultManager fileExistsAtPath:vendor]) { PyObject *site = PyUnicode_FromString(vendor.UTF8String); if (site && sysPath) PyList_Insert(sysPath, 0, site); Py_XDECREF(site); }
     PyObject *builtins = PyEval_GetBuiltins();
-    gWriteFunction = PyCFunction_New(&writeMethod, NULL); PyDict_SetItemString(builtins, "_pyhost_write", gWriteFunction);
-    PyObject *pythonRuntimeStageFunction = PyCFunction_New(&pythonRuntimeStageMethod, NULL); PyDict_SetItemString(builtins, "_cctvhost_python_stage", pythonRuntimeStageFunction); Py_XDECREF(pythonRuntimeStageFunction);
-    PyObject *pythonExceptionFunction = PyCFunction_New(&pythonExceptionMethod, NULL); PyDict_SetItemString(builtins, "_cctvhost_python_exception", pythonExceptionFunction); Py_XDECREF(pythonExceptionFunction);
-    PyObject *pythonResourceLimitFunction = PyCFunction_New(&pythonResourceLimitMethod, NULL); PyDict_SetItemString(builtins, "_cctvhost_python_resource_limit", pythonResourceLimitFunction); Py_XDECREF(pythonResourceLimitFunction);
-    PyObject *pythonHTTPWorkerRejectedFunction = PyCFunction_New(&pythonHTTPWorkerRejectedMethod, NULL); PyDict_SetItemString(builtins, "_cctvhost_python_http_worker_rejected", pythonHTTPWorkerRejectedFunction); Py_XDECREF(pythonHTTPWorkerRejectedFunction);
-    gJSFunction = PyCFunction_New(&jsMethod, NULL); PyDict_SetItemString(builtins, "_cctvhost_js_call", gJSFunction);
-    gNodeFunction = PyCFunction_New(&nodeMethod, NULL); PyDict_SetItemString(builtins, "_cctvhost_node_call", gNodeFunction);
-    PyObject *ffmpegFunction = PyCFunction_New(&ffmpegMethod, NULL); PyDict_SetItemString(builtins, "_cctvhost_ffmpeg_call", ffmpegFunction); Py_XDECREF(ffmpegFunction);
+    gWriteFunction = PyCFunction_New(&writeMethod, NULL);
+    PyObject *pythonRuntimeStageFunction = PyCFunction_New(&pythonRuntimeStageMethod, NULL);
+    PyObject *pythonExceptionFunction = PyCFunction_New(&pythonExceptionMethod, NULL);
+    PyObject *pythonResourceLimitFunction = PyCFunction_New(&pythonResourceLimitMethod, NULL);
+    PyObject *pythonHTTPWorkerRejectedFunction = PyCFunction_New(&pythonHTTPWorkerRejectedMethod, NULL);
+    gJSFunction = PyCFunction_New(&jsMethod, NULL);
+    gNodeFunction = PyCFunction_New(&nodeMethod, NULL);
+    PyObject *ffmpegFunction = PyCFunction_New(&ffmpegMethod, NULL);
     [JSPluginRuntime shared].logHandler = ^(NSString *line) { emitLog([@"[JS] " stringByAppendingString:line]); };
     NodePluginRuntime.shared.logHandler = ^(NSString *line) { emitLog([@"[Node] " stringByAppendingString:line]); };
-    PyObject *mainDict = PyDict_New(); PyDict_SetItemString(mainDict, "__builtins__", builtins);
+    PyObject *mainDict = PyDict_New();
+    PyDict_SetItemString(mainDict, "__builtins__", builtins);
+    if (gWriteFunction) PyDict_SetItemString(mainDict, "_pyhost_write", gWriteFunction);
     const char *bootstrapSource =
         "import sys, io, threading\n"
         "class _HostStream(io.TextIOBase):\n"
@@ -908,7 +909,37 @@ static BOOL initializeInterpreter(PyHostTask *task, NSError **failure) {
     PyObject *resourceDir = PyUnicode_FromString(NSBundle.mainBundle.resourcePath.UTF8String);
     if (sysPath && resourceDir) PyList_Insert(sysPath, 0, resourceDir); Py_XDECREF(resourceDir);
     gServiceRuntime = PyImport_ImportModule("host_service_runtime");
-    if (!gServiceRuntime) { PyErr_Clear(); if (failure) *failure = [NSError errorWithDomain:@"PyHost" code:12 userInfo:@{NSLocalizedDescriptionKey:@"Python 服务管理器加载失败"}]; return NO; }
+    if (!gServiceRuntime) {
+        Py_XDECREF(pythonRuntimeStageFunction); Py_XDECREF(pythonExceptionFunction);
+        Py_XDECREF(pythonResourceLimitFunction); Py_XDECREF(pythonHTTPWorkerRejectedFunction);
+        Py_XDECREF(ffmpegFunction);
+        PyErr_Clear(); if (failure) *failure = [NSError errorWithDomain:@"PyHost" code:12 userInfo:@{NSLocalizedDescriptionKey:@"Python 服务管理器加载失败"}]; return NO;
+    }
+    PyObject *caps = PyDict_New();
+    if (caps) {
+        PyObject *tokObj = PyUnicode_FromString(PyHostControlToken().UTF8String ?: "");
+        if (tokObj) { PyDict_SetItemString(caps, "control_token", tokObj); Py_DECREF(tokObj); }
+        if (gJSFunction) PyDict_SetItemString(caps, "_cctvhost_js_call", gJSFunction);
+        if (gNodeFunction) PyDict_SetItemString(caps, "_cctvhost_node_call", gNodeFunction);
+        if (ffmpegFunction) PyDict_SetItemString(caps, "_cctvhost_ffmpeg_call", ffmpegFunction);
+        if (pythonRuntimeStageFunction) PyDict_SetItemString(caps, "_cctvhost_python_stage", pythonRuntimeStageFunction);
+        if (pythonExceptionFunction) PyDict_SetItemString(caps, "_cctvhost_python_exception", pythonExceptionFunction);
+        if (pythonResourceLimitFunction) PyDict_SetItemString(caps, "_cctvhost_python_resource_limit", pythonResourceLimitFunction);
+        if (pythonHTTPWorkerRejectedFunction) PyDict_SetItemString(caps, "_cctvhost_python_http_worker_rejected", pythonHTTPWorkerRejectedFunction);
+        PyObject *configureFn = PyObject_GetAttrString(gServiceRuntime, "configure_host_capabilities");
+        if (configureFn && PyCallable_Check(configureFn)) {
+            PyObject *res = PyObject_CallFunctionObjArgs(configureFn, caps, NULL);
+            if (!res) PyErr_Clear();
+            Py_XDECREF(res);
+        } else {
+            PyErr_Clear();
+        }
+        Py_XDECREF(configureFn);
+        Py_DECREF(caps);
+    }
+    Py_XDECREF(pythonRuntimeStageFunction); Py_XDECREF(pythonExceptionFunction);
+    Py_XDECREF(pythonResourceLimitFunction); Py_XDECREF(pythonHTTPWorkerRejectedFunction);
+    Py_XDECREF(ffmpegFunction);
     emitLog(@"Python 共享解释器就绪；服务脚本按 ID 分别跟踪，解释器内部并非进程级隔离");
     return YES;
 }
