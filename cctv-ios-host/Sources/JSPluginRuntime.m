@@ -164,6 +164,9 @@ static NSTimeInterval const JSIdleEvictionSeconds = 120.0;
             for(NSString *raw in self.idjHTTPHosts?:@[]){NSString *root=[raw lowercaseString];if([root hasPrefix:@"*."]){root=[root substringFromIndex:2];if([host hasSuffix:[@"." stringByAppendingString:root]]&&host.length>root.length+1){hostMatched=YES;break;}}else if([host isEqual:root]){hostMatched=YES;break;}}
             if(!hostMatched)return NO;
         }
+#ifdef CCTV_ALLOW_TEST_LOOPBACK
+        if(self.networkConfiguration.protocolClasses.count>0)return YES;
+#endif
         return JSResolvedHostIsPublic(host);
     }
     if(![url.scheme.lowercaseString isEqualToString:@"https"] || url.user.length || url.password.length)return NO;
