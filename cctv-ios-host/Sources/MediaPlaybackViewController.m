@@ -347,7 +347,6 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
 @property(nonatomic,copy) NSDictionary *pendingEpisodeResult;
 @property(nonatomic) NSUInteger pendingEpisodeGeneration;
 @property(nonatomic) BOOL pictureInPictureActive;
-@property(nonatomic) BOOL pictureInPictureExitPending;
 @property(nonatomic,strong) AVPlayerLayer *videoLayer;
 @property(nonatomic) BOOL observingVideoLayer;
 @property(nonatomic) BOOL observingPlayerControllerReady;

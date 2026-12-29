@@ -2436,7 +2436,7 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
             [tools addObject:[UIAction actionWithTitle:@"复制资源名称" image:[UIImage systemImageNamed:@"textformat"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=profileName;[w showResourceToast:@"资源名称已复制"];}]];
             NSInteger (^resolveRow)(void)=^NSInteger{
                 for(NSInteger idx=0;idx<(NSInteger)w.profiles.count;idx++){
-                    if([[w profileKeyForProfile:w.profiles[idx]] isEqualToString:source])return idx;
+                    if([CCTVResourceUnifiedKeyForProfile(w.profiles[idx]) isEqualToString:source])return idx;
                 }
                 return NSNotFound;
             };
@@ -2487,7 +2487,7 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
             [tools addObject:[UIAction actionWithTitle:@"重新检测健康" image:[UIImage systemImageNamed:@"checkmark.shield"] identifier:nil handler:^(UIAction *a){if(w.onRecheckProfile)w.onRecheckProfile(source);}]];
             NSInteger (^resolveRow)(void)=^NSInteger{
                 for(NSInteger idx=0;idx<(NSInteger)w.profiles.count;idx++){
-                    if([[w profileKeyForProfile:w.profiles[idx]] isEqualToString:source])return idx;
+                    if([CCTVResourceUnifiedKeyForProfile(w.profiles[idx]) isEqualToString:source])return idx;
                 }
                 return NSNotFound;
             };
