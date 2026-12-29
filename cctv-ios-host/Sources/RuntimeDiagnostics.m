@@ -327,9 +327,20 @@ static id RuntimeDiagnosticsJSONSafeObject(id value, NSUInteger depth) {
 }
 
 - (NSDictionary *)readSessionMarker {
-    NSData *data = [NSData dataWithContentsOfFile:self.sessionMarkerPath options:0 error:NULL];
-    id value = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
-    return [value isKindOfClass:NSDictionary.class] ? value : nil;
+    __block NSDictionary *result = nil;
+    dispatch_block_t readBlock = ^{
+        NSData *data = [NSData dataWithContentsOfFile:self.sessionMarkerPath options:0 error:NULL];
+        id value = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        result = [value isKindOfClass:NSDictionary.class] ? value : nil;
+    };
+    if (dispatch_get_specific(RuntimeDiagnosticsQueueKey) == (__bridge void *)self) {
+        readBlock();
+    } else if (self.queue) {
+        dispatch_sync(self.queue, readBlock);
+    } else {
+        readBlock();
+    }
+    return result;
 }
 
 - (BOOL)writeSessionMarker:(NSDictionary *)marker {
