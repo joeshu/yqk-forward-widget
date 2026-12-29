@@ -97,29 +97,35 @@ class ServerSpider:
             headers.update({'Depth': '1', 'Content-Type': 'application/xml', 'Accept': 'application/xml'})
         url = self._url(path, query)
         deadline = time.monotonic() + 15
-        for hop in range(6):
-            response = self._http_session.request(method, url, headers=headers, json=None if xml else body,
-                                                  data=body if xml else None, stream=True, timeout=(5, 5), allow_redirects=False)
-            try:
-                if response.status_code in (301, 302, 303, 307, 308):
-                    if hop == 5:
-                        raise ValueError('Too many media server redirects')
-                    url = self._url(urllib.parse.urljoin(response.url, response.headers.get('Location', '')))
-                    continue
-                if response.status_code in (401, 403):
-                    raise ValueError('Media server authentication failed')
-                if not 200 <= response.status_code < 300:
-                    raise ValueError('Media server HTTP error %s' % response.status_code)
-                content = bytearray()
-                for chunk in response.iter_content(32768):
-                    if self.closed or time.monotonic() > deadline:
-                        raise TimeoutError('Media server request timed out or stopped')
-                    content.extend(chunk)
-                    if len(content) > 8 * 1024 * 1024:
-                        raise ValueError('Media server response exceeds 8 MiB')
-                return bytes(content) if xml else json.loads(content)
-            finally:
-                response.close()
+        try:
+            from host_media_runtime import _allow_trusted_request_origin
+        except ImportError:
+            from contextlib import nullcontext
+            _allow_trusted_request_origin = lambda *_args, **_kw: nullcontext()
+        with _allow_trusted_request_origin(self.origin):
+            for hop in range(6):
+                response = self._http_session.request(method, url, headers=headers, json=None if xml else body,
+                                                      data=body if xml else None, stream=True, timeout=(5, 5), allow_redirects=False)
+                try:
+                    if response.status_code in (301, 302, 303, 307, 308):
+                        if hop == 5:
+                            raise ValueError('Too many media server redirects')
+                        url = self._url(urllib.parse.urljoin(response.url, response.headers.get('Location', '')))
+                        continue
+                    if response.status_code in (401, 403):
+                        raise ValueError('Media server authentication failed')
+                    if not 200 <= response.status_code < 300:
+                        raise ValueError('Media server HTTP error %s' % response.status_code)
+                    content = bytearray()
+                    for chunk in response.iter_content(32768):
+                        if self.closed or time.monotonic() > deadline:
+                            raise TimeoutError('Media server request timed out or stopped')
+                        content.extend(chunk)
+                        if len(content) > 8 * 1024 * 1024:
+                            raise ValueError('Media server response exceeds 8 MiB')
+                    return bytes(content) if xml else json.loads(content)
+                finally:
+                    response.close()
         raise ValueError('Media server redirect failed')
 
     def _authenticate(self):

@@ -30,6 +30,7 @@ class NodeMediaHostTests(unittest.TestCase):
         self.token = 'test-token-' + os.urandom(8).hex()
         environment = {key: os.environ[key] for key in ('PATH', 'LANG', 'TMPDIR') if key in os.environ}
         environment['CCTVHOST_TEST_DIAGNOSTICS'] = '1'
+        environment['CCTVHOST_ALLOW_TEST_LOOPBACK'] = '1'
         node = os.environ.get('CCTVHOST_NODE_BINARY', shutil.which('node'))
         version = subprocess.check_output([node, '--version'], text=True).strip()
         if environment.get('CCTVHOST_TEST_DIAGNOSTICS') == '1':

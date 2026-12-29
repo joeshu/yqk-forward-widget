@@ -6,11 +6,18 @@
 #import "RuntimeDiagnostics.h"
 #import "PluginLogStore.h"
 #import "ServiceStore.h"
+#import "HostPublicDestination.h"
+#import <arpa/inet.h>
+#import <fcntl.h>
+#import <netdb.h>
+#import <netinet/in.h>
 #import <pthread.h>
 #import <stdlib.h>
 #import <stdio.h>
 #import <string.h>
+#import <sys/socket.h>
 #import <time.h>
+#import <unistd.h>
 #import <math.h>
 #import <mach/mach.h>
 #import <mach/task_info.h>
@@ -411,9 +418,6 @@ static PyObject *pyHostPythonException(PyObject *self, PyObject *args) {
     @autoreleasepool {
         NSString *serviceID = [NSString stringWithUTF8String:service] ?: @"unknown";
         NSString *trace = [NSString stringWithUTF8String:traceback] ?: @"Python 后台线程发生未捕获异常";
-        ensureMaps();
-        pthread_mutex_lock(&gLock); PyHostTask *task = gTasks[serviceID]; pthread_mutex_unlock(&gLock);
-        if (task) recordPythonBreadcrumb(task, @"background_thread_exception");
         NSDictionary *fields = @{@"engine":@"python",
                                  @"service_id":serviceID,
                                  @"thread_name":[NSString stringWithUTF8String:thread] ?: @"unknown",
@@ -421,8 +425,13 @@ static PyObject *pyHostPythonException(PyObject *self, PyObject *args) {
                                  @"source_file":[NSString stringWithUTF8String:file] ?: @"unknown",
                                  @"line_number":@(line),
                                  @"error_message":[NSString stringWithUTF8String:message] ?: @""};
+        Py_BEGIN_ALLOW_THREADS
+        ensureMaps();
+        pthread_mutex_lock(&gLock); PyHostTask *task = gTasks[serviceID]; pthread_mutex_unlock(&gLock);
+        if (task) recordPythonBreadcrumb(task, @"background_thread_exception");
         [RuntimeDiagnostics.shared recordEventSynchronously:@"python_background_thread_exception" category:@"plugin" fields:fields];
         emitLogForIdentifier(serviceID, trace);
+        Py_END_ALLOW_THREADS
     }
     Py_RETURN_NONE;
 }
@@ -433,9 +442,6 @@ static PyObject *pyHostPythonResourceLimit(PyObject *self, PyObject *args) {
     @autoreleasepool {
         NSString *serviceID = [NSString stringWithUTF8String:service] ?: @"unknown";
         NSString *reasonText = [NSString stringWithUTF8String:reason] ?: @"resource_budget";
-        ensureMaps();
-        pthread_mutex_lock(&gLock); PyHostTask *task = gTasks[serviceID]; pthread_mutex_unlock(&gLock);
-        if (task) recordPythonBreadcrumb(task, @"http_response_rejected");
         NSDictionary *fields = @{@"engine":@"python",
                                  @"service_id":serviceID,
                                  @"resource":@"http_response_body",
@@ -444,8 +450,14 @@ static PyObject *pyHostPythonResourceLimit(PyObject *self, PyObject *args) {
                                  @"limit_bytes":@(limitBytes),
                                  @"rejection_count":@(rejectionCount),
                                  @"suppressed_rejection_count":@(suppressedCount)};
+        NSString *logMsg = [NSString stringWithFormat:@"[宿主] HTTP 响应被资源上限拦截 · %@ · 累计 %lld 次（省略重复 %lld 次）· %lld / %lld bytes", reasonText, rejectionCount, suppressedCount, observedBytes, limitBytes];
+        Py_BEGIN_ALLOW_THREADS
+        ensureMaps();
+        pthread_mutex_lock(&gLock); PyHostTask *task = gTasks[serviceID]; pthread_mutex_unlock(&gLock);
+        if (task) recordPythonBreadcrumb(task, @"http_response_rejected");
         [RuntimeDiagnostics.shared recordEventSynchronously:@"python_http_response_rejected" category:@"plugin" fields:fields];
-        emitLogForIdentifier(serviceID, [NSString stringWithFormat:@"[宿主] HTTP 响应被资源上限拦截 · %@ · 累计 %lld 次（省略重复 %lld 次）· %lld / %lld bytes", reasonText, rejectionCount, suppressedCount, observedBytes, limitBytes]);
+        emitLogForIdentifier(serviceID, logMsg);
+        Py_END_ALLOW_THREADS
     }
     Py_RETURN_NONE;
 }
@@ -462,8 +474,11 @@ static PyObject *pyHostPythonHTTPWorkerRejected(PyObject *self, PyObject *args) 
                                  @"rejection_reason":reasonText,
                                  @"rejection_count":@(rejectionCount),
                                  @"suppressed_rejection_count":@(suppressedCount)};
+        NSString *logMsg = [NSString stringWithFormat:@"[宿主] HTTP 请求因并发保护被拒绝 · %@ · 累计 %lld 次（省略重复 %lld 次）", reasonText, rejectionCount, suppressedCount];
+        Py_BEGIN_ALLOW_THREADS
         [RuntimeDiagnostics.shared recordEventSynchronously:@"python_http_worker_rejected" category:@"plugin" fields:fields];
-        emitLogForIdentifier(serviceID, [NSString stringWithFormat:@"[宿主] HTTP 请求因并发保护被拒绝 · %@ · 累计 %lld 次（省略重复 %lld 次）", reasonText, rejectionCount, suppressedCount]);
+        emitLogForIdentifier(serviceID, logMsg);
+        Py_END_ALLOW_THREADS
     }
     Py_RETURN_NONE;
 }
@@ -514,6 +529,100 @@ static PyObject *pyHostNodeCall(PyObject *self, PyObject *args) {
         return PyUnicode_FromString(reply.UTF8String);
     }
 }
+@interface PyHostFFmpegPrefetchDelegate : NSObject <NSURLSessionDataDelegate>
+@property (nonatomic, strong) NSMutableData *buffer;
+@property (nonatomic) NSUInteger maxBytes;
+@property (nonatomic) NSUInteger redirectCount;
+@property (nonatomic) BOOL hitLimit;
+@property (nonatomic) NSInteger statusCode;
+@property (nonatomic, strong) NSError *failure;
+@property (nonatomic, strong) dispatch_semaphore_t done;
+@end
+
+@implementation PyHostFFmpegPrefetchDelegate
+static BOOL PyHostSameOrigin(NSURL *a, NSURL *b) {
+    if (!a || !b) return NO;
+    NSString *sa = a.scheme.lowercaseString ?: @"", *sb = b.scheme.lowercaseString ?: @"";
+    NSString *ha = HostNormalizedURLHost(a), *hb = HostNormalizedURLHost(b);
+    NSInteger pa = a.port ? a.port.integerValue : ([sa isEqualToString:@"https"] ? 443 : 80);
+    NSInteger pb = b.port ? b.port.integerValue : ([sb isEqualToString:@"https"] ? 443 : 80);
+    return [sa isEqualToString:sb] && [ha isEqualToString:hb] && pa == pb;
+}
+static BOOL PyHostIPv4Blocked(uint32_t ip) {
+    uint8_t a = (ip >> 24) & 0xff, b = (ip >> 16) & 0xff;
+    return a == 0 || a == 10 || a == 127 || (a == 100 && b >= 64 && b <= 127) || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) || a >= 224;
+}
+- (instancetype)init {
+    if ((self = [super init])) {
+        _buffer = [NSMutableData data];
+        _maxBytes = 2 * 1024 * 1024;
+        _done = dispatch_semaphore_create(0);
+    }
+    return self;
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
+    self.redirectCount += 1;
+    NSURL *fromURL = response.URL ?: task.originalRequest.URL;
+    NSURL *toURL = request.URL;
+    NSString *fromScheme = fromURL.scheme.lowercaseString ?: @"";
+    NSString *toScheme = toURL.scheme.lowercaseString ?: @"";
+    if (self.redirectCount > 5 || !toURL || !([toScheme isEqualToString:@"http"] || [toScheme isEqualToString:@"https"])
+        || ([fromScheme isEqualToString:@"https"] && ![toScheme isEqualToString:@"https"])
+        || toURL.user.length || toURL.password.length || !HostURLIsPublicDestinationInline(toURL)) {
+        self.failure = [NSError errorWithDomain:@"PyHostFFmpeg" code:403 userInfo:@{NSLocalizedDescriptionKey:@"FFmpeg probe redirect destination is blocked"}];
+        completionHandler(nil);
+        return;
+    }
+    if (!PyHostSameOrigin(fromURL, toURL)) {
+        NSMutableURLRequest *mut = [request mutableCopy];
+        NSSet<NSString *> *sensitive = [NSSet setWithArray:@[@"authorization",@"cookie",@"proxy-authorization",@"x-api-key",@"x-auth",@"x-auth-token",@"x-access-token",@"x-session",@"x-session-id",@"x-token",@"x-csrf-token",@"x-xsrf-token",@"host",@"content-length",@"transfer-encoding"]];
+        NSDictionary<NSString *, NSString *> *fields = [mut.allHTTPHeaderFields copy];
+        for (NSString *key in fields) {
+            NSString *low = key.lowercaseString ?: @"";
+            if ([sensitive containsObject:low] || [low hasPrefix:@"x-cctvhost-"]) {
+                [mut setValue:nil forHTTPHeaderField:key];
+            }
+        }
+        completionHandler(mut);
+        return;
+    }
+    completionHandler(request);
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
+    if ([response isKindOfClass:NSHTTPURLResponse.class]) {
+        NSInteger code = ((NSHTTPURLResponse *)response).statusCode;
+        self.statusCode = code;
+        if (code < 200 || code >= 300) {
+            self.failure = [NSError errorWithDomain:@"PyHostFFmpeg" code:code userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"FFmpeg probe HTTP status %ld", (long)code]}];
+            completionHandler(NSURLSessionResponseCancel);
+            return;
+        }
+    }
+    completionHandler(NSURLSessionResponseAllow);
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveData:(NSData *)data {
+    if (self.buffer.length >= self.maxBytes) {
+        self.hitLimit = YES;
+        [dataTask cancel];
+        return;
+    }
+    NSUInteger remaining = self.maxBytes - self.buffer.length;
+    if (data.length >= remaining) {
+        [self.buffer appendBytes:data.bytes length:remaining];
+        self.hitLimit = YES;
+        [dataTask cancel];
+        return;
+    }
+    [self.buffer appendData:data];
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+    if (error && !self.hitLimit && !self.failure) {
+        self.failure = error;
+    }
+    dispatch_semaphore_signal(self.done);
+}
+@end
+
 static NSString *CCTVFFmpegVersionString(unsigned version) {
     return [NSString stringWithFormat:@"%u.%u.%u", (version >> 16) & 0xff,
             (version >> 8) & 0xff, version & 0xff];
@@ -582,9 +691,12 @@ static PyObject *pyHostFFmpegCall(PyObject *self, PyObject *args) {
             url = resolved;
         }
         if (networkURL) {
-            NSString *hostLow = [[components.host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]"]] ?: @"";
-            if ([hostLow hasPrefix:@"169.254."] || [hostLow hasPrefix:@"fe80:"] || [hostLow hasPrefix:@"0."] ||
-                [hostLow isEqualToString:@"0.0.0.0"] || [hostLow isEqualToString:@"::"]) {
+            NSURL *probeTargetURL = [NSURL URLWithString:url];
+            BOOL allowedHost = NO;
+            Py_BEGIN_ALLOW_THREADS
+            allowedHost = HostURLIsPublicDestinationInline(probeTargetURL);
+            Py_END_ALLOW_THREADS
+            if (!allowedHost) {
                 PyErr_SetString(PyExc_PermissionError, "FFmpeg probe destination host is blocked");
                 return NULL;
             }
@@ -597,7 +709,8 @@ static PyObject *pyHostFFmpegCall(PyObject *self, PyObject *args) {
         }
         NSDictionary *headers = [request[@"headers"] isKindOfClass:NSDictionary.class] ? request[@"headers"] : @{};
         if (headers.count > 64) { PyErr_SetString(PyExc_ValueError, "too many FFmpeg request headers"); return NULL; }
-        NSMutableString *headerText = [NSMutableString string];
+        NSMutableDictionary<NSString *, NSString *> *validatedHeaders = [NSMutableDictionary dictionary];
+        size_t headerBytes = 0;
         NSCharacterSet *headerNameCharacters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"];
         NSSet<NSString *> *blockedFFmpegHeaders = [NSSet setWithArray:@[@"host",@"connection",@"transfer-encoding",@"content-length",@"upgrade",@"proxy-authorization",@"proxy-authenticate"]];
         for (id rawKey in headers) {
@@ -613,22 +726,99 @@ static PyObject *pyHostFFmpegCall(PyObject *self, PyObject *args) {
                 || [low hasPrefix:@"x-cctvhost-"] || [blockedFFmpegHeaders containsObject:low]) {
                 PyErr_SetString(PyExc_ValueError, "invalid FFmpeg request header"); return NULL;
             }
-            [headerText appendFormat:@"%@: %@\r\n", key, value];
-            if ([headerText lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 16384) {
+            headerBytes += [key lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + 4;
+            if (headerBytes > 16384) {
                 PyErr_SetString(PyExc_ValueError, "FFmpeg request headers exceed 16 KiB"); return NULL;
             }
+            validatedHeaders[key] = value;
+        }
+        static dispatch_semaphore_t ffmpegSlots;
+        static dispatch_once_t ffmpegSlotsOnce;
+        dispatch_once(&ffmpegSlotsOnce, ^{ ffmpegSlots = dispatch_semaphore_create(4); });
+        NSString *probePath = url;
+        NSString *tempPath = nil;
+        if (networkURL) {
+            NSURL *targetURL = components.URL;
+            if (!targetURL) {
+                PyErr_SetString(PyExc_ValueError, "FFmpeg probe URL is invalid");
+                return NULL;
+            }
+            NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+            config.timeoutIntervalForRequest = timeout;
+            config.timeoutIntervalForResource = timeout;
+            config.HTTPShouldSetCookies = NO;
+            config.URLCache = nil;
+            config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+            PyHostFFmpegPrefetchDelegate *delegate = [PyHostFFmpegPrefetchDelegate new];
+            NSURLSession *session = [NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:nil];
+            NSMutableURLRequest *fetchRequest = [NSMutableURLRequest requestWithURL:targetURL cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:timeout];
+            fetchRequest.HTTPMethod = @"GET";
+            for (NSString *key in validatedHeaders) {
+                [fetchRequest setValue:validatedHeaders[key] forHTTPHeaderField:key];
+            }
+            NSURLSessionDataTask *task = [session dataTaskWithRequest:fetchRequest];
+            long waitRes = 0;
+            Py_BEGIN_ALLOW_THREADS
+            [task resume];
+            waitRes = dispatch_semaphore_wait(delegate.done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)));
+            if (waitRes != 0) [task cancel];
+            [session invalidateAndCancel];
+            Py_END_ALLOW_THREADS
+            if (waitRes != 0) {
+                PyErr_SetString(PyExc_RuntimeError, "FFmpeg probe prefetch timed out");
+                return NULL;
+            }
+            if (delegate.failure) {
+                PyErr_Format(PyExc_RuntimeError, "FFmpeg probe prefetch failed: %s", delegate.failure.localizedDescription.UTF8String ?: "network error");
+                return NULL;
+            }
+            if (!delegate.buffer.length) {
+                PyErr_SetString(PyExc_RuntimeError, "FFmpeg probe prefetch returned empty body");
+                return NULL;
+            }
+            tempPath = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"cctv-ffprobe-%@.bin", NSUUID.UUID.UUIDString]];
+            const char *cPath = tempPath.fileSystemRepresentation;
+            int fd = open(cPath, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
+            if (fd < 0) {
+                PyErr_SetString(PyExc_RuntimeError, "FFmpeg probe could not create temporary file");
+                return NULL;
+            }
+            const uint8_t *bytes = delegate.buffer.bytes;
+            size_t total = delegate.buffer.length, written = 0;
+            BOOL writeOK = YES;
+            while (written < total) {
+                ssize_t n = write(fd, bytes + written, total - written);
+                if (n < 0) {
+                    if (errno == EINTR) continue;
+                    writeOK = NO;
+                    break;
+                }
+                written += (size_t)n;
+            }
+            if (close(fd) != 0) writeOK = NO;
+            if (!writeOK) {
+                unlink(cPath);
+                PyErr_SetString(PyExc_RuntimeError, "FFmpeg probe could not write temporary file");
+                return NULL;
+            }
+            probePath = tempPath;
         }
         AVDictionary *options = NULL;
         char timeoutText[32];
         snprintf(timeoutText, sizeof(timeoutText), "%lld", (long long)(timeout * 1000000.0));
-        const char *whitelist = (localPath || fileURL) ? "file" : "http,https,tcp,tls,crypto";
+        // Always probe bounded local bytes with protocol_whitelist="file" and a safe container format_whitelist
+        // so FFmpeg cannot re-resolve DNS, follow redirects, or parse m3u8/concat playlists into local file reads.
+        const char *whitelist = "file";
+        const char *formatWhitelist = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mpegts,flv,avi,ogg,mp3,aac,flac,wav,asf,rm,mpeg,mxf";
         if (av_dict_set(&options, "rw_timeout", timeoutText, 0) < 0
             || av_dict_set(&options, "protocol_whitelist", whitelist, 0) < 0
+            || av_dict_set(&options, "format_whitelist", formatWhitelist, 0) < 0
+            || av_dict_set(&options, "follow_location", "0", 0) < 0
             || av_dict_set(&options, "probesize", "2097152", 0) < 0
             || av_dict_set(&options, "analyzeduration", "5000000", 0) < 0
-            || av_dict_set(&options, "max_probe_packets", "256", 0) < 0
-            || (headerText.length && av_dict_set(&options, "headers", headerText.UTF8String, 0) < 0)) {
+            || av_dict_set(&options, "max_probe_packets", "256", 0) < 0) {
             av_dict_free(&options);
+            if (tempPath) unlink(tempPath.fileSystemRepresentation);
             PyErr_SetString(PyExc_MemoryError, "could not allocate FFmpeg probe options");
             return NULL;
         }
@@ -637,23 +827,23 @@ static PyObject *pyHostFFmpegCall(PyObject *self, PyObject *args) {
         dispatch_once(&networkOnce, ^{ networkResult = avformat_network_init(); });
         if (networkResult < 0) {
             av_dict_free(&options);
+            if (tempPath) unlink(tempPath.fileSystemRepresentation);
             PyErr_SetString(PyExc_RuntimeError, "FFmpeg network initialization failed");
             return NULL;
         }
-        static dispatch_semaphore_t ffmpegSlots;
-        static dispatch_once_t ffmpegSlotsOnce;
-        dispatch_once(&ffmpegSlotsOnce, ^{ ffmpegSlots = dispatch_semaphore_create(4); });
         AVFormatContext *context = NULL;
         int openResult = 0, infoResult = 0;
         long semWaitResult = 0;
+        const char *probePathUTF8 = probePath.fileSystemRepresentation;
         Py_BEGIN_ALLOW_THREADS
         semWaitResult = dispatch_semaphore_wait(ffmpegSlots, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)));
         if (semWaitResult == 0) {
-            openResult = avformat_open_input(&context, url.UTF8String, NULL, &options);
+            openResult = avformat_open_input(&context, probePathUTF8, NULL, &options);
             if (openResult >= 0) infoResult = avformat_find_stream_info(context, NULL);
             dispatch_semaphore_signal(ffmpegSlots);
         }
         Py_END_ALLOW_THREADS
+        if (tempPath) unlink(tempPath.fileSystemRepresentation);
         if (semWaitResult != 0) {
             av_dict_free(&options);
             PyErr_SetString(PyExc_RuntimeError, "FFmpeg media probe concurrency limit reached");

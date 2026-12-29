@@ -14,19 +14,28 @@ static const NSUInteger CCTVOfficialEPGMaximumBytes = 2 * 1024 * 1024;
 }
 
 - (void)loadEPGCache {
-    NSData *data = [NSData dataWithContentsOfFile:[self epgCachePath]];
-    if (!data) return;
-    id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-    if (![json isKindOfClass:NSDictionary.class]) return;
-    double now = NSDate.date.timeIntervalSince1970;
-    [(NSDictionary *)json enumerateKeysAndObjectsUsingBlock:^(NSString *key, id obj, BOOL *stop) {
-        if (![obj isKindOfClass:NSDictionary.class]) return;
-        double ts = [obj[@"ts"] doubleValue];
-        if (ts > 0 && ts <= now && now - ts < 6 * 3600 &&
-            [obj[@"now"] isKindOfClass:NSString.class] && !self.epgCache[key]) self.epgCache[key] = obj;
-    }];
-    [self trimEPGCache];
-    [self log:@"EPG 缓存载入 %lu 条", (unsigned long)self.epgCache.count];
+    NSString *path = [self epgCachePath];
+    if (!path.length) return;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSData *data = [NSData dataWithContentsOfFile:path];
+        if (!data.length) return;
+        id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+        if (![json isKindOfClass:NSDictionary.class]) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self) return;
+            double now = NSDate.date.timeIntervalSince1970;
+            [(NSDictionary *)json enumerateKeysAndObjectsUsingBlock:^(NSString *key, id obj, BOOL *stop) {
+                if (![obj isKindOfClass:NSDictionary.class]) return;
+                double ts = [obj[@"ts"] doubleValue];
+                if (ts > 0 && ts <= now && now - ts < 6 * 3600 &&
+                    [obj[@"now"] isKindOfClass:NSString.class] && !self.epgCache[key]) self.epgCache[key] = obj;
+            }];
+            [self trimEPGCache];
+            [self log:@"EPG 缓存载入 %lu 条", (unsigned long)self.epgCache.count];
+        });
+    });
 }
 
 - (void)saveEPGCache {

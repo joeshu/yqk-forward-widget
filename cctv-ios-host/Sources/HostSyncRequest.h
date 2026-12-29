@@ -12,3 +12,5 @@
 FOUNDATION_EXPORT NSURLSessionDataTask *HostBoundedDataTask(
     NSURLRequest *request, NSUInteger maximumBytes,
     void (^completion)(NSData *, NSURLResponse *, NSError *));
+
+FOUNDATION_EXPORT BOOL HostURLIsPublicDestination(NSURL *target);

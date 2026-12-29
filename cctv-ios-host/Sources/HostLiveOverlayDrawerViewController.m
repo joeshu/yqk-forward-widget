@@ -450,8 +450,11 @@ static NSString * const kHostChannelOverridesKey = @"cctv.channelOverrides.v1";
     NSMutableDictionary *all = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kHostChannelOverridesKey] mutableCopy] ?: [NSMutableDictionary dictionary];
     NSMutableDictionary *entry = [all[self.currentChannelID] isKindOfClass:NSDictionary.class]
         ? [all[self.currentChannelID] mutableCopy] : [NSMutableDictionary dictionary];
-    entry[key] = value ?: NSNull.null;
-    if ([value isEqual:@"default"]) [entry removeObjectForKey:key];
+    if (!value || value == NSNull.null || [value isEqual:@"default"]) {
+        [entry removeObjectForKey:key];
+    } else {
+        entry[key] = value;
+    }
     all[self.currentChannelID] = entry;
     [NSUserDefaults.standardUserDefaults setObject:all forKey:kHostChannelOverridesKey];
     if (self.onSaveChannelOverride) self.onSaveChannelOverride(self.currentChannelID, entry);

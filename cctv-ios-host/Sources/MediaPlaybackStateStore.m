@@ -206,7 +206,8 @@ static NSDictionary *MediaPlaybackComponents(NSDictionary *context, NSInteger li
 + (NSDictionary *)skipPointsForContext:(NSDictionary *)context {
     @synchronized(self){
         NSDictionary *parts = MediaPlaybackComponents(context ?: @{}, 0, 0);
-        return [NSUserDefaults.standardUserDefaults dictionaryForKey:MediaSkipPointsDefaultsKey][parts[@"seriesKey"]] ?: @{};
+        id entry = [NSUserDefaults.standardUserDefaults dictionaryForKey:MediaSkipPointsDefaultsKey][parts[@"seriesKey"]];
+        return [entry isKindOfClass:NSDictionary.class] ? (NSDictionary *)entry : @{};
     }
 }
 + (NSTimeInterval)introEndForContext:(NSDictionary *)context { id value=[self skipPointsForContext:context][@"introEnd"];return [value respondsToSelector:@selector(doubleValue)]?[value doubleValue]:0; }
@@ -217,8 +218,8 @@ static NSDictionary *MediaPlaybackComponents(NSDictionary *context, NSInteger li
     NSString *seriesKey = parts[@"seriesKey"];
     if (![parts[@"sourceID"] length] || ![parts[@"itemID"] length] || !seriesKey.length) return;
     NSMutableDictionary *all = [[NSUserDefaults.standardUserDefaults dictionaryForKey:MediaSkipPointsDefaultsKey] mutableCopy] ?: [NSMutableDictionary dictionary];
-    NSMutableDictionary *entry = [all[seriesKey] mutableCopy] ?: [NSMutableDictionary dictionary];
-    if (value > 0) entry[key] = @(MIN(value, 3600.0)); else [entry removeObjectForKey:key];
+    NSMutableDictionary *entry = [all[seriesKey] isKindOfClass:NSDictionary.class] ? [(NSDictionary *)all[seriesKey] mutableCopy] : [NSMutableDictionary dictionary];
+    if (isfinite(value) && value > 0) entry[key] = @(MIN(value, 3600.0)); else [entry removeObjectForKey:key];
     if (entry.count) all[seriesKey] = entry; else [all removeObjectForKey:seriesKey];
     [NSUserDefaults.standardUserDefaults setObject:all forKey:MediaSkipPointsDefaultsKey];
 

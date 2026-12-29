@@ -146,6 +146,8 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
 @property (nonatomic, strong) dispatch_queue_t queue;
 @property (nonatomic, assign) sqlite3 *db;
 @property (nonatomic, assign) BOOL openAttempted;
+@property (nonatomic, assign) BOOL lastCloseBusy;
+@property (nonatomic, assign) CFAbsoluteTime lastOpenFailureTime;
 // T19/PERF-10：读用不可变快照。快照只在串行队列上构建（与写同一队列），读到
 // loadedSnapshotEpoch==snapshotEpoch 的线程直接取快照，不用 dispatch_sync 等
 // SQLite 查询 + 全量 JSON 解析；写块开始先自增 epoch（脏标记），结束时刷新快照。
@@ -165,6 +167,7 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
 - (void)performAsync:(dispatch_block_t)block;
 - (void)performWrite:(dispatch_block_t)block;
 - (BOOL)hasPendingWrites;
+- (BOOL)canUseSnapshots;
 - (void)refreshSnapshotsLocked;
 - (NSArray<NSString *> *)favoritesLockedWithPrepared:(BOOL)prepared;
 - (NSArray<NSDictionary *> *)recentsLockedWithPrepared:(BOOL)prepared;
@@ -172,6 +175,7 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
 - (NSArray<NSDictionary *> *)mediaWatchHistoryLockedWithPrepared:(BOOL)prepared;
 - (BOOL)execLocked:(const char *)sql;
 - (void)closeLocked;
+- (BOOL)recreateCorruptSchemaLocked:(const char *)schemaSQL;
 - (BOOL)prepareLocked;
 - (BOOL)migrateFromDefaultsLocked;
 - (BOOL)transactionLocked:(BOOL (^)(void))work;
@@ -183,6 +187,8 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
 - (BOOL)writeRecentsLocked:(NSArray<NSDictionary *> *)recents;
 - (BOOL)writeMediaFavoritesLocked:(NSDictionary *)favorites;
 - (BOOL)writeMediaHistoryLocked:(NSArray *)history;
+- (void)recordFallbackTombstone:(NSString *)bucket key:(NSString *)key;
+- (void)recordFallbackBucketReplaced:(NSString *)bucket;
 - (BOOL)reconcileFallbackDataLocked;
 - (BOOL)replaceFromDefaultsLocked;
 @end
@@ -240,7 +246,9 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
 /// 外部直接改了底层 NSUserDefaults 回退数据（如备份恢复的两面写）后调用：
 /// 只自增 epoch 使快照失效，下次读重建；不碰队列、不读盘。
 - (void)invalidateSnapshots {
-    self.snapshotEpoch++;
+    @synchronized(self) {
+        self.snapshotEpoch++;
+    }
 }
 
 - (void)performWrite:(dispatch_block_t)block {
@@ -248,8 +256,9 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
     // 等本块完成，不会拿到写了一半的快照），结束时刷新快照再发布。
     // 入队时同步 +1（见扩展注释）：排队期间的读也必须等写完成，不能命中旧快照。
     @synchronized(self) { self.pendingWriteCount++; }
+    @synchronized(self) { self.snapshotEpoch++; }
     [self performAsync:^{
-        self.snapshotEpoch++;
+        @synchronized(self) { self.snapshotEpoch++; }
         block();
         [self refreshSnapshotsLocked];
         @synchronized(self) { self.pendingWriteCount--; }
@@ -261,15 +270,27 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
     @synchronized(self) { return self.pendingWriteCount > 0; }
 }
 
+- (BOOL)canUseSnapshots {
+    @synchronized(self) {
+        return self.pendingWriteCount == 0 && self.loadedSnapshotEpoch == self.snapshotEpoch;
+    }
+}
+
 /// 只在串行队列上调用。按当前有效源（SQLite 优先，回退时 NSUserDefaults）
 /// 重建四个集合的不可变快照；先发布集合，最后更新 loadedSnapshotEpoch。
 - (void)refreshSnapshotsLocked {
+    NSUInteger startEpoch = 0;
+    @synchronized(self) { startEpoch = self.snapshotEpoch; }
     BOOL prepared = [self prepareLocked];
     self.snapshotFavorites = [self favoritesLockedWithPrepared:prepared];
     self.snapshotRecents = [self recentsLockedWithPrepared:prepared];
     self.snapshotMediaFavorites = [self mediaFavoritesLockedWithPrepared:prepared];
     self.snapshotMediaHistory = [self mediaWatchHistoryLockedWithPrepared:prepared];
-    self.loadedSnapshotEpoch = self.snapshotEpoch;
+    @synchronized(self) {
+        if (self.snapshotEpoch == startEpoch) {
+            self.loadedSnapshotEpoch = self.snapshotEpoch;
+        }
+    }
 }
 
 - (NSArray<NSString *> *)favoritesLockedWithPrepared:(BOOL)prepared {
@@ -315,9 +336,11 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
 }
 
 - (NSArray<NSDictionary *> *)mediaWatchHistoryLockedWithPrepared:(BOOL)prepared {
-    if (!prepared) return [self.defaults arrayForKey:HostMediaHistoryKey] ?: @[];
+    NSArray *rawRows = prepared
+        ? [self payloadsLocked:"SELECT payload FROM media_watch_history ORDER BY position ASC;"]
+        : ([self.defaults arrayForKey:HostMediaHistoryKey] ?: @[]);
     NSMutableArray *rows = [NSMutableArray array];
-    for (id value in [self payloadsLocked:"SELECT payload FROM media_watch_history ORDER BY position ASC;"]) {
+    for (id value in rawRows) {
         if ([value isKindOfClass:NSDictionary.class]) {
             NSMutableDictionary *row = [value mutableCopy];
             if ([row[@"updatedAt"] isKindOfClass:NSNumber.class]) row[@"updatedAt"] = [NSDate dateWithTimeIntervalSince1970:[row[@"updatedAt"] doubleValue]];
@@ -338,32 +361,87 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
 }
 
 - (void)closeLocked {
+    self.lastCloseBusy = NO;
     if (self.db) {
-        sqlite3_close(self.db);
+        int rc = sqlite3_close(self.db);
+        if (rc != SQLITE_OK) {
+            sqlite3_close_v2(self.db);
+            self.lastCloseBusy = YES;
+        }
         self.db = NULL;
     }
+    self.openAttempted = NO;
+    self.lastOpenFailureTime = CFAbsoluteTimeGetCurrent();
+}
+
+- (BOOL)recreateCorruptSchemaLocked:(const char *)schemaSQL {
+    if (!self.databasePath.length || self.lastCloseBusy) return NO;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    [fm removeItemAtPath:self.databasePath error:nil];
+    [fm removeItemAtPath:[self.databasePath stringByAppendingString:@"-wal"] error:nil];
+    [fm removeItemAtPath:[self.databasePath stringByAppendingString:@"-shm"] error:nil];
+    [self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];
+    sqlite3 *retryHandle = NULL;
+    if (sqlite3_open_v2(self.databasePath.UTF8String, &retryHandle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK) {
+        self.db = retryHandle;
+        sqlite3_busy_timeout(self.db, 2000);
+        [self execLocked:"PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA user_version=1;"];
+        if ([self execLocked:schemaSQL]) return YES;
+        [self closeLocked];
+        return NO;
+    }
+    if (retryHandle) {
+        if (sqlite3_close(retryHandle) != SQLITE_OK) sqlite3_close_v2(retryHandle);
+    }
+    return NO;
 }
 
 /// 打开数据库、建表并在首次运行时迁移；返回 NO 表示回退到 NSUserDefaults。
 - (BOOL)prepareLocked {
     if (self.db) return YES;
+    if (!self.databasePath.length) return NO;
     if (self.openAttempted) return NO;
+    if (self.lastOpenFailureTime > 0 && (CFAbsoluteTimeGetCurrent() - self.lastOpenFailureTime) < 30.0) return NO;
     NSString *dir = self.databasePath.stringByDeletingLastPathComponent;
     if (dir.length) {
         [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
     }
+    void (^removeCorruptSQLiteFiles)(void) = ^{
+        if (!self.databasePath.length) return;
+        NSFileManager *fm = NSFileManager.defaultManager;
+        [fm removeItemAtPath:self.databasePath error:nil];
+        [fm removeItemAtPath:[self.databasePath stringByAppendingString:@"-wal"] error:nil];
+        [fm removeItemAtPath:[self.databasePath stringByAppendingString:@"-shm"] error:nil];
+        [self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];
+    };
     sqlite3 *handle = NULL;
     int rc = sqlite3_open_v2(self.databasePath.UTF8String, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL);
+    if (rc == SQLITE_CORRUPT || rc == SQLITE_NOTADB) {
+        BOOL closedCleanly = YES;
+        if (handle) {
+            if (sqlite3_close(handle) != SQLITE_OK) {
+                sqlite3_close_v2(handle);
+                closedCleanly = NO;
+            }
+            handle = NULL;
+        }
+        if (closedCleanly) {
+            NSLog(@"[HostLibraryStore] sqlite corrupt on open (rc=%d), recreating", rc);
+            removeCorruptSQLiteFiles();
+            rc = sqlite3_open_v2(self.databasePath.UTF8String, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL);
+        }
+    }
     if (rc != SQLITE_OK) {
-        if (handle) sqlite3_close(handle);
+        if (handle) {
+            if (sqlite3_close(handle) != SQLITE_OK) sqlite3_close_v2(handle);
+        }
         if (rc != SQLITE_BUSY && rc != SQLITE_LOCKED) {
-            self.openAttempted = YES;
+            self.lastOpenFailureTime = CFAbsoluteTimeGetCurrent();
         }
         NSLog(@"[HostLibraryStore] sqlite open failed (rc=%d), fallback to NSUserDefaults", rc);
         [self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];
         return NO;
     }
-    self.openAttempted = YES;
     self.db = handle;
     sqlite3_busy_timeout(self.db, 2000);
     [self execLocked:"PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;"];
@@ -376,7 +454,7 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
     if (userVersion < 1) {
         [self execLocked:"PRAGMA user_version=1;"];
     }
-    BOOL created = [self execLocked:
+    const char *schemaSQL =
         "CREATE TABLE IF NOT EXISTS favorites ("
         "  key TEXT PRIMARY KEY NOT NULL,"
         "  payload BLOB NOT NULL,"
@@ -392,12 +470,20 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
         "  position INTEGER NOT NULL DEFAULT 0"
         ");"
         "CREATE INDEX IF NOT EXISTS idx_favorites_position ON favorites(position);"
-        "CREATE INDEX IF NOT EXISTS idx_recents_position ON recents(position);"];
+        "CREATE INDEX IF NOT EXISTS idx_recents_position ON recents(position);";
+    BOOL created = [self execLocked:schemaSQL];
     if (!created) {
+        int err = sqlite3_errcode(self.db);
         [self closeLocked];
-        NSLog(@"[HostLibraryStore] schema creation failed, fallback to NSUserDefaults");
-        [self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];
-        return NO;
+        if (err == SQLITE_CORRUPT || err == SQLITE_NOTADB) {
+            NSLog(@"[HostLibraryStore] sqlite corrupt on schema (rc=%d), recreating", err);
+            created = [self recreateCorruptSchemaLocked:schemaSQL];
+        }
+        if (!created) {
+            NSLog(@"[HostLibraryStore] schema creation failed, fallback to NSUserDefaults");
+            [self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];
+            return NO;
+        }
     }
     if (![self.defaults boolForKey:HostLibraryMigrationMarkerKey]) {
         if (![self migrateFromDefaultsLocked]) {
@@ -428,6 +514,7 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
         }
         [self.defaults setBool:NO forKey:HostLibraryFallbackPendingKey];
     }
+    self.lastOpenFailureTime = 0;
     return YES;
 }
 
@@ -455,27 +542,61 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
 /// 对账合并：SQLite 恢复后将 fallback 期间写入 NSUserDefaults 的数据合并进 SQLite（MERGE 语义）。
 /// 合并策略为并集——fallback 期间新增的条目追加到 SQLite，不丢弃 SQLite 中已有数据。
 /// 幂等：重复执行结果相同（追加项已存在时跳过）。
-- (BOOL)reconcileFallbackDataLocked {
-    // 收藏：将 defaults 中有但 SQLite 没有的追加到末尾
-    NSArray<NSString *> *defaultsFavorites = HostLibraryNormalizedFavorites([self.defaults objectForKey:HostLibraryLegacyFavoritesKey]);
-    NSArray<NSString *> *sqliteFavorites = [self payloadsLocked:"SELECT payload FROM favorites ORDER BY position ASC;"];
-    NSMutableSet<NSString *> *existingFav = [NSMutableSet set];
-    for (id v in sqliteFavorites) { if ([v isKindOfClass:NSString.class]) [existingFav addObject:v]; }
-    NSMutableArray<NSString *> *mergedFavorites = [NSMutableArray array];
-    for (id v in sqliteFavorites) { if ([v isKindOfClass:NSString.class]) [mergedFavorites addObject:v]; }
-    for (NSString *fav in defaultsFavorites) { if (![existingFav containsObject:fav]) [mergedFavorites addObject:fav]; }
+static NSString *const HostLibraryFallbackTombstonesKey = @"cctv.library.fallbackTombstones.v1";
 
-    // 最近观看：按 id 合并，保留 watchedAt 更大者；按 watchedAt 降序排序后裁剪到上限
+- (void)recordFallbackTombstone:(NSString *)bucket key:(NSString *)key {
+    if (!bucket.length || !key.length) return;
+    NSMutableDictionary *tombstones = [[self.defaults dictionaryForKey:HostLibraryFallbackTombstonesKey] ?: @{} mutableCopy];
+    NSMutableArray *keys = [[tombstones[bucket] isKindOfClass:NSArray.class] ? tombstones[bucket] : @[] mutableCopy];
+    if (![keys containsObject:key]) [keys addObject:key];
+    tombstones[bucket] = keys.copy;
+    [self.defaults setObject:tombstones.copy forKey:HostLibraryFallbackTombstonesKey];
+}
+
+- (void)recordFallbackBucketReplaced:(NSString *)bucket {
+    if (!bucket.length) return;
+    NSMutableDictionary *tombstones = [[self.defaults dictionaryForKey:HostLibraryFallbackTombstonesKey] ?: @{} mutableCopy];
+    NSMutableArray *buckets = [[tombstones[@"replacedBuckets"] isKindOfClass:NSArray.class] ? tombstones[@"replacedBuckets"] : @[] mutableCopy];
+    if (![buckets containsObject:bucket]) [buckets addObject:bucket];
+    tombstones[@"replacedBuckets"] = buckets.copy;
+    [self.defaults setObject:tombstones.copy forKey:HostLibraryFallbackTombstonesKey];
+}
+
+- (BOOL)reconcileFallbackDataLocked {
+    NSDictionary *tombstones = [self.defaults dictionaryForKey:HostLibraryFallbackTombstonesKey] ?: @{};
+    NSSet<NSString *> *replacedBuckets = [NSSet setWithArray:([tombstones[@"replacedBuckets"] isKindOfClass:NSArray.class] ? tombstones[@"replacedBuckets"] : @[])];
+    NSSet<NSString *> *deletedFavs = [NSSet setWithArray:([tombstones[@"favorites"] isKindOfClass:NSArray.class] ? tombstones[@"favorites"] : @[])];
+    NSSet<NSString *> *deletedMediaFavs = [NSSet setWithArray:([tombstones[@"mediaFavorites"] isKindOfClass:NSArray.class] ? tombstones[@"mediaFavorites"] : @[])];
+    NSSet<NSString *> *deletedHistory = [NSSet setWithArray:([tombstones[@"mediaHistory"] isKindOfClass:NSArray.class] ? tombstones[@"mediaHistory"] : @[])];
+
+    // 收藏：若 fallback 期执行过全量替换则直接以 defaults 为准，否则将 defaults 中新增项追加并移除墓碑
+    NSArray<NSString *> *defaultsFavorites = HostLibraryNormalizedFavorites([self.defaults objectForKey:HostLibraryLegacyFavoritesKey]);
+    NSMutableArray<NSString *> *mergedFavorites = [NSMutableArray array];
+    if ([replacedBuckets containsObject:@"favorites"]) {
+        [mergedFavorites addObjectsFromArray:defaultsFavorites];
+    } else {
+        NSArray<NSString *> *sqliteFavorites = [self payloadsLocked:"SELECT payload FROM favorites ORDER BY position ASC;"];
+        NSMutableSet<NSString *> *existingFav = [NSMutableSet set];
+        for (id v in sqliteFavorites) {
+            if ([v isKindOfClass:NSString.class] && ![deletedFavs containsObject:v]) {
+                [existingFav addObject:v];
+                [mergedFavorites addObject:v];
+            }
+        }
+        for (NSString *fav in defaultsFavorites) { if (![existingFav containsObject:fav]) [mergedFavorites addObject:fav]; }
+    }
+
+    // 最近观看：若 fallback 期执行过替换/清空则直接以 defaults 为准
     NSMutableArray<NSDictionary *> *mergedRecents = [NSMutableArray array];
     NSMutableDictionary<NSString *, NSDictionary *> *recentById = [NSMutableDictionary dictionary];
-    // SQLite 现有条目
-    for (id v in [self payloadsLocked:"SELECT payload FROM recents ORDER BY position ASC;"]) {
-        if (![v isKindOfClass:NSDictionary.class]) continue;
-        NSString *key = HostLibraryRecentKey(v);
-        if (!key.length) continue;
-        recentById[key] = v;
+    if (![replacedBuckets containsObject:@"recents"]) {
+        for (id v in [self payloadsLocked:"SELECT payload FROM recents ORDER BY position ASC;"]) {
+            if (![v isKindOfClass:NSDictionary.class]) continue;
+            NSString *key = HostLibraryRecentKey(v);
+            if (!key.length) continue;
+            recentById[key] = v;
+        }
     }
-    // defaults 条目（fallback 期间的写入源）
     for (id v in HostLibraryNormalizedRecents([self.defaults objectForKey:HostLibraryLegacyRecentsKey])) {
         NSString *key = HostLibraryRecentKey(v);
         if (!key.length) continue;
@@ -489,38 +610,42 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
     }];
     for (NSUInteger i = 0; i < allRecents.count && i < HostLibraryRecentsLimit; i++) [mergedRecents addObject:allRecents[i]];
 
-    // 点播收藏：defaults 中有但 SQLite 没有的 key 追加
+    // 点播收藏：若 fallback 期执行过替换则直接以 defaults 为准
     NSMutableDictionary *mergedMediaFav = [NSMutableDictionary dictionary];
-    sqlite3_stmt *mf = NULL;
-    if (sqlite3_prepare_v2(self.db, "SELECT key,payload FROM media_favorites ORDER BY position ASC;", -1, &mf, NULL) == SQLITE_OK) {
-        while (sqlite3_step(mf) == SQLITE_ROW) {
-            const char *k = (const char *)sqlite3_column_text(mf, 0);
-            const void *b = sqlite3_column_blob(mf, 1); int n = sqlite3_column_bytes(mf, 1);
-            if (k && b && n > 0) {
-                NSString *key = [NSString stringWithUTF8String:k];
-                id v = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:b length:(NSUInteger)n] options:NSJSONReadingFragmentsAllowed error:NULL];
-                if (key && [v isKindOfClass:NSDictionary.class]) mergedMediaFav[key] = v;
+    if (![replacedBuckets containsObject:@"mediaFavorites"]) {
+        sqlite3_stmt *mf = NULL;
+        if (sqlite3_prepare_v2(self.db, "SELECT key,payload FROM media_favorites ORDER BY position ASC;", -1, &mf, NULL) == SQLITE_OK) {
+            while (sqlite3_step(mf) == SQLITE_ROW) {
+                const char *k = (const char *)sqlite3_column_text(mf, 0);
+                const void *b = sqlite3_column_blob(mf, 1); int n = sqlite3_column_bytes(mf, 1);
+                if (k && b && n > 0) {
+                    NSString *key = [NSString stringWithUTF8String:k];
+                    id v = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:b length:(NSUInteger)n] options:NSJSONReadingFragmentsAllowed error:NULL];
+                    if (key && [v isKindOfClass:NSDictionary.class] && ![deletedMediaFavs containsObject:key]) mergedMediaFav[key] = v;
+                }
             }
         }
+        if (mf) sqlite3_finalize(mf);
     }
-    if (mf) sqlite3_finalize(mf);
     NSDictionary *defaultsMediaFav = [self.defaults dictionaryForKey:HostMediaFavoritesKey] ?: @{};
     for (NSString *key in defaultsMediaFav) {
         id v = defaultsMediaFav[key];
         if ([key isKindOfClass:NSString.class] && [v isKindOfClass:NSDictionary.class] && !mergedMediaFav[key]) mergedMediaFav[key] = v;
     }
 
-    // 观看历史：按 key 合并，保留 watchedAt 更大者；裁剪到上限
+    // 观看历史：若 fallback 期执行过替换/清空则直接以 defaults 为准
     NSMutableDictionary<NSString *, NSDictionary *> *histByKey = [NSMutableDictionary dictionary];
-    for (id v in [self payloadsLocked:"SELECT payload FROM media_watch_history ORDER BY position ASC;"]) {
-        if (![v isKindOfClass:NSDictionary.class]) continue;
-        NSString *key = [v[@"key"] isKindOfClass:NSString.class] ? v[@"key"] : nil;
-        if (!key.length) continue;
-        double t = HostLibraryTimestamp(v[@"updatedAt"]);
-        NSDictionary *existing = histByKey[key];
-        if (!existing) { histByKey[key] = v; continue; }
-        double et = HostLibraryTimestamp(existing[@"updatedAt"]);
-        if (t > et) histByKey[key] = v;
+    if (![replacedBuckets containsObject:@"mediaHistory"]) {
+        for (id v in [self payloadsLocked:"SELECT payload FROM media_watch_history ORDER BY position ASC;"]) {
+            if (![v isKindOfClass:NSDictionary.class]) continue;
+            NSString *key = [v[@"key"] isKindOfClass:NSString.class] ? v[@"key"] : nil;
+            if (!key.length || [deletedHistory containsObject:key]) continue;
+            double t = HostLibraryTimestamp(v[@"updatedAt"]);
+            NSDictionary *existing = histByKey[key];
+            if (!existing) { histByKey[key] = v; continue; }
+            double et = HostLibraryTimestamp(existing[@"updatedAt"]);
+            if (t > et) histByKey[key] = v;
+        }
     }
     for (id v in ([self.defaults arrayForKey:HostMediaHistoryKey] ?: @[])) {
         if (![v isKindOfClass:NSDictionary.class]) continue;
@@ -541,10 +666,14 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
     NSMutableArray *mergedHist = [NSMutableArray array];
     for (NSUInteger i = 0; i < allHist.count && i < HostMediaWatchHistoryLimit; i++) [mergedHist addObject:allHist[i]];
 
-    return [self transactionLocked:^BOOL{
+    BOOL committed = [self transactionLocked:^BOOL{
         return [self writeFavoritesLocked:mergedFavorites] && [self writeRecentsLocked:mergedRecents]
             && [self writeMediaFavoritesLocked:mergedMediaFav] && [self writeMediaHistoryLocked:mergedHist];
     }];
+    if (committed) {
+        [self.defaults setObject:@{} forKey:HostLibraryFallbackTombstonesKey];
+    }
+    return committed;
 }
 
 - (BOOL)transactionLocked:(BOOL (^)(void))work {
@@ -679,8 +808,13 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
 - (NSArray<NSString *> *)allFavorites {
     // T19/PERF-10：快照命中直接返回（可变副本，保持旧返回类型），不进队列等 SQLite
     // 查询 + 全量 JSON 解析。
-    NSArray<NSString *> *snapshot = self.snapshotFavorites;
-    if (snapshot && self.loadedSnapshotEpoch == self.snapshotEpoch && ![self hasPendingWrites]) return [snapshot mutableCopy];
+    NSArray<NSString *> *snapshot = nil;
+    @synchronized(self) {
+        if (self.snapshotFavorites && self.pendingWriteCount == 0 && self.loadedSnapshotEpoch == self.snapshotEpoch) {
+            snapshot = self.snapshotFavorites;
+        }
+    }
+    if (snapshot) return [snapshot mutableCopy];
     __block NSArray<NSString *> *result = @[];
     CFTimeInterval rebuildStartedAt = CFAbsoluteTimeGetCurrent();
     [self performSync:^{
@@ -693,8 +827,13 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
 
 - (BOOL)isFavorite:(NSString *)key {
     if (![key isKindOfClass:NSString.class] || !key.length) return NO;
-    NSArray<NSString *> *snapshot = self.snapshotFavorites;
-    if (snapshot && self.loadedSnapshotEpoch == self.snapshotEpoch && ![self hasPendingWrites]) return [snapshot containsObject:key];
+    NSArray<NSString *> *snapshot = nil;
+    @synchronized(self) {
+        if (self.snapshotFavorites && self.pendingWriteCount == 0 && self.loadedSnapshotEpoch == self.snapshotEpoch) {
+            snapshot = self.snapshotFavorites;
+        }
+    }
+    if (snapshot) return [snapshot containsObject:key];
     __block BOOL found = NO;
     [self performSync:^{
         [self refreshSnapshotsLocked];
@@ -740,11 +879,13 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
                 NSMutableArray *favorites = [[self.defaults arrayForKey:HostLibraryLegacyFavoritesKey] ?: @[] mutableCopy];
                 [favorites removeObject:favoriteKey];
                 [self.defaults setObject:favorites forKey:HostLibraryLegacyFavoritesKey];
+                [self recordFallbackTombstone:@"favorites" key:favoriteKey];
             }
         } else {
             NSMutableArray *favorites = [[self.defaults arrayForKey:HostLibraryLegacyFavoritesKey] ?: @[] mutableCopy];
             [favorites removeObject:favoriteKey];
             [self.defaults setObject:favorites forKey:HostLibraryLegacyFavoritesKey];
+            [self recordFallbackTombstone:@"favorites" key:favoriteKey];
         }
     }];
 }
@@ -762,16 +903,23 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
                 [self closeLocked];
                 [self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];
                 [self.defaults setObject:normalized forKey:HostLibraryLegacyFavoritesKey];
+                [self recordFallbackBucketReplaced:@"favorites"];
             }
         } else {
             [self.defaults setObject:normalized forKey:HostLibraryLegacyFavoritesKey];
+            [self recordFallbackBucketReplaced:@"favorites"];
         }
     }];
 }
 
 - (NSArray<NSDictionary *> *)recents {
-    NSArray<NSDictionary *> *snapshot = self.snapshotRecents;
-    if (snapshot && self.loadedSnapshotEpoch == self.snapshotEpoch && ![self hasPendingWrites]) return [snapshot mutableCopy];
+    NSArray<NSDictionary *> *snapshot = nil;
+    @synchronized(self) {
+        if (self.snapshotRecents && self.pendingWriteCount == 0 && self.loadedSnapshotEpoch == self.snapshotEpoch) {
+            snapshot = self.snapshotRecents;
+        }
+    }
+    if (snapshot) return [snapshot mutableCopy];
     __block NSArray<NSDictionary *> *result = @[];
     [self performSync:^{
         [self refreshSnapshotsLocked];
@@ -836,9 +984,11 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
                 [self closeLocked];
                 [self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];
                 [self.defaults setObject:bounded forKey:HostLibraryLegacyRecentsKey];
+                [self recordFallbackBucketReplaced:@"recents"];
             }
         } else {
             [self.defaults setObject:bounded forKey:HostLibraryLegacyRecentsKey];
+            [self recordFallbackBucketReplaced:@"recents"];
         }
     }];
 }
@@ -848,8 +998,13 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
 }
 
 - (NSDictionary<NSString *,NSDictionary *> *)mediaFavorites {
-    NSDictionary *snapshot = self.snapshotMediaFavorites;
-    if (snapshot && self.loadedSnapshotEpoch == self.snapshotEpoch && ![self hasPendingWrites]) return [snapshot mutableCopy];
+    NSDictionary *snapshot = nil;
+    @synchronized(self) {
+        if (self.snapshotMediaFavorites && self.pendingWriteCount == 0 && self.loadedSnapshotEpoch == self.snapshotEpoch) {
+            snapshot = self.snapshotMediaFavorites;
+        }
+    }
+    if (snapshot) return [snapshot mutableCopy];
     __block NSDictionary *out = @{};
     [self performSync:^{
         [self refreshSnapshotsLocked];
@@ -857,10 +1012,15 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
     }];
     return [out mutableCopy];
 }
-- (void)replaceMediaFavorites:(NSDictionary *)favorites { NSDictionary *rawCopy=[favorites isKindOfClass:NSDictionary.class]?[favorites copy]:@{}; [self performWrite:^{ NSDictionary *copy=HostLibraryPlistSafeValue(rawCopy)?:@{}; if([self prepareLocked]) { if(![self transactionLocked:^BOOL{return [self writeMediaFavoritesLocked:copy];}]){[self closeLocked];[self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];[self.defaults setObject:copy forKey:HostMediaFavoritesKey];} } else [self.defaults setObject:copy forKey:HostMediaFavoritesKey]; }]; }
+- (void)replaceMediaFavorites:(NSDictionary *)favorites { NSDictionary *rawCopy=[favorites isKindOfClass:NSDictionary.class]?[favorites copy]:@{}; [self performWrite:^{ NSDictionary *copy=HostLibraryPlistSafeValue(rawCopy)?:@{}; if([self prepareLocked]) { if(![self transactionLocked:^BOOL{return [self writeMediaFavoritesLocked:copy];}]){[self closeLocked];[self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];[self.defaults setObject:copy forKey:HostMediaFavoritesKey];[self recordFallbackBucketReplaced:@"mediaFavorites"];} } else {[self.defaults setObject:copy forKey:HostMediaFavoritesKey];[self recordFallbackBucketReplaced:@"mediaFavorites"];} }]; }
 - (NSArray<NSDictionary *> *)mediaWatchHistory {
-    NSArray *snapshot = self.snapshotMediaHistory;
-    if (snapshot && self.loadedSnapshotEpoch == self.snapshotEpoch && ![self hasPendingWrites]) return [snapshot mutableCopy];
+    NSArray *snapshot = nil;
+    @synchronized(self) {
+        if (self.snapshotMediaHistory && self.pendingWriteCount == 0 && self.loadedSnapshotEpoch == self.snapshotEpoch) {
+            snapshot = self.snapshotMediaHistory;
+        }
+    }
+    if (snapshot) return [snapshot mutableCopy];
     __block NSArray *out = @[];
     [self performSync:^{
         [self refreshSnapshotsLocked];
@@ -868,7 +1028,7 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
     }];
     return [out mutableCopy];
 }
-- (void)replaceMediaWatchHistory:(NSArray *)history { NSArray *copy=[history isKindOfClass:NSArray.class]?[history copy]:@[]; [self performWrite:^{ NSMutableArray *(^boundedHistory)(void)=^NSMutableArray *{NSMutableArray *bounded=[NSMutableArray array]; NSMutableSet *seen=[NSMutableSet set]; for(id raw in copy){ if(![raw isKindOfClass:NSDictionary.class])continue; NSString *key=[raw[@"key"] isKindOfClass:NSString.class]?raw[@"key"]:nil; if(!key.length||[seen containsObject:key])continue; [seen addObject:key]; id safeRaw=HostLibraryPlistSafeValue(raw); if([safeRaw isKindOfClass:NSDictionary.class])[bounded addObject:safeRaw]; if(bounded.count>=HostMediaWatchHistoryLimit)break; } return bounded;}; if([self prepareLocked]) {if(![self transactionLocked:^BOOL{return [self writeMediaHistoryLocked:boundedHistory()];}]){[self closeLocked];[self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];[self.defaults setObject:boundedHistory() forKey:HostMediaHistoryKey];}} else [self.defaults setObject:boundedHistory() forKey:HostMediaHistoryKey]; }]; }
+- (void)replaceMediaWatchHistory:(NSArray *)history { NSArray *copy=[history isKindOfClass:NSArray.class]?[history copy]:@[]; [self performWrite:^{ NSMutableArray *(^boundedHistory)(void)=^NSMutableArray *{NSMutableArray *bounded=[NSMutableArray array]; NSMutableSet *seen=[NSMutableSet set]; for(id raw in copy){ if(![raw isKindOfClass:NSDictionary.class])continue; NSString *key=[raw[@"key"] isKindOfClass:NSString.class]?raw[@"key"]:nil; if(!key.length||[seen containsObject:key])continue; [seen addObject:key]; id safeRaw=HostLibraryPlistSafeValue(raw); if([safeRaw isKindOfClass:NSDictionary.class])[bounded addObject:safeRaw]; if(bounded.count>=HostMediaWatchHistoryLimit)break; } return bounded;}; if([self prepareLocked]) {if(![self transactionLocked:^BOOL{return [self writeMediaHistoryLocked:boundedHistory()];}]){[self closeLocked];[self.defaults setBool:YES forKey:HostLibraryFallbackPendingKey];[self.defaults setObject:boundedHistory() forKey:HostMediaHistoryKey];[self recordFallbackBucketReplaced:@"mediaHistory"];}} else {[self.defaults setObject:boundedHistory() forKey:HostMediaHistoryKey];[self recordFallbackBucketReplaced:@"mediaHistory"];} }]; }
 - (void)clearMediaWatchHistory { [self replaceMediaWatchHistory:@[]]; }
 - (void)upsertMediaWatchHistoryEntry:(NSDictionary *)entry replacingKey:(NSString *)previousKey {
     if (![entry isKindOfClass:NSDictionary.class]) return;
@@ -919,6 +1079,7 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
                 if (safe) [kept addObject:safe];
             }
             [self.defaults setObject:kept forKey:HostMediaHistoryKey];
+            [self recordFallbackTombstone:@"mediaHistory" key:historyKey];
         };
         if ([self prepareLocked]) {
             int rc = [self stepLocked:"DELETE FROM media_watch_history WHERE key = ?;" text:historyKey];
@@ -968,6 +1129,7 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
             NSMutableDictionary *favorites = [[self.defaults dictionaryForKey:HostMediaFavoritesKey] ?: @{} mutableCopy];
             [favorites removeObjectForKey:favoriteKey];
             [self.defaults setObject:HostLibraryPlistSafeValue(favorites) ?: @{} forKey:HostMediaFavoritesKey];
+            [self recordFallbackTombstone:@"mediaFavorites" key:favoriteKey];
         };
         if ([self prepareLocked]) {
             int rc = [self stepLocked:"DELETE FROM media_favorites WHERE key = ?;" text:favoriteKey];
@@ -987,7 +1149,9 @@ static NSArray *HostLibraryHistoryRowsByUpserting(NSArray *rows, NSDictionary *e
 static NSString *const HostLibraryPinnedChannelsKey = @"cctv.pinnedChannels.v1";
 
 - (NSArray<NSString *> *)pinnedChannels {
-    return HostLibraryNormalizedFavorites([self.defaults arrayForKey:HostLibraryPinnedChannelsKey]);
+    @synchronized(self) {
+        return HostLibraryNormalizedFavorites([self.defaults arrayForKey:HostLibraryPinnedChannelsKey]);
+    }
 }
 
 - (BOOL)isPinned:(NSString *)key {
@@ -997,17 +1161,21 @@ static NSString *const HostLibraryPinnedChannelsKey = @"cctv.pinnedChannels.v1";
 
 - (void)addPinned:(NSString *)key {
     if (![key isKindOfClass:NSString.class] || !key.length) return;
-    NSMutableArray<NSString *> *list = [[self pinnedChannels] mutableCopy];
-    [list removeObject:key];
-    [list insertObject:key atIndex:0];
-    [self.defaults setObject:list.copy forKey:HostLibraryPinnedChannelsKey];
+    @synchronized(self) {
+        NSMutableArray<NSString *> *list = [HostLibraryNormalizedFavorites([self.defaults arrayForKey:HostLibraryPinnedChannelsKey]) mutableCopy];
+        [list removeObject:key];
+        [list insertObject:key atIndex:0];
+        [self.defaults setObject:list.copy forKey:HostLibraryPinnedChannelsKey];
+    }
 }
 
 - (void)removePinned:(NSString *)key {
     if (![key isKindOfClass:NSString.class] || !key.length) return;
-    NSMutableArray<NSString *> *list = [[self pinnedChannels] mutableCopy];
-    [list removeObject:key];
-    [self.defaults setObject:list.copy forKey:HostLibraryPinnedChannelsKey];
+    @synchronized(self) {
+        NSMutableArray<NSString *> *list = [HostLibraryNormalizedFavorites([self.defaults arrayForKey:HostLibraryPinnedChannelsKey]) mutableCopy];
+        [list removeObject:key];
+        [self.defaults setObject:list.copy forKey:HostLibraryPinnedChannelsKey];
+    }
 }
 
 @end

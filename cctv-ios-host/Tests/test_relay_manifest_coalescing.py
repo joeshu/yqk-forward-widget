@@ -97,6 +97,7 @@ class ManifestCoalescingTests(unittest.TestCase):
                 owner.relay.serve(self, self.path.rsplit('/', 1)[-1], head=True)
 
         self.upstream = self.upstream_server_class(('127.0.0.1', 0), Upstream)
+        self.relay.allow_trusted_origin('http', '127.0.0.1', self.upstream.server_port)
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.threads = [threading.Thread(target=server.serve_forever,
                                         kwargs={'poll_interval': .01}, daemon=True)
@@ -279,6 +280,7 @@ class FragmentBootstrapStreamingTests(unittest.TestCase):
                 relay.serve(self, self.path.rsplit('/', 1)[-1])
 
         upstream = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Upstream)
+        relay.allow_trusted_origin('http', '127.0.0.1', upstream.server_port)
         server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         threads = [threading.Thread(target=s.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
                    for s in (upstream, server)]

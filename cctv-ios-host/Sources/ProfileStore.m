@@ -84,7 +84,7 @@ static NSMutableDictionary<NSString *, NSDictionary *> *gProfileMetadataCache = 
         NSString *directory=[[self payloadFilePathForSource:@"backup"] stringByDeletingLastPathComponent];
         BOOL failed=NO;
         for(NSString *source in profiles) {
-            if(![self isSource:source] || ![profiles[source] isKindOfClass:NSDictionary.class]){failed=YES;break;}
+            if((![self isSource:source] && ![source isEqual:CCTVNativeLogoSourceKey]) || ![profiles[source] isKindOfClass:NSDictionary.class]){failed=YES;break;}
             NSMutableDictionary *profile=[profiles[source] mutableCopy];
             [profile removeObjectForKey:@"_payloadFile"];
             [profile removeObjectForKey:@"_hasDiskPayload"];
@@ -125,6 +125,29 @@ static NSMutableDictionary<NSString *, NSDictionary *> *gProfileMetadataCache = 
         return YES;
     }
 }
+static id ProfileStorePlistSafeValue(id value) {
+    if (!value || [value isKindOfClass:NSNull.class]) return nil;
+    if ([value isKindOfClass:NSString.class] || [value isKindOfClass:NSData.class] || [value isKindOfClass:NSDate.class]) return value;
+    if ([value isKindOfClass:NSNumber.class]) return isfinite([value doubleValue]) ? value : @0;
+    if ([value isKindOfClass:NSArray.class]) {
+        NSMutableArray *out = [NSMutableArray arrayWithCapacity:[(NSArray *)value count]];
+        for (id item in (NSArray *)value) {
+            id safe = ProfileStorePlistSafeValue(item);
+            if (safe) [out addObject:safe];
+        }
+        return out;
+    }
+    if ([value isKindOfClass:NSDictionary.class]) {
+        NSMutableDictionary *out = [NSMutableDictionary dictionaryWithCapacity:[(NSDictionary *)value count]];
+        [(NSDictionary *)value enumerateKeysAndObjectsUsingBlock:^(id k, id v, BOOL *stop) {
+            if (![k isKindOfClass:NSString.class]) return;
+            id safe = ProfileStorePlistSafeValue(v);
+            if (safe) out[k] = safe;
+        }];
+        return out;
+    }
+    return [value description];
+}
 + (void)storeProfile:(NSMutableDictionary *)profile forSource:(NSString *)source inMetadata:(NSMutableDictionary *)all {
     NSDictionary *oldProfile=[all[source] isKindOfClass:NSDictionary.class]?all[source]:@{};
     NSString *oldName=[oldProfile[@"_payloadFile"] isKindOfClass:NSString.class]?oldProfile[@"_payloadFile"]:nil;
@@ -132,21 +155,29 @@ static NSMutableDictionary<NSString *, NSDictionary *> *gProfileMetadataCache = 
     NSArray *channelsVal=[profile[@"cachedChannels"] isKindOfClass:NSArray.class]?profile[@"cachedChannels"]:nil;
     BOOL offload=(textVal.length>65536)||(channelsVal.count>200);
     NSString *path=[self payloadFilePathForSource:source];
+    BOOL offloadWritten=NO;
     if(offload){
         NSMutableDictionary *payload=[NSMutableDictionary dictionary];
-        for(NSString *key in @[@"text",@"cachedChannels"])if(profile[key])payload[key]=profile[key];
+        for(NSString *key in @[@"text",@"cachedChannels"])if(profile[key]){id safe=ProfileStorePlistSafeValue(profile[key]);if(safe)payload[key]=safe;}
         if([payload writeToFile:path atomically:YES]){
             [profile removeObjectsForKeys:payload.allKeys];
             profile[@"_hasDiskPayload"]=@2;
+            [profile removeObjectForKey:@"_payloadFile"];
+            offloadWritten=YES;
         }else{
-            // 落盘失败时保留原磁盘载荷，避免删除旧文件或把超大载荷写入 NSUserDefaults。
-            return;
+            // 落盘失败时保留原磁盘载荷，同时仍保存其余非超大元数据字段。
+            [profile removeObjectsForKeys:payload.allKeys];
+            if(oldProfile[@"_hasDiskPayload"])profile[@"_hasDiskPayload"]=oldProfile[@"_hasDiskPayload"];
+            if(oldName.length)profile[@"_payloadFile"]=oldName;
         }
     }
     if(!profile[@"_hasDiskPayload"])[NSFileManager.defaultManager removeItemAtPath:path error:NULL];
-    all[source]=profile;
+    NSMutableDictionary *safeProfile=[ProfileStorePlistSafeValue(profile) mutableCopy] ?: [NSMutableDictionary dictionary];
+    all[source]=safeProfile;
     [NSUserDefaults.standardUserDefaults setObject:all forKey:@"profileMetadata"];
-    if(oldName.length&&[oldName.lastPathComponent isEqual:oldName])[NSFileManager.defaultManager removeItemAtPath:[[path stringByDeletingLastPathComponent] stringByAppendingPathComponent:oldName] error:NULL];
+    if((!offload || offloadWritten) && oldName.length && [oldName.lastPathComponent isEqual:oldName] && ![oldName isEqual:path.lastPathComponent]){
+        [NSFileManager.defaultManager removeItemAtPath:[[path stringByDeletingLastPathComponent] stringByAppendingPathComponent:oldName] error:NULL];
+    }
     // T19/PERF-10：本源快照失效（调用方 update:/removeValueForKey: 均持有 @synchronized(self)）。
     [gProfileMetadataCache removeObjectForKey:source];
 }

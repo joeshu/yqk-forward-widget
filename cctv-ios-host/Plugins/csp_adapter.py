@@ -37,73 +37,98 @@ try:
 except ImportError:
     AES = None
 
-try:
-    import requests
-except ImportError:
-    import urllib.request as _ureq
-    _MAX_HTTP_BODY_BYTES = 1024 * 1024
-    _HTTP_READ_CHUNK_BYTES = 512 * 1024
-    def _read_bounded_stream(r, max_bytes=_MAX_HTTP_BODY_BYTES, chunk_size=_HTTP_READ_CHUNK_BYTES):
-        chunks = []
-        total = 0
-        while total < max_bytes:
-            piece = r.read(min(chunk_size, max_bytes - total))
-            if not piece:
+import urllib.request as _ureq
+_MAX_HTTP_BODY_BYTES = 8 * 1024 * 1024
+_HTTP_READ_CHUNK_BYTES = 512 * 1024
+def _read_bounded_stream(r, max_bytes=_MAX_HTTP_BODY_BYTES, chunk_size=_HTTP_READ_CHUNK_BYTES):
+    chunks = []
+    total = 0
+    while True:
+        remaining = max_bytes - total
+        to_read = min(chunk_size, remaining + 1)
+        piece = r.read(to_read)
+        if not piece:
+            break
+        total += len(piece)
+        if total > max_bytes:
+            raise ValueError(f'HTTP response body exceeds {max_bytes} bytes')
+        chunks.append(piece)
+    return b''.join(chunks)
+class _NoRedirectHandler(_ureq.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+class _FallbackResp:
+    def __init__(self, r):
+        self.content = _read_bounded_stream(r)
+        self.status_code = getattr(r, 'status', 200)
+        self.headers = dict(r.headers)
+        self.url = r.geturl()
+        self.encoding = 'utf-8'
+    @property
+    def apparent_encoding(self):
+        ctype = ''
+        for k, v in (self.headers or {}).items():
+            if str(k).lower() == 'content-type':
+                ctype = str(v)
                 break
-            chunks.append(piece)
-            total += len(piece)
-        return b''.join(chunks)
-    class _FallbackResp:
-        def __init__(self, r):
-            self.content = _read_bounded_stream(r)
-            self.status_code = getattr(r, 'status', 200)
-            self.headers = dict(r.headers)
-            self.url = r.geturl()
-            self.encoding = 'utf-8'
-        @property
-        def text(self):
-            return self.content.decode(self.encoding or 'utf-8', errors='replace')
-        def json(self):
-            return json.loads(self.text)
-    class _FallbackSession:
-        def __init__(self):
-            self.headers = {}
-        def request(self, method, url, params=None, data=None, json=None, headers=None, timeout=8, **kw):
-            u = str(url)
-            if params:
-                q = urllib.parse.urlencode(params, doseq=True)
-                u = u + ('&' if '?' in u else '?') + q
-            hdrs = dict(self.headers)
-            if headers: hdrs.update(headers)
-            body = None
-            if json is not None:
-                import json as _j
-                body = _j.dumps(json).encode('utf-8')
-                hdrs.setdefault('Content-Type', 'application/json')
-            elif isinstance(data, dict):
-                body = urllib.parse.urlencode(data).encode('utf-8')
-            elif isinstance(data, str):
-                body = data.encode('utf-8')
-            elif isinstance(data, (bytes, bytearray)):
-                body = bytes(data)
-            req = _ureq.Request(u, data=body, headers=hdrs, method=str(method or 'GET').upper())
-            try:
-                from host_media_url import build_pinned_opener as _build_pinned_opener
-                _opener = _build_pinned_opener()
-                with _opener.open(req, timeout=float(timeout or 8)) as resp:
-                    return _FallbackResp(resp)
-            except ImportError:
-                with _ureq.urlopen(req, timeout=float(timeout or 8)) as resp:
-                    return _FallbackResp(resp)
-        def get(self, url, **kw): return self.request('GET', url, **kw)
-        def post(self, url, data=None, json=None, **kw): return self.request('POST', url, data=data, json=json, **kw)
-    class _FallbackRequestsModule:
-        Session = _FallbackSession
-        @staticmethod
-        def get(url, **kw): return _FallbackSession().get(url, **kw)
-        @staticmethod
-        def post(url, data=None, json=None, **kw): return _FallbackSession().post(url, data=data, json=json, **kw)
-    requests = _FallbackRequestsModule()
+        m = re.search(r'charset\s*=\s*["\']?([A-Za-z0-9._-]+)', ctype, re.I)
+        return m.group(1) if m else 'utf-8'
+    @property
+    def text(self):
+        return self.content.decode(self.encoding or 'utf-8', errors='replace')
+    def json(self):
+        return json.loads(self.text)
+class _FallbackSession:
+    def __init__(self):
+        self.headers = {}
+        self.cookies = {}
+    def request(self, method, url, params=None, data=None, json=None, headers=None, cookies=None, allow_redirects=True, timeout=8, **kw):
+        u = str(url)
+        scheme = urllib.parse.urlsplit(u).scheme.lower()
+        if scheme not in ('http', 'https'):
+            raise ValueError(f'Unsupported URL scheme: {scheme}')
+        if params:
+            q = urllib.parse.urlencode(params, doseq=True)
+            u = u + ('&' if '?' in u else '?') + q
+        hdrs = dict(self.headers)
+        if headers: hdrs.update(headers)
+        merged_cookies = {}
+        if isinstance(self.cookies, dict):
+            merged_cookies.update(self.cookies)
+        if isinstance(cookies, dict):
+            merged_cookies.update(cookies)
+        if merged_cookies and not any(k.lower() == 'cookie' for k in hdrs):
+            hdrs['Cookie'] = '; '.join(f'{k}={v}' for k, v in merged_cookies.items() if '\r' not in str(k) and '\n' not in str(k) and '\r' not in str(v) and '\n' not in str(v))
+        body = None
+        if json is not None:
+            import json as _j
+            body = _j.dumps(json).encode('utf-8')
+            hdrs.setdefault('Content-Type', 'application/json')
+        elif isinstance(data, dict):
+            body = urllib.parse.urlencode(data).encode('utf-8')
+        elif isinstance(data, str):
+            body = data.encode('utf-8')
+        elif isinstance(data, (bytes, bytearray)):
+            body = bytes(data)
+        req = _ureq.Request(u, data=body, headers=hdrs, method=str(method or 'GET').upper())
+        from host_media_url import build_pinned_opener as _build_pinned_opener
+        _opener = _build_pinned_opener() if allow_redirects else _build_pinned_opener(_NoRedirectHandler())
+        try:
+            with _opener.open(req, timeout=float(timeout or 8)) as resp:
+                return _FallbackResp(resp)
+        except urllib.error.HTTPError as err:
+            if not allow_redirects and err.code in (301, 302, 303, 307, 308):
+                return _FallbackResp(err)
+            raise
+    def get(self, url, **kw): return self.request('GET', url, **kw)
+    def post(self, url, data=None, json=None, **kw): return self.request('POST', url, data=data, json=json, **kw)
+class _FallbackRequestsModule:
+    Session = _FallbackSession
+    @staticmethod
+    def get(url, **kw): return _FallbackSession().get(url, **kw)
+    @staticmethod
+    def post(url, data=None, json=None, **kw): return _FallbackSession().post(url, data=data, json=json, **kw)
+requests = _FallbackRequestsModule()
 
 _EXT_CACHE = {}
 _JAR_CACHE = {}
@@ -2320,3 +2345,6 @@ class CSPAdapter:
                 vip_flags = [str(f) for f in raw_vip[:64]] if isinstance(raw_vip, list) else []
                 return self.engine.playerContent(args.get('lineId') or '', args.get('id') or '', vip_flags)
             return {}
+
+    def close(self):
+        return None

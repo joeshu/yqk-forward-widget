@@ -2,8 +2,11 @@
 // Read-only mpv/stream_cb.h ABI (mpv 0.41). A live SRT message cannot be
 // partially read, so retain its tail across smaller libmpv reads.
 #import <Foundation/Foundation.h>
+#include <arpa/inet.h>
 #include <netdb.h>
+#include <netinet/in.h>
 #include <stdbool.h>
+#include <string.h>
 #include <dispatch/dispatch.h>
 #include <stdatomic.h>
 #include <libsrt/srt.h>
@@ -46,6 +49,44 @@ static void closeLive(void *cookie) {
     free(r);
 }
 
+static BOOL MPVSRTIPv4IsBlocked(struct in_addr addr) {
+    uint32_t ip = ntohl(addr.s_addr);
+    uint8_t a = (ip >> 24) & 0xff, b = (ip >> 16) & 0xff;
+    return a == 0 || a == 10 || a == 127 || (a == 100 && b >= 64 && b <= 127) ||
+           (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) ||
+           (a == 192 && b == 168) || a >= 224;
+}
+
+static BOOL MPVSRTAddrIsBlocked(const struct addrinfo *a) {
+    if (!a || !a->ai_addr) return YES;
+    if (a->ai_family == AF_INET && a->ai_addrlen >= sizeof(struct sockaddr_in)) {
+        return MPVSRTIPv4IsBlocked(((const struct sockaddr_in *)a->ai_addr)->sin_addr);
+    }
+    if (a->ai_family == AF_INET6 && a->ai_addrlen >= sizeof(struct sockaddr_in6)) {
+        const struct in6_addr *v6 = &((const struct sockaddr_in6 *)a->ai_addr)->sin6_addr;
+        if (IN6_IS_ADDR_UNSPECIFIED(v6) || IN6_IS_ADDR_LOOPBACK(v6) ||
+            IN6_IS_ADDR_LINKLOCAL(v6) || IN6_IS_ADDR_MULTICAST(v6) ||
+            (v6->s6_addr[0] & 0xfe) == 0xfc) return YES;
+        if (v6->s6_addr[0] == 0x20 && v6->s6_addr[1] == 0x01 &&
+            v6->s6_addr[2] == 0x0d && v6->s6_addr[3] == 0xb8) return YES;
+        if (v6->s6_addr[0] == 0x00 && v6->s6_addr[1] == 0x64 &&
+            v6->s6_addr[2] == 0xff && v6->s6_addr[3] == 0x9b &&
+            v6->s6_addr[4] == 0 && v6->s6_addr[5] == 0 &&
+            v6->s6_addr[6] == 0 && v6->s6_addr[7] == 0 &&
+            v6->s6_addr[8] == 0 && v6->s6_addr[9] == 0 &&
+            v6->s6_addr[10] == 0 && v6->s6_addr[11] == 0) {
+            struct in_addr v4; memcpy(&v4, &v6->s6_addr[12], sizeof(v4));
+            return MPVSRTIPv4IsBlocked(v4);
+        }
+        if (IN6_IS_ADDR_V4MAPPED(v6) || IN6_IS_ADDR_V4COMPAT(v6)) {
+            struct in_addr v4; memcpy(&v4, &v6->s6_addr[12], sizeof(v4));
+            return MPVSRTIPv4IsBlocked(v4);
+        }
+        return NO;
+    }
+    return YES;
+}
+
 static int openLive(void *unused, char *uri, mpv_stream_cb_info *info) {
     @autoreleasepool {
         NSURLComponents *parts=[NSURLComponents componentsWithString:[NSString stringWithUTF8String:uri]];
@@ -53,15 +94,24 @@ static int openLive(void *unused, char *uri, mpv_stream_cb_info *info) {
         NSMutableDictionary *opts=[NSMutableDictionary dictionary];
         for (NSURLQueryItem *q in parts.queryItems) opts[q.name.lowercaseString]=q.value ?: @"";
         NSString *mode = [opts[@"mode"] lowercaseString] ?: @"caller";
-        BOOL isListener = [mode isEqualToString:@"listener"];
+        BOOL isListener = NO;
         BOOL isRendezvous = [mode isEqualToString:@"rendezvous"];
-        if (![mode isEqualToString:@"caller"] && !isListener && !isRendezvous) return -1;
+        if (![mode isEqualToString:@"caller"] && !isRendezvous) return -1;
         NSString *host=parts.host;
         if ([host hasPrefix:@"["] && [host hasSuffix:@"]"]) host=[host substringWithRange:NSMakeRange(1,host.length-2)];
+        NSString *hostLow = host.lowercaseString;
+        while ([hostLow hasSuffix:@"."]) hostLow = [hostLow substringToIndex:hostLow.length - 1];
+        if (!hostLow.length || [hostLow isEqualToString:@"localhost"] || [hostLow hasSuffix:@".localhost"] || [hostLow hasSuffix:@".local"] || [hostLow hasSuffix:@".internal"]) return -1;
         struct addrinfo hints={0}, *addresses=NULL;
         hints.ai_socktype=SOCK_DGRAM;
         hints.ai_flags=AI_NUMERICSERV;
         if (getaddrinfo(host.UTF8String,parts.port.stringValue.UTF8String,&hints,&addresses)) return -1;
+        for (struct addrinfo *chk = addresses; chk; chk = chk->ai_next) {
+            if (MPVSRTAddrIsBlocked(chk)) {
+                freeaddrinfo(addresses);
+                return -1;
+            }
+        }
         int connectMs=3000,recvMs=250;
         long long requestedConnect=[opts[@"connect_timeout"] longLongValue];
         long long requestedRead=[opts[@"timeout"] longLongValue];

@@ -403,6 +403,48 @@ def _fallback_xpath_single(root_elem, expr, parent_map):
 
 
 def _fallback_xpath(root_elem, expr):
+    stripped = (expr or '').strip()
+    if stripped.endswith(')'):
+        for fn in ('string', 'normalize-space', 'count', 'boolean'):
+            prefix = fn + '('
+            if stripped.startswith(prefix):
+                depth = 0
+                quote = None
+                matches_outer = True
+                for idx in range(len(prefix) - 1, len(stripped)):
+                    ch = stripped[idx]
+                    if quote:
+                        if ch == quote:
+                            quote = None
+                    elif ch in ('"', "'"):
+                        quote = ch
+                    elif ch == '(':
+                        depth += 1
+                    elif ch == ')':
+                        depth -= 1
+                        if depth == 0 and idx != len(stripped) - 1:
+                            matches_outer = False
+                            break
+                if not matches_outer or depth != 0:
+                    break
+                inner = stripped[len(prefix):-1].strip()
+                res = _fallback_xpath(root_elem, inner) if inner else [root_elem]
+                if fn == 'count':
+                    return float(len(res)) if isinstance(res, list) else (1.0 if res else 0.0)
+                if fn == 'boolean':
+                    return bool(res)
+                if isinstance(res, list):
+                    if not res:
+                        text = ''
+                    elif isinstance(res[0], _ET.Element):
+                        text = ''.join(res[0].itertext())
+                    else:
+                        text = str(res[0])
+                else:
+                    text = str(res)
+                if fn == 'normalize-space':
+                    text = ' '.join(text.split())
+                return text
     parent_map = {child: parent for parent in root_elem.iter() for child in list(parent)}
     branches = _split_top_level(expr, '|')
     results = []

@@ -23,8 +23,9 @@
     NSString *ownerName = owner.length ? owner : @"unknown";
     AVAudioSession *session = [AVAudioSession sharedInstance];
     AVAudioSessionCategory category = allowBackgroundAudio ? AVAudioSessionCategoryPlayback : AVAudioSessionCategoryAmbient;
+    AVAudioSessionMode mode = allowBackgroundAudio ? AVAudioSessionModeMoviePlayback : AVAudioSessionModeDefault;
     NSError *catError = nil;
-    BOOL catOK = [session setCategory:category mode:AVAudioSessionModeMoviePlayback options:0 error:&catError];
+    BOOL catOK = [session setCategory:category mode:mode options:0 error:&catError];
     if (!catOK || catError) {
         NSLog(@"[HostAudioSessionCoordinator] setCategory(%@) failed for %@: %@", category, ownerName, catError.localizedDescription);
         [RuntimeDiagnostics.shared recordEvent:@"audio_session_category_failed"

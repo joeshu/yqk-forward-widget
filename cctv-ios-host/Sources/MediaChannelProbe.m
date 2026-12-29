@@ -1,11 +1,11 @@
 #import "MediaChannelProbe.h"
 #import "MediaPlaybackHeaders.h"
+#import "HostPublicDestination.h"
 #import <QuartzCore/QuartzCore.h>
 #include <dlfcn.h>
 
 static BOOL MediaChannelProbeIsLoopbackURL(NSURL *url) {
-    NSString *h = [[url.host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]"]];
-    return h.length > 0 && ([h isEqualToString:@"127.0.0.1"] || [h isEqualToString:@"localhost"] || [h isEqualToString:@"::1"]);
+    return HostURLIsLoopback(url);
 }
 
 static NSString *MediaChannelProbeControlToken(void) {
@@ -45,7 +45,7 @@ static const NSUInteger MediaChannelProbeSegmentByteLimit = 65536;
 @property(nonatomic) NSUInteger playlistDepth;
 @property(nonatomic) BOOL invalidSample;
 @property(nonatomic) BOOL finished;
-- (void)startRequestForURL:(NSURL *)url rangeLimit:(NSUInteger)limit;
+- (void)startRequestForURL:(NSURL *)url rangeLimit:(NSUInteger)limit allowLoopback:(BOOL)allowLoopback;
 - (void)finishWithError:(NSError *)error;
 - (void)completeSample:(NSURLSessionTask *)task truncated:(BOOL)truncated;
 @end
@@ -109,10 +109,15 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
         [weakSelf finishWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil]];
     });
     self.credentialOrigin=url;
-    [self startRequestForURL:url rangeLimit:self.byteLimit];
+    [self startRequestForURL:url rangeLimit:self.byteLimit allowLoopback:MediaChannelProbeIsLoopbackURL(url)];
 }
 
-- (void)startRequestForURL:(NSURL *)url rangeLimit:(NSUInteger)limit {
+- (void)startRequestForURL:(NSURL *)url rangeLimit:(NSUInteger)limit allowLoopback:(BOOL)allowLoopback {
+    BOOL targetLoopback = MediaChannelProbeIsLoopbackURL(url);
+    if (targetLoopback && !allowLoopback) {
+        [self finishWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNoPermissionsToReadFile userInfo:nil]];
+        return;
+    }
     NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:3.0];
     request.HTTPMethod=@"GET";
     request.HTTPShouldHandleCookies=NO;
@@ -121,7 +126,7 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
         [request setValue:scoped[key] forHTTPHeaderField:key];
     }
     if(![request valueForHTTPHeaderField:@"User-Agent"])[request setValue:@"CCTVHost/1" forHTTPHeaderField:@"User-Agent"];
-    if(MediaChannelProbeIsLoopbackURL(url)){NSString *tok=MediaChannelProbeControlToken();if(tok.length)[request setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];}
+    if(allowLoopback && targetLoopback){NSString *tok=MediaChannelProbeControlToken();if(tok.length)[request setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];}
     [request setValue:[NSString stringWithFormat:@"bytes=0-%lu",(unsigned long)(limit-1)] forHTTPHeaderField:@"Range"];
     [request setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
     NSURLSessionDataTask *task=nil;
@@ -215,7 +220,9 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
         if([text hasPrefix:@"#EXTM3U"]){
             NSURL *next=MediaChannelProbeExtractFirstHLSSegment(text,self.finalURL);
             BOOL downgrade=[self.finalURL.scheme.lowercaseString isEqual:@"https"]&&[next.scheme.lowercaseString isEqual:@"http"];
-            if(next&&!next.user&&!next.password&&!downgrade&&self.playlistDepth<2){
+            BOOL allowLoopback=MediaChannelProbeIsLoopbackURL(self.finalURL);
+            BOOL nextLoopback=MediaChannelProbeIsLoopbackURL(next);
+            if(next&&!next.user&&!next.password&&!downgrade&&(!nextLoopback||allowLoopback)&&self.playlistDepth<2){
                 if(!self.playlistDepth)self.manifestRequestMs=(self.responseAt-self.probeStart)*1000;
                 self.playlistDepth++;
                 self.probingSegment=YES;
@@ -226,7 +233,7 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
                 self.startedAt=CACurrentMediaTime();
                 self.responseAt=self.firstByte=0;
                 [task cancel];
-                [self startRequestForURL:next rangeLimit:self.byteLimit];
+                [self startRequestForURL:next rangeLimit:self.byteLimit allowLoopback:allowLoopback];
                 return;
             }
             self.invalidSample=YES;
@@ -249,7 +256,10 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
         redirects=self.redirectCount;
         currentLimit=self.byteLimit;
     }
-    if(redirects>5||!target.host.length||(![scheme isEqual:@"http"]&&![scheme isEqual:@"https"])||([response.URL.scheme.lowercaseString isEqual:@"https"]&&[scheme isEqual:@"http"])){
+    NSURL *sourceURL=response.URL?:task.originalRequest.URL;
+    BOOL fromLoopback=MediaChannelProbeIsLoopbackURL(sourceURL);
+    BOOL toLoopback=MediaChannelProbeIsLoopbackURL(target);
+    if(redirects>5||!target.host.length||(![scheme isEqual:@"http"]&&![scheme isEqual:@"https"])||([sourceURL.scheme.lowercaseString isEqual:@"https"]&&[scheme isEqual:@"http"])||(!fromLoopback&&toLoopback)||(!(fromLoopback&&toLoopback)&&!HostURLIsPublicDestinationInline(target))){
         completionHandler(nil);[self finishWithError:nil];return;
     }
     NSMutableURLRequest *safe=[request mutableCopy];
@@ -260,7 +270,7 @@ static NSURL *MediaChannelProbeExtractFirstHLSSegment(NSString *playlist, NSURL 
     for(NSString *header in self.customHeaders)[safe setValue:nil forHTTPHeaderField:header];
     [safe setValue:nil forHTTPHeaderField:@"X-CCTVHost-Token"];
     for(NSString *k in scoped)[safe setValue:scoped[k] forHTTPHeaderField:k];
-    if(MediaChannelProbeIsLoopbackURL(target)){NSString *tok=MediaChannelProbeControlToken();if(tok.length)[safe setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];}
+    if(fromLoopback&&toLoopback){NSString *tok=MediaChannelProbeControlToken();if(tok.length)[safe setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];}
     if(![safe valueForHTTPHeaderField:@"User-Agent"])[safe setValue:@"CCTVHost/1" forHTTPHeaderField:@"User-Agent"];
     [safe setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
     [safe setValue:[NSString stringWithFormat:@"bytes=0-%lu",(unsigned long)(currentLimit-1)] forHTTPHeaderField:@"Range"];

@@ -2,6 +2,7 @@
 #import "HostMemoryBudgetCoordinator.h"
 #import "HostRuntimeLifecycleCoordinator.h"
 #import "MediaJARSource.h"
+#import "HostPublicDestination.h"
 #import <TargetConditionals.h>
 #if TARGET_OS_IOS
 #import "RuntimeDiagnostics.h"
@@ -63,6 +64,7 @@ static void JARThread(void (^work)(void)) {
 @property(nonatomic,copy) NSString *requestID;
 @property(nonatomic,strong,nullable) NSUUID *runtimeLease;
 @property(nonatomic) BOOL cancelDispatched;
+@property(nonatomic) NSUInteger redirectCount;
 - (void)releaseRuntimeLease;
 @end
 @implementation MediaJARRequest
@@ -121,12 +123,12 @@ static void JARThread(void (^work)(void)) {
     if(sema)dispatch_semaphore_signal(sema);
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completion {
-    NSURL *from=task.originalRequest.URL,*to=request.URL;
+    NSURL *from=response.URL?:task.originalRequest.URL,*to=request.URL;
     NSString *fromScheme=from.scheme.lowercaseString?:@"",*toScheme=to.scheme.lowercaseString?:@"";
     NSString *toHost=to.host.lowercaseString?:@"";
-    BOOL toPrivate=[toHost isEqualToString:@"localhost"]||[toHost isEqualToString:@"::1"]||[toHost isEqualToString:@"[::1]"]||[toHost hasPrefix:@"127."]||[toHost hasPrefix:@"10."]||[toHost hasPrefix:@"192.168."]||[toHost hasPrefix:@"169.254."]||[toHost hasPrefix:@"0."]||[toHost hasPrefix:@"fc"]||[toHost hasPrefix:@"fd"];
-    if(!toPrivate&&[toHost hasPrefix:@"172."]){NSArray<NSString *> *parts=[toHost componentsSeparatedByString:@"."];if(parts.count==4){NSInteger second=[parts[1] integerValue];if(second>=16&&second<=31)toPrivate=YES;}}
-    if(![@[@"http",@"https"] containsObject:toScheme]||!toHost.length||toPrivate||to.user.length||to.password.length||([fromScheme isEqualToString:@"https"]&&![toScheme isEqualToString:@"https"])){completion(nil);return;}
+    BOOL toPrivate=!HostURLIsPublicDestinationInline(to);
+    NSUInteger hops=0;@synchronized(self){hops=++self.redirectCount;}
+    if(hops>5||![@[@"http",@"https"] containsObject:toScheme]||!toHost.length||toPrivate||to.user.length||to.password.length||([fromScheme isEqualToString:@"https"]&&![toScheme isEqualToString:@"https"])){completion(nil);return;}
     NSMutableURLRequest *safe=[request mutableCopy];
     BOOL same=[fromScheme isEqualToString:toScheme]&&[from.host.lowercaseString isEqualToString:toHost]&&[(from.port?:([fromScheme isEqualToString:@"https"]?@443:@80)) isEqual:(to.port?:([toScheme isEqualToString:@"https"]?@443:@80))];
     if(!same)for(NSString *name in safe.allHTTPHeaderFields.allKeys)if(![@[@"user-agent",@"accept"] containsObject:name.lowercaseString])[safe setValue:nil forHTTPHeaderField:name];
@@ -252,7 +254,10 @@ static void JARThread(void (^work)(void)) {
     BOOL cached=md5PinnedHit||ttlHit;
     NSTimeInterval archiveStarted=NSProcessInfo.processInfo.systemUptime;
     if(!cached){
-        NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:url] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:45];
+        NSURL *jarURL=[NSURL URLWithString:url];
+        if(!jarURL||!HostURLIsPublicDestinationInline(jarURL)){if(error)*error=JARError(NSURLErrorBadURL,@"禁止访问内网或无效 JAR 地址");return nil;}
+        @synchronized(ticket){ticket.redirectCount=0;}
+        NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:jarURL cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:45];
         for(id name in headers){id value=headers[name];if([name isKindOfClass:NSString.class]&&[value isKindOfClass:NSString.class]&&[name length]<=128&&[value length]<=4096&&[name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location==NSNotFound&&[value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location==NSNotFound&&[name caseInsensitiveCompare:@"Host"]!=NSOrderedSame)[request setValue:value forHTTPHeaderField:name];}
         if(ticket.cancelled){if(error)*error=JARError(NSURLErrorCancelled,@"请求已取消");return nil;}
         dispatch_semaphore_t dlSema=dispatch_semaphore_create(0);

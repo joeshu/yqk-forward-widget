@@ -6,6 +6,7 @@ by executing a plugin during import/inspection of an archive.
 from host_media_capabilities import is_direct_media_url, NETWORK_TRANSPORTS, MPV_TRANSPORTS, CICADA_FORMATS, UNSUPPORTED_CONTAINERS, UNSUPPORTED_VIDEO_CODECS, AV_FORMATS
 import builtins
 import collections
+import collections.abc
 import importlib
 import importlib.util
 import inspect
@@ -25,31 +26,52 @@ def strip_media_credentials(headers):
 
 
 def bounded_media_page(url, headers):
-    import requests
+    from host_media_url import build_pinned_opener, resolve_public_ips
     deadline = time.monotonic() + 8
     headers = dict(headers)
+    opener = build_pinned_opener()
     for hop in range(6):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError('Media page request budget exceeded')
-        with requests.get(url, headers=headers, timeout=(min(3, remaining), min(3, remaining)), stream=True, allow_redirects=False) as response:
-            if response.status_code in (301, 302, 303, 307, 308):
-                target = urllib.parse.urljoin(response.url, response.headers.get('Location', ''))
-                a, b = urllib.parse.urlsplit(url), urllib.parse.urlsplit(target)
-                if b.scheme not in ('http', 'https') or not b.hostname or b.username or b.password or hop == 5 or (a.scheme == 'https' and b.scheme != 'https'):
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme.lower() not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError('Media page URL rejected')
+        resolve_public_ips(parsed.hostname, parsed.port or (443 if parsed.scheme.lower() == 'https' else 80))
+        req = urllib.request.Request(url, headers=headers, method='GET')
+        try:
+            with opener.open(req, timeout=min(3.0, remaining)) as response:
+                final_url = response.geturl() or url
+                a, b = urllib.parse.urlsplit(url), urllib.parse.urlsplit(final_url)
+                if b.scheme.lower() not in ('http', 'https') or not b.hostname or b.username or b.password or (a.scheme.lower() == 'https' and b.scheme.lower() != 'https'):
                     raise ValueError('Media page redirect rejected')
+                resolve_public_ips(b.hostname, b.port or (443 if b.scheme.lower() == 'https' else 80))
+                if (a.scheme.lower(), a.netloc.lower()) != (b.scheme.lower(), b.netloc.lower()):
+                    headers = strip_media_credentials(headers)
+                if not 200 <= getattr(response, 'status', 200) < 300:
+                    raise ValueError('Media page HTTP request failed')
+                data = bytearray()
+                while True:
+                    chunk = response.read(16384)
+                    if not chunk:
+                        break
+                    data.extend(chunk)
+                    if len(data) > 512 * 1024 or time.monotonic() > deadline:
+                        raise ValueError('Media page response budget exceeded')
+                charset = response.headers.get_content_charset() if getattr(response, 'headers', None) else None
+                return data.decode(charset or 'utf-8', errors='replace'), final_url, headers
+        except urllib.error.HTTPError as exc:
+            if exc.code in (301, 302, 303, 307, 308):
+                target = urllib.parse.urljoin(url, (exc.headers or {}).get('Location', ''))
+                a, b = urllib.parse.urlsplit(url), urllib.parse.urlsplit(target)
+                if b.scheme.lower() not in ('http', 'https') or not b.hostname or b.username or b.password or hop == 5 or (a.scheme.lower() == 'https' and b.scheme.lower() != 'https'):
+                    raise ValueError('Media page redirect rejected')
+                resolve_public_ips(b.hostname, b.port or (443 if b.scheme.lower() == 'https' else 80))
                 if (a.scheme.lower(), a.netloc.lower()) != (b.scheme.lower(), b.netloc.lower()):
                     headers = strip_media_credentials(headers)
                 url = target
                 continue
-            if not 200 <= response.status_code < 300:
-                raise ValueError('Media page HTTP request failed')
-            data = bytearray()
-            for chunk in response.iter_content(16384):
-                data.extend(chunk)
-                if len(data) > 512 * 1024 or time.monotonic() > deadline:
-                    raise ValueError('Media page response budget exceeded')
-            return data.decode(response.encoding or 'utf-8', errors='replace'), response.url, headers
+            raise ValueError('Media page HTTP request failed') from exc
     raise ValueError('Media page redirect limit exceeded')
 
 
@@ -1507,14 +1529,16 @@ class PythonSpider:
                          (legacy_path or (not needs_parse and is_direct_media_url(url))))
             host_low = (parsed.hostname or '').lower() if parsed else ''
             if host_low in ('127.0.0.1', 'localhost', '::1') and not is_direct:
-                try:
-                    import requests
-                    with requests.get(url, timeout=2.5, stream=True) as probe:
-                        probe_ok = 200 <= probe.status_code < 400
-                    if probe_ok:
-                        return result
-                except Exception:
-                    pass
+                # Only probe loopback URLs belonging to our own proxy/plugin server origin, never arbitrary local ports.
+                expected_proxy_origin = urllib.parse.urlsplit(getattr(self, 'proxy_url', '') or '')
+                if expected_proxy_origin.port and parsed and parsed.port == expected_proxy_origin.port:
+                    try:
+                        with _allow_trusted_request_origin(url):
+                            with requests.get(url, timeout=2.5, stream=True) as probe:
+                                if probe.status_code == 200:
+                                    return result
+                    except Exception:
+                        pass
                 # A loopback failure does not establish which provider owns
                 # the numeric ID. Never reinterpret it as a built-in HGTV ID.
             if is_direct:
@@ -1555,7 +1579,6 @@ class PythonSpider:
                     pass
             if url.startswith(('http://', 'https://')) and not is_vip and '127.0.0.1' not in low and not is_dead_cdn:
                 try:
-                    import requests
                     headers = media_headers(result.get('headers') or result.get('header') or {})
                     headers.setdefault('User-Agent', 'Mozilla/5.0')
                     page, final_page, headers = bounded_media_page(url, headers)
@@ -1597,6 +1620,45 @@ class PythonSpider:
                     self.lock.release()
 
 
+from contextlib import contextmanager as _rt_contextmanager
+
+_TRUSTED_REQUEST_TLS = threading.local()
+
+
+def _normalize_origin_tuple(origin):
+    if not origin:
+        return None
+    if isinstance(origin, tuple) and len(origin) == 2:
+        scheme, netloc = str(origin[0]).lower(), str(origin[1]).lower()
+        parts = urllib.parse.urlsplit(f'{scheme}://{netloc}')
+        port = int(parts.port or (443 if scheme == 'https' else 80))
+        return (scheme, (parts.hostname or '').strip().lower().strip('[]'), port)
+    if isinstance(origin, tuple) and len(origin) == 3:
+        scheme = str(origin[0]).lower()
+        host = str(origin[1]).strip().lower().strip('[]')
+        port = int(origin[2] or (443 if scheme == 'https' else 80))
+        return (scheme, host, port)
+    parts = urllib.parse.urlsplit(str(origin))
+    scheme = parts.scheme.lower()
+    if scheme not in ('http', 'https') or not parts.hostname:
+        return None
+    return (scheme, parts.hostname.strip().lower().strip('[]'), int(parts.port or (443 if scheme == 'https' else 80)))
+
+
+@_rt_contextmanager
+def _allow_trusted_request_origin(origin):
+    norm = _normalize_origin_tuple(origin)
+    prev = getattr(_TRUSTED_REQUEST_TLS, 'origins', None)
+    if norm is not None:
+        merged = set(prev) if prev else set()
+        merged.add(norm)
+        _TRUSTED_REQUEST_TLS.origins = frozenset(merged)
+    try:
+        yield
+    finally:
+        _TRUSTED_REQUEST_TLS.origins = prev
+
+
 def _install_python_spider_compatibility():
     """Adapt common Android-TVBox Python parser imports to bundled pure Python."""
     import warnings
@@ -1625,6 +1687,25 @@ def _install_python_spider_compatibility():
                 owner = getattr(threading.current_thread(), '_host_session', None)
                 if owner is not None and getattr(owner, 'stopping', None) is not None and owner.stopping.is_set():
                     raise RuntimeError('service is stopping')
+                from host_media_url import resolve_public_ips
+                # Ignore any caller-supplied _cctvhost_allow_loopback kwarg; trust only thread-local host-granted origins.
+                kwargs.pop('_cctvhost_allow_loopback', None)
+                trusted_origins = getattr(_TRUSTED_REQUEST_TLS, 'origins', None) or frozenset()
+
+                def _validate_target(target_url, allow_trusted=False):
+                    parts = urllib.parse.urlsplit(str(target_url or ''))
+                    scheme = parts.scheme.lower()
+                    if scheme not in ('http', 'https') or not parts.hostname or parts.username or parts.password:
+                        raise ValueError('Blocked non-HTTP(S) URL')
+                    port = int(parts.port or (443 if scheme == 'https' else 80))
+                    origin_key = (scheme, parts.hostname.strip().lower().strip('[]'), port)
+                    if allow_trusted and origin_key in trusted_origins:
+                        return parts, origin_key
+                    resolve_public_ips(parts.hostname, port)
+                    return parts, origin_key
+
+                current_url = url
+                current_parts, current_origin = _validate_target(current_url, allow_trusted=True)
                 if not _has_brotli:
                     req_headers = kwargs.get('headers')
                     if isinstance(req_headers, dict):
@@ -1648,7 +1729,55 @@ def _install_python_spider_compatibility():
                         min(float(ct), 5.0) if isinstance(ct, (int, float)) else 4.0,
                         min(float(rt), 10.0) if isinstance(rt, (int, float)) else 10.0,
                     )
-                return orig_req(session_self, method, url, **kwargs)
+                want_redirects = kwargs.pop('allow_redirects', True)
+                if not want_redirects:
+                    return orig_req(session_self, method, current_url, allow_redirects=False, **kwargs)
+                req_method = method
+                req_kwargs = dict(kwargs)
+                for _hop in range(6):
+                    resp = orig_req(session_self, req_method, current_url, allow_redirects=False, **req_kwargs)
+                    if resp.status_code not in (301, 302, 303, 307, 308):
+                        return resp
+                    location = resp.headers.get('Location') or resp.headers.get('location')
+                    if not location:
+                        return resp
+                    resp.close()
+                    req_kwargs.pop('params', None)
+                    next_url = urllib.parse.urljoin(current_url, location)
+                    next_parts, next_origin = _validate_target(next_url, allow_trusted=(current_origin in trusted_origins))
+                    if current_parts.scheme.lower() == 'https' and next_parts.scheme.lower() != 'https':
+                        raise ValueError('Blocked HTTPS to HTTP downgrade redirect')
+                    if resp.status_code == 303 or (resp.status_code in (301, 302) and str(req_method).upper() == 'POST'):
+                        req_method = 'GET'
+                        req_kwargs.pop('data', None)
+                        req_kwargs.pop('json', None)
+                        req_kwargs.pop('files', None)
+                    if next_origin != current_origin:
+                        if (str(req_method).upper() not in ('GET', 'HEAD')
+                                or req_kwargs.get('data') is not None
+                                or req_kwargs.get('json') is not None
+                                or req_kwargs.get('files') is not None):
+                            raise ValueError('Blocked cross-origin redirect with body')
+                        merged_hdrs = {}
+                        sess_hdrs = getattr(session_self, 'headers', None)
+                        if isinstance(sess_hdrs, collections.abc.Mapping):
+                            merged_hdrs.update(sess_hdrs)
+                        if isinstance(req_kwargs.get('headers'), collections.abc.Mapping):
+                            merged_hdrs.update(req_kwargs['headers'])
+                        cleaned_hdrs = strip_media_credentials(merged_hdrs)
+                        # Explicitly override sensitive session headers with None so requests does not re-attach them.
+                        if isinstance(sess_hdrs, collections.abc.Mapping):
+                            cleaned_lower = {str(ck).lower() for ck in cleaned_hdrs}
+                            for k in list(sess_hdrs.keys()):
+                                if str(k).lower() not in cleaned_lower:
+                                    cleaned_hdrs[k] = None
+                        req_kwargs['headers'] = cleaned_hdrs
+                        req_kwargs['auth'] = (lambda r: r)
+                        req_kwargs.pop('cookies', None)
+                    current_url = next_url
+                    current_parts = next_parts
+                    current_origin = next_origin
+                raise ValueError('Too many redirects')
             _bounded_session_request._cctvhost_bounded_timeout = True
             requests.Session.request = _bounded_session_request
     except Exception:
@@ -1785,7 +1914,7 @@ class MediaRuntime:
                             close_engine = False
                     if close_engine:
                         try:
-                            engine.close()
+                            if callable(getattr(engine, 'close', None)): engine.close()
                         except Exception:
                             pass
                 finally:
@@ -1883,46 +2012,50 @@ class MediaRuntime:
                 return raw
             if operation == 'home':
                 value = home(raw)
-                for row_item in (value.get('items') or []):
-                    if isinstance(row_item, dict) and row_item.get('id') and row_item.get('name'):
-                        if not _is_opaque_id_name(row_item['name'], row_item['id']):
-                            self._vod_title_by_id[str(row_item['id'])] = str(row_item['name'])
-                            while len(self._vod_title_by_id) > 2048:
-                                self._vod_title_by_id.popitem(last=False)
+                with self.cache_lock:
+                    for row_item in (value.get('items') or []):
+                        if isinstance(row_item, dict) and row_item.get('id') and row_item.get('name'):
+                            if not _is_opaque_id_name(row_item['name'], row_item['id']):
+                                self._vod_title_by_id[str(row_item['id'])] = str(row_item['name'])
+                                while len(self._vod_title_by_id) > 2048:
+                                    self._vod_title_by_id.popitem(last=False)
             elif operation in ('search', 'category'):
                 value = listing(raw, args.get('page', 1))
-                for row_item in (value.get('items') or []):
-                    if isinstance(row_item, dict) and row_item.get('id') and row_item.get('name'):
-                        if not _is_opaque_id_name(row_item['name'], row_item['id']):
-                            self._vod_title_by_id[str(row_item['id'])] = str(row_item['name'])
-                            while len(self._vod_title_by_id) > 2048:
-                                self._vod_title_by_id.popitem(last=False)
+                with self.cache_lock:
+                    for row_item in (value.get('items') or []):
+                        if isinstance(row_item, dict) and row_item.get('id') and row_item.get('name'):
+                            if not _is_opaque_id_name(row_item['name'], row_item['id']):
+                                self._vod_title_by_id[str(row_item['id'])] = str(row_item['name'])
+                                while len(self._vod_title_by_id) > 2048:
+                                    self._vod_title_by_id.popitem(last=False)
             elif operation == 'detail':
                 req_id = str(args.get('id', ''))
                 value = detail(raw, req_id)
                 try:
                     cur_t = str(value.get('name') or '').strip()
-                    if _is_opaque_id_name(cur_t, req_id):
-                        for cand_t in (
-                            _clean_meta_text(args.get('vodName') or args.get('title') or ''),
-                            self._vod_title_by_id.get(req_id, ''),
-                            self._vod_title_by_id.get(str(value.get('id') or ''), ''),
-                            _extract_book_title(value.get('description') or ''),
-                        ):
-                            if cand_t and not _is_opaque_id_name(cand_t, req_id):
-                                value['name'] = cand_t
-                                cur_t = cand_t
-                                break
-                    if cur_t and not _is_opaque_id_name(cur_t, req_id):
-                        self._last_detail_title = cur_t
-                    for ln in value.get('lines') or []:
-                        if not isinstance(ln, dict):
-                            continue
-                        for idx, ep in enumerate(ln.get('episodes') or []):
-                            if isinstance(ep, dict) and ep.get('id'):
-                                self._episode_map[str(ep['id'])] = (cur_t or self._last_detail_title, idx, str(ep.get('name') or ''))
-                                while len(self._episode_map) > 2048:
-                                    self._episode_map.popitem(last=False)
+                    with self.cache_lock:
+                        if _is_opaque_id_name(cur_t, req_id):
+                            for cand_t in (
+                                _clean_meta_text(args.get('vodName') or args.get('title') or ''),
+                                self._vod_title_by_id.get(req_id, ''),
+                                self._vod_title_by_id.get(str(value.get('id') or ''), ''),
+                                _extract_book_title(value.get('description') or ''),
+                            ):
+                                if cand_t and not _is_opaque_id_name(cand_t, req_id):
+                                    value['name'] = cand_t
+                                    cur_t = cand_t
+                                    break
+                        if cur_t and not _is_opaque_id_name(cur_t, req_id):
+                            self._last_detail_title = cur_t
+                        ep_title = cur_t or self._last_detail_title
+                        for ln in value.get('lines') or []:
+                            if not isinstance(ln, dict):
+                                continue
+                            for idx, ep in enumerate(ln.get('episodes') or []):
+                                if isinstance(ep, dict) and ep.get('id'):
+                                    self._episode_map[str(ep['id'])] = (ep_title, idx, str(ep.get('name') or ''))
+                                    while len(self._episode_map) > 2048:
+                                        self._episode_map.popitem(last=False)
                 except Exception:
                     pass
             elif operation == 'play':
@@ -1935,8 +2068,10 @@ class MediaRuntime:
                         csp_adapter = _load_csp_adapter()
                         if csp_adapter.is_vip_watch_url(play_u):
                             ep_key = str(args.get('id') or play_u)
-                            ep_info = self._episode_map.get(ep_key) or self._episode_map.get(play_u) or ('', 0, '')
-                            vod_title = _clean_meta_text(args.get('vodName') or args.get('title') or ep_info[0] or self._last_detail_title or '')
+                            with self.cache_lock:
+                                ep_info = self._episode_map.get(ep_key) or self._episode_map.get(play_u) or ('', 0, '')
+                                last_title = self._last_detail_title
+                            vod_title = _clean_meta_text(args.get('vodName') or args.get('title') or ep_info[0] or last_title or '')
                             ep_idx = args.get('episodeIndex', ep_info[1] if len(ep_info) > 1 else 0)
                             ep_name = str(args.get('episodeName') or (ep_info[2] if len(ep_info) > 2 else '') or '').strip()
                             base_hdrs = dict(value.get('headers') or {})
@@ -2066,4 +2201,4 @@ class MediaRuntime:
         if not self.closed:
             self.closed = True
             if engine is not None:
-                engine.close()
+                if callable(getattr(engine, 'close', None)): engine.close()

@@ -1656,7 +1656,10 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tableView deselectRowAtIndexPath:ip animated:YES];
-    NSDictionary *row=self.sections[ip.section][@"rows"][ip.row];
+    if(ip.section<0||ip.section>=(NSInteger)self.sections.count)return;
+    NSArray *rows=self.sections[ip.section][@"rows"];
+    if(ip.row<0||ip.row>=(NSInteger)rows.count)return;
+    NSDictionary *row=rows[ip.row];
     if(row[@"action"])SettingsTriggerHapticSelection();
     if([row[@"action"] isEqualToString:@"clearEPG"]) [self confirmClearEPG];
     else if([row[@"action"] isEqualToString:@"clearImages"]){
@@ -1673,11 +1676,20 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
     else if([row[@"action"] isEqualToString:@"clearJARRuntimeCache"]){
         NSString *support=NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,NSUserDomainMask,YES).firstObject;
         NSString *jarDir=[support stringByAppendingPathComponent:@"JARRuntime"];
-        if(jarDir.length)[NSFileManager.defaultManager removeItemAtPath:jarDir error:nil];
-        HostHapticNotifySuccess();
-        [HostToastHUD showText:@"JAR 运行时缓存已清理" icon:@"checkmark.circle.fill" tint:UIColor.systemGreenColor inView:self.view];
-        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"JAR 运行时缓存已清理");
-        [self.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+        __weak typeof(self) weakSelf=self;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+            if(jarDir.length)[NSFileManager.defaultManager removeItemAtPath:jarDir error:nil];
+            dispatch_async(dispatch_get_main_queue(),^{
+                SettingsViewController *owner=weakSelf;
+                if(!owner)return;
+                HostHapticNotifySuccess();
+                [HostToastHUD showText:@"JAR 运行时缓存已清理" icon:@"checkmark.circle.fill" tint:UIColor.systemGreenColor inView:owner.view];
+                UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"JAR 运行时缓存已清理");
+                if(ip.section>=0&&ip.section<(NSInteger)owner.sections.count&&ip.row>=0&&ip.row<(NSInteger)[owner.sections[ip.section][@"rows"] count]){
+                    [owner.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+                }
+            });
+        });
     }
     else if([row[@"action"] isEqualToString:@"clearAllCaches"]) [self confirmClearAllCaches];
     else if([row[@"action"] isEqualToString:@"clearWatchHistory"]) [self confirmClearWatchHistory];
@@ -1718,6 +1730,15 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
+- (void)safeReloadRowAtIndexPath:(NSIndexPath *)ip {
+    if (ip && ip.section >= 0 && ip.section < self.table.numberOfSections &&
+        ip.row >= 0 && ip.row < [self.table numberOfRowsInSection:ip.section]) {
+        [self.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+    } else {
+        [self.table reloadData];
+    }
+}
+
 - (void)presentPlaybackRatePicker:(NSIndexPath *)ip {
     if(self.presentedViewController)return;
     double current=[[NSUserDefaults standardUserDefaults] objectForKey:@"cctv.mediaPlaybackRate"]?[[NSUserDefaults standardUserDefaults] doubleForKey:@"cctv.mediaPlaybackRate"]:1.0;
@@ -1730,7 +1751,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
         [baseChips addObject:[HostGlassSheetAction actionWithTitle:title subtitle:nil value:nil icon:nil tint:HostAccent() destructive:NO selected:selected handler:^{
             SettingsViewController *owner=weakSelf;if(!owner)return;
             [NSUserDefaults.standardUserDefaults setDouble:rate forKey:@"cctv.mediaPlaybackRate"];
-            [owner.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+            [owner safeReloadRowAtIndexPath:ip];
             if(owner.onPreferenceChanged)owner.onPreferenceChanged(@"cctv.mediaPlaybackRate",YES);
             UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,[NSString stringWithFormat:@"默认播放速度已设为%@",title]);
         }]];
@@ -1743,7 +1764,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
         [fastChips addObject:[HostGlassSheetAction actionWithTitle:title subtitle:nil value:nil icon:nil tint:HostAccent() destructive:NO selected:selected handler:^{
             SettingsViewController *owner=weakSelf;if(!owner)return;
             [NSUserDefaults.standardUserDefaults setDouble:rate forKey:@"cctv.mediaPlaybackRate"];
-            [owner.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+            [owner safeReloadRowAtIndexPath:ip];
             if(owner.onPreferenceChanged)owner.onPreferenceChanged(@"cctv.mediaPlaybackRate",YES);
             UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,[NSString stringWithFormat:@"默认播放速度已设为%@",title]);
         }]];
@@ -1780,7 +1801,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
         [rows addObject:[HostGlassSheetAction actionWithTitle:title subtitle:option[@"sub"] value:nil icon:option[@"icon"] tint:HostAccent() destructive:NO selected:selected handler:^{
             SettingsViewController *owner=weakSelf;if(!owner)return;
             [NSUserDefaults.standardUserDefaults setObject:value forKey:@"cctv.mediaVideoGravity"];
-            [owner.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+            [owner safeReloadRowAtIndexPath:ip];
             if(owner.onPreferenceChanged)owner.onPreferenceChanged(@"cctv.mediaVideoGravity",YES);
             UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,[NSString stringWithFormat:@"默认画面比例已设为%@",title]);
         }]];
@@ -1886,7 +1907,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
         [rows addObject:[HostGlassSheetAction actionWithTitle:title subtitle:option[@"sub"] value:option[@"val"] icon:option[@"icon"] tint:HostAccent() destructive:NO selected:selected handler:^{
             SettingsViewController *owner=weakSelf;if(!owner)return;
             [NSUserDefaults.standardUserDefaults setObject:value forKey:@"cctv.mediaDecodeMode.v1"];
-            [owner.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+            [owner safeReloadRowAtIndexPath:ip];
             if(owner.onPreferenceChanged)owner.onPreferenceChanged(@"cctv.mediaDecodeMode.v1",YES);
             UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,[NSString stringWithFormat:@"点播解码引擎偏好已设为%@",title]);
         }]];
@@ -1919,7 +1940,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
         [rows addObject:[HostGlassSheetAction actionWithTitle:title subtitle:option[@"sub"] value:option[@"val"] icon:option[@"icon"] tint:HostAccent() destructive:NO selected:selected handler:^{
             SettingsViewController *owner=weakSelf;if(!owner)return;
             [NSUserDefaults.standardUserDefaults setObject:value forKey:@"cctv.mpvHDRMode.v1"];
-            [owner.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+            [owner safeReloadRowAtIndexPath:ip];
             if(owner.onPreferenceChanged)owner.onPreferenceChanged(@"cctv.mpvHDRMode.v1",YES);
             UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,[NSString stringWithFormat:@"MPV HDR 色彩模式已设为%@",title]);
         }]];
@@ -2098,7 +2119,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
         [NSNotificationCenter.defaultCenter postNotificationName:CCTVMediaEpisodeLayoutStyleDidChangeNotification object:@0];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"已恢复默认偏好设置");
     }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    [self presentSettingsAlert:alert];
 }
 
 - (void)confirmClearMediaMetadata:(NSIndexPath *)indexPath {
@@ -2111,39 +2132,53 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
         [self.table reloadData];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"影视元数据缓存已清理");
     }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    [self presentSettingsAlert:alert];
 }
 
 - (void)confirmClearAllCaches {
     unsigned long long epgB=SettingsEPGCacheBytes();
     unsigned long long imgB=SettingsImageThumbnailCacheBytes();
     unsigned long long metaB=[MediaMetadataCache.shared.summary[@"bytes"] unsignedLongLongValue];
-    unsigned long long jarB=[self modern_jarCacheBytesSync];
-    unsigned long long totalBefore=epgB+imgB+metaB+jarB;
-    NSString *breakdown=[NSString stringWithFormat:@"节目单 %@ · 台标 %@ · 元数据 %@ · JAR %@。",
-        epgB?[NSByteCountFormatter stringFromByteCount:(long long)epgB countStyle:NSByteCountFormatterCountStyleMemory]:@"0 KB",
-        imgB?[NSByteCountFormatter stringFromByteCount:(long long)imgB countStyle:NSByteCountFormatterCountStyleMemory]:@"0 KB",
-        metaB?[NSByteCountFormatter stringFromByteCount:(long long)metaB countStyle:NSByteCountFormatterCountStyleMemory]:@"0 KB",
-        jarB?[NSByteCountFormatter stringFromByteCount:(long long)jarB countStyle:NSByteCountFormatterCountStyleMemory]:@"0 KB"];
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"清理全部缓存？" message:[NSString stringWithFormat:@"将清理节目单缓存、台标缓存、影视元数据缓存与 JAR 运行时缓存（%@）。收藏、观看历史、订阅和插件数据会保留。",breakdown] preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"清理缓存" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
-        SettingsRemoveEPGCacheFile();
-        if(self.onClearEPG)self.onClearEPG();
-        [HostImageLoader.shared clearCache];
-        [HostImageLoader.shared clearDiskCache];
-        self.clearedImagesState=YES;
-        [MediaMetadataCache.shared clear];
-        NSString *support=NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,NSUserDomainMask,YES).firstObject;
-        NSString *jarDir=[support stringByAppendingPathComponent:@"JARRuntime"];
-        if(jarDir.length)[NSFileManager.defaultManager removeItemAtPath:jarDir error:nil];
-        [self.table reloadData];
-        NSString *freed=totalBefore?[NSString stringWithFormat:@"已清理缓存，释放 %@",[NSByteCountFormatter stringFromByteCount:(long long)totalBefore countStyle:NSByteCountFormatterCountStyleMemory]]:@"全部缓存已清理";
-        HostHapticNotifySuccess();
-        [HostToastHUD showText:freed icon:@"checkmark.circle.fill" tint:UIColor.systemGreenColor inView:self.view];
-        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,freed);
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    __weak typeof(self) weakSelf=self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+        SettingsViewController *bgOwner=weakSelf;
+        unsigned long long jarB=bgOwner ? [bgOwner modern_jarCacheBytesSync] : 0;
+        dispatch_async(dispatch_get_main_queue(),^{
+            SettingsViewController *owner=weakSelf;
+            if(!owner||!owner.view.window||owner.presentedViewController)return;
+            unsigned long long totalBefore=epgB+imgB+metaB+jarB;
+            NSString *breakdown=[NSString stringWithFormat:@"节目单 %@ · 台标 %@ · 元数据 %@ · JAR %@。",
+                epgB?[NSByteCountFormatter stringFromByteCount:(long long)epgB countStyle:NSByteCountFormatterCountStyleMemory]:@"0 KB",
+                imgB?[NSByteCountFormatter stringFromByteCount:(long long)imgB countStyle:NSByteCountFormatterCountStyleMemory]:@"0 KB",
+                metaB?[NSByteCountFormatter stringFromByteCount:(long long)metaB countStyle:NSByteCountFormatterCountStyleMemory]:@"0 KB",
+                jarB?[NSByteCountFormatter stringFromByteCount:(long long)jarB countStyle:NSByteCountFormatterCountStyleMemory]:@"0 KB"];
+            UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"清理全部缓存？" message:[NSString stringWithFormat:@"将清理节目单缓存、台标缓存、影视元数据缓存与 JAR 运行时缓存（%@）。收藏、观看历史、订阅和插件数据会保留。",breakdown] preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [alert addAction:[UIAlertAction actionWithTitle:@"清理缓存" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
+                if(owner.onClearEPG)owner.onClearEPG();
+                [HostImageLoader.shared clearCache];
+                [HostImageLoader.shared clearDiskCache];
+                owner.clearedImagesState=YES;
+                [MediaMetadataCache.shared clear];
+                NSString *support=NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,NSUserDomainMask,YES).firstObject;
+                NSString *jarDir=[support stringByAppendingPathComponent:@"JARRuntime"];
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+                    SettingsRemoveEPGCacheFile();
+                    if(jarDir.length)[NSFileManager.defaultManager removeItemAtPath:jarDir error:nil];
+                    dispatch_async(dispatch_get_main_queue(),^{
+                        SettingsViewController *doneOwner=weakSelf;
+                        if(!doneOwner)return;
+                        [doneOwner.table reloadData];
+                        NSString *freed=totalBefore?[NSString stringWithFormat:@"已清理缓存，释放 %@",[NSByteCountFormatter stringFromByteCount:(long long)totalBefore countStyle:NSByteCountFormatterCountStyleMemory]]:@"全部缓存已清理";
+                        HostHapticNotifySuccess();
+                        [HostToastHUD showText:freed icon:@"checkmark.circle.fill" tint:UIColor.systemGreenColor inView:doneOwner.view];
+                        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,freed);
+                    });
+                });
+            }]];
+            [owner presentViewController:alert animated:YES completion:nil];
+        });
+    });
 }
 
 - (void)confirmClearWatchHistory {
@@ -2156,7 +2191,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
         [self.table reloadData];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"观看历史已清除");
     }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    [self presentSettingsAlert:alert];
 }
 
 - (void)confirmClearFavorites {
@@ -2168,7 +2203,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
         [self.table reloadData];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"收藏已清除");
     }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    [self presentSettingsAlert:alert];
 }
 
 - (void)confirmClearProgramReminders {
@@ -2194,7 +2229,7 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
         [self.table reloadData];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"节目单预约提醒已清除");
     }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    [self presentSettingsAlert:alert];
 }
 
 - (void)confirmClearSearchHistory {
@@ -2212,13 +2247,13 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
         [self.table reloadData];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"搜索历史已清除");
     }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    [self presentSettingsAlert:alert];
 }
 
 - (void)showPrivacyStatement {
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"隐私说明" message:@"收藏、观看历史和偏好保存在本机。订阅、节目单、播放和插件会按配置访问对应的网络来源，来源可能收到请求中的地址和认证信息。第三方公共视频解析默认关闭；开启后，商业视频网页地址、片名或分集信息可能发送给外部解析服务。合集内由你选择的解析接口仍只使用对应合集声明的地址。诊断记录保存在本机，可导出或清空；导出前请检查内容，备份和原始资源可能包含完整地址及凭据。" preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+    [self presentSettingsAlert:alert];
 }
 
 - (void)appearanceChanged:(UISegmentedControl *)sender {
@@ -2258,18 +2293,27 @@ static void SettingsStyleCategoryPill(UIButton *pill, BOOL selected) {
 - (void)confirmClearEPG {
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"清理节目单缓存" message:@"缓存将在下次访问频道时重新获取。" preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf=self;
     [alert addAction:[UIAlertAction actionWithTitle:@"清理" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
-        BOOL ok=SettingsRemoveEPGCacheFile();
-        if(ok&&self.onClearEPG) self.onClearEPG();
-        if(ok){
-            NSIndexPath *epgRow=[self indexPathForRowAction:@"clearEPG"];
-            if(epgRow)[self.table reloadRowsAtIndexPaths:@[epgRow] withRowAnimation:UITableViewRowAnimationNone];
-        }
-        UIAlertController *done=[UIAlertController alertControllerWithTitle:@"缓存" message:ok?@"节目单缓存已清理。":@"节目单缓存清理失败，请重试。" preferredStyle:UIAlertControllerStyleAlert];
-        [done addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-        [self presentViewController:done animated:YES completion:nil];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+            BOOL ok=SettingsRemoveEPGCacheFile();
+            dispatch_async(dispatch_get_main_queue(),^{
+                SettingsViewController *owner=weakSelf;
+                if(!owner)return;
+                if(ok&&owner.onClearEPG) owner.onClearEPG();
+                if(ok){
+                    NSIndexPath *epgRow=[owner indexPathForRowAction:@"clearEPG"];
+                    if(epgRow && epgRow.section < owner.table.numberOfSections && epgRow.row < [owner.table numberOfRowsInSection:epgRow.section]){
+                        [owner.table reloadRowsAtIndexPaths:@[epgRow] withRowAnimation:UITableViewRowAnimationNone];
+                    }
+                }
+                UIAlertController *done=[UIAlertController alertControllerWithTitle:@"缓存" message:ok?@"节目单缓存已清理。":@"节目单缓存清理失败，请重试。" preferredStyle:UIAlertControllerStyleAlert];
+                [done addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+                [owner presentSettingsAlert:done];
+            });
+        });
     }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    [self presentSettingsAlert:alert];
 }
 
 @end

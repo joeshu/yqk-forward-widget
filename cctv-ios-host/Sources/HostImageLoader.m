@@ -3,8 +3,10 @@
 #import "HostImageDecodePolicy.h"
 #import "HostImageFailurePolicy.h"
 #import "RuntimeDiagnostics.h"
+#import "HostPublicDestination.h"
 #import <ImageIO/ImageIO.h>
 #import <CommonCrypto/CommonDigest.h>
+#import <objc/runtime.h>
 
 static NSUInteger const ImageBodyLimit = 2 * 1024 * 1024;
 static NSUInteger const PosterBodyLimit = 4 * 1024 * 1024;
@@ -359,8 +361,31 @@ static NSUInteger HostImageBitmapCost(UIImage *image) {
         else if([host hasSuffix:@"iqiyipic.com"]||[host hasSuffix:@"qiyipic.com"])[request setValue:@"https://www.iqiyi.com/" forHTTPHeaderField:@"Referer"];
         else if([host hasSuffix:@"hitv.com"]||[host hasSuffix:@"mgtv.com"])[request setValue:@"https://www.mgtv.com/" forHTTPHeaderField:@"Referer"];
         else if(host.length&&![host isEqualToString:@"127.0.0.1"]&&![host isEqualToString:@"localhost"]&&![host hasSuffix:@".test"]&&![host hasSuffix:@".example"])[request setValue:[NSString stringWithFormat:@"%@://%@/",targetURL.scheme.lowercaseString?:@"https",host] forHTTPHeaderField:@"Referer"];
-        record.data=[NSMutableData data];record.startedAt=CACurrentMediaTime();record.httpStatus=0;record.expectedContentLength=-1;record.responseContentType=@"";record.responseEncrypted=NO;record.failureStage=nil;record.task=[self.session dataTaskWithRequest:request];
-        record.task.priority=record.prefetch?NSURLSessionTaskPriorityLow:NSURLSessionTaskPriorityDefault;self.tasks[@(record.task.taskIdentifier)]=record;[record.task resume];
+        record.data=[NSMutableData data];record.startedAt=CACurrentMediaTime();record.httpStatus=0;record.expectedContentLength=-1;record.responseContentType=@"";record.responseEncrypted=NO;record.failureStage=nil;
+        if(HostURLIsLoopback(targetURL)){
+            record.task=[self.session dataTaskWithRequest:request];
+            record.task.priority=record.prefetch?NSURLSessionTaskPriorityLow:NSURLSessionTaskPriorityDefault;self.tasks[@(record.task.taskIdentifier)]=record;[record.task resume];
+        }else{
+            NSUInteger gen=self.generation;
+            __weak typeof(self) weakSelf=self;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+                BOOL allowed=HostURLIsPublicDestinationInline(targetURL);
+                HostImageLoader *owner=weakSelf;if(!owner)return;
+                dispatch_async(owner.queue,^{
+                    if(owner.requests[record.cacheKey]!=record||owner.generation!=gen)return;
+                    if(!allowed){
+                        [owner.requests removeObjectForKey:record.cacheKey];
+                        [owner finishRequest:record image:nil retryAfter:0];
+                        [owner startPending];
+                        return;
+                    }
+                    record.task=[owner.session dataTaskWithRequest:request];
+                    record.task.priority=record.prefetch?NSURLSessionTaskPriorityLow:NSURLSessionTaskPriorityDefault;
+                    owner.tasks[@(record.task.taskIdentifier)]=record;
+                    [record.task resume];
+                });
+            });
+        }
     }
 }
 - (void)finish:(NSURLSessionTask *)task error:(NSError *)error {
@@ -521,10 +546,14 @@ static NSUInteger HostImageBitmapCost(UIImage *image) {
 - (void)scheduleDiskWriteForImage:(UIImage *)image cacheKey:(NSString *)cacheKey url:(NSString *)url maximumPixelSize:(NSUInteger)maximumPixelSize diskEpoch:(NSUInteger)diskEpoch {
     NSString *diskPath=[self diskThumbnailPathForCacheKey:cacheKey url:url maximumPixelSize:maximumPixelSize];
     if(!diskPath.length)return;
-    if(self.pendingDiskWrites>=16)return;
-    self.pendingDiskWrites++;
+    @synchronized(self){
+        if(self.pendingDiskWrites>=16)return;
+        self.pendingDiskWrites++;
+    }
     dispatch_async(self.diskQueue, ^{
-        self.pendingDiskWrites=MAX(0,self.pendingDiskWrites-1);
+        @synchronized(self){
+            self.pendingDiskWrites=MAX(0,self.pendingDiskWrites-1);
+        }
         if(diskEpoch!=self.diskEpoch)return;
         NSData *jpegData=UIImageJPEGRepresentation(image,0.82);
         if(jpegData.length && jpegData.length<=512*1024)[jpegData writeToFile:diskPath options:NSDataWritingAtomic error:NULL];
@@ -604,5 +633,34 @@ static NSUInteger HostImageBitmapCost(UIImage *image) {
     NSUInteger cost=HostImageBitmapCost((UIImage *)obj);
     if(!cost)return;
     dispatch_async(self.queue, ^{self.memoryCacheBytes-=MIN(self.memoryCacheBytes,cost);});
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
+    (void)session;
+    static const void *kHostImageRedirectCountKey = &kHostImageRedirectCountKey;
+    NSUInteger hops = [objc_getAssociatedObject(task, kHostImageRedirectCountKey) unsignedIntegerValue] + 1;
+    objc_setAssociatedObject(task, kHostImageRedirectCountKey, @(hops), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSURL *fromURL = response.URL ?: task.originalRequest.URL;
+    NSURL *toURL = request.URL;
+    NSString *fromScheme = fromURL.scheme.lowercaseString ?: @"";
+    NSString *toScheme = toURL.scheme.lowercaseString ?: @"";
+    BOOL downgrade = [fromScheme isEqualToString:@"https"] && ![toScheme isEqualToString:@"https"];
+    BOOL fromLoopback = HostURLIsLoopback(fromURL);
+    BOOL toLoopback = HostURLIsLoopback(toURL);
+    if (hops > 5 || !toURL || !([toScheme isEqualToString:@"http"] || [toScheme isEqualToString:@"https"]) ||
+        toURL.user.length || toURL.password.length || downgrade || (!fromLoopback && toLoopback)) {
+        completionHandler(nil);
+        return;
+    }
+    NSMutableURLRequest *safe = [request mutableCopy];
+    if (!(fromLoopback && toLoopback)) {
+        [safe setValue:nil forHTTPHeaderField:@"X-CCTVHost-Token"];
+    }
+    if (fromLoopback && toLoopback) {
+        completionHandler(safe);
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        completionHandler(HostURLIsPublicDestinationInline(toURL) ? safe : nil);
+    });
 }
 @end

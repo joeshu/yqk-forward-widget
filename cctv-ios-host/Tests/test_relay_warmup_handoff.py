@@ -79,6 +79,7 @@ class WarmupHandoffTests(unittest.TestCase):
                     except (BrokenPipeError, ConnectionResetError):
                         pass
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.media.allow_trusted_origin('http', '127.0.0.1', self.server.server_port)
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
         self.thread.start()
         self.base = f'http://127.0.0.1:{self.server.server_port}'
@@ -160,10 +161,11 @@ class WarmupHandoffTests(unittest.TestCase):
 
     def test_aborting_released_response_does_not_close_reused_connection(self):
         import urllib.request
-        first = relay._open_with_timeout_retry(urllib.request.Request(self.base + '/key'))
-        self.assertEqual(first.read(), self.payloads['key'])
-        self.gates['first.m4s'].clear()
-        second = relay._open_with_timeout_retry(urllib.request.Request(self.base + '/first.m4s'))
+        with relay._with_trusted_origins(self.media.trusted_origins):
+            first = relay._open_with_timeout_retry(urllib.request.Request(self.base + '/key'))
+            self.assertEqual(first.read(), self.payloads['key'])
+            self.gates['first.m4s'].clear()
+            second = relay._open_with_timeout_retry(urllib.request.Request(self.base + '/first.m4s'))
         try:
             self.assertTrue(second._host_media_transport_metrics['connection_reused'])
             relay._abort_response(first)

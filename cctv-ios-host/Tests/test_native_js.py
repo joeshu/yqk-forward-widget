@@ -24,7 +24,7 @@ class NativeJSTests(unittest.TestCase):
             subprocess.run(['npm', 'run', 'build', '--prefix', str(root / 'JSPlugins')], check=True, capture_output=True, text=True)
         with tempfile.TemporaryDirectory() as tmp:
             executable = str(pathlib.Path(tmp) / 'native-js-test')
-            build = subprocess.run(['xcrun', 'clang', '-fobjc-arc', '-framework', 'Foundation', '-framework', 'JavaScriptCore', '-framework', 'Security',
+            build = subprocess.run(['xcrun', 'clang', '-fobjc-arc', '-DCCTV_ALLOW_TEST_LOOPBACK=1', '-framework', 'Foundation', '-framework', 'JavaScriptCore', '-framework', 'Security',
                 '-I', str(root / 'Sources'), str(root / 'Tests/native_js_tests.m'), str(root / 'Sources/JSPluginRuntime.m'), str(root / 'Sources/HostSyncRequest.m'),
                 # JSPluginRuntime.m:664 调用 HostRuntimeLifecycleCoordinator.shared noteRuntimeActivity:；
                 # 真实的协调器 .m 不能编进 macOS 夹具（它引用 PyHost，而 PyHost 用 iOS-arm64

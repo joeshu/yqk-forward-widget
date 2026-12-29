@@ -1,5 +1,6 @@
 import importlib.util
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
 import struct
 import sys
 import threading
@@ -56,6 +57,8 @@ def make_cenc_mp4():
 class ExampleEncryptedMediaTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls._prev_allow_loopback = os.environ.get('CCTVHOST_ALLOW_TEST_LOOPBACK')
+        os.environ['CCTVHOST_ALLOW_TEST_LOOPBACK'] = '1'
         cls.media, cls.key, cls.plain, cls.sample_offset = make_cenc_mp4()
 
         class FixtureHandler(BaseHTTPRequestHandler):
@@ -96,6 +99,10 @@ class ExampleEncryptedMediaTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        if cls._prev_allow_loopback is None:
+            os.environ.pop('CCTVHOST_ALLOW_TEST_LOOPBACK', None)
+        else:
+            os.environ['CCTVHOST_ALLOW_TEST_LOOPBACK'] = cls._prev_allow_loopback
         cls.server.shutdown()
         cls.server.server_close()
         cls.thread.join(2)

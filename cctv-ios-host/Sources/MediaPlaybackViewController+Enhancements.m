@@ -675,7 +675,8 @@ static const void *kHostPreviewSeqKey = &kHostPreviewSeqKey;
         [item addOutput:videoOutput];
         newlyAttached = YES;
     }
-    void (^readPixelBufferAndFallback)(BOOL) = ^(BOOL allowRetryTick) {
+    __block void (^readPixelBufferAndFallback)(BOOL) = nil;
+    readPixelBufferAndFallback = ^(BOOL allowRetryTick) {
         CMTime currentTime = [item currentTime];
         if (CMTIME_IS_NUMERIC(currentTime)) {
             CVPixelBufferRef pixelBuffer = [videoOutput copyPixelBufferForItemTime:currentTime itemTimeForDisplay:NULL];
@@ -703,6 +704,7 @@ static const void *kHostPreviewSeqKey = &kHostPreviewSeqKey;
                 }
                 CVPixelBufferRelease(pixelBuffer);
                 if (img) {
+                    readPixelBufferAndFallback = nil;
                     completion(img, nil);
                     return;
                 }
@@ -710,10 +712,14 @@ static const void *kHostPreviewSeqKey = &kHostPreviewSeqKey;
         }
         if (allowRetryTick) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.08 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                readPixelBufferAndFallback(NO);
+                if (readPixelBufferAndFallback) {
+                    readPixelBufferAndFallback(NO);
+                    readPixelBufferAndFallback = nil;
+                }
             });
             return;
         }
+        readPixelBufferAndFallback = nil;
         AVAsset *asset = item.asset;
         if (!asset) {
             completion(nil, [NSError errorWithDomain:@"CCTVHostScreenshot" code:-1002 userInfo:@{NSLocalizedDescriptionKey: @"当前画面暂不可截取，请稍候重试"}]);

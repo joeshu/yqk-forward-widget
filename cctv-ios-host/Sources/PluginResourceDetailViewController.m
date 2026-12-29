@@ -256,8 +256,8 @@ static NSString *PluginResourceFormattedTimestamp(NSTimeInterval ts) {
     if(index>=candidates.count){[self.epgProbeSession finishTasksAndInvalidate];self.epgProbeSession=nil;self.epgProbeTask=nil;return;}
     if(!self.epgProbeSession){
         NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;
-        config.timeoutIntervalForRequest=1.5;config.timeoutIntervalForResource=2.0;config.URLCache=nil;
-        self.epgProbeSession=[NSURLSession sessionWithConfiguration:config];
+        config.timeoutIntervalForRequest=1.5;config.timeoutIntervalForResource=2.0;config.URLCache=nil;config.HTTPCookieStorage=nil;config.HTTPShouldSetCookies=NO;
+        self.epgProbeSession=[NSURLSession sessionWithConfiguration:config delegate:[PluginHealthProbeRedirectGuard new] delegateQueue:nil];
     }
     NSURLSession *epgSession=self.epgProbeSession;
     NSString *candidatePath=candidates[index];
@@ -277,7 +277,7 @@ static NSString *PluginResourceFormattedTimestamp(NSTimeInterval ts) {
             if(!owner||generation!=owner.probeGeneration){[epgSession finishTasksAndInvalidate];return;}
             NSInteger status=[response isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse *)response).statusCode:0;
             BOOL validXMLTV=NO;
-            if(!error&&status>=200&&status<300&&data.length>=2){
+            if(!error&&status>=200&&status<300&&data.length>=2&&data.length<=65536){
                 const uint8_t *bytes=data.bytes;
                 BOOL gzip=(bytes[0]==0x1f&&bytes[1]==0x8b);
                 NSString *head=[[NSString alloc] initWithData:[data subdataWithRange:NSMakeRange(0,MIN(data.length,(NSUInteger)2048))] encoding:NSUTF8StringEncoding]?:@"";

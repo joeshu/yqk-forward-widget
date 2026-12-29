@@ -225,7 +225,7 @@ static NSURL *M3UNormalizedLoopbackURL(NSURL *url, NSURL *baseURL) {
         NSString *line = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
         if (!line.length) return;
 
-        if([line hasPrefix:@"#EXTM3U"]){defaultMode=[self attribute:@"catchup" in:line]?:[self attribute:@"catchup-type" in:line];defaultSource=[self attribute:@"catchup-source" in:line];NSString *hdrDays=[self attribute:@"catchup-days" in:line]?:([self attribute:@"timeshift" in:line]?:[self attribute:@"tvg-rec" in:line]);defaultDays=[hdrDays doubleValue];defaultShift=[[self attribute:@"tvg-shift" in:line] doubleValue];if(!defaultSource.length&&[@[@"shift",@"timeshift",@"flussonic"] containsObject:defaultMode.lowercaseString?:@""])defaultSource=@"?utc={utc}&lutc={lutc}";return;}
+        if([line hasPrefix:@"#EXTM3U"]){defaultMode=[self attribute:@"catchup" in:line]?:[self attribute:@"catchup-type" in:line];defaultSource=[self attribute:@"catchup-source" in:line];NSString *hdrDays=[self attribute:@"catchup-days" in:line]?:([self attribute:@"timeshift" in:line]?:[self attribute:@"tvg-rec" in:line]);double parsedDefaultDays=[hdrDays doubleValue];defaultDays=isfinite(parsedDefaultDays)?parsedDefaultDays:0;double parsedDefaultShift=[[self attribute:@"tvg-shift" in:line] doubleValue];defaultShift=isfinite(parsedDefaultShift)?parsedDefaultShift:0;if(!defaultSource.length&&[@[@"shift",@"timeshift",@"flussonic"] containsObject:defaultMode.lowercaseString?:@""])defaultSource=@"?utc={utc}&lutc={lutc}";return;}
         if ([line hasPrefix:@"#EXTVLCOPT:"]) {
             M3UAddVLCOption(pendingHeaders, [line substringFromIndex:[@"#EXTVLCOPT:" length]]);
             return;
@@ -243,7 +243,7 @@ static NSURL *M3UNormalizedLoopbackURL(NSURL *url, NSURL *baseURL) {
             if([tail containsString:@"://"]){pendingName=label;line=tail;}
         }
         if ([line hasPrefix:@"#EXTINF"]) {
-            catchupMode=([self attribute:@"catchup" in:line]?:[self attribute:@"catchup-type" in:line])?:defaultMode;catchupSource=[self attribute:@"catchup-source" in:line]?:defaultSource;NSString *days=[self attribute:@"catchup-days" in:line]?:([self attribute:@"timeshift" in:line]?:[self attribute:@"tvg-rec" in:line]),*shift=[self attribute:@"tvg-shift" in:line];catchupDays=days.length?days.doubleValue:defaultDays;tvgShift=shift.length?shift.doubleValue:defaultShift;if(!catchupSource.length&&[@[@"shift",@"timeshift",@"flussonic"] containsObject:catchupMode.lowercaseString?:@""])catchupSource=@"?utc={utc}&lutc={lutc}";
+            catchupMode=([self attribute:@"catchup" in:line]?:[self attribute:@"catchup-type" in:line])?:defaultMode;catchupSource=[self attribute:@"catchup-source" in:line]?:defaultSource;NSString *days=[self attribute:@"catchup-days" in:line]?:([self attribute:@"timeshift" in:line]?:[self attribute:@"tvg-rec" in:line]),*shift=[self attribute:@"tvg-shift" in:line];double parsedDays=days.length?days.doubleValue:defaultDays;catchupDays=isfinite(parsedDays)?parsedDays:0;double parsedShift=shift.length?shift.doubleValue:defaultShift;tvgShift=isfinite(parsedShift)?parsedShift:0;if(!catchupSource.length&&[@[@"shift",@"timeshift",@"flussonic"] containsObject:catchupMode.lowercaseString?:@""])catchupSource=@"?utc={utc}&lutc={lutc}";
             // Header directives belong to the next URL. Drop any directives
             // left behind by a malformed entry so they cannot leak to another
             // channel after a missing URL line.

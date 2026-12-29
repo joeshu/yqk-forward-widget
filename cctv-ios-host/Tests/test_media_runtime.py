@@ -38,7 +38,19 @@ class Spider:
 '''
 
 
+import host_media_relay
+
+
 class MediaTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._orig_is_public = host_media_relay._is_public_network_host
+        host_media_relay._is_public_network_host = lambda host, port=80: True
+
+    @classmethod
+    def tearDownClass(cls):
+        host_media_relay._is_public_network_host = cls._orig_is_public
+
     def test_control_token_protects_health_api_and_media_routes(self):
         token = 'unit-test-control-token'
         runtime = media.MediaRuntime()

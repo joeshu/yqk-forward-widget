@@ -712,6 +712,7 @@
             self.remoteAdapter=engine;
             self.remotePlaybackWanted=YES;
             engine.delegate=self;
+            engine.playerView.translatesAutoresizingMaskIntoConstraints=YES;
             engine.playerView.frame=self.playerBox.bounds;
             engine.playerView.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
             [self.playerBox insertSubview:engine.playerView atIndex:0];

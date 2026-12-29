@@ -199,24 +199,23 @@ class T19StorageMainThreadContracts(unittest.TestCase):
 
     def test_reads_serve_snapshot_without_queue_wait(self):
         for method, decl in (
-            ("- (NSArray<NSString *> *)allFavorites {", "NSArray<NSString *> *snapshot = self.snapshotFavorites;"),
-            ("- (NSArray<NSDictionary *> *)recents {", "NSArray<NSDictionary *> *snapshot = self.snapshotRecents;"),
-            ("- (NSDictionary<NSString *,NSDictionary *> *)mediaFavorites {", "NSDictionary *snapshot = self.snapshotMediaFavorites;"),
-            ("- (NSArray<NSDictionary *> *)mediaWatchHistory {", "NSArray *snapshot = self.snapshotMediaHistory;"),
+            ("- (NSArray<NSString *> *)allFavorites {", "snapshot = self.snapshotFavorites;"),
+            ("- (NSArray<NSDictionary *> *)recents {", "snapshot = self.snapshotRecents;"),
+            ("- (NSDictionary<NSString *,NSDictionary *> *)mediaFavorites {", "snapshot = self.snapshotMediaFavorites;"),
+            ("- (NSArray<NSDictionary *> *)mediaWatchHistory {", "snapshot = self.snapshotMediaHistory;"),
         ):
             body = self.lib[self.lib.index(method):]
             body = body[:body.index("\n- (", 10)]
             self.assertIn(decl, body)
-            self.assertIn("self.loadedSnapshotEpoch == self.snapshotEpoch", body)
+            self.assertIn("self.pendingWriteCount == 0 && self.loadedSnapshotEpoch == self.snapshotEpoch", body)
             self.assertIn("[self refreshSnapshotsLocked];", body)
             # 返回类型仍为可变副本（旧行为）。
             self.assertIn("mutableCopy", body)
 
     def test_is_favorite_served_from_snapshot(self):
         body = method_body(self.lib, "- (BOOL)isFavorite:(NSString *)key {", "- (void)addFavorite:")
-        # 有未完成写时不命中快照（父代理 CI 修正：排队期间读旧快照会让 UI
-        # 冒烟的收藏断言失败，见 test_pending_write_gate_in_source）。
-        self.assertIn("if (snapshot && self.loadedSnapshotEpoch == self.snapshotEpoch && ![self hasPendingWrites]) return [snapshot containsObject:key];", body)
+        self.assertIn("if (self.snapshotFavorites && self.pendingWriteCount == 0 && self.loadedSnapshotEpoch == self.snapshotEpoch)", body)
+        self.assertIn("if (snapshot) return [snapshot containsObject:key];", body)
 
     def test_all_write_methods_go_through_perform_write(self):
         self.assertEqual(self.lib.count("[self performWrite:^{"), 11)
@@ -358,7 +357,7 @@ class T19StorageMainThreadContracts(unittest.TestCase):
                         perform.index("self.pendingWriteCount--;"))
         gate = method_body(self.lib, "- (BOOL)hasPendingWrites {", "- (void)refreshSnapshotsLocked {")
         self.assertIn("@synchronized(self) { return self.pendingWriteCount > 0; }", gate)
-        self.assertEqual(self.lib.count("&& ![self hasPendingWrites]"), 5)
+        self.assertEqual(self.lib.count("self.pendingWriteCount == 0 && self.loadedSnapshotEpoch == self.snapshotEpoch"), 6)
 
     def test_snapshot_model_external_defaults_write_needs_invalidate(self):
         store = LibraryStoreSnapshotModel()

@@ -514,15 +514,12 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
 -  (NSString *)prefetchIdentityForEpisode:(NSDictionary *)episode;
 @end
 
-@interface CCTVSnifferMessageProxy : NSObject <WKScriptMessageHandler>
+@interface CCTVSnifferMessageProxy : NSObject <WKScriptMessageHandler, WKNavigationDelegate>
 @property(nonatomic,copy) void (^onMessage)(NSString *url);
 @end
 @implementation CCTVSnifferMessageProxy
-- (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
-    if([message.body isKindOfClass:NSString.class]&&[(NSString *)message.body length]&&self.onMessage){
-        self.onMessage((NSString *)message.body);
-    }
-}
+- (void)userContentController:(WKUserContentController *)c didReceiveScriptMessage:(WKScriptMessage *)m {if([m.body isKindOfClass:NSString.class]&&[(NSString *)m.body length]&&self.onMessage)self.onMessage((NSString *)m.body);}
+- (void)webView:(WKWebView *)w decidePolicyForNavigationAction:(WKNavigationAction *)a decisionHandler:(void (^)(WKNavigationActionPolicy))h {NSURL *u=a.request.URL;NSString *s=u.scheme.lowercaseString?:@"";if([s isEqualToString:@"about"]){h(WKNavigationActionPolicyAllow);return;}if(!([s isEqualToString:@"http"]||[s isEqualToString:@"https"])||!u.host.length||u.user.length||u.password.length){h(WKNavigationActionPolicyCancel);return;}NSString *host=[[u.host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]"]]?:@"";while([host hasSuffix:@"."])host=[host substringToIndex:host.length-1];if(!host.length||[host isEqualToString:@"localhost"]||[host hasSuffix:@".localhost"]||[host hasSuffix:@".local"]||[host hasSuffix:@".internal"]||[host isEqualToString:@"127.0.0.1"]||[host isEqualToString:@"::1"]||[host isEqualToString:@"0.0.0.0"]||[host hasPrefix:@"127."]||[host hasPrefix:@"10."]||[host hasPrefix:@"169.254."]||[host hasPrefix:@"192.168."]||([host containsString:@":"]&&([host hasPrefix:@"fe80:"]||[host hasPrefix:@"fc"]||[host hasPrefix:@"fd"]))){h(WKNavigationActionPolicyCancel);return;}h(WKNavigationActionPolicyAllow);}
 @end
 
 @implementation MediaPlaybackViewController
@@ -560,7 +557,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
 - (BOOL)sessionSupportsSkipInterval {double d=[self activeEngineDuration];return isfinite(d)&&d>0;}
 - (BOOL)sessionSkipByInterval:(NSTimeInterval)delta {double d=[self activeEngineDuration];if(!isfinite(d)||d<=0)return NO;double target=MIN(d,MAX(0,[self activeEngineCurrentPosition]+delta));[self seekActiveEngineToTime:target completion:^(__unused BOOL f){[self updateNowPlayingInfoCenter];}];return YES;}
 - (BOOL)sessionSeekToTime:(NSTimeInterval)time {double d=[self activeEngineDuration];if(!isfinite(d)||d<=0||!isfinite(time))return NO;[self seekActiveEngineToTime:MIN(d,MAX(0,time)) completion:^(__unused BOOL f){[self updateNowPlayingInfoCenter];}];return YES;}
-- (void)sessionSetRate:(float)rate {float clamped=isfinite(rate)?MIN(3.0f,MAX(0.5f,rate)):1.0f;[NSUserDefaults.standardUserDefaults setDouble:clamped forKey:@"cctv.mediaPlaybackRate"];if(self.cicadaAdapter)[self.cicadaAdapter setRate:clamped];else if(self.player)self.player.rate=self.playbackWantsPlayback?clamped:0.0f;[self updateNowPlayingInfoCenter];}
+- (BOOL)sessionSetRate:(float)rate {float clamped=isfinite(rate)?MIN(3.0f,MAX(0.5f,rate)):1.0f;[NSUserDefaults.standardUserDefaults setDouble:clamped forKey:@"cctv.mediaPlaybackRate"];if(self.cicadaAdapter)[self.cicadaAdapter setRate:clamped];else if(self.player)self.player.rate=self.playbackWantsPlayback?clamped:0.0f;else return NO;[self updateNowPlayingInfoCenter];return YES;}
 
 - (BOOL)shouldAutorotate {return YES;}
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {return UIInterfaceOrientationMaskAllButUpsideDown;}
@@ -904,7 +901,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
     if(recognizer.state==UIGestureRecognizerStateCancelled||recognizer.state==UIGestureRecognizerStateFailed)self.panMode=MediaPlaybackPanModeNone;
 }
 - (void)viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];self.pendingScreenExit=NO;self.pictureInPictureExitPending=NO;[self resumeAfterVisibilityChange];[self installInlineStatsHUDIfNeeded];[self becomeFirstResponder];
+    [super viewDidAppear:animated];self.pendingScreenExit=NO;self.pictureInPictureExitPending=NO;[HostPictureInPictureCoordinator releaseActivePiPOwner:self];[self resumeAfterVisibilityChange];[self installInlineStatsHUDIfNeeded];[self becomeFirstResponder];
     if(!self.idleTimerOverrideActive){self.previousIdleTimerDisabled=UIApplication.sharedApplication.idleTimerDisabled;self.idleTimerOverrideActive=YES;}
     BOOL keepAwake=[NSUserDefaults.standardUserDefaults objectForKey:@"cctv.mediaKeepScreenAwake"]?[NSUserDefaults.standardUserDefaults boolForKey:@"cctv.mediaKeepScreenAwake"]:YES;UIApplication.sharedApplication.idleTimerDisabled=keepAwake;
     if(self.awaitingWebPlaybackReturn){[self.spinner stopAnimating];self.status.text=@"网页播放已关闭 · 可尝试原生播放，或重新选择线路和分集";self.status.accessibilityLabel=self.status.text;[self setRetryAvailable:YES];[self recordPlaybackAttemptOutcome:@"webview_returned" failureKind:nil httpStatus:0 terminal:YES];}
@@ -919,6 +916,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
     if(self.awaitingWebPlaybackReturn||!self.playbackSuspendedForVisibility)return;
     if([PlaybackCoordinator shared].currentSession!=(id<PlaybackSession>)self||self.playbackFailureRecorded)return;
     self.playbackSuspendedForVisibility=NO;
+    if(self.player&&!self.cicadaAdapter&&self.playerController.player!=self.player)self.playerController.player=self.player;
     if(self.cicadaAdapter){if(self.pendingPlaybackSeekTime){[self applyPendingPlaybackSeekForCicada];return;}if(self.resumePromptPending){[self offerResumeForCicada];return;}}
     if(self.playbackWantsPlayback&&!self.resolving&&(self.player.currentItem||self.cicadaAdapter))[self playActiveEngine];
 }
@@ -932,40 +930,29 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
     if(!self.pendingScreenExit)return;
-    // 画中画进行中时页面离场不应杀掉播放：先挂起清理，等 PiP 停止时再执行。
-    if(self.pictureInPictureActive||[HostPictureInPictureCoordinator isPictureInPictureActiveForOwner:self playerController:self.playerController engine:self.cicadaAdapter]){self.pictureInPictureExitPending=YES;return;}
+    // 画中画进行中时页面离场不应杀掉播放：先挂起清理并由协调器强持有，等 PiP 停止或新宿主接管时再执行。
+    if(self.pictureInPictureActive||[HostPictureInPictureCoordinator isPictureInPictureActiveForOwner:self playerController:self.playerController engine:self.cicadaAdapter]){self.pictureInPictureExitPending=YES;__weak typeof(self) w=self;[HostPictureInPictureCoordinator retainActivePiPOwner:self teardownPrevious:^{MediaPlaybackViewController *o=w;if(!o)return;o.pictureInPictureExitPending=NO;[o teardownAfterScreenExit];[o teardownCicadaAdapter];}];return;}
     [self teardownAfterScreenExit];[self teardownCicadaAdapter];
 }
 - (void)teardownAfterScreenExit {
-    [[PlaybackCoordinator shared] releaseSession:(id<PlaybackSession>)self];
-    [self restoreVideoFromCicadaFullscreen];
-    self.pendingScreenExit=NO;
-    [self endBackgroundAutoAdvanceTaskIfNeeded];
-    [self teardownHiddenStreamSniffer];
-    [self teardownEnhancements];
-    [self.controlsOverlay invalidate];
-    [self.settingsCoordinator invalidateSleepTimer];
+    [HostPictureInPictureCoordinator releaseActivePiPOwner:self];[[PlaybackCoordinator shared] releaseSession:(id<PlaybackSession>)self];
+    [self restoreVideoFromCicadaFullscreen];self.pendingScreenExit=NO;[self endBackgroundAutoAdvanceTaskIfNeeded];[self teardownHiddenStreamSniffer];[self teardownEnhancements];
+    [self.controlsOverlay invalidate];[self.settingsCoordinator invalidateSleepTimer];
     self.generation++;[self.client cancel];[self.hedgedClient cancel];self.hedgedClient=nil;self.resolving=NO;
     self.awaitingWebPlaybackReturn=NO;self.pendingEpisodeResult=nil;self.pendingEpisodeGeneration=0;
     [HostPictureInPictureCoordinator stopAuxiliaryPictureInPictureForOwner:self];[HostPictureInPictureCoordinator clearPendingPiPAfterSwitchForOwner:self];[self.spinner stopAnimating];[self clearCurrentPlayerItem];
     [self.prefetchedAsset cancelLoading];self.prefetchedAsset=nil;self.prefetchedAssetHeaders=nil;
     if(self.observingPlayer){MediaPlaybackGuardedTeardown(@"timeControlStatus",self.player,self,@"timeControlStatus",CCTVPlayerTimeControlContext,nil);self.observingPlayer=NO;} self.player=nil;for(MediaKeyRequest *request in self.keyRequests.allValues)[request cancel];[self.keyRequests removeAllObjects];self.prefetchClient=nil;self.prefetchedEpisodeResult=nil;self.hedgedEpisodeResult=nil;self.prefetchedEpisodeIdentity=@"";self.prefetchRequestedIdentity=@"";self.prefetchedAssetIdentity=nil;self.prefetchedAssetAt=0;self.prefetchedAt=0;self.hedgedAt=0;
     [RuntimeDiagnostics.shared recordEvent:@"playback_screen_requests_cancelled" category:@"playback" fields:@{@"correlation_id":self.diagnosticTraceID?:@"",@"playback_attempt_id":self.playbackAttemptID?:@"",@"request_generation":@(self.generation),@"player_generation":@(self.playerGeneration)}];
-    if(self.playbackAttemptID.length){
-        [RuntimeDiagnostics.shared recordEvent:@"playback_screen_closed" category:@"playback" fields:@{@"playback_attempt_id":self.playbackAttemptID, @"line_index":@(self.lineIndex), @"episode_index":@(self.episodeIndex), @"correlation_id":self.diagnosticTraceID?:@""}];
-        [self recordPlaybackAttemptOutcome:@"screen_closed" failureKind:nil httpStatus:0 terminal:YES];
-    }
+    if(self.playbackAttemptID.length){[RuntimeDiagnostics.shared recordEvent:@"playback_screen_closed" category:@"playback" fields:@{@"playback_attempt_id":self.playbackAttemptID,@"line_index":@(self.lineIndex),@"episode_index":@(self.episodeIndex),@"correlation_id":self.diagnosticTraceID?:@""}];[self recordPlaybackAttemptOutcome:@"screen_closed" failureKind:nil httpStatus:0 terminal:YES];}
 }
 - (void)playerViewControllerDidStartPictureInPicture:(AVPlayerViewController *)playerViewController {self.pictureInPictureActive=YES;[HostPictureInPictureCoordinator setPlayerControllerPiPActive:YES forOwner:self];[self.settingsCoordinator refreshMenus];}
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)c {self.pictureInPictureActive=YES;[HostPictureInPictureCoordinator setPlayerControllerPiPActive:YES forOwner:self];[self.settingsCoordinator refreshMenus];}
-- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)c {self.pictureInPictureActive=NO;[HostPictureInPictureCoordinator setPlayerControllerPiPActive:NO forOwner:self];[self.settingsCoordinator refreshMenus];if(self.pictureInPictureExitPending){self.pictureInPictureExitPending=NO;[self teardownAfterScreenExit];[self teardownCicadaAdapter];}}
+- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)c {__strong typeof(self) keepAlive=self;self.pictureInPictureActive=NO;[HostPictureInPictureCoordinator setPlayerControllerPiPActive:NO forOwner:self];[self.settingsCoordinator refreshMenus];if(self.pictureInPictureExitPending){self.pictureInPictureExitPending=NO;[self teardownAfterScreenExit];[self teardownCicadaAdapter];}[HostPictureInPictureCoordinator releaseActivePiPOwner:keepAlive];}
 - (BOOL)isPictureInPictureActive {return self.pictureInPictureActive||[HostPictureInPictureCoordinator isPictureInPictureActiveForOwner:self playerController:self.playerController engine:self.cicadaAdapter];}
 - (void)handleEnginePictureInPictureDidStart:(NSNotification *)notification {if(notification.object&&notification.object!=self.cicadaAdapter)return;self.pictureInPictureActive=YES;[self.settingsCoordinator refreshMenus];[self refreshCicadaControls];}
-- (void)handleEnginePictureInPictureDidStop:(NSNotification *)notification {if(notification.object&&notification.object!=self.cicadaAdapter)return;self.pictureInPictureActive=NO;[self.settingsCoordinator refreshMenus];[self refreshCicadaControls];if(self.pictureInPictureExitPending){self.pictureInPictureExitPending=NO;[self teardownAfterScreenExit];[self teardownCicadaAdapter];}else{[self handleMPVPictureInPictureFailureNotification:notification];}}
-- (void)playerViewControllerDidStopPictureInPicture:(AVPlayerViewController *)playerViewController {
-    self.pictureInPictureActive=NO;[HostPictureInPictureCoordinator setPlayerControllerPiPActive:NO forOwner:self];[self.settingsCoordinator refreshMenus];
-    if(self.pictureInPictureExitPending){self.pictureInPictureExitPending=NO;[self teardownAfterScreenExit];[self teardownCicadaAdapter];}
-}
+- (void)handleEnginePictureInPictureDidStop:(NSNotification *)notification {if(notification.object&&notification.object!=self.cicadaAdapter)return;__strong typeof(self) keepAlive=self;self.pictureInPictureActive=NO;[self.settingsCoordinator refreshMenus];[self refreshCicadaControls];if(self.pictureInPictureExitPending){self.pictureInPictureExitPending=NO;[self teardownAfterScreenExit];[self teardownCicadaAdapter];}else{[self handleMPVPictureInPictureFailureNotification:notification];}[HostPictureInPictureCoordinator releaseActivePiPOwner:keepAlive];}
+- (void)playerViewControllerDidStopPictureInPicture:(AVPlayerViewController *)playerViewController {__strong typeof(self) keepAlive=self;self.pictureInPictureActive=NO;[HostPictureInPictureCoordinator setPlayerControllerPiPActive:NO forOwner:self];[self.settingsCoordinator refreshMenus];if(self.pictureInPictureExitPending){self.pictureInPictureExitPending=NO;[self teardownAfterScreenExit];[self teardownCicadaAdapter];}[HostPictureInPictureCoordinator releaseActivePiPOwner:keepAlive];}
 - (void)playerViewController:(AVPlayerViewController *)playerViewController restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL))completionHandler {
     UIViewController *navTarget=self.embeddedMode?self.parentViewController:self;
     if(navTarget&&self.navigationController&&[self.navigationController.viewControllers containsObject:navTarget]){[self.navigationController popToViewController:navTarget animated:YES];if(completionHandler)completionHandler(YES);return;}
@@ -1134,8 +1121,10 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
 - (void)applicationDidEnterBackground:(NSNotification *)notification {
     [self persistPlaybackProgress];
     BOOL pipActive=self.pictureInPictureActive||[HostPictureInPictureCoordinator isPictureInPictureActiveForOwner:self playerController:self.playerController engine:self.cicadaAdapter];
-    if(!pipActive&&![HostPictureInPictureCoordinator allowBackgroundAudioEnabled]){self.playbackSuspendedForVisibility=YES;[self pauseActiveEngine];if(self.player)self.playerController.player=nil;[RuntimeDiagnostics.shared recordEvent:@"playback_paused_when_app_backgrounded" category:@"playback" fields:@{@"playback_attempt_id":self.playbackAttemptID?:@"",@"correlation_id":self.diagnosticTraceID?:@"",@"engine":self.cicadaAdapter?@"cicada":@"avplayer"}];return;}
-    if(!pipActive&&self.player&&!self.cicadaAdapter)self.playerController.player=nil;[self activateBackgroundAudioSessionIfNeeded];[self updateNowPlayingInfoCenter];
+    BOOL mpvAutoPiP = (self.cicadaAdapter && [self.cicadaAdapter respondsToSelector:@selector(isPictureInPictureSupported)] && [self.cicadaAdapter isPictureInPictureSupported] && [HostPictureInPictureCoordinator autoPictureInPictureEnabled]);
+    BOOL autoPiPEligible=(self.playbackWantsPlayback&&self.viewIfLoaded.window!=nil&&!self.awaitingWebPlaybackReturn&&((self.player&&!self.cicadaAdapter&&self.playerController.allowsPictureInPicturePlayback&&AVPictureInPictureController.isPictureInPictureSupported&&[HostPictureInPictureCoordinator autoPictureInPictureEnabled])||mpvAutoPiP));
+    if(!pipActive&&!autoPiPEligible&&![HostPictureInPictureCoordinator allowBackgroundAudioEnabled]){self.playbackSuspendedForVisibility=YES;[self pauseActiveEngine];if(self.player)self.playerController.player=nil;[RuntimeDiagnostics.shared recordEvent:@"playback_paused_when_app_backgrounded" category:@"playback" fields:@{@"playback_attempt_id":self.playbackAttemptID?:@"",@"correlation_id":self.diagnosticTraceID?:@"",@"engine":self.cicadaAdapter?@"cicada":@"avplayer"}];return;}
+    if(!autoPiPEligible){if(!pipActive&&self.player&&!self.cicadaAdapter)self.playerController.player=nil;}[self activateBackgroundAudioSessionIfNeeded];[self updateNowPlayingInfoCenter];
 }
 - (void)pauseForBackground {
     if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{[self pauseForBackground];});return;}
@@ -1769,6 +1758,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
         WKUserScript *hookScript=[[WKUserScript alloc] initWithSource:hookSource injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO];
         [cfg.userContentController addUserScript:hookScript];
         WKWebView *hiddenWeb=[[WKWebView alloc] initWithFrame:CGRectMake(0,0,1,1) configuration:cfg];
+        hiddenWeb.navigationDelegate=proxy;
         hiddenWeb.hidden=YES;hiddenWeb.alpha=0.0;hiddenWeb.userInteractionEnabled=NO;
         if(headers[@"User-Agent"])hiddenWeb.customUserAgent=headers[@"User-Agent"];
         [owner.view addSubview:hiddenWeb];owner.hiddenSnifferWebView=hiddenWeb;[hiddenWeb loadRequest:req];
@@ -2307,9 +2297,18 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
     if(updateUI)[self restoreVideoFromCicadaFullscreen];
     if(updateUI)[self refreshCicadaControls];
     if(!adapter)return;
-    [NSLayoutConstraint deactivateConstraints:self.cicadaRenderConstraints?:@[]];
+    NSArray *constraints=self.cicadaRenderConstraints?:@[];
     self.cicadaRenderConstraints=nil;
-    [adapter.playerView removeFromSuperview];
+    UIView *adapterView=adapter.playerView;
+    if(NSThread.isMainThread){
+        [NSLayoutConstraint deactivateConstraints:constraints];
+        [adapterView removeFromSuperview];
+    }else{
+        dispatch_async(dispatch_get_main_queue(),^{
+            [NSLayoutConstraint deactivateConstraints:constraints];
+            [adapterView removeFromSuperview];
+        });
+    }
     [adapter destroy];
     if(updateUI)[self.playerController.view setHidden:NO];
 }

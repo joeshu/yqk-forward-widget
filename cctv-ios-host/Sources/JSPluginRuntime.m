@@ -1,10 +1,12 @@
 #import "JSPluginRuntime.h"
 #import "HostRuntimeLifecycleCoordinator.h"
 #import "HostSyncRequest.h"
+#import "HostPublicDestination.h"
 #import "HostRedirectHeaders.h"
 #import "HostSecureStore.h"
 #import <JavaScriptCore/JavaScriptCore.h>
 #import <arpa/inet.h>
+#import <netdb.h>
 #import <Security/Security.h>
 #import <TargetConditionals.h>
 #if TARGET_OS_IOS
@@ -12,13 +14,44 @@
 #endif
 #include <math.h>
 
+static BOOL JSIsBlockedIPv4(struct in_addr addr) {
+    return HostIPv4IsBlocked(addr);
+}
+
+static BOOL JSIsBlockedIPv6(const struct in6_addr *addr) {
+    return HostIPv6IsBlocked(addr);
+}
+
+static BOOL JSResolvedHostIsPublic(NSString *host) {
+    if (!host.length) return NO;
+    struct addrinfo hints = {0}, *res = NULL;
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host.UTF8String, NULL, &hints, &res) != 0 || !res) {
+        if (res) freeaddrinfo(res);
+        return NO;
+    }
+    BOOL hasAddr = NO, blocked = NO;
+    for (struct addrinfo *p = res; p != NULL; p = p->ai_next) {
+        if (p->ai_family == AF_INET && p->ai_addrlen >= sizeof(struct sockaddr_in)) {
+            hasAddr = YES;
+            if (JSIsBlockedIPv4(((struct sockaddr_in *)p->ai_addr)->sin_addr)) { blocked = YES; break; }
+        } else if (p->ai_family == AF_INET6 && p->ai_addrlen >= sizeof(struct sockaddr_in6)) {
+            hasAddr = YES;
+            if (JSIsBlockedIPv6(&((struct sockaddr_in6 *)p->ai_addr)->sin6_addr)) { blocked = YES; break; }
+        }
+    }
+    freeaddrinfo(res);
+    return hasAddr && !blocked;
+}
+
 static NSUInteger const JSMaxBody = 1024 * 1024;
 static NSUInteger const JSMaxGenericResponse = 4 * 1024 * 1024;
 static NSTimeInterval const JSIdleEvictionSeconds = 120.0;
 @interface JSPluginRuntime () <NSURLSessionDataDelegate, NSURLSessionTaskDelegate>
 @property(nonatomic, strong) dispatch_queue_t queue;
 @property(nonatomic, strong) JSContext *context;
-@property(nonatomic, strong) NSURLSession *session;
+@property(atomic, strong) NSURLSession *session;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSMutableDictionary *> *requests;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, JSValue *> *timers;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, void (^)(NSString *)> *calls;
@@ -104,7 +137,35 @@ static NSTimeInterval const JSIdleEvictionSeconds = 120.0;
 }
 - (void)log:(NSString *)text { @autoreleasepool { if(!text.length||[text isEqualToString:@"init_test_start"]||[text isEqualToString:@"init_test_end"]||([text hasPrefix:@"{"]&&([text containsString:@"\"_codec\""]||[text containsString:@"\"_cache\""])))return; if(text.length>4096)text=[text substringToIndex:4096];if(self.logHandler)self.logHandler(text); } }
 - (BOOL)allowedURL:(NSURL *)url {
-    if(self.genericMode){BOOL basic=[@[@"http",@"https"] containsObject:url.scheme.lowercaseString]&&url.host.length&&!url.user.length&&!url.password.length;if(!basic)return NO;if(![self.activeProtocol isEqual:@"idj1"])return YES;NSString *host=url.host.lowercaseString;while([host hasSuffix:@"."])host=[host substringToIndex:host.length-1];if(!host.length||[host isEqual:@"localhost"]||[host hasSuffix:@".localhost"]||[host hasSuffix:@".local"])return NO;struct in_addr ipv4;struct in6_addr ipv6;if(inet_aton(host.UTF8String,&ipv4)==1||inet_pton(AF_INET,host.UTF8String,&ipv4)==1||inet_pton(AF_INET6,host.UTF8String,&ipv6)==1)return NO;for(NSString *raw in self.idjHTTPHosts?:@[]){NSString *root=[raw lowercaseString];if([root hasPrefix:@"*."]){root=[root substringFromIndex:2];if([host hasSuffix:[@"." stringByAppendingString:root]]&&host.length>root.length+1)return YES;}else if([host isEqual:root])return YES;}return NO;}
+    if(self.genericMode){
+        BOOL basic=[@[@"http",@"https"] containsObject:url.scheme.lowercaseString]&&url.host.length&&!url.user.length&&!url.password.length;
+        if(!basic)return NO;
+        NSString *host=url.host.lowercaseString;
+        if([host hasPrefix:@"["]&&[host hasSuffix:@"]"]&&host.length>2)host=[host substringWithRange:NSMakeRange(1,host.length-2)];
+        while([host hasSuffix:@"."])host=[host substringToIndex:host.length-1];
+        if(!host.length||[host hasSuffix:@".local"]||[host hasSuffix:@".internal"])return NO;
+#ifdef CCTV_ALLOW_TEST_LOOPBACK
+        if(![self.activeProtocol isEqual:@"idj1"] && HostURLIsLoopback(url))return YES;
+#endif
+        if([host isEqual:@"localhost"]||[host hasSuffix:@".localhost"])return NO;
+        struct in_addr ipv4;struct in6_addr ipv6;
+        BOOL isV4=(inet_aton(host.UTF8String,&ipv4)==1||inet_pton(AF_INET,host.UTF8String,&ipv4)==1);
+        BOOL isV6=(!isV4 && inet_pton(AF_INET6,host.UTF8String,&ipv6)==1);
+        if(isV4){
+            if([self.activeProtocol isEqual:@"idj1"] || JSIsBlockedIPv4(ipv4))return NO;
+            return YES;
+        }
+        if(isV6){
+            if([self.activeProtocol isEqual:@"idj1"] || JSIsBlockedIPv6(&ipv6))return NO;
+            return YES;
+        }
+        if([self.activeProtocol isEqual:@"idj1"]){
+            BOOL hostMatched=NO;
+            for(NSString *raw in self.idjHTTPHosts?:@[]){NSString *root=[raw lowercaseString];if([root hasPrefix:@"*."]){root=[root substringFromIndex:2];if([host hasSuffix:[@"." stringByAppendingString:root]]&&host.length>root.length+1){hostMatched=YES;break;}}else if([host isEqual:root]){hostMatched=YES;break;}}
+            if(!hostMatched)return NO;
+        }
+        return JSResolvedHostIsPublic(host);
+    }
     if(![url.scheme.lowercaseString isEqualToString:@"https"] || url.user.length || url.password.length)return NO;
     NSString *host=url.host.lowercaseString;
     for(NSString *root in @[@"cctv.cn",@"cctv.com",@"yangshipin.cn"])
@@ -219,7 +280,9 @@ static NSTimeInterval const JSIdleEvictionSeconds = 120.0;
     // A 307/308 may retain an authentication-bearing POST body. Header
     // filtering alone cannot make such a cross-origin redirect safe.
     if(!trusted && (![@[@"GET",@"HEAD"] containsObject:method] || redirect.HTTPBody.length || redirect.HTTPBodyStream))allowed=NO;
-    redirect.allHTTPHeaderFields=HostRedirectHeaders(request.allHTTPHeaderFields?:@{},response.URL,request.URL);
+    NSDictionary<NSString *, NSString *> *filtered=HostRedirectHeaders(request.allHTTPHeaderFields?:@{},response.URL,request.URL);
+    for(NSString *existingKey in redirect.allHTTPHeaderFields.allKeys)[redirect setValue:nil forHTTPHeaderField:existingKey];
+    for(NSString *keptKey in filtered)[redirect setValue:filtered[keptKey] forHTTPHeaderField:keptKey];
     if(!allowed&&[self.activeProtocol isEqual:@"idj1"]){NSNumber *key=[self keyForTask:task];if(key)self.requests[key][@"idjPermissionRejected"]=@YES;}
     completion(allowed?redirect:nil);
 }
@@ -710,6 +773,13 @@ static NSTimeInterval const JSIdleEvictionSeconds = 120.0;
             if(startAns && [startRep isKindOfClass:NSDictionary.class] && [startRep[@"ok"] boolValue]){
                 @synchronized(self){self.sessionRuntimes[session]=rebuilt;}
                 runtime=rebuilt;
+            }else{
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+                    NSDictionary *stopPayload=@{@"session":session,@"serviceID":rebuilt.serviceIdentifier?:@""};
+                    NSData *stopData=[NSJSONSerialization dataWithJSONObject:stopPayload options:0 error:NULL];
+                    [rebuilt callOperation:@"stop" json:[[NSString alloc] initWithData:stopData encoding:NSUTF8StringEncoding] timeout:10 error:NULL];
+                    @synchronized(rebuilt){NSURLSession *s=rebuilt.session;rebuilt.session=nil;[s invalidateAndCancel];}
+                });
             }
         }
         if(!runtime){if(error)*error=[NSError errorWithDomain:@"JSPlugin" code:4 userInfo:@{NSLocalizedDescriptionKey:@"JS 会话尚未启动"}];return nil;}
@@ -729,7 +799,7 @@ static NSTimeInterval const JSIdleEvictionSeconds = 120.0;
                 NSDictionary *stopPayload=@{@"session":session,@"serviceID":runtime.serviceIdentifier?:@""};NSData *stopData=[NSJSONSerialization dataWithJSONObject:stopPayload options:0 error:NULL];NSError *stopError=nil;
                 NSString *stopAnswer=[runtime callOperation:@"stop" json:[[NSString alloc] initWithData:stopData encoding:NSUTF8StringEncoding] timeout:15 error:&stopError];id stopReply=stopAnswer?[NSJSONSerialization JSONObjectWithData:[stopAnswer dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL]:nil;
                 if([stopReply isKindOfClass:NSDictionary.class]&&[stopReply[@"ok"] boolValue]){@synchronized(self){if(self.sessionRuntimes[session]==runtime)[self.sessionRuntimes removeObjectForKey:session];}}
-                if(runtime.unresponsive){[runtime.session invalidateAndCancel];runtime.session=nil;}
+                if(runtime.unresponsive){@synchronized(runtime){NSURLSession *s=runtime.session;runtime.session=nil;[s invalidateAndCancel];}}
                 @synchronized(self){if(self.abandonedRuntimeCount>0)self.abandonedRuntimeCount--;}
             });
         }else if(timedOutOrStuck){
@@ -738,7 +808,7 @@ static NSTimeInterval const JSIdleEvictionSeconds = 120.0;
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
                 NSDictionary *stopPayload=@{@"session":session,@"serviceID":runtime.serviceIdentifier?:@""};NSData *stopData=[NSJSONSerialization dataWithJSONObject:stopPayload options:0 error:NULL];NSError *stopError=nil;
                 [runtime callOperation:@"stop" json:[[NSString alloc] initWithData:stopData encoding:NSUTF8StringEncoding] timeout:15 error:&stopError];
-                if(runtime.unresponsive){[runtime.session invalidateAndCancel];runtime.session=nil;}
+                if(runtime.unresponsive){@synchronized(runtime){NSURLSession *s=runtime.session;runtime.session=nil;[s invalidateAndCancel];}}
                 @synchronized(self){if(self.abandonedRuntimeCount>0)self.abandonedRuntimeCount--;}
             });
             if(callError.code==7 && savedStartJSON.length){
@@ -758,6 +828,13 @@ static NSTimeInterval const JSIdleEvictionSeconds = 120.0;
                         @synchronized(self){self.sessionRuntimes[session]=fresh;}
                         callError=nil;
                         answer=[fresh callOperation:operation json:json timeout:timeout error:&callError];
+                    }else{
+                        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+                            NSDictionary *stopPayload=@{@"session":session,@"serviceID":fresh.serviceIdentifier?:@""};
+                            NSData *stopData=[NSJSONSerialization dataWithJSONObject:stopPayload options:0 error:NULL];
+                            [fresh callOperation:@"stop" json:[[NSString alloc] initWithData:stopData encoding:NSUTF8StringEncoding] timeout:10 error:NULL];
+                            @synchronized(fresh){NSURLSession *s=fresh.session;fresh.session=nil;[s invalidateAndCancel];}
+                        });
                     }
                 }
             }

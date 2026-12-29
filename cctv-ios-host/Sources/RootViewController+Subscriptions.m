@@ -645,7 +645,7 @@
                     if (c.tvgName.length) entry[@"tvgName"]=c.tvgName;
                     if (c.logo.length) entry[@"logo"] = c.logo;
                     if (c.headers.count) entry[@"headers"] = c.headers;
-                    if(c.catchupSource.length){entry[@"catchupSource"]=c.catchupSource;entry[@"catchupMode"]=c.catchupMode?:@"default";entry[@"catchupDays"]=@(c.catchupDays);entry[@"tvgShift"]=@(c.tvgShift);}
+                    if(c.catchupSource.length){entry[@"catchupSource"]=c.catchupSource;entry[@"catchupMode"]=c.catchupMode?:@"default";entry[@"catchupDays"]=@(isfinite(c.catchupDays)?c.catchupDays:0);entry[@"tvgShift"]=@(isfinite(c.tvgShift)?c.tvgShift:0);}
                     urlIndexes[stable] = @(merged.count);
                     [merged addObject:entry];
                     added++;
@@ -658,7 +658,7 @@
                 [ProfileStore update:sourceKey values:@{@"status":@"无有效频道 · 已保留原清单"}];
                 [self refreshConfigurationPage];return NO;
             }
-            NSData *snapshot=[NSJSONSerialization dataWithJSONObject:owned options:0 error:NULL];
+            NSData *snapshot=[NSJSONSerialization isValidJSONObject:owned]?[NSJSONSerialization dataWithJSONObject:owned options:0 error:NULL]:nil;
             if(!snapshot.length||snapshot.length>4*1024*1024){NSString *message=@"频道快照超过 4 MiB 安全上限，已保留上次有效订阅";[ProfileStore update:sourceKey values:@{@"status":message}];[NSNotificationCenter.defaultCenter postNotificationName:ProfileStoreMetadataDidChangeNotification object:sourceKey];[RuntimeDiagnostics.shared recordEvent:@"subscription_refresh_failed" category:@"subscription" fields:@{@"source_type":@"playlist",@"failure_stage":@"snapshot_size_limit",@"snapshot_bytes":@(snapshot.length)}];[self refreshConfigurationPage];[self log:@"%@",message];return NO;}
             if(!managedService&&[ProfileStore isHTTP:sourceKey]){
                 NSArray *prior=[ProfileStore metadata:sourceKey][@"cachedChannels"];

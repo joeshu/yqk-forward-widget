@@ -1,5 +1,6 @@
 #import "MediaKeyRequest.h"
 #import "MediaPlaybackHeaders.h"
+#import "HostPublicDestination.h"
 @interface MediaKeyRequest ()
 @property(nonatomic,strong) NSURLSession *session;
 @property(nonatomic,strong) NSMutableData *data;
@@ -7,6 +8,7 @@
 @property(nonatomic,strong) NSError *failure;
 @property(nonatomic) NSUInteger redirects;
 @property(nonatomic) BOOL started;
+@property(nonatomic) BOOL cancelled;
 @end
 static BOOL MediaKeyURLIsValid(NSURL *url) {
     return url.host.length && !url.user.length && !url.password.length &&
@@ -30,19 +32,32 @@ static NSOperationQueue *MediaKeyRequestDelegateQueue(void) {
     self.started=YES;
     if(!MediaKeyURLIsValid(url)){if(completion)completion(nil,[NSError errorWithDomain:@"CCTVHostKey" code:3 userInfo:@{NSLocalizedDescriptionKey:@"密钥地址无效"}]);return;}
     self.completion=completion;self.data=[NSMutableData data];
-    NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;
-    config.timeoutIntervalForRequest=6;config.timeoutIntervalForResource=8;config.HTTPCookieStorage=nil;
-    self.session=[NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:MediaKeyRequestDelegateQueue()];
-    NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url];
     NSDictionary *sanitized=MediaPlaybackHeadersFromResult(@{@"headers":headers?:@{}});
-    request.allHTTPHeaderFields=sanitized;
-    request.HTTPShouldHandleCookies=NO;
-    request.cachePolicy=NSURLRequestReloadIgnoringLocalCacheData;
-    [[self.session dataTaskWithRequest:request] resume];
+    [MediaKeyRequestDelegateQueue() addOperationWithBlock:^{
+        if(self.cancelled){
+            void (^done)(NSData *,NSError *)=self.completion;self.completion=nil;
+            if(done)dispatch_async(dispatch_get_main_queue(),^{ done(nil,[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]); });
+            return;
+        }
+        if(!HostURLIsPublicDestinationInline(url)){
+            void (^done)(NSData *,NSError *)=self.completion;self.completion=nil;
+            if(done)dispatch_async(dispatch_get_main_queue(),^{ done(nil,[NSError errorWithDomain:@"CCTVHostKey" code:3 userInfo:@{NSLocalizedDescriptionKey:@"密钥地址被安全策略拒绝"}]); });
+            return;
+        }
+        NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;
+        config.timeoutIntervalForRequest=6;config.timeoutIntervalForResource=8;config.HTTPCookieStorage=nil;
+        self.session=[NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:MediaKeyRequestDelegateQueue()];
+        NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url];
+        request.allHTTPHeaderFields=sanitized;
+        request.HTTPShouldHandleCookies=NO;
+        request.cachePolicy=NSURLRequestReloadIgnoringLocalCacheData;
+        [[self.session dataTaskWithRequest:request] resume];
+    }];
 }
 - (void)cancel {
     // Do not nil self.completion here: URLSession still calls didCompleteWithError for the cancelled task, and that is the only path that delivers the cancellation error to the caller. Nil-ing it leaves the caller waiting past its deadline.
     [MediaKeyRequestDelegateQueue() addOperationWithBlock:^{
+        self.cancelled=YES;
         [self.session invalidateAndCancel];
         self.session=nil;
     }];
@@ -56,7 +71,7 @@ static NSOperationQueue *MediaKeyRequestDelegateQueue(void) {
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completion {
     NSURL *from=response.URL,*to=request.URL;
-    if(++self.redirects>5||!MediaKeyURLIsValid(to)||([from.scheme.lowercaseString isEqual:@"https"]&&![to.scheme.lowercaseString isEqual:@"https"])){self.failure=[NSError errorWithDomain:@"CCTVHostKey" code:3 userInfo:@{NSLocalizedDescriptionKey:@"密钥重定向被拒绝"}];completion(nil);return;}
+    if(++self.redirects>5||!MediaKeyURLIsValid(to)||!HostURLIsPublicDestinationInline(to)||([from.scheme.lowercaseString isEqual:@"https"]&&![to.scheme.lowercaseString isEqual:@"https"])){self.failure=[NSError errorWithDomain:@"CCTVHostKey" code:3 userInfo:@{NSLocalizedDescriptionKey:@"密钥重定向被拒绝"}];completion(nil);return;}
     NSMutableURLRequest *safe=[request mutableCopy];
     NSDictionary *headers=MediaPlaybackHeadersScopedToURL(request.allHTTPHeaderFields?:@{},from,to);
     // Clear fields explicitly: replacing allHTTPHeaderFields on a redirected

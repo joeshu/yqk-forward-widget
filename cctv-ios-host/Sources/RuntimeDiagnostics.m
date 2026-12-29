@@ -121,6 +121,8 @@ static void RuntimeDiagnosticsHandleUncaughtException(NSException *exception) {
 - (NSString * _Nullable)pathForSessionID:(nullable NSString *)sessionID;
 - (void)pruneOldSessions;
 - (void)recordEvent:(NSString *)event category:(NSString *)category fields:(nullable NSDictionary<NSString *, id> *)fields synchronously:(BOOL)synchronously;
+- (void)writeLineDataOnQueue:(NSData *)line synchronously:(BOOL)synchronously;
+- (void)writeRecordOnQueue:(NSDictionary *)record synchronously:(BOOL)synchronously;
 -  (void)trimLogToTail;
 @end
 
@@ -262,10 +264,8 @@ static NSString *RuntimeDiagnosticsISO8601String(NSDate *date) {
             changed = YES;
             sessionID = self.sessionID;
             logPath = self.logPath;
-            if (enabled) {
-                _diagnosticModeEnabled = YES;
-                [NSUserDefaults.standardUserDefaults setBool:YES forKey:RuntimeDiagnosticsPreferenceKey];
-            }
+            _diagnosticModeEnabled = enabled;
+            [NSUserDefaults.standardUserDefaults setBool:enabled forKey:RuntimeDiagnosticsPreferenceKey];
         }
     }
     if (!changed) { [toggleLock unlock]; return; }
@@ -273,26 +273,57 @@ static NSString *RuntimeDiagnosticsISO8601String(NSDate *date) {
         const char *fsPath = logPath.fileSystemRepresentation;
         if (fsPath) strlcpy(RuntimeDiagnosticsCrashLogPath, fsPath, sizeof(RuntimeDiagnosticsCrashLogPath));
     }
+    atomic_store(&RuntimeDiagnosticsCrashEnabled, enabled);
+    [toggleLock unlock];
     if (!enabled) {
-        [self recordEventSynchronously:@"diagnostics_disabled" category:@"diagnostics" fields:nil];
-        [self writeSessionMarker:@{@"open":@NO, @"session_id":sessionID ?: @"unknown", @"last_checkpoint":@"diagnostics_disabled", @"last_checkpoint_at":RuntimeDiagnosticsISO8601String(NSDate.date)}];
-        @synchronized (self) {
-            _diagnosticModeEnabled = NO;
-            [NSUserDefaults.standardUserDefaults setBool:NO forKey:RuntimeDiagnosticsPreferenceKey];
-        }
-        atomic_store(&RuntimeDiagnosticsCrashEnabled, false);
-        [toggleLock unlock];
+        NSString *now = RuntimeDiagnosticsISO8601String(NSDate.date);
+        NSDictionary *disabledRecord = @{
+            @"time": now,
+            @"session_id": sessionID ?: @"unknown",
+            @"event_id": NSUUID.UUID.UUIDString.lowercaseString,
+            @"category": @"diagnostics",
+            @"event": @"diagnostics_disabled"
+        };
+        NSDictionary *marker = @{@"open":@NO, @"session_id":sessionID ?: @"unknown", @"last_checkpoint":@"diagnostics_disabled", @"last_checkpoint_at":now};
+        dispatch_async(self.queue, ^{
+            [self writeRecordOnQueue:disabledRecord synchronously:YES];
+            [self writeSessionMarker:marker];
+        });
         return;
     }
-    atomic_store(&RuntimeDiagnosticsCrashEnabled, true);
-    [toggleLock unlock];
     NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"unknown";
     NSString *build = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"unknown";
     NSDictionary *fields = @{
         @"app_version":version, @"app_build":build, @"ios_version":UIDevice.currentDevice.systemVersion ?: @"unknown"
     };
-    [self recordEventSynchronously:@"diagnostics_enabled" category:@"diagnostics" fields:fields];
+    [self recordEvent:@"diagnostics_enabled" category:@"diagnostics" fields:fields];
     [self recordLifecycleCheckpoint:@"diagnostics_session_opened" fields:fields];
+}
+
+static id RuntimeDiagnosticsJSONSafeObject(id value, NSUInteger depth) {
+    if (!value || value == NSNull.null || depth > 8) return nil;
+    if ([value isKindOfClass:NSString.class]) return value;
+    if ([value isKindOfClass:NSNumber.class]) return isfinite([(NSNumber *)value doubleValue]) ? value : @0;
+    if ([value isKindOfClass:NSDate.class]) return RuntimeDiagnosticsISO8601String((NSDate *)value);
+    if ([value isKindOfClass:NSData.class]) return [NSString stringWithFormat:@"<data:%lu>", (unsigned long)[(NSData *)value length]];
+    if ([value isKindOfClass:NSArray.class]) {
+        NSMutableArray *out = [NSMutableArray array];
+        for (id item in (NSArray *)value) {
+            id safe = RuntimeDiagnosticsJSONSafeObject(item, depth + 1);
+            if (safe) [out addObject:safe];
+        }
+        return out;
+    }
+    if ([value isKindOfClass:NSDictionary.class]) {
+        NSMutableDictionary *out = [NSMutableDictionary dictionary];
+        for (id key in (NSDictionary *)value) {
+            if (![key isKindOfClass:NSString.class]) continue;
+            id safe = RuntimeDiagnosticsJSONSafeObject(((NSDictionary *)value)[key], depth + 1);
+            if (safe) out[key] = safe;
+        }
+        return out;
+    }
+    return [value description] ?: @"";
 }
 
 - (NSDictionary *)readSessionMarker {
@@ -303,7 +334,9 @@ static NSString *RuntimeDiagnosticsISO8601String(NSDate *date) {
 
 - (BOOL)writeSessionMarker:(NSDictionary *)marker {
     if (![marker isKindOfClass:NSDictionary.class]) return NO;
-    NSData *data = [NSJSONSerialization dataWithJSONObject:marker options:0 error:NULL];
+    id safeMarker = [NSJSONSerialization isValidJSONObject:marker] ? marker : RuntimeDiagnosticsJSONSafeObject(marker, 0);
+    if (![safeMarker isKindOfClass:NSDictionary.class] || ![NSJSONSerialization isValidJSONObject:safeMarker]) return NO;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:safeMarker options:0 error:NULL];
     if (!data.length) return NO;
     NSFileManager *fm = NSFileManager.defaultManager;
     [fm createDirectoryAtPath:self.sessionMarkerPath.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:NULL];
@@ -312,31 +345,39 @@ static NSString *RuntimeDiagnosticsISO8601String(NSDate *date) {
 
 - (void)beginAppSessionWithFields:(NSDictionary<NSString *,id> *)fields {
     if (!self.enabled) return;
-    NSDictionary *previous = [self readSessionMarker];
-    self.previousSessionTerminationState = !previous ? @"unknown" : ([previous[@"open"] boolValue] ? @"unclosed" : @"closed");
-    if ([previous[@"open"] boolValue]) {
-        self.previousUnclosedSessionID = [previous[@"session_id"] isKindOfClass:NSString.class] ? previous[@"session_id"] : @"";
-        NSMutableDictionary *recovery = [NSMutableDictionary dictionary];
-        for (NSString *key in @[@"session_id", @"started_at", @"last_checkpoint", @"last_checkpoint_at", @"last_checkpoint_context", @"app_version", @"app_build", @"ios_version", @"application_state", @"system_uptime_seconds", @"process_phys_footprint_bytes", @"process_phys_footprint_sample_checkpoint", @"active_playback_attempt_id", @"active_playback_service_id", @"active_playback_source_host", @"active_playback_outcome", @"last_playback_attempt_id", @"last_playback_outcome", @"last_playback_source_host", @"last_playback_failure_kind", @"last_playback_http_status", @"last_playback_line_index", @"last_playback_episode_index"])
-            if (previous[key]) recovery[key] = previous[key];
-        // Older builds mislabeled NSProcessInfo.systemUptime as process uptime.
-        if (!recovery[@"system_uptime_seconds"] && previous[@"process_uptime_seconds"])
-            recovery[@"system_uptime_seconds"] = previous[@"process_uptime_seconds"];
-        recovery[@"termination_reason"] = @"unknown";
-        recovery[@"interpretation"] = @"上次会话未记录到正常结束；可能是崩溃、系统回收、强制关闭或设备重启，不能仅据此判定原因";
-        [self recordEventSynchronously:@"previous_session_unclosed" category:@"lifecycle" fields:recovery];
-    }
-    NSString *now = RuntimeDiagnosticsISO8601String(NSDate.date);
-    NSMutableDictionary *marker = [NSMutableDictionary dictionaryWithDictionary:fields ?: @{}];
-    marker[@"open"] = @YES;
-    marker[@"session_id"] = self.sessionID ?: @"unknown";
-    marker[@"started_at"] = now;
-    marker[@"last_checkpoint"] = @"process_launch";
-    marker[@"last_checkpoint_at"] = now;
-    BOOL markerSaved = [self writeSessionMarker:marker];
-    NSMutableDictionary *startupFields = [NSMutableDictionary dictionaryWithDictionary:fields ?: @{}];
-    startupFields[@"session_marker_saved"] = @(markerSaved);
-    [self recordEventSynchronously:@"app_started" category:@"lifecycle" fields:startupFields];
+    NSDictionary *copiedFields = [fields isKindOfClass:NSDictionary.class] ? [fields copy] : @{};
+    dispatch_async(self.queue, ^{
+        if (!self.enabled) return;
+        NSDictionary *previous = [self readSessionMarker];
+        NSString *termState = !previous ? @"unknown" : ([previous[@"open"] boolValue] ? @"unclosed" : @"closed");
+        NSString *unclosedID = [previous[@"open"] boolValue] && [previous[@"session_id"] isKindOfClass:NSString.class] ? previous[@"session_id"] : @"";
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.previousSessionTerminationState = termState;
+            if (unclosedID.length) self.previousUnclosedSessionID = unclosedID;
+        });
+        if ([previous[@"open"] boolValue]) {
+            NSMutableDictionary *recovery = [NSMutableDictionary dictionary];
+            for (NSString *key in @[@"session_id", @"started_at", @"last_checkpoint", @"last_checkpoint_at", @"last_checkpoint_context", @"app_version", @"app_build", @"ios_version", @"application_state", @"system_uptime_seconds", @"process_phys_footprint_bytes", @"process_phys_footprint_sample_checkpoint", @"active_playback_attempt_id", @"active_playback_service_id", @"active_playback_source_host", @"active_playback_outcome", @"last_playback_attempt_id", @"last_playback_outcome", @"last_playback_source_host", @"last_playback_failure_kind", @"last_playback_http_status", @"last_playback_line_index", @"last_playback_episode_index"])
+                if (previous[key]) recovery[key] = previous[key];
+            // Older builds mislabeled NSProcessInfo.systemUptime as process uptime.
+            if (!recovery[@"system_uptime_seconds"] && previous[@"process_uptime_seconds"])
+                recovery[@"system_uptime_seconds"] = previous[@"process_uptime_seconds"];
+            recovery[@"termination_reason"] = @"unknown";
+            recovery[@"interpretation"] = @"上次会话未记录到正常结束；可能是崩溃、系统回收、强制关闭或设备重启，不能仅据此判定原因";
+            [self recordEventSynchronously:@"previous_session_unclosed" category:@"lifecycle" fields:recovery];
+        }
+        NSString *now = RuntimeDiagnosticsISO8601String(NSDate.date);
+        NSMutableDictionary *marker = [NSMutableDictionary dictionaryWithDictionary:copiedFields];
+        marker[@"open"] = @YES;
+        marker[@"session_id"] = self.sessionID ?: @"unknown";
+        marker[@"started_at"] = now;
+        marker[@"last_checkpoint"] = @"process_launch";
+        marker[@"last_checkpoint_at"] = now;
+        BOOL markerSaved = [self writeSessionMarker:marker];
+        NSMutableDictionary *startupFields = [NSMutableDictionary dictionaryWithDictionary:copiedFields];
+        startupFields[@"session_marker_saved"] = @(markerSaved);
+        [self recordEventSynchronously:@"app_started" category:@"lifecycle" fields:startupFields];
+    });
 }
 
 - (void)didReceiveMetricPayloads:(NSArray<MXMetricPayload *> *)payloads {
@@ -473,8 +514,6 @@ static NSString *RuntimeDiagnosticsISO8601String(NSDate *date) {
 
 - (void)recordLifecycleCheckpoint:(NSString *)checkpoint fields:(NSDictionary<NSString *,id> *)fields {
     if (!checkpoint.length || !self.enabled) return;
-    NSDictionary *previous = [self readSessionMarker];
-    NSMutableDictionary *marker = [NSMutableDictionary dictionaryWithDictionary:previous ?: @{}];
     NSMutableDictionary *checkpointFields = [fields mutableCopy] ?: [NSMutableDictionary dictionary];
     task_vm_info_data_t memoryInfo = {0};
     mach_msg_type_number_t memoryInfoCount = TASK_VM_INFO_COUNT;
@@ -482,45 +521,61 @@ static NSString *RuntimeDiagnosticsISO8601String(NSDate *date) {
         checkpointFields[@"process_phys_footprint_bytes"] = @(memoryInfo.phys_footprint);
         checkpointFields[@"process_phys_footprint_sample_checkpoint"] = checkpoint;
     }
-    marker[@"open"] = @YES;
-    marker[@"session_id"] = self.sessionID ?: @"unknown";
-    marker[@"last_checkpoint"] = checkpoint;
-    marker[@"last_checkpoint_at"] = RuntimeDiagnosticsISO8601String(NSDate.date);
-    NSSet<NSString *> *contextKeys = [NSSet setWithArray:@[@"service_id", @"source_generation", @"render_serial", @"item_count", @"category_count", @"home_mode", @"module_view_count", @"item_index", @"episode_index", @"page", @"provider_count", @"request_id"]];
-    NSMutableDictionary *checkpointContext = [NSMutableDictionary dictionary];
-    for (NSString *key in contextKeys) {
-        id value = checkpointFields[key];
-        if ([value isKindOfClass:NSNumber.class] || ([key isEqualToString:@"service_id"] && [value isKindOfClass:NSString.class] && [(NSString *)value length] <= 80)) checkpointContext[key] = value;
-    }
-    if (checkpointContext.count) marker[@"last_checkpoint_context"] = checkpointContext;
-    else [marker removeObjectForKey:@"last_checkpoint_context"];
-    if (checkpointFields.count) {
-        for (NSString *key in @[@"app_version", @"app_build", @"ios_version", @"application_state", @"system_uptime_seconds", @"process_phys_footprint_bytes", @"process_phys_footprint_sample_checkpoint", @"active_playback_attempt_id", @"active_playback_service_id", @"active_playback_source_host", @"active_playback_outcome", @"last_playback_attempt_id", @"last_playback_outcome", @"last_playback_source_host", @"last_playback_failure_kind", @"last_playback_http_status", @"last_playback_line_index", @"last_playback_episode_index"])
-            if (checkpointFields[key]) marker[key] = checkpointFields[key];
-    }
-    if (!checkpointFields[@"process_phys_footprint_bytes"]) {
-        [marker removeObjectForKey:@"process_phys_footprint_bytes"];
-        [marker removeObjectForKey:@"process_phys_footprint_sample_checkpoint"];
-    }
-    BOOL markerSaved = [self writeSessionMarker:marker];
-    NSMutableDictionary *eventFields = [checkpointFields mutableCopy];
-    eventFields[@"session_marker_saved"] = @(markerSaved);
-    [self recordEventSynchronously:checkpoint category:@"lifecycle" fields:eventFields];
+    NSString *checkpointCopy = [checkpoint copy];
+    NSString *timestamp = RuntimeDiagnosticsISO8601String(NSDate.date);
+    dispatch_async(self.queue, ^{
+        if (!self.enabled) return;
+        NSDictionary *previous = [self readSessionMarker];
+        NSMutableDictionary *marker = [NSMutableDictionary dictionaryWithDictionary:previous ?: @{}];
+        marker[@"open"] = @YES;
+        marker[@"session_id"] = self.sessionID ?: @"unknown";
+        marker[@"last_checkpoint"] = checkpointCopy;
+        marker[@"last_checkpoint_at"] = timestamp;
+        NSSet<NSString *> *contextKeys = [NSSet setWithArray:@[@"service_id", @"source_generation", @"render_serial", @"item_count", @"category_count", @"home_mode", @"module_view_count", @"item_index", @"episode_index", @"page", @"provider_count", @"request_id"]];
+        NSMutableDictionary *checkpointContext = [NSMutableDictionary dictionary];
+        for (NSString *key in contextKeys) {
+            id value = checkpointFields[key];
+            if ([value isKindOfClass:NSNumber.class] || ([key isEqualToString:@"service_id"] && [value isKindOfClass:NSString.class] && [(NSString *)value length] <= 80)) checkpointContext[key] = value;
+        }
+        if (checkpointContext.count) marker[@"last_checkpoint_context"] = checkpointContext;
+        else [marker removeObjectForKey:@"last_checkpoint_context"];
+        if (checkpointFields.count) {
+            for (NSString *key in @[@"app_version", @"app_build", @"ios_version", @"application_state", @"system_uptime_seconds", @"process_phys_footprint_bytes", @"process_phys_footprint_sample_checkpoint", @"active_playback_attempt_id", @"active_playback_service_id", @"active_playback_source_host", @"active_playback_outcome", @"last_playback_attempt_id", @"last_playback_outcome", @"last_playback_source_host", @"last_playback_failure_kind", @"last_playback_http_status", @"last_playback_line_index", @"last_playback_episode_index"])
+                if (checkpointFields[key]) marker[key] = checkpointFields[key];
+        }
+        if (!checkpointFields[@"process_phys_footprint_bytes"]) {
+            [marker removeObjectForKey:@"process_phys_footprint_bytes"];
+            [marker removeObjectForKey:@"process_phys_footprint_sample_checkpoint"];
+        }
+        BOOL markerSaved = [self writeSessionMarker:marker];
+        NSMutableDictionary *eventFields = [checkpointFields mutableCopy];
+        eventFields[@"session_marker_saved"] = @(markerSaved);
+        [self recordEvent:checkpointCopy category:@"lifecycle" fields:eventFields];
+    });
 }
 
 - (void)endAppSession {
     if (!self.enabled) return;
-    [self recordLifecycleCheckpoint:@"app_will_terminate" fields:nil];
-    NSDictionary *previous = [self readSessionMarker];
-    NSMutableDictionary *marker = [NSMutableDictionary dictionaryWithDictionary:previous ?: @{}];
-    marker[@"open"] = @NO;
-    marker[@"last_checkpoint"] = @"app_will_terminate";
-    marker[@"last_checkpoint_at"] = RuntimeDiagnosticsISO8601String(NSDate.date);
-    BOOL closed = [self writeSessionMarker:marker];
-    [self recordEventSynchronously:@"app_session_closed" category:@"lifecycle" fields:@{
-        @"session_marker_closed":@(closed),
-        @"last_checkpoint":@"app_will_terminate"
-    }];
+    dispatch_block_t closeBlock = ^{
+        if (!self.enabled) return;
+        NSString *now = RuntimeDiagnosticsISO8601String(NSDate.date);
+        [self recordEventSynchronously:@"app_will_terminate" category:@"lifecycle" fields:nil];
+        NSDictionary *previous = [self readSessionMarker];
+        NSMutableDictionary *marker = [NSMutableDictionary dictionaryWithDictionary:previous ?: @{}];
+        marker[@"open"] = @NO;
+        marker[@"last_checkpoint"] = @"app_will_terminate";
+        marker[@"last_checkpoint_at"] = now;
+        BOOL closed = [self writeSessionMarker:marker];
+        [self recordEventSynchronously:@"app_session_closed" category:@"lifecycle" fields:@{
+            @"session_marker_closed":@(closed),
+            @"last_checkpoint":@"app_will_terminate"
+        }];
+    };
+    if (dispatch_get_specific(RuntimeDiagnosticsQueueKey) == (__bridge void *)self) {
+        closeBlock();
+    } else {
+        dispatch_sync(self.queue, closeBlock);
+    }
 }
 
 - (void)recordEvent:(NSString *)event category:(NSString *)category fields:(NSDictionary<NSString *,id> *)fields {
@@ -529,6 +584,36 @@ static NSString *RuntimeDiagnosticsISO8601String(NSDate *date) {
 
 - (void)recordEventSynchronously:(NSString *)event category:(NSString *)category fields:(NSDictionary<NSString *,id> *)fields {
     [self recordEvent:event category:category fields:fields synchronously:YES];
+}
+
+- (void)writeLineDataOnQueue:(NSData *)line synchronously:(BOOL)synchronously {
+    if (!line.length || line.length > 8192) return;
+    @autoreleasepool {
+        NSFileManager *fm = NSFileManager.defaultManager;
+        [fm createDirectoryAtPath:self.logPath.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:NULL];
+        BOOL newSessionFile = ![fm fileExistsAtPath:self.logPath];
+        if (newSessionFile) [fm createFileAtPath:self.logPath contents:nil attributes:nil];
+        unsigned long long size = [[fm attributesOfItemAtPath:self.logPath error:NULL] fileSize];
+        if (size + line.length > RuntimeDiagnosticsMaximumBytes) [self trimLogToTail];
+        NSFileHandle *file = [NSFileHandle fileHandleForWritingAtPath:self.logPath];
+        // NSError 版文件句柄 API（iOS 13.4+）在磁盘满 / 句柄失效时返回 NO 而非抛异常。
+        BOOL written = YES;
+        if (file) written = [file seekToEndReturningOffset:NULL error:NULL] && [file writeData:line error:NULL];
+        if (written && synchronously) [file synchronizeAndReturnError:NULL];
+        [file closeAndReturnError:NULL];
+        if (written && newSessionFile) [self pruneOldSessions];
+    }
+}
+
+- (void)writeRecordOnQueue:(NSDictionary *)record synchronously:(BOOL)synchronously {
+    if (![record isKindOfClass:NSDictionary.class]) return;
+    id safeRecord = [NSJSONSerialization isValidJSONObject:record] ? record : RuntimeDiagnosticsJSONSafeObject(record, 0);
+    if (![safeRecord isKindOfClass:NSDictionary.class] || ![NSJSONSerialization isValidJSONObject:safeRecord]) return;
+    NSData *json = [NSJSONSerialization dataWithJSONObject:safeRecord options:0 error:NULL];
+    if (!json.length) return;
+    NSMutableData *line = [json mutableCopy];
+    [line appendBytes:"\n" length:1];
+    [self writeLineDataOnQueue:line synchronously:synchronously];
 }
 
 - (void)recordEvent:(NSString *)event category:(NSString *)category fields:(NSDictionary<NSString *,id> *)fields synchronously:(BOOL)synchronously {
@@ -543,28 +628,14 @@ static NSString *RuntimeDiagnosticsISO8601String(NSDate *date) {
     if ([fields isKindOfClass:NSDictionary.class] && fields.count) {
         record[@"fields"] = [self safeValue:fields key:@"fields" depth:0] ?: @{};
     }
-    NSData *json = [NSJSONSerialization dataWithJSONObject:record options:NSJSONWritingFragmentsAllowed error:NULL];
+    id safeRecord = [NSJSONSerialization isValidJSONObject:record] ? record : RuntimeDiagnosticsJSONSafeObject(record, 0);
+    if (![safeRecord isKindOfClass:NSDictionary.class] || ![NSJSONSerialization isValidJSONObject:safeRecord]) return;
+    NSData *json = [NSJSONSerialization dataWithJSONObject:safeRecord options:0 error:NULL];
     if (!json.length) return;
     NSMutableData *line = [json mutableCopy];
     [line appendBytes:"\n" length:1];
     if (line.length > 8192) return;
-    dispatch_block_t write = ^{
-        @autoreleasepool {
-            NSFileManager *fm = NSFileManager.defaultManager;
-            [fm createDirectoryAtPath:self.logPath.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:NULL];
-            BOOL newSessionFile = ![fm fileExistsAtPath:self.logPath];
-            if (newSessionFile) [fm createFileAtPath:self.logPath contents:nil attributes:nil];
-            unsigned long long size = [[fm attributesOfItemAtPath:self.logPath error:NULL] fileSize];
-            if (size + line.length > RuntimeDiagnosticsMaximumBytes) [self trimLogToTail];
-            NSFileHandle *file = [NSFileHandle fileHandleForWritingAtPath:self.logPath];
-            // NSError 版文件句柄 API（iOS 13.4+）在磁盘满 / 句柄失效时返回 NO 而非抛异常。
-            BOOL written = YES;
-            if (file) written = [file seekToEndReturningOffset:NULL error:NULL] && [file writeData:line error:NULL];
-            if (written && synchronously) [file synchronizeAndReturnError:NULL];
-            [file closeAndReturnError:NULL];
-            if (written && newSessionFile) [self pruneOldSessions];
-        }
-    };
+    dispatch_block_t write = ^{ [self writeLineDataOnQueue:line synchronously:synchronously]; };
     if (!synchronously) dispatch_async(self.queue, write);
     else if (dispatch_get_specific(RuntimeDiagnosticsQueueKey) == (__bridge void *)self) write();
     else dispatch_sync(self.queue, write);

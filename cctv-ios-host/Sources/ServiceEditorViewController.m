@@ -623,7 +623,11 @@ static NSCache<NSString *,NSString *> *ServicePreviousCode(void) {
         [self presentViewController:a animated:YES completion:nil];
         return;
     }
-    NSData *pretty = [NSJSONSerialization dataWithJSONObject:obj options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys error:NULL];
+    NSJSONWritingOptions writeOpts = NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys;
+    if (@available(iOS 13.0, *)) writeOpts |= NSJSONWritingFragmentsAllowed;
+    NSData *pretty = ([NSJSONSerialization isValidJSONObject:obj] || (@available(iOS 13.0, *) && ([obj isKindOfClass:NSString.class] || [obj isKindOfClass:NSNumber.class] || obj == NSNull.null)))
+        ? [NSJSONSerialization dataWithJSONObject:obj options:writeOpts error:NULL]
+        : nil;
     if (pretty.length && !self.readOnly) {
         _editor.text = [[NSString alloc] initWithData:pretty encoding:NSUTF8StringEncoding];
         [self updateCodeStatusBar];

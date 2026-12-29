@@ -320,14 +320,14 @@
 }
 - (void)scheduleAsyncMetadataForCell:(UITableViewCell *)cell url:(NSURL *)url tableView:(UITableView *)tableView isAudio:(BOOL)isAudio {
     if(!url||!self.metadataQueue)return;
+    NSCache<NSString *, NSDictionary *> *metadataCache=self.metadataCache;
+    NSString *cacheKey=[self metadataCacheKeyForURL:url];
     __weak typeof(self) weakSelf=self;
     __weak UITableView *weakTable=tableView;
     __weak UITableViewCell *weakCell=cell;
     dispatch_async(self.metadataQueue,^{
-        LocalMediaViewController *owner=weakSelf;if(!owner)return;
         BOOL scoped=[url startAccessingSecurityScopedResource];
-        NSString *cacheKey=[owner metadataCacheKeyForURL:url];
-        NSDictionary *cached=[owner.metadataCache objectForKey:cacheKey];
+        NSDictionary *cached=cacheKey.length?[metadataCache objectForKey:cacheKey]:nil;
         NSMutableDictionary *meta=cached?[cached mutableCopy]:[NSMutableDictionary dictionary];
         if(!cached){
             NSNumber *sz=nil;[url getResourceValue:&sz forKey:NSURLFileSizeKey error:nil];
@@ -349,7 +349,7 @@
                     if(img){meta[@"thumbnail"]=[UIImage imageWithCGImage:img];CGImageRelease(img);}
                 }
             }
-            [owner.metadataCache setObject:meta.copy forKey:cacheKey];
+            if(cacheKey.length)[metadataCache setObject:meta.copy forKey:cacheKey];
         }
         if(scoped)[url stopAccessingSecurityScopedResource];
         dispatch_async(dispatch_get_main_queue(),^{

@@ -549,6 +549,7 @@ class AndroidJARProgressiveSupportTests(unittest.TestCase):
         conn = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=4)
         try:
             target = f'http://127.0.0.1:{upstream.server_port}/stream.m3u8'
+            server.relay.allow_trusted_origin('http', '127.0.0.1', upstream.server_port)
             token = server.relay.register(target, {'Referer': 'https://www.4kvm.org/'}, diagnostic_id='r13-douyinvod')
             conn.request('GET', '/media/' + token)
             resp = conn.getresponse()

@@ -32,7 +32,10 @@
 }
 
 - (void)dealloc {
-    [self close];
+    if (_db) {
+        sqlite3_close(_db);
+        _db = NULL;
+    }
 }
 
 - (BOOL)execSQL:(const char *)sql {
@@ -45,49 +48,79 @@
 
 - (BOOL)openIfNeededLocked {
     if (self.db) return YES;
+    if (!self.databasePath.length) return NO;
     NSString *dir = self.databasePath.stringByDeletingLastPathComponent;
     if (dir.length) {
         [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
     }
-    sqlite3 *handle = NULL;
-    if (sqlite3_open_v2(self.databasePath.UTF8String, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL) != SQLITE_OK) {
-        if (handle) sqlite3_close(handle);
-        return NO;
-    }
-    self.db = handle;
-    sqlite3_busy_timeout(self.db, 2000);
-    [self execSQL:"PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;"];
-    if (![self execSQL:
-        "CREATE TABLE IF NOT EXISTS channels ("
-        "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
-        "  source_id TEXT NOT NULL,"
-        "  name TEXT NOT NULL,"
-        "  group_name TEXT NOT NULL DEFAULT '',"
-        "  url TEXT NOT NULL,"
-        "  logo TEXT NOT NULL DEFAULT '',"
-        "  tvg_id TEXT NOT NULL DEFAULT ''"
-        ");"
-        "CREATE INDEX IF NOT EXISTS idx_channels_source ON channels(source_id);"
-        "CREATE VIRTUAL TABLE IF NOT EXISTS channels_fts USING fts5("
-        "  name, group_name, source_id, content='channels', content_rowid='id'"
-        ");"
-        "CREATE TRIGGER IF NOT EXISTS channels_ai AFTER INSERT ON channels BEGIN "
-        "  INSERT INTO channels_fts(rowid, name, group_name, source_id) VALUES (new.id, new.name, new.group_name, new.source_id);"
-        "END;"
-        "CREATE TRIGGER IF NOT EXISTS channels_ad AFTER DELETE ON channels BEGIN "
-        "  INSERT INTO channels_fts(channels_fts, rowid, name, group_name, source_id) VALUES('delete', old.id, old.name, old.group_name, old.source_id);"
-        "END;"
-        "CREATE TABLE IF NOT EXISTS epg_programs ("
-        "  channel_key TEXT NOT NULL,"
-        "  title TEXT NOT NULL,"
-        "  start_ts REAL NOT NULL,"
-        "  end_ts REAL NOT NULL"
-        ");"
-        "CREATE INDEX IF NOT EXISTS idx_epg_channel_time ON epg_programs(channel_key, start_ts, end_ts);"
-    ]) {
-        sqlite3_close(self.db);
-        self.db = NULL;
-        return NO;
+    for (int attempt = 0; attempt < 2; attempt++) {
+        sqlite3 *handle = NULL;
+        int openRC = sqlite3_open_v2(self.databasePath.UTF8String, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL);
+        if (openRC != SQLITE_OK) {
+            BOOL closedCleanly = YES;
+            if (handle) {
+                int closeRC = sqlite3_close(handle);
+                if (closeRC != SQLITE_OK) {
+                    sqlite3_close_v2(handle);
+                    closedCleanly = NO;
+                }
+            }
+            if (closedCleanly && attempt == 0 && (openRC == SQLITE_CORRUPT || openRC == SQLITE_NOTADB)) {
+                [NSFileManager.defaultManager removeItemAtPath:self.databasePath error:nil];
+                [NSFileManager.defaultManager removeItemAtPath:[self.databasePath stringByAppendingString:@"-wal"] error:nil];
+                [NSFileManager.defaultManager removeItemAtPath:[self.databasePath stringByAppendingString:@"-shm"] error:nil];
+                continue;
+            }
+            return NO;
+        }
+        self.db = handle;
+        sqlite3_busy_timeout(self.db, 2000);
+        [self execSQL:"PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;"];
+        if (![self execSQL:
+            "CREATE TABLE IF NOT EXISTS channels ("
+            "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            "  source_id TEXT NOT NULL,"
+            "  name TEXT NOT NULL,"
+            "  group_name TEXT NOT NULL DEFAULT '',"
+            "  url TEXT NOT NULL,"
+            "  logo TEXT NOT NULL DEFAULT '',"
+            "  tvg_id TEXT NOT NULL DEFAULT ''"
+            ");"
+            "CREATE INDEX IF NOT EXISTS idx_channels_source ON channels(source_id);"
+            "CREATE VIRTUAL TABLE IF NOT EXISTS channels_fts USING fts5("
+            "  name, group_name, source_id, content='channels', content_rowid='id'"
+            ");"
+            "CREATE TRIGGER IF NOT EXISTS channels_ai AFTER INSERT ON channels BEGIN "
+            "  INSERT INTO channels_fts(rowid, name, group_name, source_id) VALUES (new.id, new.name, new.group_name, new.source_id);"
+            "END;"
+            "CREATE TRIGGER IF NOT EXISTS channels_ad AFTER DELETE ON channels BEGIN "
+            "  INSERT INTO channels_fts(channels_fts, rowid, name, group_name, source_id) VALUES('delete', old.id, old.name, old.group_name, old.source_id);"
+            "END;"
+            "CREATE TABLE IF NOT EXISTS epg_programs ("
+            "  channel_key TEXT NOT NULL,"
+            "  title TEXT NOT NULL,"
+            "  start_ts REAL NOT NULL,"
+            "  end_ts REAL NOT NULL"
+            ");"
+            "CREATE INDEX IF NOT EXISTS idx_epg_channel_time ON epg_programs(channel_key, start_ts, end_ts);"
+        ]) {
+            int errCode = sqlite3_errcode(self.db);
+            BOOL closedCleanly = YES;
+            int closeRC = sqlite3_close(self.db);
+            if (closeRC != SQLITE_OK) {
+                sqlite3_close_v2(self.db);
+                closedCleanly = NO;
+            }
+            self.db = NULL;
+            if (closedCleanly && attempt == 0 && (errCode == SQLITE_CORRUPT || errCode == SQLITE_NOTADB)) {
+                [NSFileManager.defaultManager removeItemAtPath:self.databasePath error:nil];
+                [NSFileManager.defaultManager removeItemAtPath:[self.databasePath stringByAppendingString:@"-wal"] error:nil];
+                [NSFileManager.defaultManager removeItemAtPath:[self.databasePath stringByAppendingString:@"-shm"] error:nil];
+                continue;
+            }
+            return NO;
+        }
+        break;
     }
     sqlite3_stmt *uv = NULL;
     int userVersion = 0;

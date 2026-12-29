@@ -335,4 +335,36 @@ static const void *kHostPlayerControllerPiPActiveKey = &kHostPlayerControllerPiP
     }];
 }
 
+static id sActivePiPOwner = nil;
+static dispatch_block_t sActivePiPTeardown = nil;
+
++ (void)retainActivePiPOwner:(id)owner teardownPrevious:(nullable dispatch_block_t)teardown {
+    if (!owner) return;
+    dispatch_block_t work = ^{
+        if (sActivePiPOwner && sActivePiPOwner != owner) {
+            id prevOwner = sActivePiPOwner;
+            dispatch_block_t prevTeardown = sActivePiPTeardown;
+            sActivePiPOwner = nil;
+            sActivePiPTeardown = nil;
+            if (prevTeardown) prevTeardown();
+            (void)prevOwner;
+        }
+        sActivePiPOwner = owner;
+        sActivePiPTeardown = [teardown copy];
+    };
+    if (NSThread.isMainThread) work();
+    else dispatch_async(dispatch_get_main_queue(), work);
+}
+
++ (void)releaseActivePiPOwner:(nullable id)owner {
+    dispatch_block_t work = ^{
+        if (!owner || sActivePiPOwner == owner) {
+            sActivePiPOwner = nil;
+            sActivePiPTeardown = nil;
+        }
+    };
+    if (NSThread.isMainThread) work();
+    else dispatch_async(dispatch_get_main_queue(), work);
+}
+
 @end

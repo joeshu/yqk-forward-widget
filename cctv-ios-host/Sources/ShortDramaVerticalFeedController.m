@@ -521,6 +521,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 - (void)applyRightRailExpanded:(BOOL)expanded animated:(BOOL)animated;
 @property (nonatomic, strong, nullable) AVPictureInPictureController *pipController;
 @property (nonatomic, assign) BOOL pictureInPictureActive;
+@property (nonatomic, assign) BOOL pictureInPictureExitPending;
+@property (nonatomic, weak, nullable) id<CCTVPlaybackEngine> pipOwnerMPVAdapter;
 @property (nonatomic, assign) BOOL backgroundAudioSuspendedVideo;
 @property (nonatomic, assign) BOOL pausedForBackground;
 - (void)attachPiPControllerToSlot:(nullable ShortDramaPlayerSlot *)slot;
@@ -544,7 +546,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 - (void)openDLNACastTapped;
 - (void)showFeedback:(NSString *)text;
 - (void)showPersistentFeedback:(NSString *)text;
-- (void)sessionSeekToTime:(NSTimeInterval)seconds;
+- (BOOL)sessionSeekToTime:(NSTimeInterval)seconds;
 - (void)teardownMPVOnSlot:(nullable ShortDramaPlayerSlot *)slot;
 - (nullable ShortDramaPlayerSlot *)slotForMPVAdapter:(id)adapter;
 - (void)attachMPVViewForSlot:(ShortDramaPlayerSlot *)slot toCell:(ShortDramaFeedCell *)cell;
@@ -875,6 +877,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleApplicationWillEnterForeground:) name:UIApplicationWillEnterForegroundNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(trimOffscreenSlotsForMemoryPressure) name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(trimOffscreenSlotsForMemoryPressure) name:HostMemoryBudgetDidTrimNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleEnginePictureInPictureDidStart:) name:HostEnginePictureInPictureDidStartNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleEnginePictureInPictureDidStop:) name:HostEnginePictureInPictureDidStopNotification object:nil];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -1308,6 +1312,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     [cell attachPlayerLayer:nil];
     UIView *pv = slot.mpvAdapter.playerView;
     if (!pv) return;
+    pv.translatesAutoresizingMaskIntoConstraints = YES;
     if (pv.superview != cell.videoHost) {
         pv.frame = cell.videoHost.bounds;
         pv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -1319,6 +1324,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    self.pictureInPictureExitPending = NO;
+    [HostPictureInPictureCoordinator releaseActivePiPOwner:self];
     if (!self.feedActive) return;
     // Resolve only after the initial page has its final presentation bounds.
     [self.view layoutIfNeeded];
@@ -1329,13 +1336,34 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
-    if (self.isBeingDismissed) {
-        [self teardownFeed];
-    } else {
-        ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
-        [self persistSlotProgress:current completed:NO];
+    ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
+    BOOL mpvPiPActive = current.mpvAdapter && [current.mpvAdapter respondsToSelector:@selector(isPictureInPictureActive)] && [current.mpvAdapter isPictureInPictureActive];
+    BOOL pipActive = self.pictureInPictureActive || self.pipController.isPictureInPictureActive || mpvPiPActive;
+    [self persistSlotProgress:current completed:NO];
+    if (!pipActive && !(self.isBeingDismissed || self.isMovingFromParentViewController || self.navigationController.isBeingDismissed)) {
         [current.player pause];
         [current.mpvAdapter pause];
+    }
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    if (!(self.isBeingDismissed || self.isMovingFromParentViewController || self.navigationController.isBeingDismissed)) return;
+    ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
+    BOOL mpvPiPActive = current.mpvAdapter && [current.mpvAdapter respondsToSelector:@selector(isPictureInPictureActive)] && [current.mpvAdapter isPictureInPictureActive];
+    BOOL pipActive = self.pictureInPictureActive || self.pipController.isPictureInPictureActive || mpvPiPActive;
+    if (pipActive) {
+        self.pictureInPictureExitPending = YES;
+        if (mpvPiPActive) self.pipOwnerMPVAdapter = current.mpvAdapter;
+        __weak typeof(self) weakSelf = self;
+        [HostPictureInPictureCoordinator retainActivePiPOwner:self teardownPrevious:^{
+            ShortDramaVerticalFeedController *owner = weakSelf;
+            if (!owner) return;
+            owner.pictureInPictureExitPending = NO;
+            [owner teardownFeed];
+        }];
+    } else {
+        [self teardownFeed];
     }
 }
 
@@ -1388,36 +1416,35 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     return YES;
 }
 
-- (void)sessionSkipByInterval:(NSTimeInterval)interval {
+- (BOOL)sessionSkipByInterval:(NSTimeInterval)interval {
     ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
-    if (!current) return;
+    if (!current) return NO;
     if (current.mpvAdapter) {
         NSTimeInterval pos = current.mpvAdapter.currentPosition;
         NSTimeInterval dur = current.mpvAdapter.duration;
         if (!isfinite(pos)) pos = 0;
         NSTimeInterval target = MAX(0, pos + interval);
         if (isfinite(dur) && dur > 0) target = MIN(dur, target);
-        [self sessionSeekToTime:target];
-        return;
+        return [self sessionSeekToTime:target];
     }
-    if (!current.player.currentItem) return;
+    if (!current.player.currentItem) return NO;
     NSTimeInterval pos = CMTimeGetSeconds(current.player.currentTime);
     NSTimeInterval dur = CMTimeGetSeconds(current.player.currentItem.duration);
     if (!isfinite(pos)) pos = 0;
     NSTimeInterval target = MAX(0, pos + interval);
     if (isfinite(dur) && dur > 0) target = MIN(dur, target);
-    [self sessionSeekToTime:target];
+    return [self sessionSeekToTime:target];
 }
 
-- (void)sessionSeekToTime:(NSTimeInterval)seconds {
+- (BOOL)sessionSeekToTime:(NSTimeInterval)seconds {
     ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
-    if (!current) return;
+    if (!current) return NO;
     if (current.mpvAdapter) {
         [current.mpvAdapter seekToTime:MAX(0, seconds) completion:nil];
         [self updateNowPlayingInfo];
-        return;
+        return YES;
     }
-    if (!current.player.currentItem) return;
+    if (!current.player.currentItem) return NO;
     __weak typeof(self) weakSelf = self;
     __weak ShortDramaPlayerSlot *weakSlot = current;
     [current.player seekToTime:CMTimeMakeWithSeconds(MAX(0, seconds), 600) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(__unused BOOL ok) {
@@ -1428,12 +1455,14 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
             [o updateNowPlayingInfo];
         });
     }];
+    return YES;
 }
 
-- (void)sessionSetRate:(double)rate {
-    double clamped = MAX(0.5, MIN(3.0, isfinite(rate) ? rate : 1.0));
+- (BOOL)sessionSetRate:(float)rate {
+    double clamped = MAX(0.5, MIN(3.0, isfinite(rate) ? (double)rate : 1.0));
     self.currentPlaybackRate = (float)clamped;
     ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
+    if (!current) return NO;
     if (current.mpvAdapter) {
         [current.mpvAdapter setRate:(float)clamped];
     } else if (current.player) {
@@ -1441,6 +1470,7 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
         if (current.player.rate > 0) current.player.rate = (float)clamped;
     }
     [self updateNowPlayingInfo];
+    return YES;
 }
 
 - (AVPlayer *)acquirePooledAVPlayer {
@@ -1565,12 +1595,22 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 #pragma mark - 画中画（A6）与后台播放 / Now Playing（B1 / B3 / B4）
 
 - (void)togglePictureInPicture {
+    ShortDramaPlayerSlot *slot = self.playerPool[@(self.activeIndex)];
+    if (slot.mpvAdapter) {
+        if ([slot.mpvAdapter respondsToSelector:@selector(isPictureInPictureActive)] && [slot.mpvAdapter isPictureInPictureActive]) {
+            [slot.mpvAdapter stopPictureInPicture];
+            return;
+        }
+        if ([slot.mpvAdapter respondsToSelector:@selector(isPictureInPictureSupported)] && [slot.mpvAdapter isPictureInPictureSupported]) {
+            [slot.mpvAdapter startPictureInPicture];
+            return;
+        }
+    }
     if (!AVPictureInPictureController.isPictureInPictureSupported) return;
     if (self.pipController && self.pipController.isPictureInPictureActive) {
         [self.pipController stopPictureInPicture];
         return;
     }
-    ShortDramaPlayerSlot *slot = self.playerPool[@(self.activeIndex)];
     if (!slot || !slot.playerLayer) return;
     [self attachPiPControllerToSlot:slot];
     [self.pipController startPictureInPicture];
@@ -1606,9 +1646,52 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
     (void)pictureInPictureController;
+    __strong typeof(self) keepAlive = self;
     self.pictureInPictureActive = NO;
+    self.pipOwnerMPVAdapter = nil;
     [self.pipButton setImage:[UIImage systemImageNamed:@"pip.enter"] forState:UIControlStateNormal];
     self.pipButton.accessibilityLabel = @"开启画中画";
+    if (self.pictureInPictureExitPending) {
+        self.pictureInPictureExitPending = NO;
+        [self teardownFeed];
+    }
+    [HostPictureInPictureCoordinator releaseActivePiPOwner:keepAlive];
+}
+
+- (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController failedToStartPictureInPictureWithError:(NSError *)error {
+    (void)pictureInPictureController;
+    (void)error;
+    __strong typeof(self) keepAlive = self;
+    self.pictureInPictureActive = NO;
+    self.pipOwnerMPVAdapter = nil;
+    [self.pipButton setImage:[UIImage systemImageNamed:@"pip.enter"] forState:UIControlStateNormal];
+    self.pipButton.accessibilityLabel = @"开启画中画";
+    if (self.pictureInPictureExitPending) {
+        self.pictureInPictureExitPending = NO;
+        [self teardownFeed];
+    }
+    [HostPictureInPictureCoordinator releaseActivePiPOwner:keepAlive];
+}
+
+- (void)handleEnginePictureInPictureDidStart:(NSNotification *)notification {
+    ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
+    id<CCTVPlaybackEngine> matchedEngine = nil;
+    if (current.mpvAdapter && (!notification.object || notification.object == current.mpvAdapter)) {
+        matchedEngine = current.mpvAdapter;
+    } else if (self.pipOwnerMPVAdapter && notification.object == self.pipOwnerMPVAdapter) {
+        matchedEngine = self.pipOwnerMPVAdapter;
+    }
+    if (!matchedEngine) return;
+    self.pipOwnerMPVAdapter = matchedEngine;
+    [self pictureInPictureControllerDidStartPictureInPicture:self.pipController];
+}
+
+- (void)handleEnginePictureInPictureDidStop:(NSNotification *)notification {
+    ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
+    BOOL matchesCurrent = (current.mpvAdapter && (!notification.object || notification.object == current.mpvAdapter));
+    BOOL matchesSaved = (self.pipOwnerMPVAdapter && notification.object == self.pipOwnerMPVAdapter);
+    if (!matchesCurrent && !matchesSaved) return;
+    [self pictureInPictureControllerDidStopPictureInPicture:self.pipController];
 }
 
 - (void)updateNowPlayingInfo {
@@ -1648,7 +1731,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
     if (!self.feedActive) return;
     ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
     [self persistSlotProgress:current completed:NO];
-    if (self.pictureInPictureActive || self.pipController.isPictureInPictureActive) {
+    BOOL mpvPiPActive = current.mpvAdapter && [current.mpvAdapter respondsToSelector:@selector(isPictureInPictureActive)] && [current.mpvAdapter isPictureInPictureActive];
+    if (self.pictureInPictureActive || self.pipController.isPictureInPictureActive || mpvPiPActive) {
         [[HostAudioSessionCoordinator shared] activateMoviePlaybackSessionForOwner:@"short_drama_pip" error:NULL];
         [self updateNowPlayingInfo];
         return;
@@ -1691,6 +1775,8 @@ typedef NS_ENUM(NSInteger, ShortDramaSlotState) {
 }
 
 - (void)teardownFeed {
+    [HostPictureInPictureCoordinator releaseActivePiPOwner:self];
+    self.pipOwnerMPVAdapter = nil;
     if (!self.feedActive) return;
     ShortDramaPlayerSlot *current = self.playerPool[@(self.activeIndex)];
     [self persistSlotProgress:current completed:NO];

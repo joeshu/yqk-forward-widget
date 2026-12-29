@@ -186,9 +186,16 @@ static NSMutableArray<NSData *> *LocalMediaLoadBookmarksStrict(NSURL *plistURL, 
             if(data.length){[bookmarks addObject:data];[mounted addObject:url];if(stdPath.length)[existingPaths addObject:stdPath];}
             else {[failures addObject:@{@"fileName":url.lastPathComponent?:@"media",@"error":err.localizedDescription?:@"无法创建外部引用书签"}];}
         }
-        [bookmarks writeToURL:plistURL atomically:YES];
-        [self refreshCachedBookmarks];
-        [self notifyChange];
+        BOOL saved=[bookmarks writeToURL:plistURL atomically:YES];
+        if(saved){
+            [self refreshCachedBookmarks];
+            [self notifyChange];
+        }else{
+            for(NSURL *url in mounted){
+                [failures addObject:@{@"fileName":url.lastPathComponent?:@"media",@"error":@"写入本地书签索引失败"}];
+            }
+            [mounted removeAllObjects];
+        }
         if(completion)dispatch_async(dispatch_get_main_queue(),^{completion(mounted.copy,failures.copy);});
     });
 }
@@ -213,8 +220,12 @@ static NSMutableArray<NSData *> *LocalMediaLoadBookmarksStrict(NSURL *plistURL, 
             if(resolved&&[resolved.URLByStandardizingPath.path isEqualToString:target.path]){removed=YES;continue;}
             [kept addObject:data];
         }
-        if(removed){[kept writeToURL:plistURL atomically:YES];[self refreshCachedBookmarks];[self notifyChange];}
-        if(completion)dispatch_async(dispatch_get_main_queue(),^{completion(removed);});
+        BOOL ok=NO;
+        if(removed){
+            ok=[kept writeToURL:plistURL atomically:YES];
+            if(ok){[self refreshCachedBookmarks];[self notifyChange];}
+        }
+        if(completion)dispatch_async(dispatch_get_main_queue(),^{completion(ok);});
     });
 }
 @end

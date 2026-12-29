@@ -268,7 +268,8 @@ class TestDeepP0Fixes(unittest.TestCase):
         self.assertIn('errorWithDomain:@"JSPluginRuntime" code:8', js)
 
         pyhost = read(SOURCES / "PyHost.m")
-        self.assertIn('hasPrefix:@"169.254."', pyhost)
+        self.assertIn('(a == 169 && b == 254)', pyhost)
+        self.assertIn('"follow_location"', pyhost)
         self.assertIn('hasPrefix:@"x-cctvhost-"', pyhost)
         self.assertIn("blockedFFmpegHeaders", pyhost)
 

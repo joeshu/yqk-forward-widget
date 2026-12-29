@@ -112,13 +112,21 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
                 last_err = err
         if raw_sock is None:
             raise last_err or OSError(f'unable to connect to {self.host}')
-        if self._tunnel_host:
-            self.sock = raw_sock
-            self._tunnel()
-            server_hostname = self._tunnel_host
-        else:
-            server_hostname = self.host
-        self.sock = self._context.wrap_socket(raw_sock, server_hostname=server_hostname)
+        try:
+            if self._tunnel_host:
+                self.sock = raw_sock
+                self._tunnel()
+                server_hostname = self._tunnel_host
+            else:
+                server_hostname = self.host
+            self.sock = self._context.wrap_socket(raw_sock, server_hostname=server_hostname)
+        except BaseException:
+            self.sock = None
+            try:
+                raw_sock.close()
+            except OSError:
+                pass
+            raise
 
 
 class PinnedHTTPHandler(urllib.request.HTTPHandler):
@@ -131,9 +139,38 @@ class PinnedHTTPSHandler(urllib.request.HTTPSHandler):
         return self.do_open(PinnedHTTPSConnection, req, context=self._context)
 
 
+class _PinnedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        orig_parts = urllib.parse.urlsplit(req.full_url)
+        new_parts = urllib.parse.urlsplit(newurl)
+        if new_parts.scheme.lower() not in ('http', 'https'):
+            raise urllib.error.HTTPError(newurl, code, 'Blocked non-HTTP redirect', headers, fp)
+        if orig_parts.scheme.lower() == 'https' and new_parts.scheme.lower() == 'http':
+            raise urllib.error.HTTPError(newurl, code, 'HTTPS to HTTP redirect downgrade blocked', headers, fp)
+        new_host = new_parts.hostname or ''
+        try:
+            resolve_public_ips(new_host, new_parts.port or (443 if new_parts.scheme.lower() == 'https' else 80))
+        except ValueError as exc:
+            raise urllib.error.HTTPError(newurl, code, str(exc) or 'Redirect to private or loopback host blocked', headers, fp) from exc
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None and (orig_parts.scheme.lower(), orig_parts.netloc.lower()) != (new_parts.scheme.lower(), new_parts.netloc.lower()):
+            for hdr in list(redirected.headers.keys()):
+                if hdr.lower() in ('authorization', 'cookie', 'proxy-authorization'):
+                    redirected.remove_header(hdr)
+            for hdr in list(redirected.unredirected_hdrs.keys()):
+                if hdr.lower() in ('authorization', 'cookie', 'proxy-authorization'):
+                    redirected.unredirected_hdrs.pop(hdr, None)
+        return redirected
+
+
 def build_pinned_opener(*extra_handlers, context=None):
-    return urllib.request.build_opener(
-        *extra_handlers,
-        PinnedHTTPHandler(),
-        PinnedHTTPSHandler(context=context),
-    )
+    has_redirect = any(isinstance(h, urllib.request.HTTPRedirectHandler) for h in extra_handlers)
+    handlers = list(extra_handlers)
+    if not has_redirect:
+        handlers.append(_PinnedRedirectHandler())
+    handlers.extend([PinnedHTTPHandler(), PinnedHTTPSHandler(context=context)])
+    opener = urllib.request.build_opener(*handlers)
+    for blocked_scheme in ('file', 'ftp'):
+        opener.handle_open.pop(blocked_scheme, None)
+    opener.handlers = [h for h in opener.handlers if not isinstance(h, (urllib.request.FileHandler, urllib.request.FTPHandler))]
+    return opener

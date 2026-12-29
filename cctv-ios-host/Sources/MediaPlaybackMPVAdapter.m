@@ -403,16 +403,16 @@ enum {
 @property (nonatomic) int pipPoolWidth;
 @property (nonatomic) int pipPoolHeight;
 @property (nonatomic) BOOL pipUsingSoftwareRenderContext;
-@property (nonatomic) BOOL pipFirstFramePending;
+@property (atomic) BOOL pipFirstFramePending;
 @property (nonatomic) BOOL pipStartRequested;
 @property (nonatomic) BOOL pipStarting;
-@property (nonatomic) BOOL pipFirstFrameEnqueued;
+@property (atomic) BOOL pipFirstFrameEnqueued;
 @property (nonatomic) NSUInteger pipStartGeneration;
 @property (atomic) BOOL pipBackgroundPowerSaving;
 @property (nonatomic) NSUInteger pipFrameTickCount;
 @property (nonatomic, copy, nullable) NSString *savedVidBeforePiP;
 @property (nonatomic) MediaPlaybackCicadaAdapterState state;
-@property (nonatomic) NSTimeInterval currentPosition;
+@property (atomic) NSTimeInterval currentPosition;
 @property (nonatomic) NSTimeInterval duration;
 @property (nonatomic) NSTimeInterval bufferedPosition;
 @property (nonatomic) BOOL loading;
@@ -437,6 +437,7 @@ enum {
 @property (nonatomic) BOOL pausedByUser;
 @property (nonatomic) BOOL seekEventObserved;
 @property (nonatomic) BOOL videoDisabledForBackground;
+@property (nonatomic) BOOL videoOutputNullForBackground;
 @property (nonatomic, copy, nullable) NSString *savedVidBeforeBackground;
 @property (nonatomic) NSTimeInterval firstFrameRemaining;
 @property (nonatomic) CFTimeInterval firstFrameBudgetStarted;
@@ -641,7 +642,6 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         dispatch_queue_set_specific(_commandQueue, kMediaPlaybackMPVCommandQueueKey,
                                     (void *)kMediaPlaybackMPVCommandQueueKey, NULL);
         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
-        [nc addObserver:self selector:@selector(handleApplicationDidEnterBackground:) name:UIApplicationWillResignActiveNotification object:nil];
         [nc addObserver:self selector:@selector(handleApplicationDidEnterBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
         [nc addObserver:self selector:@selector(handleApplicationDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
         [nc addObserver:self selector:@selector(handleMemoryBudgetTrim:) name:HostMemoryBudgetDidTrimNotification object:nil];
@@ -731,8 +731,10 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
 - (void)handleApplicationDidBecomeActive:(NSNotification *)note {
     (void)note;
     self.pipBackgroundPowerSaving = NO;
-    if (self.destroyed || !self.videoDisabledForBackground) return;
+    BOOL needsMetalRestore = self.videoOutputNullForBackground;
+    if (self.destroyed || (!self.videoDisabledForBackground && !needsMetalRestore)) return;
     self.videoDisabledForBackground = NO;
+    self.videoOutputNullForBackground = NO;
     if (!host_mpv_lifecycle_command_allowed(_lifecycle)) return;
     __weak typeof(self) weakSelf = self;
     [self runOnCommandQueue:^{
@@ -743,9 +745,24 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         NSString *restoreVid=strongSelf.savedVidBeforeBackground?:@"auto";
         strongSelf.savedVidBeforeBackground=nil;
         if (ctx) {
+            if (needsMetalRestore) {
+                if (strongSelf.metalLayer) {
+                    int64_t wid = (int64_t)(uintptr_t)(__bridge void *)strongSelf.metalLayer;
+                    [strongSelf mpvSetProperty:ctx name:"wid" format:MPV_FORMAT_INT64 value:&wid operation:@"foregroundRestoreWID"];
+                }
+                [strongSelf mpvSetPropertyString:ctx name:"vo" value:"gpu-next" operation:@"foregroundRestoreVO"];
+            }
             [strongSelf mpvSetPropertyString:ctx name:"vid" value:restoreVid.UTF8String operation:@"foregroundRestore"];
         }
         [strongSelf.mpvLock unlock];
+        if (needsMetalRestore) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                MediaPlaybackMPVAdapter *owner = weakSelf;
+                if (!owner || owner.destroyed) return;
+                [owner.metalView syncMetalDrawableMetrics];
+                [owner syncRenderSurfaceGeometry];
+            });
+        }
     }];
     if(self.wantStartAfterPrepare&&self.state!=MediaPlaybackCicadaAdapterStateCompleted&&self.state!=MediaPlaybackCicadaAdapterStateFailed)[self start];
 }
@@ -753,6 +770,18 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [self destroy];
+    if (!NSThread.isMainThread) {
+        UIView *mv = _metalView;
+        _metalView = nil;
+        AVSampleBufferDisplayLayer *dl = _pipDisplayLayer;
+        _pipDisplayLayer = nil;
+        if (mv || dl) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                (void)mv;
+                (void)dl;
+            });
+        }
+    }
     // Drop the adapter's own lifecycle reference; a teardown block that
     // is still waiting holds its own reference and frees the object.
     if (_lifecycle) host_mpv_lifecycle_release(_lifecycle);
@@ -980,6 +1009,14 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     // loadfile 改 command_async：命令队列永不因网络 open 而堵住，
     // 加载失败由 MPV_EVENT_END_FILE（ERROR）上报（原同步 loadErr
     // 路径只剩句柄本身被拒的极少数情况）。
+    __block BOOL inBackground = NO;
+    if (NSThread.isMainThread) {
+        inBackground = (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground);
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            inBackground = (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground);
+        });
+    }
     __weak typeof(self) weakSelf = self;
     dispatch_async(self.commandQueue, ^{
         MediaPlaybackMPVAdapter *strongSelf = weakSelf;
@@ -989,7 +1026,7 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         // 此时绝不创建句柄，静默返回；不要调 abandon_prepare（teardown
         // 已归 destroy 所有）。
         if (host_mpv_lifecycle_state(strongSelf->_lifecycle) != HOST_MPV_LC_PREPARED) return;
-        [strongSelf prepareHandleWithSymbols:syms enableHardwareDecoder:enableHardwareDecoder];
+        [strongSelf prepareHandleWithSymbols:syms enableHardwareDecoder:enableHardwareDecoder inBackground:inBackground];
     });
 }
 
@@ -997,7 +1034,7 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
 // 发布句柄之前再查一次 lifecycle：destroy 若在 init 期间认领了
 // teardown，刚建好的 ctx 由本块自行 terminate_destroy（destroy 那
 // 边认领时句柄还是 NULL，不会再释放它）。
-- (void)prepareHandleWithSymbols:(const CCTVMPVSymbolTable *)syms enableHardwareDecoder:(BOOL)enableHardwareDecoder {
+- (void)prepareHandleWithSymbols:(const CCTVMPVSymbolTable *)syms enableHardwareDecoder:(BOOL)enableHardwareDecoder inBackground:(BOOL)inBackground {
     mpv_handle *ctx = syms->create();
     if (!ctx) {
         host_mpv_lifecycle_abandon_prepare(_lifecycle);
@@ -1012,6 +1049,10 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     [self mpvSetOptionString:ctx name:"vo" value:"gpu-next"];
     [self mpvSetOptionString:ctx name:"gpu-api" value:"vulkan"];
     [self mpvSetOptionString:ctx name:"gpu-context" value:"moltenvk"];
+    if (inBackground) {
+        [self mpvSetOptionString:ctx name:"vid" value:"no"];
+        self.videoDisabledForBackground = YES;
+    }
     [self mpvSetOptionString:ctx name:"ao" value:"avfoundation"];
     [self mpvSetOptionString:ctx name:"hwdec" value:(enableHardwareDecoder ? "videotoolbox" : "no")];
     [self mpvSetOptionString:ctx name:"hwdec-codecs" value:"all"];
@@ -1377,25 +1418,49 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         host_mpv_lifecycle_release(lc);
         return;
     }
-    self.destroyed = YES;
     self.delegate = nil;
     [NSNotificationCenter.defaultCenter removeObserver:self];
-    // T20：轨道缓存随 teardown 失效（availableTracks 本就以 lifecycle
-    // 门禁，destroy 后返回 @[]；清缓存不让旧轨道名残留）。
-    [self teardownPictureInPictureResourcesRestoringMetal:NO];
+    self.destroyed = YES;
     [self.mpvLock lock];
     self.cachedTracks = nil;
     mpv_handle *ctx = self.mpvHandle;
     const CCTVMPVSymbolTable *syms = self.syms;
+    mpv_render_context *renderCtx = self.pipRenderContext;
+    self.pipRenderContext = NULL;
+    self.pipUsingSoftwareRenderContext = NO;
+    self.pipStartRequested = NO;
+    self.pipStarting = NO;
+    self.pipFirstFramePending = NO;
+    self.pipFirstFrameEnqueued = NO;
+    self.pipStartGeneration++;
+    dispatch_source_t pipTimer = self.pipFrameTimer;
+    self.pipFrameTimer = nil;
+    self.savedHwdecBeforePiP = nil;
+    self.savedVidBeforePiP = nil;
+    CVPixelBufferPoolRef pixelPool = self.pipPixelBufferPool;
+    self.pipPixelBufferPool = NULL;
+    self.pipPoolWidth = 0;
+    self.pipPoolHeight = 0;
+    AVSampleBufferDisplayLayer *pipLayer = self.pipDisplayLayer;
+    self.pipDisplayLayer = nil;
+    AVPictureInPictureController *pipCtrl = self.pipController;
+    self.pipController = nil;
     self.handlePublished = NO;
     self.mpvHandle = NULL;
     self.eventThread = nil;
     UIView *retainedMetalView = self.metalView;
     [self.mpvLock unlock];
 
+    if (pipTimer) dispatch_source_cancel(pipTimer);
+    dispatch_queue_t pipRenderQueue = self.pipRenderQueue;
+
     if (NSThread.isMainThread) {
         [self cancelFirstFrameWatchdog];
         [self finishPendingSeek:NO];
+        if (pipCtrl.isPictureInPictureActive) [pipCtrl stopPictureInPicture];
+        pipCtrl.delegate = nil;
+        [pipLayer flushAndRemoveImage];
+        [pipLayer removeFromSuperlayer];
     } else {
         NSTimer *watchdog = self.firstFrameWatchdog;
         self.firstFrameWatchdog = nil;
@@ -1407,6 +1472,10 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
             [watchdog invalidate];
             [seekTimer invalidate];
             if (cb) cb(NO);
+            if (pipCtrl.isPictureInPictureActive) [pipCtrl stopPictureInPicture];
+            pipCtrl.delegate = nil;
+            [pipLayer flushAndRemoveImage];
+            [pipLayer removeFromSuperlayer];
         });
     }
 
@@ -1421,6 +1490,19 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
         // alive until MoltenVK has finished destroying the swapchain.
         dispatch_queue_t destroyQueue = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
         void (^finishDestroy)(void) = ^{
+            if (pipRenderQueue && dispatch_get_specific(kMediaPlaybackMPVPiPRenderQueueKey) == NULL) {
+                dispatch_sync(pipRenderQueue, ^{});
+            }
+            if (pixelPool) {
+                CVPixelBufferPoolRelease(pixelPool);
+            }
+            if (renderCtx) {
+                int (*setPropStr)(mpv_handle *, const char *, const char *) = syms->set_property_string;
+                if (setPropStr) setPropStr(ctx, "vo", "null");
+                if (syms->render_context_free) {
+                    syms->render_context_free(renderCtx);
+                }
+            }
             int exited = host_mpv_lifecycle_wait_event_thread_exit(lc, MediaPlaybackMPVDestroyEventExitTimeoutMs);
             if (!exited) {
                 syms->wakeup(ctx);
@@ -1446,6 +1528,17 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
             finishDestroy();
         });
     } else {
+        if (renderCtx && syms && syms->render_context_free) {
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                if (pipRenderQueue && dispatch_get_specific(kMediaPlaybackMPVPiPRenderQueueKey) == NULL) {
+                    dispatch_sync(pipRenderQueue, ^{});
+                }
+                if (pixelPool) CVPixelBufferPoolRelease(pixelPool);
+                syms->render_context_free(renderCtx);
+            });
+        } else if (pixelPool) {
+            CVPixelBufferPoolRelease(pixelPool);
+        }
         host_mpv_lifecycle_finish_destroy(lc);
         host_mpv_lifecycle_release(lc);
     }
@@ -2918,7 +3011,18 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
     }
 
     if (ctx && syms && !self.destroyed && host_mpv_lifecycle_command_allowed(_lifecycle)) {
-        BOOL inBackground = (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground);
+        __block BOOL inBackground = NO;
+        if (NSThread.isMainThread) {
+            inBackground = (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground);
+        } else {
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                inBackground = (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground);
+            });
+        }
+        if (inBackground) {
+            self.videoDisabledForBackground = YES;
+            self.videoOutputNullForBackground = YES;
+        }
         dispatch_group_t teardownGroup = self.pipRenderTeardownGroup;
         if (!teardownGroup) {
             teardownGroup = dispatch_group_create();
@@ -2947,6 +3051,7 @@ static NSString *HostRTSPEndpoint(NSURL *url) {
                     } else {
                         if (inBackground) {
                             strongSelf.videoDisabledForBackground = YES;
+                            strongSelf.videoOutputNullForBackground = YES;
                             [strongSelf mpvSetPropertyString:h name:"vid" value:"no" operation:@"pipStopBackgroundGuard"];
                         }
                         [strongSelf mpvSetPropertyString:h name:"vo" value:"null" operation:@"pipStopNullVO"];

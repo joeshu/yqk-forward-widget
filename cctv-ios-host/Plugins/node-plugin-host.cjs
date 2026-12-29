@@ -2,9 +2,120 @@
  * This host is a lifecycle boundary, not an OS security/process sandbox.
  */
 'use strict'
-const http=require('node:http'),https=require('node:https'),net=require('node:net'),nodeCrypto=require('node:crypto'),zlib=require('node:zlib')
+const http=require('node:http'),https=require('node:https'),net=require('node:net'),dns=require('node:dns'),nodeCrypto=require('node:crypto'),zlib=require('node:zlib')
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm')
 const {Readable}=require('node:stream')
+function isBlockedIPv4(ip){
+  const parts=ip.split('.').map(Number)
+  if(parts.length!==4||parts.some(n=>!Number.isInteger(n)||n<0||n>255))return true
+  const [a,b]=parts
+  if(a===0||a===10||a===127)return true
+  if(a===100&&b>=64&&b<=127)return true
+  if(a===169&&b===254)return true
+  if(a===172&&b>=16&&b<=31)return true
+  if(a===192&&b===168)return true
+  if(a>=224)return true
+  return false
+}
+let allowTestLoopback=false
+function safeLog(value){
+  return String(value??'')
+    .replace(/https?:\/\/[^\s"'<>]+/gi,url=>{try{const parsed=new URL(url);return parsed.origin+'/[redacted]'}catch{return '[URL redacted]'}})
+    .replace(/\b(cKey|flowid|APPSIGN|token|sig|signature|cookie|authorization|fingerprint)\s*[=:]\s*[^\s,;]+/gi,'$1=[redacted]')
+    .replace(/[\u0000-\u001f\u007f]+/g,' ')
+    .slice(0,512)
+}
+function isLoopbackHost(rawHost){
+  let host=String(rawHost||'').trim().toLowerCase()
+  if(host.startsWith('[')&&host.endsWith(']'))host=host.slice(1,-1)
+  while(host.endsWith('.'))host=host.slice(0,-1)
+  return host==='127.0.0.1'||host==='localhost'||host==='::1'
+}
+function parseIPv6Groups(raw){
+  let s=String(raw||'').trim().toLowerCase()
+  if(s.includes('.')){
+    const lastColon=s.lastIndexOf(':')
+    if(lastColon<0)return null
+    const v4=s.slice(lastColon+1)
+    if(!net.isIPv4(v4))return null
+    const octets=v4.split('.').map(Number)
+    const hi=((octets[0]<<8)|octets[1]).toString(16)
+    const lo=((octets[2]<<8)|octets[3]).toString(16)
+    s=s.slice(0,lastColon+1)+hi+':'+lo
+  }
+  const halves=s.split('::')
+  if(halves.length>2)return null
+  const left=halves[0]?halves[0].split(':'):[]
+  const right=halves.length===2&&halves[1]?halves[1].split(':'):[]
+  if(halves.length===1&&left.length!==8)return null
+  const missing=8-left.length-right.length
+  if(missing<0)return null
+  const groups=[...left,...new Array(halves.length===2?missing:0).fill('0'),...right]
+  if(groups.length!==8)return null
+  const out=new Array(8)
+  for(let i=0;i<8;i++){
+    if(!/^[0-9a-f]{1,4}$/.test(groups[i]))return null
+    out[i]=parseInt(groups[i],16)
+  }
+  return out
+}
+function groupsToIPv4(g6,g7){
+  return `${(g6>>8)&255}.${g6&255}.${(g7>>8)&255}.${g7&255}`
+}
+function isBlockedIPAddress(raw){
+  let ip=String(raw||'').trim().toLowerCase()
+  const zoneIdx=ip.indexOf('%')
+  if(zoneIdx>=0)ip=ip.slice(0,zoneIdx)
+  if(!ip)return true
+  const ver=net.isIP(ip)
+  if(ver===4)return isBlockedIPv4(ip)
+  if(ver===6){
+    const g=parseIPv6Groups(ip)
+    if(!g)return true
+    const zeroPrefix=(count)=>{for(let i=0;i<count;i++)if(g[i]!==0)return false;return true}
+    if(zeroPrefix(8))return true // ::/128
+    if(zeroPrefix(7)&&g[7]===1)return true // ::1/128
+    if(zeroPrefix(5)&&g[5]===0xffff)return isBlockedIPv4(groupsToIPv4(g[6],g[7])) // ::ffff:0:0/96
+    if(zeroPrefix(6))return isBlockedIPv4(groupsToIPv4(g[6],g[7])) // ::/96 V4COMPAT
+    if(g[0]===0x0064&&g[1]===0xff9b&&g[2]===0&&g[3]===0&&g[4]===0&&g[5]===0)return isBlockedIPv4(groupsToIPv4(g[6],g[7])) // 64:ff9b::/96 NAT64
+    if((g[0]&0xfe00)===0xfc00)return true // fc00::/7 ULA
+    if((g[0]&0xffc0)===0xfe80)return true // fe80::/10 link-local
+    if((g[0]&0xff00)===0xff00)return true // ff00::/8 multicast
+    if(g[0]===0x2001&&g[1]===0x0db8)return true // 2001:db8::/32 documentation
+    return false
+  }
+  return true
+}
+function isBlockedHostname(rawHost){
+  let host=String(rawHost||'').trim().toLowerCase()
+  if(host.startsWith('[')&&host.endsWith(']'))host=host.slice(1,-1)
+  while(host.endsWith('.'))host=host.slice(0,-1)
+  if(!host)return true
+  if(allowTestLoopback&&isLoopbackHost(host))return false
+  if(host==='localhost'||host.endsWith('.localhost')||host.endsWith('.local')||host.endsWith('.internal'))return true
+  if(net.isIP(host))return isBlockedIPAddress(host)
+  return false
+}
+async function resolveAndPinHost(rawHost){
+  let host=String(rawHost||'').trim()
+  if(host.startsWith('[')&&host.endsWith(']'))host=host.slice(1,-1)
+  while(host.endsWith('.'))host=host.slice(0,-1)
+  if(allowTestLoopback&&isLoopbackHost(host)){
+    if(host==='localhost')return {address:'127.0.0.1',family:4}
+    return {address:host,family:net.isIPv6(host)?6:4}
+  }
+  if(isBlockedHostname(host))throw new TypeError(`Blocked host: ${host}`)
+  const ipVer=net.isIP(host)
+  if(ipVer)return {address:host,family:ipVer}
+  const records=await dns.promises.lookup(host,{all:true,verbatim:true})
+  if(!Array.isArray(records)||!records.length)throw new TypeError(`DNS lookup returned no addresses for ${host}`)
+  for(const rec of records){
+    if(!rec||!rec.address||isBlockedIPAddress(rec.address)){
+      throw new TypeError(`Blocked resolved address for ${host}`)
+    }
+  }
+  return {address:records[0].address,family:records[0].family||(net.isIPv6(records[0].address)?6:4)}
+}
 function createPureJSWebTransport(){
   class Headers{
     constructor(init){this._map=new Map();this._raw=new Map();if(init){if(init instanceof Headers){for(const [k,v] of init.entries())this.set(k,v);if(init._raw)for(const [k,arr] of init._raw.entries())this._raw.set(k,[...arr])}else if(Array.isArray(init)){for(const [k,v] of init)this.append(k,v)}else if(typeof init==='object'){for(const [k,v] of Object.entries(init))if(v!==undefined){if(Array.isArray(v))for(const item of v)this.append(k,item);else this.set(k,v)}}}}
@@ -70,6 +181,9 @@ function createPureJSWebTransport(){
     if(['GET','HEAD'].includes(method))body=null
     for(let redirects=0;redirects<=20;redirects++){
       if(reqObj.signal?.aborted)throw makeAbortError()
+      if(!['http:','https:'].includes(currentURL.protocol)||currentURL.username||currentURL.password)throw new TypeError(`Blocked URL: ${currentURL.href}`)
+      const pinned=await resolveAndPinHost(currentURL.hostname)
+      const pinnedLookup=(_hostname,opts,cb)=>{if(typeof opts==='function'){cb=opts;opts={}}if(opts&&opts.all)return cb(null,[{address:pinned.address,family:pinned.family}]);return cb(null,pinned.address,pinned.family)}
       const reqHeaders=Object.fromEntries(headers.entries())
       if(!headers.has('accept-encoding'))reqHeaders['accept-encoding']='gzip, deflate, br'
       if(body&&!headers.has('content-length'))reqHeaders['content-length']=String(body.length)
@@ -79,7 +193,7 @@ function createPureJSWebTransport(){
         const onAbort=()=>{if(settled)return;settled=true;try{req?.destroy()}catch{};reject(makeAbortError())}
         if(reqObj.signal){if(reqObj.signal.aborted)return onAbort();reqObj.signal.addEventListener('abort',onAbort,{once:true})}
         const cleanup=()=>{if(reqObj.signal)try{reqObj.signal.removeEventListener('abort',onAbort)}catch{}}
-        req=transport.request(currentURL,{method,headers:reqHeaders},res=>{if(settled)return;settled=true;cleanup();resolve(res)})
+        req=transport.request(currentURL,{method,headers:reqHeaders,lookup:pinnedLookup},res=>{if(settled)return;settled=true;cleanup();resolve(res)})
         req.on('error',err=>{if(settled)return;settled=true;cleanup();reject(err)})
         if(body&&body.length)req.write(body)
         req.end()
@@ -95,8 +209,15 @@ function createPureJSWebTransport(){
         incoming.resume()
         if(redirects===20)throw new TypeError('maximum redirect reached')
         const nextURL=new URL(location,currentURL)
-        if(nextURL.origin!==currentURL.origin){headers.delete('authorization');headers.delete('cookie');headers.delete('host')}
+        if(currentURL.protocol==='https:'&&nextURL.protocol!=='https:')throw new TypeError('blocked HTTPS to HTTP downgrade on redirect')
         if(status===303||((status===301||status===302)&&method==='POST')){method='GET';body=null;headers.delete('content-length');headers.delete('content-type')}
+        if(nextURL.origin!==currentURL.origin){
+          if((method!=='GET'&&method!=='HEAD')||body!=null)throw new TypeError('blocked cross-origin redirect with non-idempotent method or body')
+          for(const k of [...headers.keys()]){
+            const lk=k.toLowerCase()
+            if(lk==='authorization'||lk==='cookie'||lk==='host'||lk==='proxy-authorization'||lk==='x-api-key'||lk==='x-auth'||lk==='x-auth-token'||lk==='x-access-token'||lk==='x-session'||lk==='x-session-id'||lk==='x-token'||lk==='x-csrf-token'||lk==='x-xsrf-token'||lk.startsWith('x-cctvhost-'))headers.delete(k)
+          }
+        }
         currentURL=nextURL;redirected=true;continue
       }
       let stream=incoming
@@ -123,9 +244,7 @@ function createPureJSWebTransport(){
   }
   return {default:pureFetch,Headers,Request,Response,FormData,Blob,File}
 }
-const bundledFetchCandidates=[path.join(__dirname,'node-fetch.bundle.cjs'),path.join(__dirname,'../GeneratedJS/node-fetch.bundle.cjs')]
-const bundledFetch=bundledFetchCandidates.find(candidate=>fs.existsSync(candidate))
-const fetchExports=bundledFetch?require(bundledFetch):createPureJSWebTransport(),nativeFetch=fetchExports.default||fetchExports
+const fetchExports=createPureJSWebTransport(),nativeFetch=fetchExports.default||fetchExports
 // Accessing Node's lazy native FormData/File getters can initialize undici's
 // WASM parser even when fetch itself has been replaced. Install the complete
 // pure JS web transport family without invoking those native getters.
@@ -139,7 +258,10 @@ const hostLogs=[]
 function scopedGlobal(name){let fallback=global[name];Object.defineProperty(global,name,{configurable:true,enumerable:true,get(){const owner=scope.getStore();return owner&&Object.prototype.hasOwnProperty.call(owner.globals,name)?owner.globals[name]:fallback},set(value){const owner=scope.getStore();if(owner)owner.globals[name]=value;else fallback=value}})}
 for(const name of ['Pans','local','req','request','net','getProxy','getProxyUrl','catServerFactory','catDartServerPort','getPanName','getPanEnabled','messageToDart','websiteBundle','danmuBundle','webBundle','webHtml','webStyle','__CAT_JS_UTIL','__EXPORTED_SPIDER__','lastDanmuProxyName'])scopedGlobal(name)
 let baseEnvironment={...process.env}
+allowTestLoopback=baseEnvironment.CCTVHOST_ALLOW_TEST_LOOPBACK==='1'
+delete baseEnvironment.CCTVHOST_ALLOW_TEST_LOOPBACK
 delete baseEnvironment.CCTVHOST_CONTROL_TOKEN
+try{delete process.env.CCTVHOST_ALLOW_TEST_LOOPBACK}catch{}
 try{delete process.env.CCTVHOST_CONTROL_TOKEN}catch{}
 try{Object.defineProperty(process,'env',{configurable:true,enumerable:true,get(){return scope.getStore()?.env||baseEnvironment},set(value){const owner=scope.getStore();if(owner)owner.env=value;else baseEnvironment=value}})}catch{}
 const original={setTimeout,clearTimeout,setInterval,clearInterval,setImmediate,clearImmediate}
@@ -177,7 +299,7 @@ function fsPath(value,writable=false){
   if(!allowed)throw Error(writable?'插件文件写入超出数据目录':'插件文件访问超出资源沙盒目录')
   return canonical
 }
-const writableFsOps=new Set(['appendFile','chmod','chown','mkdir','rm','rmdir','truncate','unlink','utimes','writeFile'])
+const writableFsOps=new Set(['appendFile','chmod','chown','mkdir','mkdtemp','rm','rmdir','truncate','unlink','utimes','writeFile'])
 function isWritableOpenFlag(flags){
   if(flags===undefined||flags===null)return false
   if(typeof flags==='string')return /[wa+]/.test(flags)
@@ -188,7 +310,7 @@ function isWritableOpenFlag(flags){
   }
   return true
 }
-for(const name of ['access','appendFile','chmod','chown','exists','lstat','mkdir','open','opendir','readFile','readdir','readlink','realpath','rm','rmdir','stat','truncate','unlink','utimes','watch','watchFile','writeFile']){
+for(const name of ['access','appendFile','chmod','chown','exists','lstat','mkdir','mkdtemp','open','openAsBlob','opendir','readFile','readdir','readlink','realpath','rm','rmdir','stat','truncate','unlink','utimes','watch','watchFile','writeFile']){
   const isWrite=writableFsOps.has(name)
   const checkWrite=(file,args)=>(name==='open'?isWritableOpenFlag(args[0]):isWrite)
   for(const key of [name,name+'Sync'])if(typeof fs[key]==='function'){const operation=fs[key];fs[key]=Object.assign(function(file,...args){return operation.call(this,fsPath(file,checkWrite(file,args)),...args)},operation)}
@@ -199,7 +321,7 @@ for(const name of ['copyFile','cp','link','rename','symlink']){
   for(const key of [name,name+'Sync'])if(typeof fs[key]==='function'){const operation=fs[key];fs[key]=function(from,to,...args){return operation.call(this,fsPath(from,fromWritable),fsPath(to,true),...args)}}
   if(typeof fs.promises[name]==='function'){const operation=fs.promises[name];fs.promises[name]=function(from,to,...args){return operation.call(this,fsPath(from,fromWritable),fsPath(to,true),...args)}}
 }
-for(const key of ['createReadStream','createWriteStream']){const isWrite=(key==='createWriteStream');const operation=fs[key];fs[key]=function(file,...args){const stream=operation.call(this,fsPath(file,isWrite),...args),owner=scope.getStore();if(owner){owner.streams.add(stream);stream.once('close',()=>owner.streams.delete(stream))}return stream}}
+for(const key of ['createReadStream','createWriteStream']){const operation=fs[key];fs[key]=function(file,...args){const opts=args[0];const isWrite=(key==='createWriteStream')||(opts&&typeof opts==='object'&&'flags' in opts&&isWritableOpenFlag(opts.flags));const stream=operation.call(this,fsPath(file,isWrite),...args),owner=scope.getStore();if(owner){owner.streams.add(stream);stream.once('close',()=>owner.streams.delete(stream))}return stream}}
 const watch=fs.watch
 fs.watch=function(...args){const owner=scope.getStore();if(owner&&(owner.closed||owner.watchers.size>=32))throw Error('插件文件监听超过限制或已停止');const watcher=watch.apply(this,args);if(owner){owner.watchers.add(watcher);watcher.once('close',()=>owner.watchers.delete(watcher))}return watcher}
 let inflight=0
@@ -339,9 +461,75 @@ for(const [name,clear] of [['setTimeout','clearTimeout'],['setInterval','clearIn
   global[clear]=handle=>{const owner=scope.getStore();owner?.timers.delete(handle);return original[clear](handle)}
 }
 const connect=net.Socket.prototype.connect
+function extractConnectTarget(args){
+  let opts=null,optIndex=-1,cb=null
+  if(Array.isArray(args[0])){
+    return extractConnectTarget(args[0])
+  }
+  if(args[0]&&typeof args[0]==='object'){
+    opts=args[0];optIndex=0
+    if(typeof args[1]==='function')cb=args[1]
+    if(typeof opts.path==='string')return {unixPath:opts.path,cb}
+  }else if(typeof args[0]==='number'||(typeof args[0]==='string'&&/^\d+$/.test(args[0]))){
+    const port=Number(args[0])
+    const host=typeof args[1]==='string'?args[1]:'localhost'
+    cb=typeof args[1]==='function'?args[1]:(typeof args[2]==='function'?args[2]:null)
+    opts={port,host}
+  }else if(typeof args[0]==='string'){
+    return {unixPath:args[0],cb:typeof args[1]==='function'?args[1]:null}
+  }
+  return {opts,optIndex,cb}
+}
+function isAllowedOwnerLoopbackPort(owner,port){
+  if(!Number.isInteger(port)||port<=0)return false
+  const hf=hostFetchEndpoint(owner)
+  if(hf&&Number(hf.port||(hf.protocol==='https:'?443:80))===port)return true
+  for(const server of owner.servers){
+    try{const addr=server.address();if(addr&&typeof addr==='object'&&addr.port===port)return true}catch{}
+  }
+  return false
+}
 net.Socket.prototype.connect=function(...args){
   const owner=scope.getStore()
-  if(owner){if(owner.closed)throw Error('插件已停止');if(owner.sockets.size>=24)throw Error('插件连接超过 24 个');owner.sockets.add(this);this.once('close',()=>owner.sockets.delete(this))}
+  if(owner){
+    if(owner.closed)throw Error('插件已停止')
+    if(owner.sockets.size>=24)throw Error('插件连接超过 24 个')
+    const target=extractConnectTarget(args)
+    if(target.unixPath!==undefined){
+      const resolved=canonicalCandidate(path.resolve(owner.cwd,target.unixPath))
+      if(resolved!==owner.data&&!resolved.startsWith(owner.data+path.sep))throw Error('插件禁止连接宿主 Unix 套接字')
+    }else if(target.opts){
+      const rawHost=String(target.opts.host||'localhost').trim()
+      const hostClean=rawHost.startsWith('[')&&rawHost.endsWith(']')?rawHost.slice(1,-1):rawHost
+      const port=Number(target.opts.port||0)
+      const loopback=isLoopbackHost(hostClean)
+      const loopbackAllowed=loopback&&(allowTestLoopback||isAllowedOwnerLoopbackPort(owner,port))
+      if(!loopbackAllowed){
+        if(isBlockedHostname(hostClean))throw Error('插件网络连接被安全策略拒绝')
+        if(!net.isIP(hostClean)){
+          const origLookup=typeof target.opts.lookup==='function'?target.opts.lookup:dns.lookup
+          const wrappedLookup=(hostname,lopts,cb)=>{
+            if(typeof lopts==='function'){cb=lopts;lopts={}}
+            origLookup(hostname,{...(lopts||{}),all:true,verbatim:true},(err,addrs)=>{
+              if(err)return cb(err)
+              const list=Array.isArray(addrs)?addrs:(addrs?[{address:addrs,family:net.isIPv6(addrs)?6:4}]:[])
+              if(!list.length)return cb(new TypeError('DNS lookup returned no addresses'))
+              for(const rec of list){
+                if(!rec||!rec.address||isBlockedIPAddress(rec.address)){
+                  return cb(new TypeError('Blocked resolved address'))
+                }
+              }
+              if(lopts&&lopts.all)return cb(null,list)
+              return cb(null,list[0].address,list[0].family||(net.isIPv6(list[0].address)?6:4))
+            })
+          }
+          const patched={...target.opts,lookup:wrappedLookup}
+          args=target.optIndex===0?(target.cb?[patched,target.cb]:[patched]):(target.cb?[patched,target.cb]:[patched])
+        }
+      }
+    }
+    owner.sockets.add(this);this.once('close',()=>owner.sockets.delete(this))
+  }
   return connect.apply(this,args)
 }
 const listen=net.Server.prototype.listen
@@ -385,17 +573,24 @@ function deadline(promise,ms,label){let timer;return Promise.race([promise,new P
 function readableRoot(value){const root=fs.realpathSync(value);if(!root.startsWith(allowedRoot+path.sep))throw Error('Node 资源不在已安装目录中');return root}
 function entryPath(root,entry){const value=fs.realpathSync(path.resolve(root,entry));if(!value.startsWith(root+path.sep))throw Error('Node 入口超出资源目录');return value}
 async function readLimited(response,limit=2*1024*1024){if(!response?.body)return Buffer.alloc(0);let length=0,chunks=[];for await(const chunk of response.body){length+=chunk.length;if(length>limit)throw Error('Node 来源响应超过大小限制');chunks.push(Buffer.from(chunk))}return Buffer.concat(chunks)}
-function safeWidgetURL(value){try{const url=new URL(String(value||''));return ['http:','https:'].includes(url.protocol)&&url.hostname&&!url.username&&!url.password&&url.href.length<=8192?url.href:''}catch{return ''}}
-function pluginHTTPURL(value){const url=new URL(String(value||''));if(!['http:','https:'].includes(url.protocol)||!url.hostname||url.username||url.password||url.href.length>8192)throw Error('插件 HTTP 仅支持有效的 HTTP/HTTPS 地址');return url}
+function safeWidgetURL(value){try{const url=new URL(String(value||''));return ['http:','https:'].includes(url.protocol)&&url.hostname&&!isBlockedHostname(url.hostname)&&!url.username&&!url.password&&url.href.length<=8192?url.href:''}catch{return ''}}
+function pluginHTTPURL(value){const url=new URL(String(value||''));if(!['http:','https:'].includes(url.protocol)||!url.hostname||isBlockedHostname(url.hostname)||url.username||url.password||url.href.length>8192)throw Error('插件 HTTP 仅支持有效的公网 HTTP/HTTPS 地址');return url}
 function nanoDeclaration(source){
   const match=/\/\*\s*nanoTV-declaration\s*([\s\S]*?)\s*\*\//.exec(source)
   if(!match)return null
   let declaration
   try{declaration=JSON.parse(match[1])}catch{throw Error('NanoTV 声明头不是有效 JSON')}
   const manifest=declaration?.manifest
-  const validHosts=value=>Array.isArray(value)&&value.length>0&&value.length<=64&&value.every(host=>typeof host==='string'&&host.length<=255&&/^\.?(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*$/.test(host))
+  const validHosts=value=>Array.isArray(value)&&value.length>0&&value.length<=64&&value.every(host=>typeof host==='string'&&host.length<=255&&/^\.?(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*$/.test(host)&&!isBlockedHostname(host.replace(/^\./,'')))
   if(declaration?.declarationVersion!==1||manifest?.apiVersion!==2||typeof manifest.id!=='string'||!manifest.id.length||manifest.id.length>128||!Array.isArray(manifest.capabilities)||!manifest.capabilities.length||manifest.capabilities.length>32||!manifest.capabilities.every(value=>typeof value==='string'&&value.length<=64)||!manifest.capabilities.includes('http')||!validHosts(manifest.networkHosts)||(['mediaHosts','mediaCredentialHosts'].some(key=>manifest[key]!==undefined&&!validHosts(manifest[key]))))throw Error('NanoTV 服务声明版本或字段不受支持')
   return {declaration,manifest}
+}
+const SENSITIVE_REDIRECT_HEADERS=new Set(['authorization','cookie','proxy-authorization','host','x-api-key','x-auth','x-auth-token','x-access-token','x-session','x-session-id','x-token','x-csrf-token','x-xsrf-token'])
+function stripSensitiveRedirectHeaders(headers){
+  for(const key of Object.keys(headers||{})){
+    const low=key.toLowerCase()
+    if(SENSITIVE_REDIRECT_HEADERS.has(low)||low.startsWith('x-cctvhost-'))delete headers[key]
+  }
 }
 function nanoHost(owner,manifest){
   const hostAllowed=(value,field='networkHosts')=>{
@@ -404,7 +599,6 @@ function nanoHost(owner,manifest){
     const roots=manifest[field]||manifest.networkHosts||[]
     return roots.some(root=>{const suffix=String(root||'').replace(/^\./,'').toLowerCase();return suffix&&((target.hostname.toLowerCase()===suffix)||target.hostname.toLowerCase().endsWith('.'+suffix))})
   }
-  const safeLog=value=>String(value??'').replace(/https?:\/\/[^\s"'<>]+/gi,url=>{try{const parsed=new URL(url);return parsed.origin+'/[redacted]'}catch{return '[URL redacted]'}}).replace(/\b(cKey|flowid|APPSIGN|token|sig|signature|cookie|authorization|fingerprint)\s*[=:]\s*[^\s,;]+/gi,'$1=[redacted]').replace(/[\u0000-\u001f\u007f]+/g,' ').slice(0,512)
   const statePath=path.join(owner.data,'nanotv-storage.json')
   let state={};try{state=JSON.parse(fs.readFileSync(statePath,'utf8'))}catch{}
   if(!state||typeof state!=='object'||Array.isArray(state))state={}
@@ -433,9 +627,13 @@ function nanoHost(owner,manifest){
           const location=response.headers.get('location')
           if(!location||redirects===5)throw Error('NanoTV HTTP 重定向无效或次数过多')
           const next=new URL(location,url)
+          if(url.protocol==='https:'&&next.protocol!=='https:')throw Error('NanoTV 拒绝 HTTPS 到 HTTP 的降级重定向')
           if(!hostAllowed(next.href))throw Error('NanoTV 重定向目标不在声明的 networkHosts 中')
-          if(next.origin!==url.origin){delete headers.authorization;delete headers.Authorization;delete headers.cookie;delete headers.Cookie}
-          if(response.status===303||((response.status===301||response.status===302)&&method==='POST')){method='GET';body=undefined}
+          if(response.status===303||((response.status===301||response.status===302)&&method==='POST')){method='GET';body=undefined;for(const k of Object.keys(headers)){if(/^(content-length|content-type)$/i.test(k))delete headers[k]}}
+          if(next.origin!==url.origin){
+            if((method!=='GET'&&method!=='HEAD')||body!=null)throw Error('NanoTV 拒绝跨源携带请求体的重定向')
+            stripSensitiveRedirectHeaders(headers)
+          }
           url=next;redirected=true
         }else bytes=await readLimited(response,8*1024*1024)
       }catch(error){if(error?.name==='AbortError')throw Error('NanoTV 网络请求超时');throw Error(safeLog(error?.message||error))}
@@ -469,7 +667,7 @@ function nanoHost(owner,manifest){
     gunzip:value=>zlib.gunzipSync(Buffer.from(String(value||''),'base64'),{maxOutputLength:8*1024*1024}).toString('base64')
   }
   const scheduler={
-    every:(name,interval,callback)=>{const key=String(name||'timer');const prior=schedulers.get(key);if(prior)clearInterval(prior);if(schedulers.size>=16&&!prior)throw Error('NanoTV 定时任务超过 16 个');const timer=setInterval(()=>{if(owner.closed)return;try{const result=callback();if(result&&typeof result.catch==='function')result.catch(error=>appendLog(owner,'NanoTV 定时任务失败：'+safeLog(error?.message||error)))}catch(error){appendLog(owner,'NanoTV 定时任务失败：'+safeLog(error?.message||error))}},Math.max(1000,Math.min(Number(interval)||1000,3600000)));schedulers.set(key,timer);return key},
+    every:(name,interval,callback)=>{const key=String(name||'timer');const prior=schedulers.get(key);if(prior)clearInterval(prior);if(schedulers.size>=16&&!prior)throw Error('NanoTV 定时任务超过 16 个');const timer=setInterval(()=>{if(owner.closed)return;try{callback()}catch(error){appendLog(owner,'NanoTV 定时任务失败：'+safeLog(error?.message||error))}},Math.max(1000,Math.min(Number(interval)||1000,3600000)));schedulers.set(key,timer);return key},
     sleep:milliseconds=>new Promise(resolve=>setTimeout(resolve,Math.max(0,Math.min(Number(milliseconds)||0,120000))))
   }
   const refreshHLS=async id=>{
@@ -537,25 +735,84 @@ async function widgetHTTP(method,url,body,options={}){
   const bytes=await readLimited(response)
   return {statusCode:response.status,status:response.status,headers:Object.fromEntries(response.headers),data:options.base64Data?bytes.toString('base64'):bytes.toString('utf8')}
 }
-function createHardenedSandbox(hostBridges={},extraGlobals={}){
+function createHardenedSandbox(hostBridges={},extraGlobals={},bootstrapCode=''){
   const sandbox=Object.assign(Object.create(null),extraGlobals)
-  const bridgeNames=[]
-  for(const [name,fn] of Object.entries(hostBridges)){
-    if(typeof fn==='function'){
-      const key='__bridge_'+name
-      bridgeNames.push([name,key])
-      sandbox[key]=Object.setPrototypeOf((...args)=>fn(...args),null)
+  const pendingAsync=new Map()
+  let asyncSeq=1
+  const allBridges={
+    ...hostBridges,
+    __cctvAsyncDone:(id,ok,payload)=>{
+      const entry=pendingAsync.get(id)
+      if(!entry)return
+      pendingAsync.delete(id)
+      if(ok)entry.resolve(String(payload??'null'))
+      else entry.reject(Error(String(payload||'VM async error')))
+    },
+    __parseURLBridge:(u,b)=>{
+      try{
+        const parsed=b===undefined?new URL(String(u)):new URL(String(u),String(b))
+        return JSON.stringify({ok:true,href:parsed.href,origin:parsed.origin,protocol:parsed.protocol,username:parsed.username,password:parsed.password,host:parsed.host,hostname:parsed.hostname,port:parsed.port,pathname:parsed.pathname,search:parsed.search,hash:parsed.hash,params:[...parsed.searchParams.entries()]})
+      }catch(e){
+        return JSON.stringify({ok:false,error:e?.message||'Invalid URL'})
+      }
     }
   }
   const ctx=vm.createContext(sandbox,{codeGeneration:{strings:false,wasm:false}})
+  const _throwVMError=vm.runInContext('(msg)=>{throw new Error(String(msg||"Bridge error"));}',ctx)
+  const bridgeNames=[]
+  for(const [name,fn] of Object.entries(allBridges)){
+    if(typeof fn==='function'){
+      const key='__bridge_'+name
+      bridgeNames.push([name,key])
+      sandbox[key]=Object.setPrototypeOf((...args)=>{try{return fn(...args)}catch(e){_throwVMError(e?.message||e);return undefined}},null)
+    }
+  }
   const bridgeSetup=bridgeNames.map(([name,key])=>`const ${name}=globalThis[${JSON.stringify(key)}];delete globalThis[${JSON.stringify(key)}];`).join('\n')
-  vm.runInContext(`(function(){\n${bridgeSetup}\n`+
-    `const _parseJSON=JSON.parse,_stringifyJSON=JSON.stringify;\n`+
+  const dispatcher=vm.runInContext(`(function(){\n${bridgeSetup}\n`+
+    `const _parseJSON=JSON.parse,_stringifyJSON=JSON.stringify,_Promise=Promise,_resolveP=Promise.resolve.bind(Promise),_Error=Error,_TypeError=TypeError,_Map=Map;\n`+
+    `const _asyncRunners=Object.create(null),_syncRunners=Object.create(null);\n`+
+    `const _registerAsync=(name,fn)=>{_asyncRunners[name]=fn;};\n`+
+    `const _registerSync=(name,fn)=>{_syncRunners[name]=fn;};\n`+
+    `const _runAsync=(id,fn)=>{const _done=(ok,val)=>{try{__cctvAsyncDone(id,ok,val);}catch{}};try{const out=fn();_resolveP(out).then(v=>{try{_done(true,v===undefined?'null':_stringifyJSON(v));}catch(e){_done(false,String(e&&e.message||e));}},e=>_done(false,String(e&&e.message||e)));}catch(e){_done(false,String(e&&e.message||e));}};\n`+
+    `class URLSearchParams{\n`+
+    `  constructor(init=''){\n`+
+    `    this._entries=[];\n`+
+    `    if(init instanceof URLSearchParams){for(const [k,v] of init._entries)this._entries.push([k,v]);}\n`+
+    `    else if(Array.isArray(init)){for(const item of init){if(Array.isArray(item)&&item.length>=2)this._entries.push([String(item[0]),String(item[1])]);}}\n`+
+    `    else if(init&&typeof init==='object'){for(const k of Object.keys(init))this._entries.push([String(k),String(init[k])]);}\n`+
+    `    else{let s=String(init??'');if(s.startsWith('?'))s=s.slice(1);if(s){for(const part of s.split('&')){if(!part)continue;const eq=part.indexOf('=');const k=eq>=0?part.slice(0,eq):part;const v=eq>=0?part.slice(eq+1):'';this._entries.push([decodeURIComponent(k.replace(/\\+/g,' ')),decodeURIComponent(v.replace(/\\+/g,' '))]);}}}\n`+
+    `  }\n`+
+    `  append(k,v){this._entries.push([String(k),String(v)]);}\n`+
+    `  delete(k){const ks=String(k);this._entries=this._entries.filter(([ek])=>ek!==ks);}\n`+
+    `  get(k){const ks=String(k);const f=this._entries.find(([ek])=>ek===ks);return f?f[1]:null;}\n`+
+    `  getAll(k){const ks=String(k);return this._entries.filter(([ek])=>ek===ks).map(([,v])=>v);}\n`+
+    `  has(k){const ks=String(k);return this._entries.some(([ek])=>ek===ks);}\n`+
+    `  set(k,v){const ks=String(k),vs=String(v);let set=false;const next=[];for(const [ek,ev] of this._entries){if(ek===ks){if(!set){next.push([ks,vs]);set=true;}}else next.push([ek,ev]);}if(!set)next.push([ks,vs]);this._entries=next;}\n`+
+    `  toString(){return this._entries.map(([k,v])=>encodeURIComponent(k)+'='+encodeURIComponent(v)).join('&');}\n`+
+    `  *entries(){yield* this._entries;}\n`+
+    `  *keys(){for(const [k] of this._entries)yield k;}\n`+
+    `  *values(){for(const [,v] of this._entries)yield v;}\n`+
+    `  [Symbol.iterator](){return this.entries();}\n`+
+    `}\n`+
+    `class URL{\n`+
+    `  constructor(u,b){\n`+
+    `    const res=_parseJSON(__parseURLBridge(String(u??''),b===undefined?undefined:String(b)));\n`+
+    `    if(!res||!res.ok)throw new _TypeError(res?.error||'Invalid URL');\n`+
+    `    this.href=res.href;this.origin=res.origin;this.protocol=res.protocol;this.username=res.username;this.password=res.password;this.host=res.host;this.hostname=res.hostname;this.port=res.port;this.pathname=res.pathname;this.search=res.search;this.hash=res.hash;\n`+
+    `    this.searchParams=new URLSearchParams(res.params);\n`+
+    `  }\n`+
+    `  toString(){return this.href;}\n`+
+    `  toJSON(){return this.href;}\n`+
+    `}\n`+
+    `globalThis.URL=URL;globalThis.URLSearchParams=URLSearchParams;\n`+
     `if(typeof __widgetHTTPBridge==='function'){\n`+
-    `  const _makeReq=(method)=>(url,a,b)=>new Promise((resolve,reject)=>{\n`+
+    `  const _makeReq=(method)=>(url,a,b)=>new _Promise((resolve,reject)=>{\n`+
     `    const body=method==='GET'||method==='HEAD'?undefined:a;\n`+
     `    const opts=(method==='GET'||method==='HEAD'?a:b)||{};\n`+
-    `    __widgetHTTPBridge(String(method),String(url||''),body===undefined?null:body,_stringifyJSON(opts),(json)=>resolve(_parseJSON(json)),(err)=>reject(new Error(String(err||'HTTP error'))));\n`+
+    `    const hasBody=body!==undefined&&body!==null;\n`+
+    `    const bodyIsJSON=hasBody&&typeof body!=='string';\n`+
+    `    const serializedBody=hasBody?(bodyIsJSON?_stringifyJSON(body):body):null;\n`+
+    `    __widgetHTTPBridge(String(method),String(url||''),serializedBody,bodyIsJSON,_stringifyJSON(opts),(json)=>resolve(_parseJSON(json)),(err)=>reject(new _Error(String(err||'HTTP error'))));\n`+
     `  });\n`+
     `  globalThis.Widget={http:{get:_makeReq('GET'),post:_makeReq('POST')}};\n`+
     `}\n`+
@@ -583,22 +840,58 @@ function createHardenedSandbox(hostBridges={},extraGlobals={}){
     `  };\n`+
     `}\n`+
     `globalThis.globalThis=globalThis;\n`+
+    `${bootstrapCode}\n`+
+    `return Object.setPrototypeOf({\n`+
+    `  runAsync:(name,id,raw)=>{const fn=_asyncRunners[name];if(typeof fn!=='function'){__cctvAsyncDone(id,false,'Missing VM async runner: '+name);return;}_runAsync(id,()=>fn(raw));},\n`+
+    `  runSync:(name,raw)=>{const fn=_syncRunners[name];if(typeof fn!=='function')return _stringifyJSON({ok:false,error:'Missing VM sync runner: '+name});try{const v=fn(raw);return _stringifyJSON({ok:true,value:v===undefined?null:v});}catch(e){return _stringifyJSON({ok:false,error:String(e&&e.message||e)});}}\n`+
+    `},null);\n`+
   `})();`,ctx,{timeout:1000})
-  return ctx
+  const callAsync=(name,arg,timeoutMs=15000)=>{
+    let rawArg='null'
+    try{rawArg=arg===undefined?'null':JSON.stringify(arg)}catch(e){return Promise.reject(e)}
+    const id=asyncSeq++
+    return new Promise((resolve,reject)=>{
+      const timer=original.setTimeout(()=>{
+        if(pendingAsync.delete(id))reject(Error(`VM async timeout: ${name}`))
+      },Math.max(1000,Math.min(Number(timeoutMs)||15000,60000)))
+      pendingAsync.set(id,{
+        resolve:raw=>{original.clearTimeout(timer);try{resolve(raw==='null'?undefined:JSON.parse(raw))}catch(e){reject(e)}},
+        reject:err=>{original.clearTimeout(timer);reject(err)}
+      })
+      try{dispatcher.runAsync(name,id,rawArg)}catch(e){
+        if(pendingAsync.delete(id)){original.clearTimeout(timer);reject(Error(String(e?.message||e)))}
+      }
+    })
+  }
+  const callSync=(name,arg)=>{
+    const rawArg=arg===undefined?'null':JSON.stringify(arg)
+    const raw=dispatcher.runSync(name,rawArg)
+    const parsed=JSON.parse(String(raw||'{"ok":false,"error":"Invalid VM response"}'))
+    if(!parsed.ok)throw Error(String(parsed.error||'VM sync error'))
+    return parsed.value
+  }
+  const clearPending=(reason='插件已停止')=>{
+    for(const [id,entry] of pendingAsync){pendingAsync.delete(id);entry.reject(Error(reason))}
+  }
+  return {ctx,callAsync,callSync,clearPending}
 }
 function widgetSource(owner,source){
-  const ctx=createHardenedSandbox({
-    __widgetHTTPBridge:(method,url,body,optsJSON,onOk,onErr)=>{
+  const box=createHardenedSandbox({
+    __widgetHTTPBridge:(method,url,body,bodyIsJSON,optsJSON,onOk,onErr)=>{
       let opts={};try{opts=JSON.parse(optsJSON||'{}')}catch{}
-      widgetHTTP(method,url,body==null?undefined:body,opts).then(v=>onOk(JSON.stringify(v)),e=>onErr(e?.message||String(e)))
+      let reqBody=body==null?undefined:body
+      if(bodyIsJSON&&typeof reqBody==='string'){
+        try{reqBody=JSON.parse(reqBody)}catch{}
+      }
+      widgetHTTP(method,url,reqBody,opts).then(v=>onOk(JSON.stringify(v)),e=>onErr(e?.message||String(e)))
     },
     __widgetLogBridge:(msg)=>appendLog(owner,safeLog(msg)),
     __widgetRandomHexBridge:(n)=>nodeCrypto.randomBytes(Math.max(0,Math.min(65536,Number(n)||0))).toString('hex'),
     __widgetRandomUUIDBridge:()=>nodeCrypto.randomUUID()
-  },{URL:Object.setPrototypeOf(function(u,b){return new URL(u,b)},null),URLSearchParams:Object.setPrototypeOf(function(i){return new URLSearchParams(i)},null)})
-  vm.runInContext(source,ctx,{timeout:1500,displayErrors:true})
-  if(typeof ctx.loadResource!=='function')throw Error('Widget 脚本未提供 loadResource(params)')
-  return ctx.loadResource
+  },{},`_registerAsync('loadResource',(raw)=>{if(typeof globalThis.loadResource!=='function')throw new _Error('Widget 脚本未提供 loadResource(params)');return globalThis.loadResource(_parseJSON(raw||'{}'));});`)
+  vm.runInContext(source,box.ctx,{timeout:1500,displayErrors:true})
+  if(typeof box.ctx.loadResource!=='function')throw Error('Widget 脚本未提供 loadResource(params)')
+  return async (params)=>box.callAsync('loadResource',params||{},15000)
 }
 function widgetRows(owner,value){
   const source=Array.isArray(value)?value:Array.isArray(value?.list)?value.list:[]
@@ -1177,27 +1470,149 @@ async function start(payload){
       const source=fs.readFileSync(entry,'utf8')
       if(Buffer.byteLength(source,'utf8')>8*1024*1024)throw Error('NanoTV 服务脚本超过 8 MB')
       const declared=nanoDeclaration(source),host=nanoHost(owner,declared.manifest)
-      const ctx=createHardenedSandbox({
-        __nanoLogBridge:(msg)=>host.log(msg),
+      let box=null
+      const nanoBootstrap=`
+        const _unwrap=(raw)=>{const r=_parseJSON(raw);if(!r||!r.ok)throw new _Error(String(r?.error||'NanoTV bridge error'));return r.value;};
+        const _refreshFns=new _Map();
+        let _refreshSeq=1;
+        const _wrapTimerCb=(cb)=>typeof cb==='function'?()=>{try{const out=cb();if(out!==null&&(typeof out==='object'||typeof out==='function')){_resolveP(out).then(undefined,(err)=>__nanoLogBridge('NanoTV 定时任务失败：'+String(err&&err.message||err)));}}catch(err){__nanoLogBridge('NanoTV 定时任务失败：'+String(err&&err.message||err));}return undefined;}:()=>{return undefined;};
+        globalThis.__vmNanoHost={
+          http:{request:(opts)=>new _Promise((res,rej)=>__nanoRequestBridge(_stringifyJSON(opts||{}),(j)=>res(_parseJSON(j)),(e)=>rej(new _Error(String(e||'HTTP error')))))},
+          crypto:{
+            digest:(algorithm,value)=>_unwrap(__nanoCryptoBridge('digest',_stringifyJSON({algorithm,value}))),
+            seal:(arg)=>_unwrap(__nanoCryptoBridge('seal',_stringifyJSON(arg||{}))),
+            open:(arg)=>_unwrap(__nanoCryptoBridge('open',_stringifyJSON(arg||{}))),
+            rsaEncrypt:(arg)=>_unwrap(__nanoCryptoBridge('rsaEncrypt',_stringifyJSON(arg||{}))),
+            gzip:(value)=>_unwrap(__nanoCryptoBridge('gzip',_stringifyJSON({value}))),
+            gunzip:(value)=>_unwrap(__nanoCryptoBridge('gunzip',_stringifyJSON({value})))
+          },
+          bytes:{convert:(value,from,to)=>_unwrap(__nanoConvertBridge(_stringifyJSON({value,from,to})))},
+          storage:{
+            get:(k)=>_unwrap(__nanoStorageBridge('get',String(k),'null')),
+            set:(k,v)=>_unwrap(__nanoStorageBridge('set',String(k),_stringifyJSON(v))),
+            remove:(k)=>_unwrap(__nanoStorageBridge('remove',String(k),'null'))
+          },
+          scheduler:{
+            every:(name,interval,cb)=>_unwrap(__nanoScheduleEveryBridge(String(name||''),Number(interval)||1000,_wrapTimerCb(cb))),
+            sleep:(ms)=>new _Promise((res)=>__nanoSleepBridge(Number(ms)||0,res))
+          },
+          media:{
+            isOpen:(id)=>Boolean(__nanoMediaIsOpenBridge(String(id||''))),
+            openHLS:(opts)=>{
+              const o=opts||{};
+              let refreshKey='';
+              if(typeof o.refresh==='function'){refreshKey='r'+(_refreshSeq++);_refreshFns.set(refreshKey,o.refresh);}
+              return _unwrap(__nanoMediaOpenHLSBridge(_stringifyJSON({...o,refresh:undefined}),refreshKey));
+            },
+            refreshHLS:(id)=>new _Promise((res,rej)=>__nanoMediaRefreshHLSBridge(String(id||''),(j)=>res(_parseJSON(j)),(e)=>rej(new _Error(String(e||'HLS refresh error'))))),
+            info:(id)=>_parseJSON(__nanoMediaInfoBridge(String(id||'')))
+          },
+          now:()=>__nanoNowBridge(),
+          randomHex:(n)=>__nanoRandomHexBridge(Number(n)||0),
+          log:(v)=>__nanoLogBridge(String(v??'')),
+          native:{
+            randomHex:(n)=>__nanoRandomHexBridge(Number(n)||0),
+            log:(v)=>__nanoLogBridge(String(v??'')),
+            http:(raw,cb)=>__nanoHttpBridge(String(raw||''),typeof cb==='function'?(res)=>cb(String(res)):()=>{})
+          },
+          status:()=>_parseJSON(__nanoStatusBridge())
+        };
+        _registerSync('validateService',(rawId)=>{
+          const expectedId=_parseJSON(rawId);
+          const svc=globalThis.nanoService;
+          if(!svc||svc.manifest?.apiVersion!==2||typeof svc.start!=='function'||typeof svc.channels!=='function'||typeof svc.resolve!=='function'||typeof svc.stop!=='function'){
+            throw new _Error('NanoTV 入口未提供 apiVersion 2 的 start/channels/resolve/stop 接口');
+          }
+          if(svc.manifest.id!==expectedId)throw new _Error('NanoTV 代码声明与头部 manifest 不一致');
+          return {version:String(svc.manifest.version||'')};
+        });
+        _registerAsync('start',()=>globalThis.nanoService.start(globalThis.__vmNanoHost));
+        _registerAsync('channels',()=>globalThis.nanoService.channels());
+        _registerAsync('resolve',(raw)=>globalThis.nanoService.resolve(_parseJSON(raw),globalThis.__vmNanoHost));
+        _registerAsync('refreshHLS',(rawKey)=>{const key=_parseJSON(rawKey);const fn=_refreshFns.get(String(key||''));if(typeof fn!=='function')throw new _Error('NanoTV HLS 刷新回调不存在');return fn();});
+        _registerSync('mediaActivity',(raw)=>typeof globalThis.nanoService.mediaActivity==='function'?globalThis.nanoService.mediaActivity(_parseJSON(raw)):null);
+        _registerSync('status',()=>typeof globalThis.nanoService.status==='function'?globalThis.nanoService.status():{});
+        _registerAsync('stop',()=>globalThis.nanoService.stop(globalThis.__vmNanoHost));
+      `
+      box=createHardenedSandbox({
+        __nanoLogBridge:(msg)=>{host.log(msg);return undefined},
         __nanoRandomHexBridge:(n)=>host.native.randomHex(n),
-        __nanoHttpBridge:(raw,cb)=>host.native.http(raw,cb)
-      },{URL:Object.setPrototypeOf(function(u,b){return new URL(u,b)},null),URLSearchParams:Object.setPrototypeOf(function(i){return new URLSearchParams(i)},null)})
-      vm.runInContext(source,ctx,{timeout:5000,displayErrors:true,filename:payload.entry||'nanotv-service.js'})
-      const service=ctx.nanoService
-      if(!service||service.manifest?.apiVersion!==2||typeof service.start!=='function'||typeof service.channels!=='function'||typeof service.resolve!=='function'||typeof service.stop!=='function')throw Error('NanoTV 入口未提供 apiVersion 2 的 start/channels/resolve/stop 接口')
-      if(service.manifest.id!==declared.manifest.id)throw Error('NanoTV 代码声明与头部 manifest 不一致')
-      owner.nanoService=service;owner.nanoHost=host
-      await service.start(host)
+        __nanoHttpBridge:(raw,cb)=>{host.native.http(raw,cb);return undefined},
+        __nanoRequestBridge:(raw,onOk,onErr)=>{
+          let opts={};try{opts=JSON.parse(raw||'{}')}catch(e){onErr(e?.message||'Invalid JSON');return undefined}
+          host.http.request(opts).then(v=>onOk(JSON.stringify(v)),e=>onErr(e?.message||String(e)))
+          return undefined
+        },
+        __nanoCryptoBridge:(op,raw)=>{
+          try{
+            const arg=JSON.parse(raw||'{}')
+            let val
+            if(op==='digest')val=String(host.crypto.digest(arg.algorithm,arg.value))
+            else if(op==='seal')val=String(host.crypto.seal(arg))
+            else if(op==='open')val=String(host.crypto.open(arg))
+            else if(op==='rsaEncrypt')val=String(host.crypto.rsaEncrypt(arg))
+            else if(op==='gzip')val=String(host.crypto.gzip(arg.value))
+            else if(op==='gunzip')val=String(host.crypto.gunzip(arg.value))
+            else return JSON.stringify({ok:false,error:'Unsupported crypto op'})
+            return JSON.stringify({ok:true,value:val})
+          }catch(e){
+            return JSON.stringify({ok:false,error:String(e?.message||e)})
+          }
+        },
+        __nanoConvertBridge:(raw)=>{
+          try{
+            const arg=JSON.parse(raw||'{}')
+            return JSON.stringify({ok:true,value:host.bytes.convert(arg.value,arg.from,arg.to)})
+          }catch(e){
+            return JSON.stringify({ok:false,error:String(e?.message||e)})
+          }
+        },
+        __nanoStorageBridge:(op,key,rawVal)=>{
+          try{
+            if(op==='get')return JSON.stringify({ok:true,value:host.storage.get(key)})
+            if(op==='set'){host.storage.set(key,JSON.parse(rawVal));return JSON.stringify({ok:true,value:null})}
+            if(op==='remove'){host.storage.remove(key);return JSON.stringify({ok:true,value:null})}
+            return JSON.stringify({ok:true,value:null})
+          }catch(e){
+            return JSON.stringify({ok:false,error:String(e?.message||e)})
+          }
+        },
+        __nanoScheduleEveryBridge:(name,interval,cb)=>{
+          try{return JSON.stringify({ok:true,value:host.scheduler.every(name,interval,cb)})}
+          catch(e){return JSON.stringify({ok:false,error:String(e?.message||e)})}
+        },
+        __nanoSleepBridge:(ms,onDone)=>{host.scheduler.sleep(ms).then(()=>onDone());return undefined},
+        __nanoMediaOpenHLSBridge:(raw,refreshKey)=>{
+          try{
+            const opts=JSON.parse(raw||'{}')
+            if(typeof refreshKey==='string'&&refreshKey){
+              opts.refresh=()=>box.callAsync('refreshHLS',refreshKey,15000)
+            }
+            return JSON.stringify({ok:true,value:host.media.openHLS(opts)})
+          }catch(e){
+            return JSON.stringify({ok:false,error:String(e?.message||e)})
+          }
+        },
+        __nanoMediaRefreshHLSBridge:(id,onOk,onErr)=>{host.media.refreshHLS(id).then(v=>onOk(JSON.stringify(v)),e=>onErr(e?.message||String(e)));return undefined},
+        __nanoMediaIsOpenBridge:(id)=>host.media.isOpen(id),
+        __nanoMediaInfoBridge:(id)=>JSON.stringify(host.media.info(id)),
+        __nanoNowBridge:()=>host.now(),
+        __nanoStatusBridge:()=>JSON.stringify(host.status())
+      },{},nanoBootstrap)
+      vm.runInContext(source,box.ctx,{timeout:5000,displayErrors:true,filename:payload.entry||'nanotv-service.js'})
+      const serviceMeta=box.callSync('validateService',declared.manifest.id)
+      owner.nanoHost=host;owner.nanoBox=box
+      await box.callAsync('start',null,30000)
       owner.module={
-        channels:()=>service.channels(),
-        resolve:request=>service.resolve({channelID:String(request.ref||request.id||request.channelID||''),query:request.query&&typeof request.query==='object'?request.query:{},rate:String(request.rate||request.query?.rate||'36p')},host),
-        refreshMedia:payload=>{const info=host.media.info(payload.sessionID);if(info&&typeof service.mediaActivity==='function')service.mediaActivity({kind:'activity',...info});return host.media.refreshHLS(payload.sessionID)},
-        status:()=>typeof service.status==='function'?service.status():{},
-        stop:()=>service.stop(host)
+        channels:async()=>box.callAsync('channels',null,15000),
+        resolve:async request=>box.callAsync('resolve',{channelID:String(request.ref||request.id||request.channelID||''),query:request.query&&typeof request.query==='object'?request.query:{},rate:String(request.rate||request.query?.rate||'36p')},15000),
+        refreshMedia:payload=>{const info=host.media.info(payload.sessionID);if(info){try{box.callSync('mediaActivity',{kind:'activity',...info})}catch{}}return host.media.refreshHLS(payload.sessionID)},
+        status:()=>{try{return box.callSync('status',null)||{}}catch{return {}}},
+        stop:()=>box.callAsync('stop',null,5000).finally(()=>box.clearPending())
       }
-      const channels=await service.channels()
+      const channels=await box.callAsync('channels',null,15000)
       if(!Array.isArray(channels)||channels.length>512||channels.some(row=>!row||typeof row.id!=='string'||!row.id||typeof row.name!=='string'))throw Error('NanoTV channels() 返回格式无效或超过 512 个频道')
-      owner.metadata={engine:'Node.js Mobile',version:process.versions.node,protocol:'nanotv-service-v2',pluginVersion:String(service.manifest.version||declared.manifest.version||''),capabilities:['live','resolve','device-registration','hls',...(channels.some(row=>row.catchup)?['catchup']:[])]}
+      owner.metadata={engine:'Node.js Mobile',version:process.versions.node,protocol:'nanotv-service-v2',pluginVersion:String(serviceMeta?.version||declared.manifest.version||''),capabilities:['live','resolve','device-registration','hls',...(channels.some(row=>row.catchup)?['catchup']:[])]}
       return owner.metadata
     }
     let module
@@ -1408,8 +1823,16 @@ function rebindControlServer(){
     }catch{listenAgain(0,false)}
   })
 }
+function timingSafeTokenEqual(a,b){
+  const ab=Buffer.from(String(a||''),'utf8'),bb=Buffer.from(String(b||''),'utf8')
+  if(!ab.length||ab.length!==bb.length)return false
+  return nodeCrypto.timingSafeEqual(ab,bb)
+}
 const server=http.createServer(async(req,res)=>{
-  if(req.headers['x-cctvhost-token']!==token){res.writeHead(403);res.end();return}
+  const rawHostHeader=String(req.headers.host||'').trim().toLowerCase()
+  const hostHeader=rawHostHeader.startsWith('[')?rawHostHeader.slice(0,rawHostHeader.indexOf(']')+1):rawHostHeader.split(':')[0]
+  if(hostHeader&&!['127.0.0.1','localhost','[::1]'].includes(hostHeader)){res.writeHead(403);res.end();return}
+  if(!timingSafeTokenEqual(req.headers['x-cctvhost-token'],token)){res.writeHead(403);res.end();return}
   if(inflight>=16){res.writeHead(503,{'Retry-After':'1'});res.end();return}
   inflight++
   let payload={};let operation=''
@@ -1423,7 +1846,7 @@ const server=http.createServer(async(req,res)=>{
     const encoded=JSON.stringify({ok:true,result,logs:drainLogs(payload.session)})
     if(Buffer.byteLength(encoded)>2*1024*1024)throw Error('Node 结果超过 2 MB')
     res.setHeader('Content-Type','application/json');res.end(encoded)
-  }catch(error){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:false,error:error?.message||String(error),logs:drainLogs(payload?.session)}))}
+  }catch(error){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:false,error:error?.message||String(error),logs:payload?.session?drainLogs(payload.session):[]}))}
   finally{inflight--}
 })
 server.requestTimeout=120000;server.headersTimeout=15000;server.maxConnections=24

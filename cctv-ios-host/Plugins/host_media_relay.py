@@ -101,6 +101,31 @@ def scoped_headers(headers, origin, url):
     return out
 
 
+from contextlib import contextmanager as _contextmanager
+
+_RELAY_THREAD_LOCAL = threading.local()
+
+
+@_contextmanager
+def _with_trusted_origins(origins):
+    prev = getattr(_RELAY_THREAD_LOCAL, 'trusted_origins', None)
+    if origins:
+        merged = set(prev) if prev else set()
+        merged.update(origins)
+        _RELAY_THREAD_LOCAL.trusted_origins = frozenset(merged)
+    try:
+        yield
+    finally:
+        _RELAY_THREAD_LOCAL.trusted_origins = prev
+
+
+def _origin_port_tuple(parts):
+    scheme = (parts.scheme or '').lower()
+    host = (parts.hostname or '').strip().lower().strip('[]')
+    port = int(parts.port or (443 if scheme == 'https' else 80))
+    return (scheme, host, port)
+
+
 class ScopedRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, response, code, message, headers, new_url):
         new_url = http_url(new_url)
@@ -108,9 +133,12 @@ class ScopedRedirect(urllib.request.HTTPRedirectHandler):
         new_parts = urllib.parse.urlsplit(new_url)
         if orig_parts.scheme.lower() == 'https' and new_parts.scheme.lower() == 'http':
             raise urllib.error.HTTPError(new_url, code, 'HTTPS to HTTP redirect downgrade blocked', headers, response)
-        orig_host = (orig_parts.hostname or '').strip().lower().strip('[]')
-        orig_is_loopback = orig_host in ('127.0.0.1', 'localhost', '::1')
-        if not orig_is_loopback and not _is_public_network_host(new_parts.hostname or '', new_parts.port or (443 if new_parts.scheme.lower() == 'https' else 80)):
+        trusted = getattr(_RELAY_THREAD_LOCAL, 'trusted_origins', None) or frozenset()
+        orig_origin = _origin_port_tuple(orig_parts)
+        new_origin = _origin_port_tuple(new_parts)
+        # Never allow a public origin to redirect into a loopback/private host (even a trusted self port).
+        allow_new_trusted = (orig_origin in trusted) and (new_origin in trusted)
+        if not allow_new_trusted and not _is_public_network_host(new_parts.hostname or '', new_origin[2]):
             raise urllib.error.HTTPError(new_url, code, 'Redirect to private or loopback host blocked', headers, response)
         redirected = super().redirect_request(request, response, code, message, headers, new_url)
         # urllib creates a fresh Request without a method on redirects, which
@@ -459,20 +487,24 @@ from host_media_url import (
 
 class _RelayPinnedHTTPConnection(PinnedHTTPConnection):
     def connect(self):
-        host_only = (self.host or '').strip().lower().strip('[]')
-        if host_only in ('127.0.0.1', 'localhost', '::1') or (
-            _is_public_network_host is not _ORIG_IS_PUBLIC_NETWORK_HOST and _is_public_network_host(self.host, self.port or 80)
-        ):
+        trusted = getattr(_RELAY_THREAD_LOCAL, 'trusted_origins', None) or frozenset()
+        host = (self.host or '').strip().lower().strip('[]')
+        port = int(self.port or 80)
+        if ('http', host, port) in trusted:
+            return http.client.HTTPConnection.connect(self)
+        if _is_public_network_host is not _ORIG_IS_PUBLIC_NETWORK_HOST and _is_public_network_host(self.host, port):
             return http.client.HTTPConnection.connect(self)
         return super().connect()
 
 
 class _RelayPinnedHTTPSConnection(PinnedHTTPSConnection):
     def connect(self):
-        host_only = (self.host or '').strip().lower().strip('[]')
-        if host_only in ('127.0.0.1', 'localhost', '::1') or (
-            _is_public_network_host is not _ORIG_IS_PUBLIC_NETWORK_HOST and _is_public_network_host(self.host, self.port or 443)
-        ):
+        trusted = getattr(_RELAY_THREAD_LOCAL, 'trusted_origins', None) or frozenset()
+        host = (self.host or '').strip().lower().strip('[]')
+        port = int(self.port or 443)
+        if ('https', host, port) in trusted:
+            return http.client.HTTPSConnection.connect(self)
+        if _is_public_network_host is not _ORIG_IS_PUBLIC_NETWORK_HOST and _is_public_network_host(self.host, port):
             return http.client.HTTPSConnection.connect(self)
         return super().connect()
 
@@ -554,8 +586,13 @@ def _is_public_network_host(hostname, port=443):
 _ORIG_IS_PUBLIC_NETWORK_HOST = _is_public_network_host
 
 
+class _RelayNoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(newurl, code, 'Redirect blocked', headers, fp)
+
+
 def _resolve_aia_opener_for_host(hostname, port=443):
-    host_key = (hostname or '').strip().lower()
+    host_key = (hostname or '').strip().lower().strip('[]')
     if not host_key:
         return None
     try:
@@ -576,15 +613,30 @@ def _resolve_aia_opener_for_host(hostname, port=443):
         probe_ctx.check_hostname = False
         probe_ctx.verify_mode = ssl.CERT_NONE
         _configure_tolerant_ssl_context(probe_ctx)
-        with socket.create_connection((host_key, port_num), timeout=2.5) as raw_sock:
-            with probe_ctx.wrap_socket(raw_sock, server_hostname=host_key) as ssock:
-                der_cert = ssock.getpeercert(binary_form=True)
+        infos = socket.getaddrinfo(host_key, port_num, type=socket.SOCK_STREAM)
+        pinned_addr = None
+        for info in infos:
+            cand = info[4][0]
+            try:
+                ip_obj = ipaddress.ip_address(cand.split('%', 1)[0])
+            except ValueError:
+                pinned_addr = None
+                break
+            if not _is_global_public_ip(ip_obj):
+                pinned_addr = None
+                break
+            if pinned_addr is None:
+                pinned_addr = cand
+        if pinned_addr:
+            with socket.create_connection((pinned_addr, port_num), timeout=2.5) as raw_sock:
+                with probe_ctx.wrap_socket(raw_sock, server_hostname=host_key) as ssock:
+                    der_cert = ssock.getpeercert(binary_form=True)
     except Exception:
         der_cert = None
     if not der_cert:
         return None
     pem_blocks = []
-    aia_no_redirect_opener = _ORIG_BUILD_OPENER(NoRedirect())
+    aia_no_redirect_opener = _ORIG_BUILD_OPENER(_RelayNoRedirect(), KeepAliveHTTPHandler(), KeepAliveHTTPSHandler(context=_DEFAULT_SSL_CONTEXT))
     for raw_aia in re.findall(rb'http://[A-Za-z0-9._:/-]+\.(?:crt|cer|der)', der_cert)[:3]:
         try:
             aia_url = raw_aia.decode('ascii', errors='ignore')
@@ -844,6 +896,28 @@ class MediaRelay:
         self.stopping = threading.Event()
         self._warmup_executor = None
         self._warmup_flights = {}
+        self.trusted_origins = set()
+        self._png_unwrap_slots = threading.BoundedSemaphore(2)
+
+    def allow_trusted_origin(self, scheme, host, port):
+        scheme = str(scheme or '').lower()
+        host = str(host or '').strip().lower().strip('[]')
+        if scheme not in ('http', 'https') or not host:
+            return
+        with self.lock:
+            self.trusted_origins.add((scheme, host, int(port or (443 if scheme == 'https' else 80))))
+
+    def _snapshot_trusted_origins(self):
+        with self.lock:
+            return frozenset(self.trusted_origins)
+
+    def _is_origin_allowed(self, parsed):
+        port = int(parsed.port or (443 if parsed.scheme.lower() == 'https' else 80))
+        origin = (parsed.scheme.lower(), (parsed.hostname or '').strip().lower().strip('[]'), port)
+        with self.lock:
+            if origin in self.trusted_origins:
+                return True
+        return _is_public_network_host(parsed.hostname, port)
 
     def _get_warmup_executor(self):
         with self.lock:
@@ -1032,10 +1106,13 @@ class MediaRelay:
         parsed = urllib.parse.urlsplit(url)
         if parsed.scheme.lower() not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError('不支持的媒体地址')
+        if not self._is_origin_allowed(parsed):
+            raise ValueError('禁止中继内网或回环媒体地址')
         if fallback_url:
             fallback = urllib.parse.urlsplit(fallback_url)
             if (fallback.scheme.lower() not in ('http', 'https') or not fallback.hostname or
                     fallback.username or fallback.password or
+                    not self._is_origin_allowed(fallback) or
                     (fallback.scheme.lower(), fallback.netloc.lower()) !=
                     (parsed.scheme.lower(), parsed.netloc.lower())):
                 fallback_url = None
@@ -1125,7 +1202,8 @@ class MediaRelay:
     def read_dash_manifest(self, url, headers, diagnostic_id):
         headers = {k: v for k, v in headers.items() if k.lower() not in ('range', 'accept-encoding')}
         request = urllib.request.Request(http_url(url), headers={**headers, 'Accept-Encoding': 'identity'})
-        response = _open_with_timeout_retry(request, diagnostic_id)
+        with _with_trusted_origins(self._snapshot_trusted_origins()):
+            response = _open_with_timeout_retry(request, diagnostic_id)
         with self.lock:
             if self.stopping.is_set():
                 response.close()
@@ -1144,7 +1222,8 @@ class MediaRelay:
         req_headers['Range'] = 'bytes=' + str(byte_span)
         req_headers['Accept-Encoding'] = 'identity'
         request = urllib.request.Request(http_url(url), headers=req_headers)
-        response = _open_with_timeout_retry(request, diagnostic_id)
+        with _with_trusted_origins(self._snapshot_trusted_origins()):
+            response = _open_with_timeout_retry(request, diagnostic_id)
         with self.lock:
             if self.stopping.is_set():
                 response.close()
@@ -1564,7 +1643,8 @@ class MediaRelay:
             req = urllib.request.Request(http_url(url), headers=headers, method='GET')
             resp = None
             try:
-                resp = _open_with_timeout_retry(req, diagnostic_id)
+                with _with_trusted_origins(self._snapshot_trusted_origins()):
+                    resp = _open_with_timeout_retry(req, diagnostic_id)
                 with self.lock:
                     if self.stopping.is_set():
                         resp.close()
@@ -1878,39 +1958,40 @@ class MediaRelay:
                 if warm_entry is not None:
                     response, prefetched_prefix, _ = warm_entry
             request = urllib.request.Request(http_url(url), headers=headers, method='HEAD' if head else 'GET')
-            try:
-                if response is None:
-                    response = _open_with_timeout_retry(request, diagnostic_id)
-            except urllib.error.HTTPError as upstream_error:
-                if fallback_url and upstream_error.code in (401, 403):
-                    upstream_error.close()
-                    fallback_request = urllib.request.Request(http_url(fallback_url), headers=headers,
-                        method='HEAD' if head else 'GET')
-                    response = _open_with_timeout_retry(fallback_request, diagnostic_id)
-                elif upstream_error.code in (401,403) and record[3]:
-                    upstream_error.close()
-                    record=self._refresh_record(token,force=True)
-                    if not record:raise RelayFailure('media_refresh_invalid')
-                    key, _, diagnostic_id = record[:3]
-                    url, pairs, origin, fallback_url, _ = key[:5]
-                    expected_hls = bool(key[5]) if len(key) > 5 else False
-                    headers=scoped_headers(dict(pairs), origin, url)
-                    parsed=urllib.parse.urlsplit(url)
-                    headers['Accept-Encoding']='identity'
-                    manifest_request = expected_hls or parsed.path.lower().endswith(('.m3u8', '.m3u'))
-                    if manifest_request:
-                        url=ll_hls_upstream_url(url,getattr(handler,'path',''))
-                        headers={k:v for k,v in headers.items() if k.lower()!='range'}
-                    elif handler.headers.get('Range'):headers['Range']=handler.headers['Range']
-                    refreshed_request=urllib.request.Request(http_url(url),headers=headers,method='HEAD' if head else 'GET')
-                    response=_open_with_timeout_retry(refreshed_request, diagnostic_id)
-                elif upstream_error.code == 403 and any(k.lower() in ('referer', 'origin') for k in headers):
-                    upstream_error.close()
-                    stripped_headers = {k: v for k, v in headers.items() if k.lower() not in ('referer', 'origin')}
-                    stripped_request = urllib.request.Request(http_url(url), headers=stripped_headers, method='HEAD' if head else 'GET')
-                    response = _open_with_timeout_retry(stripped_request, diagnostic_id)
-                else:
-                    raise
+            with _with_trusted_origins(self._snapshot_trusted_origins()):
+                try:
+                    if response is None:
+                        response = _open_with_timeout_retry(request, diagnostic_id)
+                except urllib.error.HTTPError as upstream_error:
+                    if fallback_url and upstream_error.code in (401, 403):
+                        upstream_error.close()
+                        fallback_request = urllib.request.Request(http_url(fallback_url), headers=headers,
+                            method='HEAD' if head else 'GET')
+                        response = _open_with_timeout_retry(fallback_request, diagnostic_id)
+                    elif upstream_error.code in (401,403) and record[3]:
+                        upstream_error.close()
+                        record=self._refresh_record(token,force=True)
+                        if not record:raise RelayFailure('media_refresh_invalid')
+                        key, _, diagnostic_id = record[:3]
+                        url, pairs, origin, fallback_url, _ = key[:5]
+                        expected_hls = bool(key[5]) if len(key) > 5 else False
+                        headers=scoped_headers(dict(pairs), origin, url)
+                        parsed=urllib.parse.urlsplit(url)
+                        headers['Accept-Encoding']='identity'
+                        manifest_request = expected_hls or parsed.path.lower().endswith(('.m3u8', '.m3u'))
+                        if manifest_request:
+                            url=ll_hls_upstream_url(url,getattr(handler,'path',''))
+                            headers={k:v for k,v in headers.items() if k.lower()!='range'}
+                        elif handler.headers.get('Range'):headers['Range']=handler.headers['Range']
+                        refreshed_request=urllib.request.Request(http_url(url),headers=headers,method='HEAD' if head else 'GET')
+                        response=_open_with_timeout_retry(refreshed_request, diagnostic_id)
+                    elif upstream_error.code == 403 and any(k.lower() in ('referer', 'origin') for k in headers):
+                        upstream_error.close()
+                        stripped_headers = {k: v for k, v in headers.items() if k.lower() not in ('referer', 'origin')}
+                        stripped_request = urllib.request.Request(http_url(url), headers=stripped_headers, method='HEAD' if head else 'GET')
+                        response = _open_with_timeout_retry(stripped_request, diagnostic_id)
+                    else:
+                        raise
             with self.lock:
                 if self.stopping.is_set():
                     response.close()
@@ -2044,6 +2125,7 @@ class MediaRelay:
                         sem = threading.BoundedSemaphore(2)
                         self._png_unwrap_slots = sem
                     unwrapped = None
+                    raw_png = first_chunk
                     if sem.acquire(timeout=2.0):
                         try:
                             png_parts = [first_chunk]

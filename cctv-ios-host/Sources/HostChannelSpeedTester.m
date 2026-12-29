@@ -1,11 +1,11 @@
 #import "HostChannelSpeedTester.h"
 #import "HostMemoryBudgetCoordinator.h"
+#import "HostPublicDestination.h"
 #import <QuartzCore/QuartzCore.h>
 #include <dlfcn.h>
 
 static BOOL HostSpeedTesterIsLoopbackURL(NSURL *url) {
-    NSString *h = [[url.host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]"]];
-    return h.length > 0 && ([h isEqualToString:@"127.0.0.1"] || [h isEqualToString:@"localhost"] || [h isEqualToString:@"::1"]);
+    return HostURLIsLoopback(url);
 }
 
 static NSString *HostSpeedTesterControlToken(void) {
@@ -201,24 +201,31 @@ static NSString *HostSpeedTesterControlToken(void) {
     }
     NSUInteger redirects = [ctx[@"redirects"] unsignedIntegerValue] + 1;
     ctx[@"redirects"] = @(redirects);
+    NSURL *sourceURL = response.URL ?: task.originalRequest.URL;
     NSURL *target = request.URL;
     NSString *scheme = target.scheme.lowercaseString ?: @"";
-    NSString *sourceScheme = response.URL.scheme.lowercaseString ?: @"";
+    NSString *sourceScheme = sourceURL.scheme.lowercaseString ?: @"";
+    BOOL fromLoopback = HostSpeedTesterIsLoopbackURL(sourceURL);
+    BOOL toLoopback = HostSpeedTesterIsLoopbackURL(target);
     BOOL downgrade = [sourceScheme isEqual:@"https"] && ![scheme isEqual:@"https"];
     BOOL allowed = (redirects <= 5) && ([scheme isEqual:@"http"] || [scheme isEqual:@"https"]) &&
-                   target.host.length > 0 && !target.user.length && !target.password.length && !downgrade;
+                   target.host.length > 0 && !target.user.length && !target.password.length && !downgrade &&
+                   !(!fromLoopback && toLoopback);
     if (!allowed) {
         completionHandler(nil);
         return;
     }
     NSMutableURLRequest *safe = [request mutableCopy];
-    if (HostSpeedTesterIsLoopbackURL(target)) {
+    if (fromLoopback && toLoopback) {
         NSString *tok = HostSpeedTesterControlToken();
         if (tok.length) [safe setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"];
-    } else {
-        [safe setValue:nil forHTTPHeaderField:@"X-CCTVHost-Token"];
+        completionHandler(safe);
+        return;
     }
-    completionHandler(safe);
+    [safe setValue:nil forHTTPHeaderField:@"X-CCTVHost-Token"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        completionHandler(HostURLIsPublicDestinationInline(target) ? safe : nil);
+    });
 }
 
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {

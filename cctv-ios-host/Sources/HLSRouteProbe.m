@@ -1,9 +1,9 @@
 #import "HLSRouteProbe.h"
+#import "HostPublicDestination.h"
 #include <dlfcn.h>
 
 static BOOL HLSRouteProbeIsLoopbackURL(NSURL *url) {
-    NSString *h = [[url.host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]"]];
-    return h.length > 0 && ([h isEqualToString:@"127.0.0.1"] || [h isEqualToString:@"localhost"] || [h isEqualToString:@"::1"]);
+    return HostURLIsLoopback(url);
 }
 
 static NSString *HLSRouteProbeControlToken(void) {
@@ -50,6 +50,7 @@ static NSMutableDictionary<NSString *, NSDictionary *> *HLSRouteProbeCacheStore(
 -  (BOOL)validURL:(NSURL *)url;
 -  (void)finish:(BOOL)plain;
 -  (void)fetch:(NSURL *)url;
+-  (void)fetch:(NSURL *)url allowLoopback:(BOOL)allowLoopback;
 @end
 
 @implementation HLSRouteProbe
@@ -108,23 +109,24 @@ static NSMutableDictionary<NSString *, NSDictionary *> *HLSRouteProbeCacheStore(
     config.timeoutIntervalForRequest = 2.0;
     config.timeoutIntervalForResource = 3.0;
     self.session = [NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:HLSRouteProbeQueue()];
-    [self fetch:url];
+    [self fetch:url allowLoopback:HLSRouteProbeIsLoopbackURL(url)];
 }
 
 - (BOOL)validURL:(NSURL *)url {
     return url.host.length && [@[@"http", @"https"] containsObject:url.scheme.lowercaseString] && !url.user.length && !url.password.length;
 }
 
-- (void)fetch:(NSURL *)url {
+- (void)fetch:(NSURL *)url allowLoopback:(BOOL)allowLoopback {
     NSURLSessionDataTask *newTask = nil;
     @synchronized(self) {
         if (self.cancelled) return;
-        if (![self validURL:url]) { [self finish:NO]; return; }
+        BOOL isLoopback = HLSRouteProbeIsLoopbackURL(url);
+        if (![self validURL:url] || (isLoopback && !allowLoopback)) { [self finish:NO]; return; }
         self.body = [NSMutableData data];
         NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
         [request setValue:@"qqlive" forHTTPHeaderField:@"User-Agent"];
         [request setValue:@"https://live.cctv.cn/" forHTTPHeaderField:@"Referer"];
-        if (HLSRouteProbeIsLoopbackURL(url)) { NSString *tok = HLSRouteProbeControlToken(); if (tok.length) [request setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"]; }
+        if (allowLoopback && isLoopback) { NSString *tok = HLSRouteProbeControlToken(); if (tok.length) [request setValue:tok forHTTPHeaderField:@"X-CCTVHost-Token"]; }
         newTask = [self.session dataTaskWithRequest:request];
         self.task = newTask;
     }
@@ -237,13 +239,18 @@ static NSMutableDictionary<NSString *, NSDictionary *> *HLSRouteProbeCacheStore(
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completionHandler {
     BOOL allow = NO;
+    NSURL *sourceURL = response.URL ?: task.originalRequest.URL;
+    BOOL fromLoopback = HLSRouteProbeIsLoopbackURL(sourceURL);
+    BOOL toLoopback = HLSRouteProbeIsLoopbackURL(request.URL);
     @synchronized(self) {
         BOOL downgrade = [response.URL.scheme.lowercaseString isEqualToString:@"https"] && [request.URL.scheme.lowercaseString isEqualToString:@"http"];
-        allow = (task == self.task && !self.cancelled && [self validURL:request.URL] && !downgrade);
+        self.depth++;
+        allow = (task == self.task && !self.cancelled && self.depth <= 7 && [self validURL:request.URL] && !downgrade && !(!fromLoopback && toLoopback));
     }
     if (!allow) { completionHandler(nil); return; }
+    if (!(fromLoopback && toLoopback) && !HostURLIsPublicDestinationInline(request.URL)) { completionHandler(nil); return; }
     NSMutableURLRequest *safe = [request mutableCopy];
-    if (!HLSRouteProbeIsLoopbackURL(request.URL)) {
+    if (!(fromLoopback && toLoopback)) {
         [safe setValue:nil forHTTPHeaderField:@"X-CCTVHost-Token"];
     }
     completionHandler(safe);
@@ -272,8 +279,9 @@ static NSMutableDictionary<NSString *, NSDictionary *> *HLSRouteProbeCacheStore(
     }
     if (master) {
         if (!child.length || self.depth++ >= 2) { [self finish:NO]; return; }
-        NSURL *url = [NSURL URLWithString:child relativeToURL:task.response.URL].absoluteURL;
-        [self fetch:url];
+        NSURL *parentURL = task.response.URL ?: task.originalRequest.URL;
+        NSURL *url = [NSURL URLWithString:child relativeToURL:parentURL].absoluteURL;
+        [self fetch:url allowLoopback:HLSRouteProbeIsLoopbackURL(parentURL)];
         return;
     }
     [self finish:media && child.length > 0];

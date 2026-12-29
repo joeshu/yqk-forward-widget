@@ -9,6 +9,7 @@
 #import "ProfileStore.h"
 #import "MediaAdaptationMonitor.h"
 #import "PyHost.h"
+#import "HostPublicDestination.h"
 #import <math.h>
 
 static NSString *CCTVResourceDisplayEndpoint(NSString *value) {
@@ -345,15 +346,21 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
     self.session=nil;
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
+    NSURL *sourceURL=response.URL?:task.originalRequest.URL;
     NSURL *target=request.URL;
     NSString *scheme=target.scheme.lowercaseString?:@"";
-    NSString *sourceScheme=response.URL.scheme.lowercaseString?:@"";
+    NSString *sourceScheme=sourceURL.scheme.lowercaseString?:@"";
     BOOL downgrade=[sourceScheme isEqual:@"https"]&&![scheme isEqual:@"https"];
-    BOOL allowed=(++self.redirectCount<=5)&&([scheme isEqual:@"http"]||[scheme isEqual:@"https"])&&target.host.length>0&&!target.user.length&&!target.password.length&&!downgrade;
+    BOOL fromLoopback=HostURLIsLoopback(sourceURL);
+    BOOL toLoopback=HostURLIsLoopback(target);
+    BOOL allowed=(++self.redirectCount<=5)&&([scheme isEqual:@"http"]||[scheme isEqual:@"https"])&&target.host.length>0&&!target.user.length&&!target.password.length&&!downgrade&&!(!fromLoopback&&toLoopback);
     if(!allowed){completionHandler(nil);return;}
     NSMutableURLRequest *safe=[request mutableCopy];
-    if(!ResourceHeaderProbeIsLoopbackURL(target))[safe setValue:nil forHTTPHeaderField:@"X-CCTVHost-Token"];
-    completionHandler(safe);
+    if(!(fromLoopback&&toLoopback))[safe setValue:nil forHTTPHeaderField:@"X-CCTVHost-Token"];
+    if(fromLoopback&&toLoopback){completionHandler(safe);return;}
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+        completionHandler(HostURLIsPublicDestinationInline(target)?safe:nil);
+    });
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))handler {
     self.httpStatus=[response isKindOfClass:NSHTTPURLResponse.class]?[(NSHTTPURLResponse *)response statusCode]:0;
@@ -1428,6 +1435,7 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
     picker.rows=self.profiles;
     __weak typeof(self) weakSelf=self;
     picker.performAction=^(NSString *name,NSArray *rows){[weakSelf performBatchAction:name rows:rows];};
+    if(!self.isViewLoaded||!self.view.window||self.presentedViewController)return;
     [self presentViewController:[[UINavigationController alloc] initWithRootViewController:picker] animated:YES completion:nil];
 }
 - (void)performBatchAction:(NSString *)name rows:(NSArray *)rows {
@@ -1451,9 +1459,11 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
         [eligible addObject:live];
     }
     if(share&&report.count){
+        if(!self.isViewLoaded||!self.view.window||self.presentedViewController)return;
         UIActivityViewController *activity=[[UIActivityViewController alloc] initWithActivityItems:@[[report componentsJoinedByString:@"\n"]] applicationActivities:nil];
-        activity.popoverPresentationController.sourceView=self.sortFilterButton;
-        activity.popoverPresentationController.sourceRect=self.sortFilterButton.bounds;
+        UIView *anchor=(self.sortFilterButton&&self.sortFilterButton.window)?self.sortFilterButton:self.view;
+        activity.popoverPresentationController.sourceView=anchor;
+        activity.popoverPresentationController.sourceRect=anchor.bounds;
         [self presentViewController:activity animated:YES completion:nil];return;
     }
     if(!eligible.count||share){[self showResourceToast:@"没有符合条件的资源，请重新选择"];return;}
@@ -2052,10 +2062,10 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
 - (void)tableView:(UITableView *)tableView performDropWithCoordinator:(id<UITableViewDropCoordinator>)coordinator {
     id<UITableViewDropItem> dropItem=coordinator.items.firstObject;
     NSIndexPath *sourceIndexPath=dropItem.sourceIndexPath;
-    if(!sourceIndexPath)return;
+    if(!sourceIndexPath||!self.profiles.count)return;
     NSIndexPath *destinationIndexPath=coordinator.destinationIndexPath;
     if(!destinationIndexPath||destinationIndexPath.row>=(NSInteger)self.profiles.count){
-        NSInteger lastRow=MAX(0,(NSInteger)self.profiles.count-1);
+        NSInteger lastRow=(NSInteger)self.profiles.count-1;
         destinationIndexPath=[NSIndexPath indexPathForRow:lastRow inSection:0];
     }
     [self moveProfileFromIndexPath:sourceIndexPath toIndexPath:destinationIndexPath updateTableView:YES];
@@ -2424,8 +2434,14 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
             NSMutableArray<UIMenuElement *> *tools=[NSMutableArray array];
             if(copyableURL.length)[tools addObject:[UIAction actionWithTitle:@"复制资源地址" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=[HostLogRedactor redactText:copyableURL];[w showResourceToast:@"资源地址已复制"];}]];
             [tools addObject:[UIAction actionWithTitle:@"复制资源名称" image:[UIImage systemImageNamed:@"textformat"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=profileName;[w showResourceToast:@"资源名称已复制"];}]];
-            if(currentRow>0)[tools addObject:[UIAction actionWithTitle:@"上移" image:[UIImage systemImageNamed:@"arrow.up"] identifier:nil handler:^(UIAction *a){[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:currentRow inSection:0] toIndexPath:[NSIndexPath indexPathForRow:currentRow-1 inSection:0] updateTableView:NO];}]];
-            if(currentRow+1<(NSInteger)w.profiles.count)[tools addObject:[UIAction actionWithTitle:@"下移" image:[UIImage systemImageNamed:@"arrow.down"] identifier:nil handler:^(UIAction *a){[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:currentRow inSection:0] toIndexPath:[NSIndexPath indexPathForRow:currentRow+1 inSection:0] updateTableView:NO];}]];
+            NSInteger (^resolveRow)(void)=^NSInteger{
+                for(NSInteger idx=0;idx<(NSInteger)w.profiles.count;idx++){
+                    if([[w profileKeyForProfile:w.profiles[idx]] isEqualToString:source])return idx;
+                }
+                return NSNotFound;
+            };
+            if(currentRow>0)[tools addObject:[UIAction actionWithTitle:@"上移" image:[UIImage systemImageNamed:@"arrow.up"] identifier:nil handler:^(UIAction *a){NSInteger r=resolveRow();if(r!=NSNotFound&&r>0)[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:r inSection:0] toIndexPath:[NSIndexPath indexPathForRow:r-1 inSection:0] updateTableView:NO];}]];
+            if(currentRow+1<(NSInteger)w.profiles.count)[tools addObject:[UIAction actionWithTitle:@"下移" image:[UIImage systemImageNamed:@"arrow.down"] identifier:nil handler:^(UIAction *a){NSInteger r=resolveRow();if(r!=NSNotFound&&r+1<(NSInteger)w.profiles.count)[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:r inSection:0] toIndexPath:[NSIndexPath indexPathForRow:r+1 inSection:0] updateTableView:NO];}]];
             UIAction *rmCat=[UIAction actionWithTitle:macCMS?@"移除影视接口":@"移除资源合集" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(UIAction *a){[w confirmRemoveProfile:source];}];rmCat.attributes=UIMenuElementAttributesDestructive;
             NSMutableArray<UIMenuElement *> *sections=[NSMutableArray array];
             if(primary.count)[sections addObject:[UIMenu menuWithTitle:@"" image:nil identifier:@"resource.ctx.primary" options:UIMenuOptionsDisplayInline children:primary]];
@@ -2469,14 +2485,20 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
         [tools addObject:[UIAction actionWithTitle:@"复制资源名称" image:[UIImage systemImageNamed:@"textformat"] identifier:nil handler:^(UIAction *a){UIPasteboard.generalPasteboard.string=profileName;[w showResourceToast:@"资源名称已复制"];}]];
         if(source.length){
             [tools addObject:[UIAction actionWithTitle:@"重新检测健康" image:[UIImage systemImageNamed:@"checkmark.shield"] identifier:nil handler:^(UIAction *a){if(w.onRecheckProfile)w.onRecheckProfile(source);}]];
+            NSInteger (^resolveRow)(void)=^NSInteger{
+                for(NSInteger idx=0;idx<(NSInteger)w.profiles.count;idx++){
+                    if([[w profileKeyForProfile:w.profiles[idx]] isEqualToString:source])return idx;
+                }
+                return NSNotFound;
+            };
             if([source hasPrefix:@"plugin:"]){
                 if(subscriptionURL.length)[tools addObject:[UIAction actionWithTitle:@"重新匹配节目单（EPG）" image:[UIImage systemImageNamed:@"list.bullet.rectangle"] identifier:nil handler:^(UIAction *a){if(w.onRematchEPGProfile)w.onRematchEPGProfile(source);}]];
                 [tools addObject:[UIAction actionWithTitle:@"重启服务" image:[UIImage systemImageNamed:@"arrow.triangle.2.circlepath"] identifier:nil handler:^(UIAction *a){if(w.onRestartProfile)w.onRestartProfile(source);}]];
-                if(currentRow>0)[tools addObject:[UIAction actionWithTitle:@"上移" image:[UIImage systemImageNamed:@"arrow.up"] identifier:nil handler:^(UIAction *a){[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:currentRow inSection:0] toIndexPath:[NSIndexPath indexPathForRow:currentRow-1 inSection:0] updateTableView:NO];}]];
-                if(currentRow+1<(NSInteger)w.profiles.count)[tools addObject:[UIAction actionWithTitle:@"下移" image:[UIImage systemImageNamed:@"arrow.down"] identifier:nil handler:^(UIAction *a){[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:currentRow inSection:0] toIndexPath:[NSIndexPath indexPathForRow:currentRow+1 inSection:0] updateTableView:NO];}]];
+                if(currentRow>0)[tools addObject:[UIAction actionWithTitle:@"上移" image:[UIImage systemImageNamed:@"arrow.up"] identifier:nil handler:^(UIAction *a){NSInteger r=resolveRow();if(r!=NSNotFound&&r>0)[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:r inSection:0] toIndexPath:[NSIndexPath indexPathForRow:r-1 inSection:0] updateTableView:NO];}]];
+                if(currentRow+1<(NSInteger)w.profiles.count)[tools addObject:[UIAction actionWithTitle:@"下移" image:[UIImage systemImageNamed:@"arrow.down"] identifier:nil handler:^(UIAction *a){NSInteger r=resolveRow();if(r!=NSNotFound&&r+1<(NSInteger)w.profiles.count)[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:r inSection:0] toIndexPath:[NSIndexPath indexPathForRow:r+1 inSection:0] updateTableView:NO];}]];
             }else{
                 [tools addObject:[UIAction actionWithTitle:@"重新匹配节目单（EPG）" image:[UIImage systemImageNamed:@"list.bullet.rectangle"] identifier:nil handler:^(UIAction *a){if(w.onRematchEPGProfile)w.onRematchEPGProfile(source);}]];
-                for(NSNumber *offset in @[@(-1),@1]){NSInteger targetRow=currentRow+offset.integerValue;if(targetRow<0||targetRow>=(NSInteger)w.profiles.count)continue;[tools addObject:[UIAction actionWithTitle:offset.integerValue<0?@"上移":@"下移" image:[UIImage systemImageNamed:offset.integerValue<0?@"arrow.up":@"arrow.down"] identifier:nil handler:^(UIAction *a){NSArray *sources=[w.allProfiles valueForKey:@"source"];sources=[sources filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id s,NSDictionary *b){return [s isKindOfClass:NSString.class]&&[(NSString *)s length]>0;}]];[ProfileStore move:source offset:offset.integerValue sources:sources];if(targetRow>=0&&targetRow<(NSInteger)w.profiles.count)[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:currentRow inSection:0] toIndexPath:[NSIndexPath indexPathForRow:targetRow inSection:0] updateTableView:NO];else[w reloadProfiles];}]];}
+                for(NSNumber *offset in @[@(-1),@1]){NSInteger targetRow=currentRow+offset.integerValue;if(targetRow<0||targetRow>=(NSInteger)w.profiles.count)continue;[tools addObject:[UIAction actionWithTitle:offset.integerValue<0?@"上移":@"下移" image:[UIImage systemImageNamed:offset.integerValue<0?@"arrow.up":@"arrow.down"] identifier:nil handler:^(UIAction *a){NSArray *sources=[w.allProfiles valueForKey:@"source"];sources=[sources filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id s,NSDictionary *b){return [s isKindOfClass:NSString.class]&&[(NSString *)s length]>0;}]];[ProfileStore move:source offset:offset.integerValue sources:sources];NSInteger r=resolveRow();NSInteger dst=(r!=NSNotFound)?(r+offset.integerValue):NSNotFound;if(r!=NSNotFound&&dst>=0&&dst<(NSInteger)w.profiles.count)[w moveProfileFromIndexPath:[NSIndexPath indexPathForRow:r inSection:0] toIndexPath:[NSIndexPath indexPathForRow:dst inSection:0] updateTableView:NO];else[w reloadProfiles];}]];}
             }
         }
 

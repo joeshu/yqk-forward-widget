@@ -7,6 +7,7 @@
 #import "HostSkeletonView.h"
 #import "HostToastHUD.h"
 #import "MediaBrowserViewController.h"
+#import "HostPictureInPictureCoordinator.h"
 #import "HostLibraryStore.h"
 #import "MediaBrowserQueryBuilder.h"
 #import "ShortDramaVerticalFeedController.h"
@@ -382,7 +383,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     if(transition)[transition animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context){if(!context.isCancelled)restoreNav();}];
     else restoreNav();
 }
-- (NSString *)safeDetailString:(id)value {
++ (NSString *)safeDetailString:(id)value {
     if([value isKindOfClass:NSString.class]){
         NSString *str=(NSString *)value;
         NSString *low=str.lowercaseString;
@@ -395,7 +396,10 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     if([value isKindOfClass:NSNumber.class])return [value stringValue];
     return @"";
 }
-- (NSDictionary *)sanitizedDetail:(id)raw discardedLines:(NSUInteger *)discardedLines discardedEpisodes:(NSUInteger *)discardedEpisodes {
+- (NSString *)safeDetailString:(id)value {
+    return [MediaDetailViewController safeDetailString:value];
+}
++ (NSDictionary *)sanitizedDetail:(id)raw fallbackItem:(NSDictionary *)fallbackItem discardedLines:(NSUInteger *)discardedLines discardedEpisodes:(NSUInteger *)discardedEpisodes {
     if(discardedLines)*discardedLines=0;if(discardedEpisodes)*discardedEpisodes=0;
     if(![raw isKindOfClass:NSDictionary.class])return @{};
     NSMutableDictionary *clean=[(NSDictionary *)raw mutableCopy];
@@ -408,7 +412,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
         if([metaKeys containsObject:key]&&([junkTokens containsObject:lowTrimmed]||[lowTrimmed containsString:@"[object "]||[lowTrimmed hasPrefix:@"http://"]||[lowTrimmed hasPrefix:@"https://"]))text=@"";
         if(text.length)clean[key]=text;else [clean removeObjectForKey:key];
     }
-    NSString *preferredTitle=MediaDetailPreferredTitle(clean[@"name"],[self safeDetailString:self.item[@"name"]],[self safeDetailString:self.item[@"id"]?:clean[@"id"]],clean[@"description"]);
+    NSString *preferredTitle=MediaDetailPreferredTitle(clean[@"name"],[self safeDetailString:fallbackItem[@"name"]],[self safeDetailString:fallbackItem[@"id"]?:clean[@"id"]],clean[@"description"]);
     if(preferredTitle.length)clean[@"name"]=preferredTitle;
     NSMutableArray *lines=[NSMutableArray array];NSUInteger droppedLines=0,droppedEpisodes=0;
     if([raw[@"lines"] isKindOfClass:NSArray.class]){
@@ -434,6 +438,9 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     clean[@"lines"]=lines;
     if(discardedLines)*discardedLines=droppedLines;if(discardedEpisodes)*discardedEpisodes=droppedEpisodes;
     return clean;
+}
+- (NSDictionary *)sanitizedDetail:(id)raw discardedLines:(NSUInteger *)discardedLines discardedEpisodes:(NSUInteger *)discardedEpisodes {
+    return [MediaDetailViewController sanitizedDetail:raw fallbackItem:self.item discardedLines:discardedLines discardedEpisodes:discardedEpisodes];
 }
 - (void)viewDidLoad {
     [super viewDidLoad];self.overrideUserInterfaceStyle=HostSelectedInterfaceStyle();self.title=@"";self.view.backgroundColor=HostBackground();self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
@@ -703,7 +710,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
     if([action isEqual:@"play"])[self playCurrentEpisode];
     else {[self.view layoutIfNeeded];[self scrollToEpisodes];}
 }
-- (void)viewDidDisappear:(BOOL)animated {[super viewDidDisappear:animated];[self.scrollView.refreshControl endRefreshing];BOOL pipOn=[self.inlinePlaybackController isPictureInPictureActive];if(!pipOn)[self.inlinePlaybackController pauseForBackground];if(self.isMovingFromParentViewController){self.generation++;[self.client cancel];[self invalidatePreResolvedResult];if(!pipOn)[self teardownInlinePlayback];}}
+- (void)viewDidDisappear:(BOOL)animated {[super viewDidDisappear:animated];[self.scrollView.refreshControl endRefreshing];BOOL pipOn=[self.inlinePlaybackController isPictureInPictureActive];if(!pipOn)[self.inlinePlaybackController pauseForBackground];if(self.isMovingFromParentViewController){self.generation++;[self.client cancel];[self invalidatePreResolvedResult];if(!pipOn)[self teardownInlinePlayback];else if(self.inlinePlaybackController){MediaPlaybackViewController *detached=self.inlinePlaybackController;self.inlinePlaybackController=nil;[detached willMoveToParentViewController:nil];[detached.view removeFromSuperview];[self.inlinePlaybackDock removeFromSuperview];self.inlinePlaybackDock=nil;[detached removeFromParentViewController];detached.embeddedMode=NO;detached.pictureInPictureExitPending=YES;__weak MediaPlaybackViewController *weakDetached=detached;[HostPictureInPictureCoordinator retainActivePiPOwner:detached teardownPrevious:^{MediaPlaybackViewController *p=weakDetached;if(!p)return;p.pictureInPictureExitPending=NO;[p teardownAfterScreenExit];[p teardownCicadaAdapter];}];}}}
 - (void)scrollToEpisodes {CGRect rect=[self.episodeTitle convertRect:self.episodeTitle.bounds toView:self.scrollView];CGFloat y=MAX(-self.scrollView.adjustedContentInset.top,rect.origin.y-12);[self.scrollView setContentOffset:CGPointMake(0,y) animated:YES];}
 - (void)showTemporaryStatus:(NSString *)text {self.status.text=text;self.status.hidden=NO;__weak typeof(self) weakSelf=self;dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{MediaDetailViewController *owner=weakSelf;if(!owner)return;if([owner.status.text isEqualToString:text])owner.status.hidden=YES;});}
 - (void)copyTitle {NSString *name=[self safeDetailString:self.detail[@"name"]];if(!name.length)name=[self safeDetailString:self.item[@"name"]];if(!name.length){[self showTemporaryStatus:@"没有可复制的片名"];return;}UIPasteboard.generalPasteboard.string=name;HostHapticSelection();[HostToastHUD showText:@"已复制片名" inView:self.view];[self showTemporaryStatus:@"片名已复制"];}
@@ -911,6 +918,7 @@ static NSString *MediaDetailPreferredTitle(NSString *detailName, NSString *itemN
         }
         owner.didAttemptServiceRecovery=NO;
         dispatch_async(detailProcessingQueue,^{
+            MediaDetailViewController *owner=weakSelf;if(!owner)return;
             CFTimeInterval preparationStarted=CACurrentMediaTime();
             NSUInteger discardedLines=0,discardedEpisodes=0;NSDictionary *sanitizedDetail=[owner sanitizedDetail:result discardedLines:&discardedLines discardedEpisodes:&discardedEpisodes];
             // Serial preprocessing preserves response order; JSON sizing and the

@@ -184,13 +184,35 @@ _CLEARKEY_SCHEMES = {
 }
 
 
-def parse_mpd(data, url, sidx_fetcher=None, clearkey_keys=None):
-    if len(data) > 2 * 1024 * 1024 or b'<!DOCTYPE' in data.upper() or b'<!ENTITY' in data.upper():
+def _safe_parse_xml(data):
+    if not isinstance(data, (bytes, bytearray)) or not data or len(data) > 2 * 1024 * 1024:
         raise DashError('dash_manifest_invalid')
+    raw = bytes(data)
+    candidates = [raw.upper()]
+    if raw.startswith((b'\xff\xfe\x00\x00', b'\x00\x00\xfe\xff')):
+        try:
+            candidates.append(raw.decode('utf-32', errors='ignore').upper().encode('utf-8'))
+        except Exception:
+            pass
+    elif raw.startswith((b'\xff\xfe', b'\xfe\xff')) or b'\x00<' in raw[:128] or b'<\x00' in raw[:128]:
+        for enc in ('utf-16', 'utf-16-le', 'utf-16-be'):
+            try:
+                candidates.append(raw.decode(enc, errors='ignore').upper().encode('utf-8'))
+            except Exception:
+                pass
+    # Also strip null bytes as defense-in-depth against multi-byte encoding obfuscation.
+    candidates.append(raw.replace(b'\x00', b'').upper())
+    for blob in candidates:
+        if b'<!DOCTYPE' in blob or b'<!ENTITY' in blob:
+            raise DashError('dash_manifest_invalid')
     try:
-        root = ET.fromstring(data)
+        return ET.fromstring(raw)
     except ET.ParseError as error:
         raise DashError('dash_manifest_invalid') from error
+
+
+def parse_mpd(data, url, sidx_fetcher=None, clearkey_keys=None):
+    root = _safe_parse_xml(data)
     if root.tag.rsplit('}', 1)[-1] != 'MPD':
         raise DashError('dash_manifest_invalid')
     cp_nodes = [e for e in root.iter() if e.tag.rsplit('}', 1)[-1] == 'ContentProtection']
@@ -418,7 +440,7 @@ class DashSession:
                     return sidx_cache[k]
                 sidx_fetcher = _fetch
                 try:
-                    root = ET.fromstring(data)
+                    root = _safe_parse_xml(data)
                     ranges = []
                     for sb in root.iter():
                         if sb.tag.rsplit('}', 1)[-1] == 'SegmentBase' and sb.get('indexRange'):

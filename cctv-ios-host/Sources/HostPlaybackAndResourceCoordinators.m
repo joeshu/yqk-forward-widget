@@ -88,7 +88,7 @@
 @implementation HostResourceBackupCoordinator
 
 + (NSData *)serializedBackupDataFromPayload:(NSDictionary *)payload error:(NSError **)error {
-    if (![payload isKindOfClass:NSDictionary.class]) {
+    if (![payload isKindOfClass:NSDictionary.class] || ![NSJSONSerialization isValidJSONObject:payload]) {
         if (error) *error = [NSError errorWithDomain:@"CCTVHost.Backup" code:1 userInfo:@{NSLocalizedDescriptionKey: @"无效的配置数据"}];
         return nil;
     }

@@ -77,6 +77,11 @@ FOUNDATION_EXPORT NSNotificationName const HostEnginePictureInPictureDidStopNoti
 + (void)applyNowPlayingInfo:(NSDictionary<NSString *, id> *)baseInfo
                  artworkURL:(nullable NSString *)artworkURL;
 
+/// 在画中画期间由协调器单槽位强持有活跃播放器宿主，避免页面退栈立即 dealloc 掐断 PiP；
+/// 新宿主接管时会先调用旧宿主的 teardown 回调以防泄漏或残留 retain cycle。
++ (void)retainActivePiPOwner:(id)owner teardownPrevious:(nullable dispatch_block_t)teardown;
++ (void)releaseActivePiPOwner:(nullable id)owner;
+
 @end
 
 NS_ASSUME_NONNULL_END

@@ -7,6 +7,8 @@
 #import "RuntimeDiagnostics.h"
 #import "TVBoxCatalogStore.h"
 #import "PyHost.h"
+#import "HostSyncRequest.h"
+#import "HostPublicDestination.h"
 #import <objc/message.h>
 
 static void MediaAPIRecordAdaptationMonitor(NSString *operation, NSDictionary *source, NSString *provider, NSDictionary *arguments, id result, NSError *error, NSInteger elapsedMs) {
@@ -801,7 +803,7 @@ static void MediaParserRecordOutcome(NSDictionary *parser, BOOL succeeded) {
     while(self.parserInFlightCount<maxConcurrent&&self.parserNextIndex<self.parserAPIEntries.count){
         NSUInteger currentIndex=self.parserNextIndex++;
         NSDictionary *parser=self.parserAPIEntries[currentIndex];NSString *original=[self.parserFallbackResult[@"url"] isKindOfClass:NSString.class]?self.parserFallbackResult[@"url"]:@"";NSString *target=MediaParserRequestURL(parser,original);NSURL *targetURL=[NSURL URLWithString:target];
-        if(!targetURL)continue;
+        if(!targetURL||!([@[@"http",@"https"] containsObject:targetURL.scheme.lowercaseString])||!targetURL.host.length||targetURL.user.length||targetURL.password.length)continue;
         NSTimeInterval maxProbeTimeout=self.selectedParserID.length?8.0:3.2;
         NSTimeInterval timeout=MIN(maxProbeTimeout,MAX(1.0,self.playTimeoutMilliseconds/1000.0));NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:targetURL cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:timeout];request.HTTPMethod=@"GET";[request setValue:@"application/json, text/plain, */*" forHTTPHeaderField:@"Accept"];
         NSDictionary *requestHeaders=MediaParserCleanHeaders(MediaParserExtractHeaderValue(parser),targetURL,targetURL);for(NSString *name in requestHeaders)[request setValue:requestHeaders[name] forHTTPHeaderField:name];
@@ -813,13 +815,24 @@ static void MediaParserRecordOutcome(NSDictionary *parser, BOOL succeeded) {
                 else if(!networkError&&[response isKindOfClass:NSHTTPURLResponse.class]&&[(NSHTTPURLResponse *)response statusCode]>=200&&[(NSHTTPURLResponse *)response statusCode]<300&&data.length<=1024*1024){id payload=[NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingFragmentsAllowed error:NULL];if(!payload){NSString *text=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];payload=text;}NSDictionary *found=MediaParserObjectWithURL(payload,0);NSString *address=[found[@"url"] isKindOfClass:NSString.class]?found[@"url"]:@"";NSURL *candidateURL=[NSURL URLWithString:address];NSString *pathExt=candidateURL.pathExtension.lowercaseString?:@"";NSString *format=[found[@"format"] isKindOfClass:NSString.class]?[(NSString *)found[@"format"] lowercaseString]:([found[@"type"] isKindOfClass:NSString.class]?[(NSString *)found[@"type"] lowercaseString]:@"");BOOL isDirectStream=MediaParserCandidateSupportsNativePlayer(address,found);BOOL page=(!isDirectStream&&([@[@"html",@"htm",@"php",@"asp",@"aspx",@"jsp"] containsObject:pathExt]||MediaTVBoxBool(found[@"parse"])||MediaTVBoxBool(found[@"jx"])||[@[@"web",@"html",@"page"] containsObject:format]));if(address.length&&!page&&isDirectStream){NSURL *mediaURL=[NSURL URLWithString:address];NSMutableDictionary *candidate=[found mutableCopy];candidate[@"url"]=address;candidate[@"originalURL"]=address;candidate[@"parse"]=@0;candidate[@"jx"]=@0;candidate[@"requiresWebPlayback"]=@NO;candidate[@"directMedia"]=@YES;candidate[@"nativePlayable"]=@YES;candidate[@"parserName"]=parserName;if(format.length)candidate[@"format"]=format;candidate[@"playbackEngine"]=MediaPlaybackResultSupportsCicada(candidate)?@"cicada":@"avplayer";NSDictionary *mediaHeaders=MediaParserCleanHeaders(found[@"headers"]?:found[@"header"],mediaURL,targetURL);if(mediaHeaders.count)candidate[@"headers"]=mediaHeaders;else[candidate removeObjectForKey:@"headers"];resolved=candidate.copy;}}
                 MediaParserRecordOutcome(parser,resolved!=nil);if(resolved){[RuntimeDiagnostics.shared recordEvent:@"media_parser_endpoint_succeeded" category:@"playback" fields:@{@"correlation_id":owner.parserCorrelationID?:@"",@"parser_name":parserName,@"parser_host":targetURL.host.lowercaseString?:@"",@"native_media":@YES}];[owner finishParserWithResult:resolved];}else{[RuntimeDiagnostics.shared recordEvent:@"media_parser_endpoint_failed" category:@"playback" fields:@{@"correlation_id":owner.parserCorrelationID?:@"",@"parser_name":parserName,@"parser_host":targetURL.host.lowercaseString?:@"",@"failure_stage":networkError?@"network_or_timeout":@"unrecognized_result",@"error_code":@(networkError.code)}];[owner launchNextParserTasks];}
             });};
-        NSURLSessionDataTask *task=[[self sessionForOperation:@"play"] dataTaskWithRequest:request];
-        weakTask=task;
-        [self.parserTasks addObject:task];
         self.parserInFlightCount++;
-        self.task=task;
-        [self.contextLock lock];[self.requestContexts setObject:context forKey:task];[self.contextLock unlock];
-        [task resume];
+        [self.delegateQueue addOperationWithBlock:^{
+            BOOL allowed=HostURLIsPublicDestinationInline(targetURL);
+            dispatch_async(dispatch_get_main_queue(),^{
+                MediaAPIClient *owner=weakSelf;if(!owner||owner.generation!=generation||!owner.parserCompletion)return;
+                if(!allowed){
+                    if(owner.parserInFlightCount>0)owner.parserInFlightCount--;
+                    [owner launchNextParserTasks];
+                    return;
+                }
+                NSURLSessionDataTask *task=[[owner sessionForOperation:@"play"] dataTaskWithRequest:request];
+                weakTask=task;
+                [owner.parserTasks addObject:task];
+                owner.task=task;
+                [owner.contextLock lock];[owner.requestContexts setObject:context forKey:task];[owner.contextLock unlock];
+                [task resume];
+            });
+        }];
     }
     if(self.parserInFlightCount==0&&self.parserNextIndex>=self.parserAPIEntries.count){
         NSDictionary *fallback=self.selectedParserID.length?self.parserWebFallbackResult:(self.parserWebFallbackResult?:self.parserFallbackResult);
@@ -1555,7 +1568,9 @@ static id MediaJARBridgeNormalize(NSString *operation,NSDictionary *arguments,NS
 }
 - (NSURLRequest *)tvboxRequestForOperation:(NSString *)operation arguments:(NSDictionary *)arguments error:(NSError **)error {
     if([self.tvboxSource[@"protocol"] isEqual:@"douban-index"])return MediaDoubanRequest(operation,arguments?:@{},error);
-    if([self.tvboxSource[@"protocol"] isEqual:@"jar-bridge"])return MediaJARBridgeRequest(self.tvboxSource,operation,arguments?:@{},error);
+    if([self.tvboxSource[@"protocol"] isEqual:@"jar-bridge"]){
+        return MediaJARBridgeRequest(self.tvboxSource,operation,arguments?:@{},error);
+    }
     NSString *api=MediaTVBoxString(self.tvboxSource[@"api"]);NSURLComponents *parts=[NSURLComponents componentsWithString:api];
     if(!parts||![@[@"http",@"https"] containsObject:parts.scheme.lowercaseString]||!parts.host.length||parts.user.length||parts.password.length||api.length>8192){if(error)*error=[NSError errorWithDomain:@"CCTVHostTVBoxAPI" code:1 userInfo:@{NSLocalizedDescriptionKey:@"TVBox API 地址无效"}];return nil;}
     BOOL macCMS=[self.tvboxSource[@"protocol"] isEqual:@"maccms-api"];
@@ -1659,30 +1674,43 @@ static id MediaJARBridgeNormalize(NSString *operation,NSDictionary *arguments,NS
         NSArray<NSString *> *knownCandidates=MediaJARBridgeCandidateURLs(@[jarCfg[@"url"]?:@"",jarCfg[@"host"]?:@"",jarCfg[@"site"]?:@"",self.tvboxSource[@"options"]?:@"",defCfg]);
         NSString *txtMirrorURL=knownCandidates.count?@"":MediaJARBridgeExtractTxtMirrorURL(@[jarCfg[@"url"]?:@"",jarCfg[@"host"]?:@"",jarCfg[@"site"]?:@"",self.tvboxSource[@"options"]?:@"",defCfg]);
         NSURL *mirrorTarget=txtMirrorURL.length?[NSURL URLWithString:txtMirrorURL]:nil;
-        if(mirrorTarget){
-            NSMutableURLRequest *mirrorReq=[NSMutableURLRequest requestWithURL:mirrorTarget cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:6.0];
-            [mirrorReq setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148" forHTTPHeaderField:@"User-Agent"];
+        if(mirrorTarget&&[@[@"http",@"https"] containsObject:mirrorTarget.scheme.lowercaseString]&&mirrorTarget.host.length&&!mirrorTarget.user.length&&!mirrorTarget.password.length){
             __weak typeof(self) weakMirrorSelf=self;
-            MediaAPIRequestContext *mirrorCtx=[MediaAPIRequestContext new];
-            mirrorCtx.data=[NSMutableData data];
-            mirrorCtx.processor=^(NSData *mData,NSURLResponse *mResp,NSError *mErr){
-                if(!mErr&&mData.length){
-                    NSString *mText=[[NSString alloc] initWithData:mData encoding:NSUTF8StringEncoding]?:@"";
-                    NSString *resolved=MediaJARBridgeFirstValidURL(mText);
-                    if(resolved.length)MediaJARBridgeSaveMirror(txtMirrorURL,resolved);
-                }
-                NSMutableDictionary *nextArgs=[arguments mutableCopy]?:[NSMutableDictionary dictionary];
-                nextArgs[@"_jar_txt_resolved"]=@YES;
+            [self.delegateQueue addOperationWithBlock:^{
+                BOOL allowed=HostURLIsPublicDestinationInline(mirrorTarget);
                 dispatch_async(dispatch_get_main_queue(),^{
                     MediaAPIClient *owner=weakMirrorSelf;
-                    if(owner&&owner.generation==generation)[owner call:operation arguments:nextArgs correlationID:correlationID completion:completion];
+                    if(!owner||owner.generation!=generation)return;
+                    if(!allowed){
+                        NSMutableDictionary *nextArgs=[arguments mutableCopy]?:[NSMutableDictionary dictionary];
+                        nextArgs[@"_jar_txt_resolved"]=@YES;
+                        [owner call:operation arguments:nextArgs correlationID:correlationID completion:completion];
+                        return;
+                    }
+                    NSMutableURLRequest *mirrorReq=[NSMutableURLRequest requestWithURL:mirrorTarget cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:6.0];
+                    [mirrorReq setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148" forHTTPHeaderField:@"User-Agent"];
+                    MediaAPIRequestContext *mirrorCtx=[MediaAPIRequestContext new];
+                    mirrorCtx.data=[NSMutableData data];
+                    mirrorCtx.processor=^(NSData *mData,NSURLResponse *mResp,NSError *mErr){
+                        if(!mErr&&mData.length){
+                            NSString *mText=[[NSString alloc] initWithData:mData encoding:NSUTF8StringEncoding]?:@"";
+                            NSString *resolved=MediaJARBridgeFirstValidURL(mText);
+                            if(resolved.length)MediaJARBridgeSaveMirror(txtMirrorURL,resolved);
+                        }
+                        NSMutableDictionary *nextArgs=[arguments mutableCopy]?:[NSMutableDictionary dictionary];
+                        nextArgs[@"_jar_txt_resolved"]=@YES;
+                        dispatch_async(dispatch_get_main_queue(),^{
+                            MediaAPIClient *inner=weakMirrorSelf;
+                            if(inner&&inner.generation==generation)[inner call:operation arguments:nextArgs correlationID:correlationID completion:completion];
+                        });
+                    };
+                    owner.task=[[owner sessionForOperation:operation] dataTaskWithRequest:mirrorReq];
+                    [owner.contextLock lock];
+                    [owner.requestContexts setObject:mirrorCtx forKey:owner.task];
+                    [owner.contextLock unlock];
+                    [owner.task resume];
                 });
-            };
-            self.task=[[self sessionForOperation:operation] dataTaskWithRequest:mirrorReq];
-            [self.contextLock lock];
-            [self.requestContexts setObject:mirrorCtx forKey:self.task];
-            [self.contextLock unlock];
-            [self.task resume];
+            }];
             return;
         }
     }
@@ -1861,6 +1889,26 @@ static id MediaJARBridgeNormalize(NSString *operation,NSDictionary *arguments,NS
         });
     };
     MediaAPIRequestContext *requestContext=[MediaAPIRequestContext new];requestContext.data=[NSMutableData data];requestContext.processor=processor;
+    if(self.tvboxSource){
+        NSURL *targetURL=request.URL;
+        [self.delegateQueue addOperationWithBlock:^{
+            BOOL allowed=HostURLIsPublicDestinationInline(targetURL);
+            dispatch_async(dispatch_get_main_queue(),^{
+                MediaAPIClient *owner=weakSelf;
+                if(!owner||owner.generation!=generation)return;
+                if(!allowed){
+                    NSError *blockedError=[NSError errorWithDomain:@"CCTVHostTVBoxAPI" code:2 userInfo:@{NSLocalizedDescriptionKey:@"TVBox API 请求地址禁止访问内网或保留地址"}];
+                    owner.activeRequestID=nil;owner.activeCorrelationID=nil;owner.activeOperation=nil;
+                    if(completion)completion(nil,blockedError);
+                    return;
+                }
+                owner.task=[[owner sessionForOperation:operation] dataTaskWithRequest:request];
+                [owner.contextLock lock];[owner.requestContexts setObject:requestContext forKey:owner.task];[owner.contextLock unlock];
+                [owner.task resume];
+            });
+        }];
+        return;
+    }
     self.task=[[self sessionForOperation:operation] dataTaskWithRequest:request];
     [self.contextLock lock];[self.requestContexts setObject:requestContext forKey:self.task];[self.contextLock unlock];
     [self.task resume];
@@ -1888,8 +1936,15 @@ static id MediaJARBridgeNormalize(NSString *operation,NSDictionary *arguments,NS
     NSURLComponents *to=[NSURLComponents componentsWithURL:request.URL resolvingAgainstBaseURL:NO];
     BOOL downgrade=[response.URL.scheme.lowercaseString isEqual:@"https"]&&[to.scheme.lowercaseString isEqual:@"http"];
     BOOL valid=context&&!downgrade&&redirectCount<=5&&to.scheme.length&&[@[@"http",@"https"] containsObject:to.scheme.lowercaseString]&&to.host.length&&!to.user.length&&!to.password.length;
+    if(valid){
+        BOOL srcLoopback=HostURLIsLoopback(response.URL);
+        BOOL dstLoopback=HostURLIsLoopback(request.URL);
+        if(!(srcLoopback&&dstLoopback)&&!HostURLIsPublicDestinationInline(request.URL))valid=NO;
+    }
     if(valid&&![self sameOrigin:response.URL as:request.URL]){
         NSMutableURLRequest *safe=[request mutableCopy];NSURL *sourceURL=[NSURL URLWithString:MediaTVBoxString(self.tvboxSource[@"api"])];BOOL sameHostUpgrade=!context.parserRequest&&[self sameCredentialScope:sourceURL as:response.URL]&&[self sameCredentialScope:sourceURL as:request.URL]&&[response.URL.scheme.lowercaseString isEqual:@"http"]&&[request.URL.scheme.lowercaseString isEqual:@"https"];
+        NSString *method=safe.HTTPMethod.uppercaseString?:@"GET";
+        if(!sameHostUpgrade&&(!([@[@"GET",@"HEAD"] containsObject:method])||safe.HTTPBody.length||safe.HTTPBodyStream))valid=NO;
         if(sameHostUpgrade){
             NSDictionary *headers=[self.tvboxSource[@"header"] isKindOfClass:NSDictionary.class]?self.tvboxSource[@"header"]:@{};
             for(id rawName in headers){if(![rawName isKindOfClass:NSString.class])continue;NSString *name=rawName;if(MediaTVBoxHeaderIsSensitive(name)&&[headers[name] isKindOfClass:NSString.class]&&MediaTVBoxHeaderAllowed(name,headers[name]))[safe setValue:headers[name] forHTTPHeaderField:name];}

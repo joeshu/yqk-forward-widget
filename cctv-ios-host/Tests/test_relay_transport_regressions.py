@@ -79,6 +79,8 @@ class RelayTransportTests(unittest.TestCase):
                 owner.relay.serve(self, urlsplit(self.path).path.rsplit('/', 1)[1])
 
         self.upstream = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Upstream)
+        self.relay.allow_trusted_origin('http', '127.0.0.1', self.upstream.server_port)
+        self.relay.allow_trusted_origin('http', 'localhost', self.upstream.server_port)
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), RelayHandler)
         self.threads = [threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
                         for server in (self.upstream, self.server)]
@@ -169,6 +171,7 @@ class RelayTransportTests(unittest.TestCase):
 
         relay_module._UPSTREAM_POOL.clear()
         ka_upstream = http.server.ThreadingHTTPServer(('127.0.0.1', 0), KeepAliveUpstream)
+        self.relay.allow_trusted_origin('http', '127.0.0.1', ka_upstream.server_port)
         ka_thread = threading.Thread(target=ka_upstream.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
         ka_thread.start()
         try:
@@ -229,6 +232,7 @@ class RelayTransportTests(unittest.TestCase):
                     self.wfile.write(seg_bytes)
 
         w_upstream = http.server.ThreadingHTTPServer(('127.0.0.1', 0), WarmupUpstream)
+        self.relay.allow_trusted_origin('http', '127.0.0.1', w_upstream.server_port)
         w_thread = threading.Thread(target=w_upstream.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
         w_thread.start()
         self.relay.speculative_warmup = True

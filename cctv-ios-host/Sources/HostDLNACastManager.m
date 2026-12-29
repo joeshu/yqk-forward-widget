@@ -78,6 +78,9 @@ static const NSUInteger kHostDLNAMaxElementTextLength = 8192;
     }
     return self;
 }
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
+    completionHandler(nil);
+}
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
     if (response.expectedContentLength > (long long)kHostDLNAMaxDescriptionBytes) {
         self.exceeded = YES;
@@ -193,7 +196,7 @@ static const NSUInteger kHostDLNAMaxElementTextLength = 8192;
 
 @end
 
-@interface HostDLNACastManager ()
+@interface HostDLNACastManager () <NSURLSessionTaskDelegate>
 @property (nonatomic, strong) dispatch_queue_t discoveryQueue;
 @property (nonatomic, strong) NSURLSession *session;
 @property (nonatomic, strong, readwrite, nullable) HostDLNADevice *activeDevice;
@@ -221,10 +224,14 @@ static const NSUInteger kHostDLNAMaxElementTextLength = 8192;
         NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
         cfg.timeoutIntervalForRequest = 4.0;
         cfg.timeoutIntervalForResource = 6.0;
-        _session = [NSURLSession sessionWithConfiguration:cfg];
+        _session = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:nil];
         _discoveredDevices = @[];
     }
     return self;
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
+    completionHandler(nil);
 }
 
 - (void)discoverDevicesWithTimeout:(NSTimeInterval)timeout
@@ -275,7 +282,15 @@ static const NSUInteger kHostDLNAMaxElementTextLength = 8192;
                     NSString *val = [[line substringFromIndex:colon.location + 1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
                     NSURL *loc = [NSURL URLWithString:val];
                     if (loc && ([loc.scheme.lowercaseString isEqualToString:@"http"] || [loc.scheme.lowercaseString isEqualToString:@"https"]) && loc.host.length) {
-                        [locations addObject:loc];
+                        struct in_addr locAddr;
+                        if (inet_pton(AF_INET, loc.host.UTF8String, &locAddr) == 1 && locAddr.s_addr == sender.sin_addr.s_addr) {
+                            uint32_t ip = ntohl(locAddr.s_addr);
+                            uint8_t a = (ip >> 24) & 0xff, b = (ip >> 16) & 0xff;
+                            BOOL isLAN = (a == 10) || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) || (a == 169 && b == 254);
+                            if (isLAN) {
+                                [locations addObject:loc];
+                            }
+                        }
                     }
                 }
             }

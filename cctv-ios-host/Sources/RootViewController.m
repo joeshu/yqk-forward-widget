@@ -562,7 +562,27 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     for (NSURLSessionTask *task in self.subscriptionEditTasks.allValues) [task cancel];
     [self.subscriptionEditTasks removeAllObjects];
     [self.epgTask cancel];
-    [self flushDiagnosticLog];
+    NSString *finalBatch = nil;
+    NSString *finalPath = [self.diagnosticLogPath copy];
+    dispatch_queue_t logQueue = self.diagnosticLogQueue;
+    @synchronized(self.pendingLogWrites) {
+        if (self.pendingLogWrites.length && finalPath.length) {
+            finalBatch = [self.pendingLogWrites drain];
+        }
+    }
+    if (finalBatch.length && finalPath.length && logQueue) {
+        dispatch_async(logQueue, ^{ @autoreleasepool {
+            NSFileManager *fm = NSFileManager.defaultManager;
+            [fm createDirectoryAtPath:finalPath.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:NULL];
+            if (![fm fileExistsAtPath:finalPath]) [fm createFileAtPath:finalPath contents:nil attributes:nil];
+            NSFileHandle *file = [NSFileHandle fileHandleForWritingAtPath:finalPath];
+            if (file) {
+                [file seekToEndReturningOffset:NULL error:NULL];
+                [file writeData:[finalBatch dataUsingEncoding:NSUTF8StringEncoding] error:NULL];
+                [file closeAndReturnError:NULL];
+            }
+        }});
+    }
 }
 
 - (void)didReceiveMemoryWarning {
@@ -580,8 +600,14 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
 - (void)onBackground {
     [(MediaBrowserViewController *)self.tabPages[@2] pauseForBackground];
     BOOL livePageRemainsVisible=self.activeTab<2&&self.navigationController.topViewController==self&&self.presentedViewController==nil;
-    [RuntimeDiagnostics.shared recordEvent:@"background_playback_policy" category:@"playback" fields:@{@"active_tab":@(self.activeTab),@"live_page_visible":@(livePageRemainsVisible),@"live_player_present":@(self.currentPlayer!=nil||self.avPlayer!=nil||self.cicadaPlayer!=nil||self.remoteAdapter!=nil),@"policy":livePageRemainsVisible?@"keep_live_playback":@"suspend_when_outside_live_page"}];
+    BOOL allowBgAudio=CCTVBoolPreference(@"allowBackgroundAudio",YES);
+    BOOL autoPiP=CCTVBoolPreference(@"autoPiP",NO);
+    BOOL pipAlreadyActive=self.pip.isPictureInPictureActive || (self.remoteAdapter && [self.remoteAdapter respondsToSelector:@selector(isPictureInPictureActive)] && [self.remoteAdapter isPictureInPictureActive]);
+    BOOL canAutoPiP=autoPiP && ((self.remoteAdapter && [self.remoteAdapter respondsToSelector:@selector(isPictureInPictureSupported)] && [self.remoteAdapter isPictureInPictureSupported]) || (self.avLayer && AVPictureInPictureController.isPictureInPictureSupported));
+    BOOL keepLive=livePageRemainsVisible && (allowBgAudio || pipAlreadyActive || canAutoPiP);
+    [RuntimeDiagnostics.shared recordEvent:@"background_playback_policy" category:@"playback" fields:@{@"active_tab":@(self.activeTab),@"live_page_visible":@(livePageRemainsVisible),@"allow_background_audio":@(allowBgAudio),@"live_player_present":@(self.currentPlayer!=nil||self.avPlayer!=nil||self.cicadaPlayer!=nil||self.remoteAdapter!=nil),@"policy":keepLive?@"keep_live_playback":@"suspend_when_outside_live_page"}];
     if(!livePageRemainsVisible)[self suspendLivePlaybackForReason:@"app_background_outside_live_page"];
+    else if(!keepLive)[self suspendLivePlaybackForReason:@"app_background_audio_disabled"];
     [self.nativePreloader cancel];
     [[HostImageLoader shared] cancelPending];
     [self.channelPreviewSnapshots removeAllObjects];
@@ -599,18 +625,10 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
     // active live page eligible for background audio; pages covered by a
     // navigation push or modal were already suspended above.
     if(!livePageRemainsVisible)[self call:self.currentPlayer sel:@"resignActive"];
-    if (CCTVBoolPreference(@"autoPiP",NO) && !self.pip.isPictureInPictureActive) {
-        if (self.remoteAdapter && [self.remoteAdapter respondsToSelector:@selector(isPictureInPictureSupported)] && [self.remoteAdapter isPictureInPictureSupported]) {
-            [self.remoteAdapter startPictureInPicture];
-            [self log:@"后台自动进入 MPV 画中画"];
-        } else if (self.avLayer && AVPictureInPictureController.isPictureInPictureSupported) {
-            if (!self.pip || self.pip.playerLayer != self.avLayer) {
-                self.pip=[[AVPictureInPictureController alloc] initWithPlayerLayer:self.avLayer];
-                self.pip.canStartPictureInPictureAutomaticallyFromInline=YES;
-            }
-            [self.pip startPictureInPicture];
-            [self log:@"后台自动进入画中画"];
-        }
+    else if(!keepLive)[self call:self.currentPlayer sel:@"resignActive"];
+    if (keepLive && allowBgAudio && self.avPlayer && self.avLayer && !self.pip.isPictureInPictureActive && !canAutoPiP) {
+        // Detach AVPlayerLayer in background so iOS continues AVPlayer audio.
+        self.avLayer.player=nil;
     }
     [self log:@"进入后台"];
     [self flushDiagnosticLog];
@@ -618,6 +636,9 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
 
 - (void)onForeground {
     [PyHost refreshListenersAfterForeground];
+    if(self.avPlayer && self.avLayer && self.avLayer.player!=self.avPlayer){
+        self.avLayer.player=self.avPlayer;
+    }
     BOOL playbackPriority=CACurrentMediaTime()<self.playbackPriorityUntil;
     [[XMLTVStore shared] setPaused:playbackPriority];
     [self call:self.currentPlayer sel:@"becomeActive"];
@@ -724,12 +745,13 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
 }
 
 - (void)togglePiP {
-    if (self.remoteAdapter && [self.remoteAdapter isPictureInPictureSupported]) {
-        if ([self.remoteAdapter isPictureInPictureActive]) {
-            [self.remoteAdapter stopPictureInPicture];
+    if (self.remoteAdapter && [self.remoteAdapter respondsToSelector:@selector(isPictureInPictureSupported)] && [self.remoteAdapter isPictureInPictureSupported]) {
+        BOOL active = [self.remoteAdapter respondsToSelector:@selector(isPictureInPictureActive)] && [self.remoteAdapter isPictureInPictureActive];
+        if (active) {
+            if ([self.remoteAdapter respondsToSelector:@selector(stopPictureInPicture)]) [self.remoteAdapter stopPictureInPicture];
             [self log:@"退出画中画"];
         } else {
-            [self.remoteAdapter startPictureInPicture];
+            if ([self.remoteAdapter respondsToSelector:@selector(startPictureInPicture)]) [self.remoteAdapter startPictureInPicture];
             [self log:@"进入画中画"];
         }
         return;

@@ -654,6 +654,14 @@ def _bounded_http_response_read1(response, amt=-1):
 # _bound would run twice per HTTPServer construction and _init would
 # register every server twice, so session.servers[1] would be the
 # primary server again instead of the auxiliary listener. Install once.
+def _register_exit(function, *args, **kwargs):
+    owner = getattr(threading.current_thread(), '_host_session', None)
+    if owner is not None:
+        with _lock:
+            owner.exit_callbacks.append(function)
+    return _atexit_register(function, *args, **kwargs)
+
+
 if not getattr(socketserver.TCPServer.__init__, '_cctvhost_runtime_patched', False):
     threading.Thread.start = _start
     threading.excepthook = _thread_excepthook
@@ -668,18 +676,8 @@ if not getattr(socketserver.TCPServer.__init__, '_cctvhost_runtime_patched', Fal
     http.server.HTTPServer.server_bind = _bind_http
     socketserver.ThreadingMixIn.process_request = _process
     socketserver.ThreadingMixIn.process_request_thread = _process_worker
+    atexit.register = _register_exit
     _bound._cctvhost_runtime_patched = True
-
-
-def _register_exit(function, *args, **kwargs):
-    owner = getattr(threading.current_thread(), '_host_session', None)
-    if owner is not None:
-        with _lock:
-            owner.exit_callbacks.append(function)
-    return _atexit_register(function, *args, **kwargs)
-
-
-atexit.register = _register_exit
 
 
 def configure_environment(data_dir, port):

@@ -1,5 +1,10 @@
 #import "HostSyncRequest.h"
 #import "HostRedirectHeaders.h"
+#import "HostPublicDestination.h"
+
+BOOL HostURLIsPublicDestination(NSURL *target) {
+    return HostURLIsPublicDestinationInline(target);
+}
 
 @interface HostSyncRequest () <NSURLSessionDataDelegate>
 @property(nonatomic, strong) NSURLSession *session;
@@ -9,6 +14,7 @@
 @property(nonatomic, copy) NSString *failure;
 @property(nonatomic) BOOL finished;
 @property(nonatomic) BOOL cancelled;
+@property(nonatomic) NSUInteger redirectCount;
 @property(nonatomic, strong) NSURLSessionConfiguration *configuration;
 @end
 @implementation HostSyncRequest
@@ -16,6 +22,7 @@
 - (NSDictionary *)performRequest:(NSURLRequest *)request {
     NSTimeInterval budget=request.timeoutInterval<10 ? request.timeoutInterval : 12;
     if(NSThread.isMainThread)return @{@"error":@"同步 JS 请求须从后台调用"};
+    if(!HostURLIsPublicDestination(request.URL))return @{@"error":@"禁止访问内网或保留地址"};
     @synchronized(self){
         if(self.cancelled)return @{@"error":@"请求已取消"};
         self.body=[NSMutableData data];self.done=dispatch_semaphore_create(0);
@@ -51,7 +58,7 @@
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error { [self finish:error.localizedDescription]; }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completion {
     BOOL downgrade=[response.URL.scheme.lowercaseString isEqual:@"https"] && ![request.URL.scheme.lowercaseString isEqual:@"https"];
-    BOOL allowed=[@[@"http",@"https"] containsObject:request.URL.scheme.lowercaseString] && request.URL.host.length && !request.URL.user.length && !request.URL.password.length && !downgrade;
+    BOOL allowed=(++self.redirectCount<=5) && [@[@"http",@"https"] containsObject:request.URL.scheme.lowercaseString] && request.URL.host.length && !request.URL.user.length && !request.URL.password.length && !downgrade && HostURLIsPublicDestination(request.URL);
     NSMutableURLRequest *redirect=[request mutableCopy];
     BOOL trusted=HostRedirectHeaders(@{@"X-CCTVHost-Origin-Probe":@"1"},response.URL,request.URL).count>0;
     NSString *method=redirect.HTTPMethod.uppercaseString?:@"GET";
@@ -83,14 +90,21 @@
     NSString *scheme=target.scheme.lowercaseString?:@"";
     NSString *sourceScheme=response.URL.scheme.lowercaseString?:@"";
     BOOL downgrade=[sourceScheme isEqual:@"https"]&&![scheme isEqual:@"https"];
-    BOOL allowed=(++self.redirectCount<=5)&&([scheme isEqual:@"http"]||[scheme isEqual:@"https"])&&target.host.length>0&&!target.user.length&&!target.password.length&&!downgrade;
+    NSString *sourceHost=[[response.URL.host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]"]]?:@"";
+    NSString *targetHost=[[target.host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]"]]?:@"";
+    BOOL sourceLoopback=[@[@"127.0.0.1",@"localhost",@"::1"] containsObject:sourceHost];
+    BOOL targetLoopback=[@[@"127.0.0.1",@"localhost",@"::1"] containsObject:targetHost];
+    BOOL destOK=sourceLoopback ? (targetLoopback || HostURLIsPublicDestination(target)) : HostURLIsPublicDestination(target);
+    BOOL allowed=(++self.redirectCount<=5)&&([scheme isEqual:@"http"]||[scheme isEqual:@"https"])&&target.host.length>0&&!target.user.length&&!target.password.length&&!downgrade&&destOK;
     if(!allowed){completionHandler(nil);return;}
     NSMutableURLRequest *redirect=[request mutableCopy];
+    BOOL trusted=HostRedirectHeaders(@{@"X-CCTVHost-Origin-Probe":@"1"},response.URL,target).count>0;
+    NSString *method=redirect.HTTPMethod.uppercaseString?:@"GET";
+    if(!trusted && (![@[@"GET",@"HEAD"] containsObject:method] || redirect.HTTPBody.length || redirect.HTTPBodyStream)){completionHandler(nil);return;}
     NSDictionary<NSString *,NSString *> *filteredHeaders=HostRedirectHeaders(request.allHTTPHeaderFields?:@{},response.URL,target);
     for(NSString *existingKey in redirect.allHTTPHeaderFields.allKeys)[redirect setValue:nil forHTTPHeaderField:existingKey];
     for(NSString *keptKey in filteredHeaders)[redirect setValue:filteredHeaders[keptKey] forHTTPHeaderField:keptKey];
-    NSString *targetHost=[[target.host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"[]"]]?:@"";
-    if(![@[@"127.0.0.1",@"localhost",@"::1"] containsObject:targetHost])[redirect setValue:nil forHTTPHeaderField:@"X-CCTVHost-Token"];
+    if(!targetLoopback)[redirect setValue:nil forHTTPHeaderField:@"X-CCTVHost-Token"];
     completionHandler(redirect);
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task
@@ -117,6 +131,13 @@
 
 NSURLSessionDataTask *HostBoundedDataTask(NSURLRequest *request, NSUInteger maximumBytes,
                                          void (^completion)(NSData *, NSURLResponse *, NSError *)) {
+    NSURL *url=request.URL;
+    NSString *scheme=url.scheme.lowercaseString?:@"";
+    if(!url||!url.host.length||url.user.length||url.password.length||(![scheme isEqualToString:@"http"]&&![scheme isEqualToString:@"https"])){
+        NSError *err=[NSError errorWithDomain:@"CCTVHost.InvalidURL" code:1 userInfo:@{NSLocalizedDescriptionKey:@"无效的 HTTP/HTTPS 地址"}];
+        if(completion)dispatch_async(dispatch_get_main_queue(),^{completion(nil,nil,err);});
+        return nil;
+    }
     HostBoundedResponse *delegate=[HostBoundedResponse new];
     delegate.maximumBytes=maximumBytes;
     delegate.body=[NSMutableData data];

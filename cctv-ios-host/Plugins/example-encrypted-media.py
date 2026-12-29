@@ -9,7 +9,9 @@ process is needed; CCTVHost serves localProxy() responses and owns Range handlin
 
 import bisect
 import collections
+import http.client
 import json
+import os
 import re
 import struct
 import urllib.parse
@@ -108,81 +110,136 @@ _CENC_POOL_LOCK = threading.Lock()
 _CENC_POOL = collections.defaultdict(list)
 
 
+from host_media_url import PinnedHTTPConnection, PinnedHTTPSConnection, resolve_public_ips
+
+_SENSITIVE_REDIRECT_HEADERS = {
+    'authorization', 'cookie', 'proxy-authorization', 'host',
+    'x-api-key', 'x-auth', 'x-auth-token', 'x-access-token',
+    'x-session', 'x-session-id', 'x-token', 'x-csrf-token', 'x-xsrf-token',
+}
+
+
+def _origin_key(parts):
+    scheme = parts.scheme.lower()
+    port = parts.port or (443 if scheme == 'https' else 80)
+    return (scheme, (parts.hostname or '').strip().lower().strip('[]'), int(port))
+
+
+def _strip_sensitive_headers(hdrs):
+    return {
+        k: v for k, v in (hdrs or {}).items()
+        if k.lower() not in _SENSITIVE_REDIRECT_HEADERS and not k.lower().startswith('x-cctvhost-')
+    }
+
+
 def _fetch_range(url, start, end, headers, timeout=30):
-    if not _valid_http_url(url):
-        raise ValueError('upstream media must use a valid HTTP or HTTPS URL')
     if start < 0 or end < start or end - start + 1 > MAX_FILE_BYTES:
         raise ValueError('invalid or oversized upstream range')
-    parts = urllib.parse.urlsplit(url)
-    host = parts.netloc
-    scheme = parts.scheme.lower()
-    target = parts.path or '/'
-    if parts.query:
-        target += '?' + parts.query
-    req_headers = _request_headers(headers, start, end)
-    req_headers['Connection'] = 'keep-alive'
-    key = (scheme, host.lower())
-    conn = None
-    with _CENC_POOL_LOCK:
-        bucket = _CENC_POOL.get(key)
-        if bucket:
-            conn = bucket.pop()
-    for attempt in range(2):
-        reused = conn is not None
-        if conn is None:
-            cls = http.client.HTTPSConnection if scheme == 'https' else http.client.HTTPConnection
-            conn = cls(host, timeout=timeout)
-        try:
-            conn.request('GET', target, headers=req_headers)
-            response = conn.getresponse()
-            status = response.status
-            content_range = response.getheader('Content-Range', '') or ''
-            match = _CONTENT_RANGE.fullmatch(content_range.strip())
-            if status in (301, 302, 303, 307, 308):
-                loc = response.getheader('Location')
-                response.read()
-                conn.close()
-                conn = None
-                if not loc:
-                    raise ValueError('upstream redirect missing Location')
-                return _fetch_range(urllib.parse.urljoin(url, loc), start, end, headers, timeout=timeout)
-            if status != 206 or not match:
-                response.read()
-                raise ValueError('upstream must honor byte ranges with HTTP 206')
-            actual_start, actual_end, total = map(int, match.groups())
-            if actual_start != start or actual_end != end:
-                response.read()
-                raise ValueError('upstream returned a mismatched Content-Range')
-            if total <= 0 or total > MAX_FILE_BYTES or actual_end >= total:
-                response.read()
-                raise ValueError('upstream MP4 size is invalid or exceeds the limit')
-            expected = actual_end - actual_start + 1
-            body = response.read(expected + 1)
-            if len(body) != expected:
-                raise ValueError('upstream range body length does not match Content-Range')
-            if (response.getheader('Connection') or '').lower() != 'close' and not response.will_close:
-                with _CENC_POOL_LOCK:
-                    bucket = _CENC_POOL[key]
-                    if len(bucket) < 4:
-                        bucket.append(conn)
-                        conn = None
-            return body, total
-        except (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError, OSError):
+    current_url = url
+    current_headers = dict(headers or {})
+    for hop in range(6):
+        if not _valid_http_url(current_url):
+            raise ValueError('upstream media must use a valid HTTP or HTTPS URL')
+        parts = urllib.parse.urlsplit(current_url)
+        scheme = parts.scheme.lower()
+        hostname = (parts.hostname or '').strip().strip('[]')
+        port = parts.port or (443 if scheme == 'https' else 80)
+        allow_test_loopback = (
+            os.environ.get('CCTVHOST_ALLOW_TEST_LOOPBACK') == '1'
+            and hostname.lower() in ('127.0.0.1', 'localhost', '::1')
+        )
+        if not allow_test_loopback:
+            resolve_public_ips(hostname, port)
+        target = parts.path or '/'
+        if parts.query:
+            target += '?' + parts.query
+        req_headers = _request_headers(current_headers, start, end)
+        req_headers['Connection'] = 'keep-alive'
+        key = (scheme, hostname.lower(), int(port))
+        conn = None
+        with _CENC_POOL_LOCK:
+            bucket = _CENC_POOL.get(key)
+            if bucket:
+                conn = bucket.pop()
+        redirected_url = None
+        for attempt in range(2):
+            reused = conn is not None
+            if conn is None:
+                if allow_test_loopback:
+                    cls = http.client.HTTPSConnection if scheme == 'https' else http.client.HTTPConnection
+                else:
+                    cls = PinnedHTTPSConnection if scheme == 'https' else PinnedHTTPConnection
+                conn = cls(hostname, port=port, timeout=timeout)
             try:
-                conn.close()
-            except Exception:
-                pass
-            conn = None
-            if reused and attempt == 0:
-                continue
-            raise
-        finally:
-            if conn is not None:
+                conn.request('GET', target, headers=req_headers)
+                response = conn.getresponse()
+                status = response.status
+                if status in (301, 302, 303, 307, 308):
+                    loc = response.getheader('Location')
+                    response.close()
+                    conn.close()
+                    conn = None
+                    if not loc:
+                        raise ValueError('upstream redirect missing Location')
+                    if hop == 5:
+                        raise ValueError('too many upstream redirects')
+                    next_url = urllib.parse.urljoin(current_url, loc)
+                    next_parts = urllib.parse.urlsplit(next_url)
+                    if next_parts.scheme.lower() not in ('http', 'https'):
+                        raise ValueError('upstream redirect must use HTTP or HTTPS')
+                    if scheme == 'https' and next_parts.scheme.lower() != 'https':
+                        raise ValueError('blocked HTTPS to HTTP redirect downgrade')
+                    if _origin_key(next_parts) != _origin_key(parts):
+                        current_headers = _strip_sensitive_headers(current_headers)
+                    redirected_url = next_url
+                    break
+                content_range = response.getheader('Content-Range', '') or ''
+                match = _CONTENT_RANGE.fullmatch(content_range.strip())
+                if status != 206 or not match:
+                    response.read(65536)
+                    response.close()
+                    raise ValueError('upstream must honor byte ranges with HTTP 206')
+                actual_start, actual_end, total = map(int, match.groups())
+                if actual_start != start or actual_end != end:
+                    response.read(65536)
+                    response.close()
+                    raise ValueError('upstream returned a mismatched Content-Range')
+                if total <= 0 or total > MAX_FILE_BYTES or actual_end >= total:
+                    response.read(65536)
+                    response.close()
+                    raise ValueError('upstream MP4 size is invalid or exceeds the limit')
+                expected = actual_end - actual_start + 1
+                body = response.read(expected + 1)
+                if len(body) != expected:
+                    response.close()
+                    raise ValueError('upstream range body length does not match Content-Range')
+                if (response.getheader('Connection') or '').lower() != 'close' and not response.will_close:
+                    with _CENC_POOL_LOCK:
+                        bucket = _CENC_POOL[key]
+                        if len(bucket) < 4:
+                            bucket.append(conn)
+                            conn = None
+                return body, total
+            except (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError, OSError):
                 try:
                     conn.close()
                 except Exception:
                     pass
                 conn = None
+                if reused and attempt == 0:
+                    continue
+                raise
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    conn = None
+        if redirected_url is not None:
+            current_url = redirected_url
+            continue
+    raise ValueError('too many upstream redirects')
 
 
 def _read_moov(url, headers):

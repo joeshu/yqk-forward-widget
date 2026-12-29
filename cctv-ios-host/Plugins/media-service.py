@@ -125,6 +125,9 @@ class Server(ThreadingHTTPServer):
         self._host_workers = None
         super().__init__(address, Handler)
         self._host_workers = None
+        if self.server_port:
+            self.relay.allow_trusted_origin('http', '127.0.0.1', self.server_port)
+            self.artwork_relay.allow_trusted_origin('http', '127.0.0.1', self.server_port)
 
     def register_smb_file(self, connect, path):
         ticket = uuid.uuid4().hex + os.path.splitext(path)[1].lower()
@@ -563,7 +566,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('host HTTPS request body exceeds 1 MB')
             raw_headers = payload.get('headers') if isinstance(payload.get('headers'), dict) else {}
             headers = {}
-            blocked = {'content-length', 'connection', 'transfer-encoding',
+            blocked = {'host', 'content-length', 'connection', 'transfer-encoding',
                        'keep-alive', 'upgrade', 'proxy-authorization', 'proxy-connection'}
             for name, value in list(raw_headers.items())[:64]:
                 name, value = str(name), str(value)
@@ -616,18 +619,22 @@ class Handler(BaseHTTPRequestHandler):
                             break
                         if not _is_public_network_host(next_parts.hostname, next_port):
                             raise ValueError('host HTTPS redirect resolves to a non-public or blocked address')
+                        redirect_code = int(response.getcode() or 0)
+                        next_method = 'GET' if (redirect_code == 303 or (redirect_code in (301, 302) and method == 'POST')) else method
+                        next_body = None if next_method == 'GET' else body
                         prev_origin = (prev_parts.scheme.lower(), (prev_parts.hostname or '').lower(), prev_port)
                         next_origin = (next_parts.scheme.lower(), (next_parts.hostname or '').lower(), next_port)
                         if next_origin != prev_origin:
+                            if next_method not in ('GET', 'HEAD') or next_body is not None:
+                                raise ValueError('blocked cross-origin redirect with non-idempotent method or body')
                             current_headers = {
                                 k: v for k, v in current_headers.items()
                                 if k.lower() in _CROSS_ORIGIN_SAFE_HEADERS
                             }
-                        redirect_code = int(response.getcode() or 0)
                         response.close()
                         redirect_hops += 1
-                        method = 'GET' if (redirect_code == 303 or (redirect_code in (301, 302) and method == 'POST')) else method
-                        body = None if method == 'GET' else body
+                        method = next_method
+                        body = next_body
                         next_req = urllib.request.Request(next_u, data=body, headers=current_headers, method=method)
                         response = None
                         try:
@@ -965,8 +972,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             parts = urllib.parse.urlsplit(self.path)
             if (parts.path in ('/', '/health') or parts.path.startswith('/api/v1/')):
-                supplied = self.headers.get('X-CCTVHost-Token', '')
-                if self.server.control_token and not hmac.compare_digest(supplied, self.server.control_token):
+                if not self._check_control_token():
                     self.send(403, {'ok': False, 'error': 'forbidden'})
                     return
             if parts.path == '/_cctvhost/host-fetch':
@@ -1037,7 +1043,13 @@ class Handler(BaseHTTPRequestHandler):
                     'selfBase': f'http://127.0.0.1:{self.server.server_port}', 'userAgent': self.headers.get('User-Agent', '')})
                 manifest = result.get('manifestText') if isinstance(result, dict) else None
                 if isinstance(manifest, str) and manifest.lstrip().startswith('#EXTM3U'):
-                    body = manifest.encode()
+                    base_url = f'http://127.0.0.1:{self.server.server_port}'
+                    manifest_headers = result.get('headers') if isinstance(result.get('headers'), dict) else {}
+                    rewritten = self.server.relay.rewrite(
+                        manifest, base_url, manifest_headers, None, base_url,
+                        diagnostic_id=correlation_id or request_id
+                    )
+                    body = rewritten.encode('utf-8')
                     self.send_response(200)
                     self.send_header('Content-Type', 'application/vnd.apple.mpegurl')
                     self.send_header('Content-Length', str(len(body)))
@@ -1052,7 +1064,7 @@ class Handler(BaseHTTPRequestHandler):
                 refresh = None
                 if isinstance(session_id, str) and session_id:
                     def refresh_media():
-                        value = self.call_runtime(runtime, 'refreshMedia', {'sessionID': session_id}, request_id, correlation_id)
+                        value = runtime.call('refreshMedia', {'sessionID': session_id})
                         if not isinstance(value, dict) or not isinstance(value.get('url'), str):
                             raise MediaError('MEDIA_REFRESH_FAILED', '插件没有返回有效的媒体刷新结果', True)
                         return {'url': value['url'], 'headers': value.get('headers') or {},
@@ -1063,11 +1075,11 @@ class Handler(BaseHTTPRequestHandler):
                 result = playback(result)
                 if result['parse']:
                     raise MediaError('PARSER_REQUIRED', '此频道返回网页，请通过影视页面打开')
-                url = result['url']
-                if result['headers'] or is_hls_url(url) or is_extensionless_url(url):
-                    url = f'http://127.0.0.1:{self.server.server_port}/media/' + self.server.relay.register(
-                        url, result['headers'], diagnostic_id=correlation_id or request_id,
-                        refresh=refresh,refresh_after=refresh_after,refresh_interval=refresh_interval)
+                url = http_url(result['url'])
+                # Always relay /live/*.m3u8 targets instead of redirecting externally from a token-authenticated route.
+                url = f'http://127.0.0.1:{self.server.server_port}/media/' + self.server.relay.register(
+                    url, result['headers'], diagnostic_id=correlation_id or request_id,
+                    refresh=refresh, refresh_after=refresh_after, refresh_interval=refresh_interval)
                 url = http_url(url)
                 self.send_response(302)
                 self.send_header('Location', url)
@@ -1291,6 +1303,12 @@ def main():
             engine = PythonSpider(args.package, manifest['entry'], manifest.get('options'),
                                   f'http://127.0.0.1:{server.server_port}/proxy', args.data_dir)
             engine.spider._cctvhost_file_proxy_supported = True
+            spider_origin = getattr(engine.spider, 'origin', None)
+            if isinstance(spider_origin, tuple) and len(spider_origin) == 2 and spider_origin[0] in ('http', 'https'):
+                sp = urllib.parse.urlsplit(f'{spider_origin[0]}://{spider_origin[1]}')
+                if sp.hostname:
+                    server.relay.allow_trusted_origin(spider_origin[0], sp.hostname, sp.port or (443 if spider_origin[0] == 'https' else 80))
+                    server.artwork_relay.allow_trusted_origin(spider_origin[0], sp.hostname, sp.port or (443 if spider_origin[0] == 'https' else 80))
             if manifest.get('entry') == 'server.py' and getattr(engine.spider, 'kind', '') == 'smb':
                 engine.spider._register_smb_file = server.register_smb_file
             return engine

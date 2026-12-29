@@ -21,7 +21,7 @@ class NativeRouteProbeTests(unittest.TestCase):
           while(!finished&&deadline.timeIntervalSinceNow>0)[NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
           printf("{\\"plain\\":%s,\\"callbacks\\":%d}",plain?"true":"false",callbacks);[probe cancel];return (!cancel&&!finished)?2:0;}}''')
         root=Path(__file__).resolve().parents[1]
-        result=subprocess.run(['xcrun','clang','-fobjc-arc','-framework','Foundation','-I',str(root/'Sources'),str(driver),str(root/'Sources/HLSRouteProbe.m'),'-o',str(cls.executable)],capture_output=True,text=True)
+        result=subprocess.run(['xcrun','clang','-fobjc-arc','-DCCTV_ALLOW_TEST_LOOPBACK=1','-framework','Foundation','-I',str(root/'Sources'),str(driver),str(root/'Sources/HLSRouteProbe.m'),'-o',str(cls.executable)],capture_output=True,text=True)
         if result.returncode:raise AssertionError(result.stderr)
     @classmethod
     def tearDownClass(cls):cls.tmp.cleanup()

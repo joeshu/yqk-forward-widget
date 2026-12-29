@@ -258,6 +258,33 @@ static BOOL ExtractZip(NSData *data,NSString *directory,NSError **error){
     return p==offset+size?YES:PackageError(error,@"ZIP 目录长度不一致");
 }
 
+static id PackagePlistSafeValue(id value) {
+    if (!value || value == NSNull.null) return nil;
+    if ([value isKindOfClass:NSString.class] || [value isKindOfClass:NSData.class] || [value isKindOfClass:NSDate.class]) return value;
+    if ([value isKindOfClass:NSNumber.class]) {
+        double d = [value doubleValue];
+        return (isnan(d) || isinf(d)) ? nil : value;
+    }
+    if ([value isKindOfClass:NSArray.class]) {
+        NSMutableArray *out = [NSMutableArray arrayWithCapacity:[(NSArray *)value count]];
+        for (id item in (NSArray *)value) {
+            id safe = PackagePlistSafeValue(item);
+            if (safe) [out addObject:safe];
+        }
+        return out;
+    }
+    if ([value isKindOfClass:NSDictionary.class]) {
+        NSMutableDictionary *out = [NSMutableDictionary dictionaryWithCapacity:[(NSDictionary *)value count]];
+        for (id k in (NSDictionary *)value) {
+            if (![k isKindOfClass:NSString.class]) continue;
+            id safe = PackagePlistSafeValue([(NSDictionary *)value objectForKey:k]);
+            if (safe) out[k] = safe;
+        }
+        return out;
+    }
+    return nil;
+}
+
 @implementation MediaPackageImporter
 + (void)migrateLegacyRuntimeMetadata {
     @synchronized(ServiceStore.class){
@@ -267,7 +294,9 @@ static BOOL ExtractZip(NSData *data,NSString *directory,NSError **error){
     if(!services.count)return;
     BOOL changed=NO;
     for(NSUInteger index=0;index<services.count;index++){
-        NSDictionary *service=services[index];NSDictionary *manifest=service[@"manifest"];
+        id rawService=services[index];
+        if(![rawService isKindOfClass:NSDictionary.class])continue;
+        NSDictionary *service=(NSDictionary *)rawService;NSDictionary *manifest=service[@"manifest"];
         NSString *root=service[@"packageRoot"];
         BOOL catpaw=[service[@"protocol"] isEqual:@"catpaw-http"];
         BOOL nodeEngine=[service[@"engine"] isEqual:@"node"];
@@ -478,7 +507,10 @@ static BOOL ExtractZip(NSData *data,NSString *directory,NSError **error){
     if([protocol isEqual:@"iplayr-rule"]){NSData *ruleData=ReadBounded([NSURL fileURLWithPath:[root stringByAppendingPathComponent:@"rule.json"]],512*1024,error);id rule=ruleData?[NSJSONSerialization JSONObjectWithData:ruleData options:0 error:NULL]:nil;if(!PackageIPlayrRule(rule,error))return nil;clean[@"capabilities"]=@[@"home",@"category",@"search",@"detail",@"play"];NSString *ruleTitle=[rule[@"title"] isKindOfClass:NSString.class]?rule[@"title"]:nil;clean[@"name"]=ruleTitle.length?ruleTitle:(clean[@"name"]?:@"WeBox iPlayr");}
     if(nanoServiceV2){clean[@"name"]=[nanoManifest[@"name"] isKindOfClass:NSString.class]?nanoManifest[@"name"]:clean[@"name"];clean[@"capabilities"]=nanoCapabilities;clean[@"pluginVersion"]=[nanoManifest[@"version"] isKindOfClass:NSString.class]?nanoManifest[@"version"]:@"";clean[@"apiVersion"]=@2;}
     if(verifiedLocalChecksums.count)clean[@"verifiedLocalChecksums"]=verifiedLocalChecksums;
-    if([result[@"options"] isKindOfClass:NSDictionary.class] || [result[@"options"] isKindOfClass:NSString.class])clean[@"options"]=result[@"options"];
+    if([result[@"options"] isKindOfClass:NSDictionary.class] || [result[@"options"] isKindOfClass:NSString.class]){
+        id safeOptions=PackagePlistSafeValue(result[@"options"]);
+        if(safeOptions)clean[@"options"]=safeOptions;
+    }
     else if(([text containsString:@"fqnovel.com"]||[text containsString:@"snssdk.com"])&&[text containsString:@"localProxy"])clean[@"options"]=@{@"playTimeoutMs":@120000};
     else if(weboxSource)clean[@"options"]=@{@"playTimeoutMs":@45000};
     BOOL androidTVBoxIntegration=[text containsString:@"from java import"] || [text containsString:@"jclass("] || [text containsString:@"/sdcard/TV/CustomCsp"];
