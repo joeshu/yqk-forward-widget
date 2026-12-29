@@ -6,6 +6,22 @@ BOOL HostURLIsPublicDestination(NSURL *target) {
     return HostURLIsPublicDestinationInline(target);
 }
 
+static BOOL HostSyncRequestDestinationAllowed(NSURL *target, NSURLSessionConfiguration *configuration) {
+#ifdef CCTV_ALLOW_TEST_LOOPBACK
+    if (configuration.protocolClasses.count > 0) {
+        NSString *scheme = target.scheme.lowercaseString ?: @"";
+        if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) return NO;
+        if (target.user.length || target.password.length) return NO;
+        NSString *host = HostNormalizedURLHost(target);
+        if (!host.length || [host hasSuffix:@".local"] || [host hasSuffix:@".internal"]) return NO;
+        return YES;
+    }
+#else
+    (void)configuration;
+#endif
+    return HostURLIsPublicDestination(target);
+}
+
 @interface HostSyncRequest () <NSURLSessionDataDelegate>
 @property(nonatomic, strong) NSURLSession *session;
 @property(nonatomic, strong) NSMutableData *body;
@@ -22,7 +38,7 @@ BOOL HostURLIsPublicDestination(NSURL *target) {
 - (NSDictionary *)performRequest:(NSURLRequest *)request {
     NSTimeInterval budget=request.timeoutInterval<10 ? request.timeoutInterval : 12;
     if(NSThread.isMainThread)return @{@"error":@"同步 JS 请求须从后台调用"};
-    if(!HostURLIsPublicDestination(request.URL))return @{@"error":@"禁止访问内网或保留地址"};
+    if(!HostSyncRequestDestinationAllowed(request.URL, self.configuration))return @{@"error":@"禁止访问内网或保留地址"};
     @synchronized(self){
         if(self.cancelled)return @{@"error":@"请求已取消"};
         self.body=[NSMutableData data];self.done=dispatch_semaphore_create(0);
@@ -58,7 +74,7 @@ BOOL HostURLIsPublicDestination(NSURL *target) {
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error { [self finish:error.localizedDescription]; }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completion {
     BOOL downgrade=[response.URL.scheme.lowercaseString isEqual:@"https"] && ![request.URL.scheme.lowercaseString isEqual:@"https"];
-    BOOL allowed=(++self.redirectCount<=5) && [@[@"http",@"https"] containsObject:request.URL.scheme.lowercaseString] && request.URL.host.length && !request.URL.user.length && !request.URL.password.length && !downgrade && HostURLIsPublicDestination(request.URL);
+    BOOL allowed=(++self.redirectCount<=5) && [@[@"http",@"https"] containsObject:request.URL.scheme.lowercaseString] && request.URL.host.length && !request.URL.user.length && !request.URL.password.length && !downgrade && HostSyncRequestDestinationAllowed(request.URL, session.configuration ?: self.configuration);
     NSMutableURLRequest *redirect=[request mutableCopy];
     BOOL trusted=HostRedirectHeaders(@{@"X-CCTVHost-Origin-Probe":@"1"},response.URL,request.URL).count>0;
     NSString *method=redirect.HTTPMethod.uppercaseString?:@"GET";
