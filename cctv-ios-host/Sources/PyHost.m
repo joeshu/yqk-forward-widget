@@ -250,6 +250,102 @@ static void emitLogForIdentifier(NSString *identifier, NSString *text) {
 }
 static void emitLog(NSString *text) { emitLogForIdentifier(nil, text); }
 
+#if PYHOST_AVAILABLE
+@interface PyHostFFmpegPrefetchDelegate : NSObject <NSURLSessionDataDelegate>
+@property (nonatomic, strong) NSMutableData *buffer;
+@property (nonatomic) NSUInteger maxBytes;
+@property (nonatomic) NSUInteger redirectCount;
+@property (nonatomic) BOOL hitLimit;
+@property (nonatomic) NSInteger statusCode;
+@property (nonatomic, strong) NSError *failure;
+@property (nonatomic, strong) dispatch_semaphore_t done;
+@end
+
+@implementation PyHostFFmpegPrefetchDelegate
+static BOOL PyHostSameOrigin(NSURL *a, NSURL *b) {
+    if (!a || !b) return NO;
+    NSString *sa = a.scheme.lowercaseString ?: @"", *sb = b.scheme.lowercaseString ?: @"";
+    NSString *ha = HostNormalizedURLHost(a), *hb = HostNormalizedURLHost(b);
+    NSInteger pa = a.port ? a.port.integerValue : ([sa isEqualToString:@"https"] ? 443 : 80);
+    NSInteger pb = b.port ? b.port.integerValue : ([sb isEqualToString:@"https"] ? 443 : 80);
+    return [sa isEqualToString:sb] && [ha isEqualToString:hb] && pa == pb;
+}
+__attribute__((unused)) static BOOL PyHostIPv4Blocked(uint32_t ip) {
+    uint8_t a = (ip >> 24) & 0xff, b = (ip >> 16) & 0xff;
+    return a == 0 || a == 10 || a == 127 || (a == 100 && b >= 64 && b <= 127) || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) || a >= 224;
+}
+- (instancetype)init {
+    if ((self = [super init])) {
+        _buffer = [NSMutableData data];
+        _maxBytes = 2 * 1024 * 1024;
+        _done = dispatch_semaphore_create(0);
+    }
+    return self;
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
+    self.redirectCount += 1;
+    NSURL *fromURL = response.URL ?: task.originalRequest.URL;
+    NSURL *toURL = request.URL;
+    NSString *fromScheme = fromURL.scheme.lowercaseString ?: @"";
+    NSString *toScheme = toURL.scheme.lowercaseString ?: @"";
+    if (self.redirectCount > 5 || !toURL || !([toScheme isEqualToString:@"http"] || [toScheme isEqualToString:@"https"])
+        || ([fromScheme isEqualToString:@"https"] && ![toScheme isEqualToString:@"https"])
+        || toURL.user.length || toURL.password.length || !HostURLIsPublicDestinationInline(toURL)) {
+        self.failure = [NSError errorWithDomain:@"PyHostFFmpeg" code:403 userInfo:@{NSLocalizedDescriptionKey:@"FFmpeg probe redirect destination is blocked"}];
+        completionHandler(nil);
+        return;
+    }
+    if (!PyHostSameOrigin(fromURL, toURL)) {
+        NSMutableURLRequest *mut = [request mutableCopy];
+        NSSet<NSString *> *sensitive = [NSSet setWithArray:@[@"authorization",@"cookie",@"proxy-authorization",@"x-api-key",@"x-auth",@"x-auth-token",@"x-access-token",@"x-session",@"x-session-id",@"x-token",@"x-csrf-token",@"x-xsrf-token",@"host",@"content-length",@"transfer-encoding"]];
+        NSDictionary<NSString *, NSString *> *fields = [mut.allHTTPHeaderFields copy];
+        for (NSString *key in fields) {
+            NSString *low = key.lowercaseString ?: @"";
+            if ([sensitive containsObject:low] || [low hasPrefix:@"x-cctvhost-"]) {
+                [mut setValue:nil forHTTPHeaderField:key];
+            }
+        }
+        completionHandler(mut);
+        return;
+    }
+    completionHandler(request);
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
+    if ([response isKindOfClass:NSHTTPURLResponse.class]) {
+        NSInteger code = ((NSHTTPURLResponse *)response).statusCode;
+        self.statusCode = code;
+        if (code < 200 || code >= 300) {
+            self.failure = [NSError errorWithDomain:@"PyHostFFmpeg" code:code userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"FFmpeg probe HTTP status %ld", (long)code]}];
+            completionHandler(NSURLSessionResponseCancel);
+            return;
+        }
+    }
+    completionHandler(NSURLSessionResponseAllow);
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveData:(NSData *)data {
+    if (self.buffer.length >= self.maxBytes) {
+        self.hitLimit = YES;
+        [dataTask cancel];
+        return;
+    }
+    NSUInteger remaining = self.maxBytes - self.buffer.length;
+    if (data.length >= remaining) {
+        [self.buffer appendBytes:data.bytes length:remaining];
+        self.hitLimit = YES;
+        [dataTask cancel];
+        return;
+    }
+    [self.buffer appendData:data];
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+    if (error && !self.hitLimit && !self.failure) {
+        self.failure = error;
+    }
+    dispatch_semaphore_signal(self.done);
+}
+@end
+#endif
+
 @implementation PyHost
 
 + (void)recoverInterruptedPythonSessions {
@@ -529,99 +625,6 @@ static PyObject *pyHostNodeCall(PyObject *self, PyObject *args) {
         return PyUnicode_FromString(reply.UTF8String);
     }
 }
-@interface PyHostFFmpegPrefetchDelegate : NSObject <NSURLSessionDataDelegate>
-@property (nonatomic, strong) NSMutableData *buffer;
-@property (nonatomic) NSUInteger maxBytes;
-@property (nonatomic) NSUInteger redirectCount;
-@property (nonatomic) BOOL hitLimit;
-@property (nonatomic) NSInteger statusCode;
-@property (nonatomic, strong) NSError *failure;
-@property (nonatomic, strong) dispatch_semaphore_t done;
-@end
-
-@implementation PyHostFFmpegPrefetchDelegate
-static BOOL PyHostSameOrigin(NSURL *a, NSURL *b) {
-    if (!a || !b) return NO;
-    NSString *sa = a.scheme.lowercaseString ?: @"", *sb = b.scheme.lowercaseString ?: @"";
-    NSString *ha = HostNormalizedURLHost(a), *hb = HostNormalizedURLHost(b);
-    NSInteger pa = a.port ? a.port.integerValue : ([sa isEqualToString:@"https"] ? 443 : 80);
-    NSInteger pb = b.port ? b.port.integerValue : ([sb isEqualToString:@"https"] ? 443 : 80);
-    return [sa isEqualToString:sb] && [ha isEqualToString:hb] && pa == pb;
-}
-static BOOL PyHostIPv4Blocked(uint32_t ip) {
-    uint8_t a = (ip >> 24) & 0xff, b = (ip >> 16) & 0xff;
-    return a == 0 || a == 10 || a == 127 || (a == 100 && b >= 64 && b <= 127) || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) || a >= 224;
-}
-- (instancetype)init {
-    if ((self = [super init])) {
-        _buffer = [NSMutableData data];
-        _maxBytes = 2 * 1024 * 1024;
-        _done = dispatch_semaphore_create(0);
-    }
-    return self;
-}
-- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
-    self.redirectCount += 1;
-    NSURL *fromURL = response.URL ?: task.originalRequest.URL;
-    NSURL *toURL = request.URL;
-    NSString *fromScheme = fromURL.scheme.lowercaseString ?: @"";
-    NSString *toScheme = toURL.scheme.lowercaseString ?: @"";
-    if (self.redirectCount > 5 || !toURL || !([toScheme isEqualToString:@"http"] || [toScheme isEqualToString:@"https"])
-        || ([fromScheme isEqualToString:@"https"] && ![toScheme isEqualToString:@"https"])
-        || toURL.user.length || toURL.password.length || !HostURLIsPublicDestinationInline(toURL)) {
-        self.failure = [NSError errorWithDomain:@"PyHostFFmpeg" code:403 userInfo:@{NSLocalizedDescriptionKey:@"FFmpeg probe redirect destination is blocked"}];
-        completionHandler(nil);
-        return;
-    }
-    if (!PyHostSameOrigin(fromURL, toURL)) {
-        NSMutableURLRequest *mut = [request mutableCopy];
-        NSSet<NSString *> *sensitive = [NSSet setWithArray:@[@"authorization",@"cookie",@"proxy-authorization",@"x-api-key",@"x-auth",@"x-auth-token",@"x-access-token",@"x-session",@"x-session-id",@"x-token",@"x-csrf-token",@"x-xsrf-token",@"host",@"content-length",@"transfer-encoding"]];
-        NSDictionary<NSString *, NSString *> *fields = [mut.allHTTPHeaderFields copy];
-        for (NSString *key in fields) {
-            NSString *low = key.lowercaseString ?: @"";
-            if ([sensitive containsObject:low] || [low hasPrefix:@"x-cctvhost-"]) {
-                [mut setValue:nil forHTTPHeaderField:key];
-            }
-        }
-        completionHandler(mut);
-        return;
-    }
-    completionHandler(request);
-}
-- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
-    if ([response isKindOfClass:NSHTTPURLResponse.class]) {
-        NSInteger code = ((NSHTTPURLResponse *)response).statusCode;
-        self.statusCode = code;
-        if (code < 200 || code >= 300) {
-            self.failure = [NSError errorWithDomain:@"PyHostFFmpeg" code:code userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"FFmpeg probe HTTP status %ld", (long)code]}];
-            completionHandler(NSURLSessionResponseCancel);
-            return;
-        }
-    }
-    completionHandler(NSURLSessionResponseAllow);
-}
-- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveData:(NSData *)data {
-    if (self.buffer.length >= self.maxBytes) {
-        self.hitLimit = YES;
-        [dataTask cancel];
-        return;
-    }
-    NSUInteger remaining = self.maxBytes - self.buffer.length;
-    if (data.length >= remaining) {
-        [self.buffer appendBytes:data.bytes length:remaining];
-        self.hitLimit = YES;
-        [dataTask cancel];
-        return;
-    }
-    [self.buffer appendData:data];
-}
-- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
-    if (error && !self.hitLimit && !self.failure) {
-        self.failure = error;
-    }
-    dispatch_semaphore_signal(self.done);
-}
-@end
 
 static NSString *CCTVFFmpegVersionString(unsigned version) {
     return [NSString stringWithFormat:@"%u.%u.%u", (version >> 16) & 0xff,
