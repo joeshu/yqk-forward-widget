@@ -156,7 +156,7 @@ class TestVODProtocolsEnhancement(unittest.TestCase):
         self.assertIn('@[@"1",@"2",@"3",@"json",@"api"]', api_m)
         self.assertIn('base64EncodedStringWithOptions:0', api_m)
         self.assertIn('result[@"click"]', player_m)
-        self.assertIn('6.5*NSEC_PER_SEC', player_m)
+        self.assertIn('10.0*NSEC_PER_SEC', player_m)
         self.assertIn('getAllCookies:', player_m)
         self.assertIn("TextDecoder('gb18030'", node_host)
 

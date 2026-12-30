@@ -782,7 +782,7 @@ class AndroidJARProgressiveSupportTests(unittest.TestCase):
         self.assertIn('[self.prefetchedAsset loadValuesAsynchronouslyForKeys:@[@"playable"]', mp_m)
         self.assertIn('[owner prepareAssetForPrefetchedResult:result identity:targetIdentity]', mp_m)
         self.assertNotIn('[warmReq setValue:@"bytes=0-1023"', mp_m)
-        self.assertIn('@[@0.45,@1.2,@2.4,@4.0,@5.6]', mp_m)
+        self.assertIn('@[@0.45,@1.2,@2.4,@4.0,@5.6,@7.2,@8.8]', mp_m)
 
         api_m = (SOURCES / 'MediaAPIClient.m').read_text(encoding='utf-8')
         self.assertIn('MediaParserSuccessScoreCache', api_m)
@@ -804,7 +804,7 @@ class AndroidJARProgressiveSupportTests(unittest.TestCase):
         self.assertIn('- (void)onPlayerStatusChanged:(id)player oldStatus:(NSInteger)oldStatus newStatus:(NSInteger)newStatus', ca_m)
 
         mp_m = (SOURCES / 'MediaPlaybackViewController.m').read_text(encoding='utf-8')
-        self.assertIn('NSTimeInterval timeout=[sourceURL.scheme.lowercaseString isEqualToString:@"cenc"]?45:20;', mp_m)
+        self.assertIn('NSTimeInterval timeout=[sourceURL.scheme.lowercaseString isEqualToString:@"cenc"]?45:14;', mp_m)
 
         hg_py = (ROOT / 'Resources/BuiltinMedia/hongguo-python.py').read_text(encoding='utf-8')
         self.assertIn('_cur_th._host_media_stream_read = True', hg_py)

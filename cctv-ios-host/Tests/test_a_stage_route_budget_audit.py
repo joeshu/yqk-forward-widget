@@ -120,7 +120,7 @@ class BoundedTotalBudgetContracts(unittest.TestCase):
 
     def test_avplayer_first_frame_watchdog_is_bounded(self):
         body = method_body(VC, "- (void)watchAVPlayerFirstFrameForItem:")
-        self.assertIn('@"cenc"]?45:20', body)
+        self.assertIn('@"cenc"]?45:14', body)
         # 三档快失败均在主超时之下，主超时即该路由的有限上界。
         self.assertIn("tier1DeadLink", body)
         self.assertIn("tier2AudioOnlyVideoStuck", body)
@@ -154,7 +154,7 @@ class BoundedTotalBudgetContracts(unittest.TestCase):
         # 轻量 HTTP 抓取超时。
         self.assertIn("timeoutInterval:3.5", sniff)
         # 隐藏 WKWebView 嗅探的硬截止（到期 teardown + 失败收尾）。
-        self.assertIn("6.5*NSEC_PER_SEC", sniff)
+        self.assertIn("10.0*NSEC_PER_SEC", sniff)
         # 嗅探失败必走线路回退或终态上报，不得悬挂。
         fail = method_body(VC, "- (void)finishNativeStreamSniffFailureForGeneration:")
         self.assertIn("tryNextLineForAutomaticFallback:", fail)
