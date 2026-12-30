@@ -480,6 +480,7 @@ from host_media_url import (
     PinnedHTTPConnection,
     PinnedHTTPSConnection,
     PinnedHTTPSHandler,
+    classify_non_public_ip,
     http_url,
     is_global_public_ip,
 )
@@ -549,17 +550,17 @@ def _is_missing_intermediate_ca_error(error):
     return 'unable to get local issuer certificate' in msg or 'unable to verify the first certificate' in msg
 
 
-def _is_global_public_ip(ip):
-    return is_global_public_ip(ip)
+def _is_global_public_ip(ip, allow_fake_ip=False):
+    return is_global_public_ip(ip, allow_fake_ip=allow_fake_ip)
 
 
-def _is_public_network_host(hostname, port=443):
+def _classify_blocked_network_host(hostname, port=443):
     host = (hostname or '').strip().lower().strip('[]')
     if not host or host in ('localhost', 'localhost.localdomain') or host.endswith(('.localhost', '.local', '.internal')):
-        return False
+        return 'non_public_hostname'
     try:
         ip = ipaddress.ip_address(host)
-        return _is_global_public_ip(ip)
+        return None if _is_global_public_ip(ip, allow_fake_ip=False) else classify_non_public_ip(ip)
     except ValueError:
         pass
     try:
@@ -567,20 +568,24 @@ def _is_public_network_host(hostname, port=443):
     except socket.gaierror:
         # Real sockets fail closed in _RelayPinnedHTTP(S)Connection.connect();
         # allowing gaierror here preserves offline unit tests with mocked openers.
-        return True
+        return None
     except OSError:
-        return False
+        return 'resolve_os_error'
     if not infos:
-        return False
+        return 'empty_dns'
     for info in infos:
         addr = info[4][0]
         try:
             ip = ipaddress.ip_address(addr.split('%', 1)[0])
         except ValueError:
-            return False
-        if not _is_global_public_ip(ip):
-            return False
-    return True
+            return 'invalid_resolved_ip'
+        if not _is_global_public_ip(ip, allow_fake_ip=True):
+            return classify_non_public_ip(ip)
+    return None
+
+
+def _is_public_network_host(hostname, port=443):
+    return _classify_blocked_network_host(hostname, port) is None
 
 
 _ORIG_IS_PUBLIC_NETWORK_HOST = _is_public_network_host
@@ -622,7 +627,7 @@ def _resolve_aia_opener_for_host(hostname, port=443):
             except ValueError:
                 pinned_addr = None
                 break
-            if not _is_global_public_ip(ip_obj):
+            if not _is_global_public_ip(ip_obj, allow_fake_ip=True):
                 pinned_addr = None
                 break
             if pinned_addr is None:
@@ -1107,7 +1112,21 @@ class MediaRelay:
         if parsed.scheme.lower() not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError('不支持的媒体地址')
         if not self._is_origin_allowed(parsed):
-            raise ValueError('禁止中继内网或回环媒体地址')
+            host_str = (parsed.hostname or '').strip().lower().strip('[]')
+            port_num = int(parsed.port or (443 if parsed.scheme.lower() == 'https' else 80))
+            reason = _classify_blocked_network_host(host_str, port_num) or 'non_public'
+            try:
+                ipaddress.ip_address(host_str)
+                host_kind = 'ip_literal'
+            except ValueError:
+                host_kind = 'hostname'
+            print('[CCTVHostMediaRelay] ' + json.dumps({
+                'event': 'media_relay_origin_blocked',
+                'reason': reason,
+                'host_kind': host_kind,
+                'scheme': parsed.scheme.lower(),
+            }, separators=(',', ':')), flush=True)
+            raise ValueError(f'禁止中继内网或回环媒体地址 ({reason})')
         if fallback_url:
             fallback = urllib.parse.urlsplit(fallback_url)
             if (fallback.scheme.lower() not in ('http', 'https') or not fallback.hostname or

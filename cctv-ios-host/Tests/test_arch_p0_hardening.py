@@ -81,6 +81,22 @@ class ArchP0HardeningTests(unittest.TestCase):
         )
         self.assertEqual(ips, ["1.1.1.1"])
 
+        # iOS VPN Fake-IP (198.18.0.0/15) is allowed when resolved from a domain,
+        # while a raw 198.18.x.x IP literal remains blocked.
+        fake_ips = hmu.resolve_public_ips(
+            "proxy.example", 443,
+            resolver=lambda *a: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("198.18.0.42", 443))]
+        )
+        self.assertEqual(fake_ips, ["198.18.0.42"])
+        with self.assertRaises(ValueError):
+            hmu.resolve_public_ips("198.18.0.42", 443)
+
+        # 5G DNS64/NAT64 public IPv4 wrappers are allowed; private inner IPv4 stays blocked.
+        self.assertTrue(hmu.is_global_public_ip(ipaddress.ip_address("64:ff9b::1.1.1.1")))
+        self.assertTrue(hmu.is_global_public_ip(ipaddress.ip_address("64:ff9b:1::1.1.1.1")))
+        self.assertFalse(hmu.is_global_public_ip(ipaddress.ip_address("64:ff9b::127.0.0.1")))
+        self.assertFalse(hmu.is_global_public_ip(ipaddress.ip_address("64:ff9b:1::192.168.1.1")))
+
         relay = read(PLUGINS / "host_media_relay.py")
         self.assertIn("PinnedHTTPConnection", relay)
         self.assertIn("PinnedHTTPSConnection", relay)

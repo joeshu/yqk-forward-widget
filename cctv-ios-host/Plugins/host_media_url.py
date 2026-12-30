@@ -27,18 +27,53 @@ import ssl
 import urllib.request
 
 _CGNAT_NET = ipaddress.ip_network('100.64.0.0/10')
+_FAKE_IP_NET = ipaddress.ip_network('198.18.0.0/15')
+_NAT64_WKP_NET = ipaddress.ip_network('64:ff9b::/96')
+_NAT64_LOCAL_NET = ipaddress.ip_network('64:ff9b:1::/48')
 
 
-def is_global_public_ip(ip):
+def unwrap_embedded_ipv4(ip):
     mapped = getattr(ip, 'ipv4_mapped', None)
     if mapped is not None:
-        ip = mapped
-    if getattr(ip, 'version', None) == 4 and ip in _CGNAT_NET:
-        return False
+        return mapped
+    if getattr(ip, 'version', None) == 6 and (ip in _NAT64_WKP_NET or ip in _NAT64_LOCAL_NET):
+        return ipaddress.IPv4Address(int(ip) & 0xffffffff)
+    return ip
+
+
+def is_global_public_ip(ip, allow_fake_ip=False):
+    ip = unwrap_embedded_ipv4(ip)
+    if getattr(ip, 'version', None) == 4:
+        if ip in _FAKE_IP_NET:
+            return bool(allow_fake_ip)
+        if ip in _CGNAT_NET:
+            return False
     return bool(ip.is_global) and not (
         ip.is_private or ip.is_loopback or ip.is_link_local
         or ip.is_multicast or ip.is_reserved or ip.is_unspecified
     )
+
+
+def classify_non_public_ip(ip):
+    ip = unwrap_embedded_ipv4(ip)
+    if getattr(ip, 'version', None) == 4:
+        if ip in _FAKE_IP_NET:
+            return 'fake_ip'
+        if ip in _CGNAT_NET:
+            return 'cgnat'
+    if ip.is_loopback:
+        return 'loopback'
+    if ip.is_link_local:
+        return 'link_local'
+    if ip.is_unspecified:
+        return 'unspecified'
+    if ip.is_multicast:
+        return 'multicast'
+    if ip.is_private:
+        return 'private_rfc1918'
+    if ip.is_reserved:
+        return 'reserved'
+    return 'non_public'
 
 
 def resolve_public_ips(hostname, port=443, resolver=None):
@@ -47,8 +82,8 @@ def resolve_public_ips(hostname, port=443, resolver=None):
         raise ValueError(f'blocked non-public host: {hostname}')
     try:
         ip = ipaddress.ip_address(host)
-        if not is_global_public_ip(ip):
-            raise ValueError(f'blocked non-public IP: {hostname}')
+        if not is_global_public_ip(ip, allow_fake_ip=False):
+            raise ValueError(f'blocked non-public IP: {hostname} ({classify_non_public_ip(ip)})')
         return [str(ip)]
     except ValueError as err:
         if 'blocked non-public' in str(err):
@@ -68,8 +103,8 @@ def resolve_public_ips(hostname, port=443, resolver=None):
             ip = ipaddress.ip_address(clean)
         except ValueError as err:
             raise ValueError(f'invalid resolved IP {clean} for {hostname}') from err
-        if not is_global_public_ip(ip):
-            raise ValueError(f'blocked non-public resolved IP {clean} for {hostname}')
+        if not is_global_public_ip(ip, allow_fake_ip=True):
+            raise ValueError(f'blocked non-public resolved IP {clean} ({classify_non_public_ip(ip)}) for {hostname}')
         if clean not in ips:
             ips.append(clean)
     return ips

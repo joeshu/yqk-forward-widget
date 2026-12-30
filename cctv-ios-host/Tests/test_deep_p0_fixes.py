@@ -104,7 +104,19 @@ class TestDeepP0Fixes(unittest.TestCase):
             self.assertFalse(relay._is_public_network_host("::ffff:127.0.0.1"))
             self.assertFalse(relay._is_public_network_host("100.64.0.1"))
             self.assertFalse(relay._is_public_network_host("127.0.0.1"))
+            self.assertFalse(relay._is_public_network_host("198.18.0.1"))
             self.assertTrue(relay._is_public_network_host("1.1.1.1"))
+            self.assertTrue(relay._is_public_network_host("64:ff9b:1::1.1.1.1"))
+            self.assertFalse(relay._is_public_network_host("64:ff9b:1::192.168.1.1"))
+            orig_getaddrinfo = relay.socket.getaddrinfo
+            try:
+                relay.socket.getaddrinfo = lambda *a, **kw: [(relay.socket.AF_INET, relay.socket.SOCK_STREAM, 6, "", ("198.18.0.99", 443))]
+                self.assertTrue(relay._is_public_network_host("alist.example.com", 443))
+                relay.socket.getaddrinfo = lambda *a, **kw: [(relay.socket.AF_INET, relay.socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))]
+                self.assertFalse(relay._is_public_network_host("rebind.example.com", 443))
+                self.assertEqual(relay._classify_blocked_network_host("rebind.example.com", 443), "loopback")
+            finally:
+                relay.socket.getaddrinfo = orig_getaddrinfo
         finally:
             sys.path.remove(str(PLUGINS))
         src = read(PLUGINS / "host_media_relay.py")
