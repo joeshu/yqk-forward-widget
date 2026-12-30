@@ -1399,7 +1399,8 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
         return @"MPV 开关已关闭";
     }
     NSString *adapterReason = [MediaPlaybackMPVAdapter unavailableReason];
-    return adapterReason.length ? adapterReason : @"MPV 引擎不可用";
+    // adapterReason 为空表示 MPV 已成功加载：此处并非引擎不可用，而是本次路由选择了 AVPlayer（如格式/用户偏好）。
+    return adapterReason.length ? adapterReason : @"MPV 可用 · 本次路由优先 AVPlayer";
 }
 - (void)applyDecodeModeChange:(NSString *)mode {
     // 解码模式切换：偏好已由协调器写入；清掉旧降级标记并剥离回退写入的 playbackEngine，以新路由重载当前播放。
@@ -1704,6 +1705,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
         MediaPlaybackViewController *owner=weakSelf;
         if(!owner||owner.playerGeneration!=playerGeneration||sniffResolved||!found.length)return;
         if(![found hasPrefix:@"http://"]&&![found hasPrefix:@"https://"])return;
+        {NSString *foundExt=[NSURL URLWithString:found].pathExtension.lowercaseString?:@"";if([@[@"html",@"htm",@"shtml",@"php",@"asp",@"aspx",@"jsp"] containsObject:foundExt])return;}
         sniffResolved=YES;WKWebView *activeWeb=owner.hiddenSnifferWebView;
         void (^finishDelivery)(NSString *) = ^(NSString *cookieHeader) {
             MediaPlaybackViewController *strongOwner=weakSelf;if(!strongOwner||strongOwner.playerGeneration!=playerGeneration)return;
@@ -1764,13 +1766,13 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
         NSString *js=@"(function scan(w){if(!w)return '';try{if(w.__cctvCapturedStreamURL&&/^https?:/i.test(w.__cctvCapturedStreamURL))return w.__cctvCapturedStreamURL;}catch(e){}let out=[];try{const v=w.document&&w.document.querySelector('video,source');if(v&&(v.currentSrc||v.src)&&/^https?:/i.test(v.currentSrc||v.src))return v.currentSrc||v.src;for(const k of Object.keys(w)){if(!/^player_[a-z0-9_]+$/i.test(k)&&!['videoInfo','playInfo','MacPlayerConfig','ConFig','art','dp'].includes(k))continue;const p=w[k];if(!p||typeof p!=='object')continue;let u=p.url||p.playUrl||(p.option&&p.option.url);if(typeof u!=='string')continue;try{if(+p.encrypt===1)u=decodeURIComponent(u);else if(+p.encrypt===2||+p.encrypt===3)u=decodeURIComponent(atob(u));u=new URL(u,w.location.href).href;}catch(e){continue;}if(/^https?:/i.test(u))out.push(u);}for(let i=0;w.frames&&i<w.frames.length;i++){try{const sub=scan(w.frames[i]);if(sub)return sub;}catch(e){}}}catch(e){}out=[...new Set(out)];return out.length>=1?out[0]:'';})(window)";
         NSString *clickJS=[result[@"click"] isKindOfClass:NSString.class]?result[@"click"]:@"";
         if(clickJS.length)dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.9*NSEC_PER_SEC)),dispatch_get_main_queue(),^{MediaPlaybackViewController *inner=weakSelf;if(inner&&inner.playerGeneration==playerGeneration&&!sniffResolved&&inner.hiddenSnifferWebView)[inner.hiddenSnifferWebView evaluateJavaScript:clickJS completionHandler:nil];});
-        for(NSNumber *delayObj in @[@0.45,@1.2,@2.4,@4.0,@5.6]){
+        for(NSNumber *delayObj in @[@0.45,@1.2,@2.4,@4.0,@5.6,@7.2,@8.8]){
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delayObj.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
                 MediaPlaybackViewController *inner=weakSelf;if(!inner||inner.playerGeneration!=playerGeneration||sniffResolved||!inner.hiddenSnifferWebView)return;
                 [inner.hiddenSnifferWebView evaluateJavaScript:js completionHandler:^(id val,NSError *jsErr){NSString *found=[val isKindOfClass:NSString.class]?val:@"";if(found.length)deliverSniffedURL(found);}];
             });
         }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(6.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{MediaPlaybackViewController *inner=weakSelf;if(!inner||inner.playerGeneration!=playerGeneration||sniffResolved||!inner.hiddenSnifferWebView)return;[inner teardownHiddenStreamSniffer];if(!vipResolutionPending)[inner finishNativeStreamSniffFailureForGeneration:playerGeneration];});
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(10.0*NSEC_PER_SEC)),dispatch_get_main_queue(),^{MediaPlaybackViewController *inner=weakSelf;if(!inner||inner.playerGeneration!=playerGeneration||sniffResolved||!inner.hiddenSnifferWebView)return;[inner teardownHiddenStreamSniffer];if(!vipResolutionPending)[inner finishNativeStreamSniffFailureForGeneration:playerGeneration];});
     };
     MediaPlaybackSniffFetch *sniffFetcher=[MediaPlaybackSniffFetch new];self.streamSniffTask=sniffFetcher;
     // Hedged sniffing: if HTTP lightweight fetch takes > 800ms, race hidden WKWebView in parallel.
@@ -1947,7 +1949,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
 
 - (void)watchAVPlayerFirstFrameForItem:(AVPlayerItem *)item generation:(NSUInteger)playerGeneration url:(NSURL *)url sourceURL:(NSURL *)sourceURL {
     [self.avFirstFrameTimer invalidate];self.avFirstFrameLastCheck=CACurrentMediaTime();self.avFirstFrameActiveWait=0;
-    NSTimeInterval timeout=[sourceURL.scheme.lowercaseString isEqualToString:@"cenc"]?45:20;
+    NSTimeInterval timeout=[sourceURL.scheme.lowercaseString isEqualToString:@"cenc"]?45:14;
     BOOL isCENCStream=[sourceURL.scheme.lowercaseString isEqualToString:@"cenc"];
     __weak typeof(self) weakSelf=self;
     self.avFirstFrameTimer=[NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer){

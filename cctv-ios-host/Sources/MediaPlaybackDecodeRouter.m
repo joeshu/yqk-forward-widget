@@ -238,7 +238,10 @@ NSArray<NSDictionary *> *MediaPlaybackDecodeRouteCandidatesForResult(NSDictionar
     }
     BOOL directMedia = MediaPlaybackResultIsDirectMedia(result);
     BOOL avSupported = MediaPlaybackResultSupportsAVPlayer(result);
-    BOOL requiresWebPlayback = ([result[@"requiresWebPlayback"] boolValue] || [result[@"parse"] integerValue] > 0 || [result[@"jx"] integerValue] > 0) && !directMedia;
+    // 页面型地址（.html/.php 等）从来不是媒体资源：即使 JAR 没标 parse，也不得送入原生播放器。
+    NSString *pageExt = MediaPlaybackDecodeResultExtension(result);
+    BOOL looksLikePage = !directMedia && [@[@"html", @"htm", @"shtml", @"php", @"asp", @"aspx", @"jsp"] containsObject:pageExt ?: @""];
+    BOOL requiresWebPlayback = ([result[@"requiresWebPlayback"] boolValue] || [result[@"parse"] integerValue] > 0 || [result[@"jx"] integerValue] > 0 || looksLikePage) && !directMedia;
     NSString *decodeMode = MediaPlaybackDecodeLowerString([[NSUserDefaults standardUserDefaults] stringForKey:@"cctv.mediaDecodeMode.v1"] ?: @"auto");
     NSString *probedContainer = MediaPlaybackDecodeLowerString(result[@"probedContainer"]);
     if (!probedContainer.length && [result[@"headerBytes"] isKindOfClass:NSData.class]) {

@@ -250,7 +250,7 @@ static void JARThread(void (^work)(void)) {
     NSData *data=digest.length?[NSData dataWithContentsOfFile:jar options:NSDataReadingMappedIfSafe error:NULL]:nil;
     BOOL digestMatches=data.length&&[JARHash(data,NO) isEqual:digest];
     BOOL md5PinnedHit=digestMatches&&md5.length&&[JARHash(data,YES) isEqual:md5.lowercaseString];
-    BOOL ttlHit=digestMatches&&!md5.length&&NSDate.date.timeIntervalSince1970-[record[@"time"] doubleValue]<86400;
+    BOOL ttlHit=digestMatches&&!md5.length&&NSDate.date.timeIntervalSince1970-[record[@"time"] doubleValue]<7*86400;
     BOOL cached=md5PinnedHit||ttlHit;
     NSTimeInterval archiveStarted=NSProcessInfo.processInfo.systemUptime;
     if(!cached){
@@ -282,10 +282,14 @@ static void JARThread(void (^work)(void)) {
             ticket.bytes=nil;
             ticket.downloaded=nil;
         }
+        if(dlError&&!ticket.cancelled&&digestMatches&&!md5.length){
+            // 刷新失败时回退到已校验的旧 JAR，避免网络抖动导致整个站点不可用。
+            cached=YES;data=[NSData dataWithContentsOfFile:jar options:NSDataReadingMappedIfSafe error:NULL];dlError=nil;
+        }
         if(dlError||ticket.cancelled){if(error)*error=dlError?:JARError(NSURLErrorCancelled,@"请求已取消");return nil;}
-        data=downloadedData;
-        if(data.length<4||memcmp(data.bytes,"PK\003\004",4)!=0){if(error)*error=JARError(7,@"JAR 下载未返回 ZIP/JAR 文件，可能是登录页或访问限制");return nil;}
-        digest=JARHash(data,NO);jar=[root stringByAppendingPathComponent:[digest stringByAppendingString:@".jar"]];
+        if(!cached)data=downloadedData;
+        if(!cached&&(data.length<4||memcmp(data.bytes,"PK\003\004",4)!=0)){if(error)*error=JARError(7,@"JAR 下载未返回 ZIP/JAR 文件，可能是登录页或访问限制");return nil;}
+        if(!cached){digest=JARHash(data,NO);jar=[root stringByAppendingPathComponent:[digest stringByAppendingString:@".jar"]];}
     }
     if(md5.length&&![JARHash(data,YES) isEqual:md5.lowercaseString]){if(error)*error=JARError(8,@"JAR 的 MD5 与订阅不符，请刷新订阅");return nil;}
     if(!cached){if(![data writeToFile:jar options:NSDataWritingAtomic error:error])return nil;

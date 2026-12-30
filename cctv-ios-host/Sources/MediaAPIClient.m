@@ -1624,9 +1624,18 @@ static id MediaJARBridgeNormalize(NSString *operation,NSDictionary *arguments,NS
     if(MediaJARUsesRuntime(self.tvboxSource)&&MediaJARRuntime.available&&![@[@"capabilities",@"providers"] containsObject:operation]){
         NSDictionary *source=self.tvboxSource;
         __weak typeof(self) weakSelf=self;
-        self.jarRequest=[MediaJARRuntime requestSource:source operation:operation arguments:arguments?:@{} completion:^(id raw,NSError *jarFailure){
+        NSString *jarCacheKey=nil;
+        if([@[@"home",@"category"] containsObject:operation]&&[NSJSONSerialization isValidJSONObject:arguments?:@{}]){
+            NSData *ad=[NSJSONSerialization dataWithJSONObject:arguments?:@{} options:NSJSONWritingSortedKeys error:NULL];
+            jarCacheKey=[NSString stringWithFormat:@"%@|%@|%@",source[@"id"]?:@"",operation,[[NSString alloc] initWithData:ad?:NSData.data encoding:NSUTF8StringEncoding]];
+        }
+        static NSCache *jarResultCache;static dispatch_once_t jarCacheOnce;
+        dispatch_once(&jarCacheOnce,^{jarResultCache=[NSCache new];jarResultCache.countLimit=48;});
+        NSDictionary *hit=jarCacheKey?[jarResultCache objectForKey:jarCacheKey]:nil;
+        void (^jarDone)(id,NSError *)=^(id raw,NSError *jarFailure){
             MediaAPIClient *client=weakSelf;if(!client||client.generation!=generation)return;
             client.jarRequest=nil;
+            if(jarCacheKey&&!jarFailure&&raw)[jarResultCache setObject:@{@"time":@(CACurrentMediaTime()),@"raw":raw} forKey:jarCacheKey];
             // JAR completion is delivered on main. Large episode catalogs must
             // be normalized on the API worker just like HTTP responses.
             [client.delegateQueue addOperationWithBlock:^{
@@ -1646,7 +1655,12 @@ static id MediaJARBridgeNormalize(NSString *operation,NSDictionary *arguments,NS
                 [owner completeResult:result error:failure operation:operation generation:generation correlationID:correlationID completion:completion];
             });
             }];
-        }];
+        };
+        if(hit&&CACurrentMediaTime()-[hit[@"time"] doubleValue]<180){
+            dispatch_async(dispatch_get_main_queue(),^{jarDone(hit[@"raw"],nil);});
+        }else{
+            self.jarRequest=[MediaJARRuntime requestSource:source operation:operation arguments:arguments?:@{} completion:jarDone];
+        }
         return;
     }
 
