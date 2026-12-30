@@ -310,6 +310,23 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
         for(NSDictionary *service in [ServiceStore services]){if([service[@"bundledResourceID"] isEqual:@"zen.keke.rex.stream"]){[ServiceStore remove:service[@"id"]];changed=YES;}}
         NSDictionary *storedForADM=[TVBoxCatalogStore catalogForID:@"builtin-for-adm"];NSString *storedForADMURL=[storedForADM[@"url"] isKindOfClass:NSString.class]?storedForADM[@"url"]:@"";
         if([storedForADMURL isEqual:@"https://raw.githubusercontent.com/joeshu/For-ADM/master/CCTVHost/For-ADM.json"]){NSMutableDictionary *migrated=[storedForADM mutableCopy];migrated[@"url"]=@"https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/For-ADM.json";[TVBoxCatalogStore saveCatalog:migrated];changed=YES;}
+        // 旧版内置合集把八个入口写成 For-ADM master 分支，master 已不再携带 CCTVHost 目录（全部 404）。这里就地改写到 data 分支并带上当前版本号，用户无需重新导入。
+        NSDictionary *forADMVersions=@{@"kkapp":@"8",@"ncat":@"6",@"happ":@"6",@"yqk":@"4",@"qntv":@"3",@"dyls":@"4",@"souju":@"3",@"kanju":@"3"};
+        NSArray *forADMOldSites=[storedForADM[@"sites"] isKindOfClass:NSArray.class]?storedForADM[@"sites"]:@[];
+        NSMutableArray *forADMRepairedSites=[NSMutableArray array];BOOL forADMSitesChanged=NO;
+        for(NSDictionary *site in forADMOldSites){
+            NSString *api=[site[@"api"] isKindOfClass:NSString.class]?site[@"api"]:@"";
+            if([api containsString:@"/For-ADM/master/CCTVHost/"]){
+                NSString *name=api.lastPathComponent.stringByRemovingPercentEncoding?:api.lastPathComponent;
+                NSString *base=[name componentsSeparatedByString:@"?"].firstObject;
+                NSString *identifier=[base stringByDeletingPathExtension];
+                NSString *version=forADMVersions[identifier];
+                NSRange slash=[api rangeOfString:@"/For-ADM/master/CCTVHost/"];
+                NSString *fixed=[[api substringToIndex:slash.location] stringByAppendingFormat:@"/For-ADM/data/CCTVHost/%@%@",base,version.length?[@"?v=" stringByAppendingString:version]:@""];
+                NSMutableDictionary *copy=[site mutableCopy];copy[@"api"]=fixed;[forADMRepairedSites addObject:copy];forADMSitesChanged=YES;
+            }else [forADMRepairedSites addObject:site];
+        }
+        if(forADMSitesChanged){NSMutableDictionary *repaired=[storedForADM mutableCopy];repaired[@"sites"]=forADMRepairedSites;[TVBoxCatalogStore saveCatalog:repaired];changed=YES;}
         if(!alreadySeeded){
             for(NSString *retiredID in @[@"builtin-haoliang-live",@"builtin-haoliang-py",@"builtin-haoliang-tvbox"]){if([TVBoxCatalogStore catalogForID:retiredID]){[TVBoxCatalogStore removeCatalog:retiredID];changed=YES;}}
             for(NSDictionary *spec in catalogSpecs){

@@ -1544,7 +1544,9 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertEqual(len(for_adm['sites']), 8)
         self.assertEqual(len(for_adm['lives']), 0)
         self.assertTrue(all(site.get('type') == 'script' and site.get('api', '').lower().split('?', 1)[0].endswith('.js') for site in for_adm['sites']))
-        self.assertTrue(all(site['api'].endswith('?v=3') for site in for_adm['sites']))
+        self.assertTrue(all(site['api'].startswith('https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/') for site in for_adm['sites']))
+        expected_versions={'kkapp':'8','ncat':'6','happ':'6','yqk':'4','qntv':'3','dyls':'4','souju':'3','kanju':'3'}
+        self.assertTrue(all(site['api'].endswith('?v='+expected_versions[site['key'].split('.')[-1]]) for site in for_adm['sites']))
         self.assertEqual(len({site['key'] for site in for_adm['sites']}), 8)
         for builtin, example in (
             (resources / 'hongguo-python.py', ROOT / 'Examples/hgtv-python/hgtv_public_1_0_5.py'),
@@ -1559,6 +1561,10 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertIn('builtin-lytvs-ios', self.root)
         self.assertIn('builtin-for-adm', self.root)
         self.assertIn('https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/For-ADM.json', self.root)
+        # 已安装设备上的旧内置合集（master 路径 404）在启动时就地迁移到 data 分支并刷新版本号
+        self.assertIn('/For-ADM/master/CCTVHost/', self.root)
+        self.assertIn('forADMVersions', self.root)
+        self.assertIn('forADMRepairedSites', self.root)
         self.assertIn('cctv.bundledMediaResources.v5', self.root)
         self.assertIn('builtin-hongguo-python', self.root)
         self.assertIn('builtin-hongguo-node', self.root)
