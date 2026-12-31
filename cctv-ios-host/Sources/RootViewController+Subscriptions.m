@@ -585,6 +585,36 @@
         [owner log:@"资源合集已刷新 · %@ · %lu 个站点",(fresh[@"name"]?:catalog[@"name"]?:@"资源合集"),(unsigned long)sites.count];
     }];
 }
+// 启动时静默同步内置 For-ADM 合集：随包快照会过期，完整目录在远端；失败不打扰用户，下次启动再试。
+- (void)autoRefreshBundledForADMCatalog {
+    NSString *identifier=@"builtin-for-adm";
+    NSDictionary *current=[TVBoxCatalogStore catalogForID:identifier];
+    NSString *address=[current[@"url"] isKindOfClass:NSString.class]?current[@"url"]:@"";
+    NSURL *url=address.length?[NSURL URLWithString:address]:nil;
+    if(!url||![@[@"http",@"https"] containsObject:url.scheme.lowercaseString])return;
+    if(self.tvboxCatalogDownloader)return;
+    TVBoxCatalogDownloader *downloader=[TVBoxCatalogDownloader new];
+    self.tvboxCatalogDownloader=downloader;
+    __weak typeof(self) weakSelf=self;
+    __weak TVBoxCatalogDownloader *weakDownloader=downloader;
+    [downloader loadURL:url completion:^(NSDictionary *fresh,NSError *error){
+        RootViewController *owner=weakSelf;TVBoxCatalogDownloader *completedDownloader=weakDownloader;
+        if(!owner||!completedDownloader||owner.tvboxCatalogDownloader!=completedDownloader)return;
+        owner.tvboxCatalogDownloader=nil;
+        if(error||!fresh)return;
+        NSArray *sites=[fresh[@"sites"] isKindOfClass:NSArray.class]?fresh[@"sites"]:@[];
+        if(!sites.count)return;
+        NSDictionary *stored=[TVBoxCatalogStore catalogForID:identifier];
+        if(!stored)return;
+        NSArray *storedSites=[stored[@"sites"] isKindOfClass:NSArray.class]?stored[@"sites"]:@[];
+        [NSUserDefaults.standardUserDefaults setDouble:NSDate.date.timeIntervalSince1970 forKey:@"cctv.forADMCatalogAutoSyncAt"];
+        if([storedSites isEqual:sites])return;
+        NSMutableDictionary *updated=[fresh mutableCopy];updated[@"id"]=identifier;updated[@"url"]=address;
+        [TVBoxCatalogStore saveCatalog:updated];
+        [owner refreshConfigurationPage];
+        [owner log:@"内置 For-ADM 合集已自动同步 · %lu 个站点",(unsigned long)sites.count];
+    }];
+}
 - (BOOL)installPlaylist:(NSArray<M3UChannel *> *)list source:(NSString *)sourceKey {
             NSDictionary *managedService=[self localServiceForURL:[NSURL URLWithString:sourceKey]];
             NSArray<NSString *> *retiredManagedSources=managedService?[self managedSubscriptionSourcesForService:managedService excludingURL:sourceKey]:@[];

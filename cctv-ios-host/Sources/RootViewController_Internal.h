@@ -861,6 +861,7 @@ static void CCTVApplyImmersiveScrollGeometry(UIScrollView *scroll, CGRect frame,
 - (void)recheckProfileHealth:(NSString *)source;
 - (void)rematchEPGForProfile:(NSString *)source;
 - (void)refreshTVBoxCatalogProfile:(NSString *)source;
+- (void)autoRefreshBundledForADMCatalog;
 - (BOOL)installPlaylist:(NSArray<M3UChannel *> *)list source:(NSString *)sourceKey;
 - (void)applyPlaylistText:(NSString *)text source:(NSString *)sourceKey;
 - (void)refreshConfigurationPage;

@@ -1,1 +1,809 @@
-{"name":"For-ADM CCTVHost 影视资源合集","sites":[{"key":"joeshu.kkapp","name":"可可影视","api":"https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/kkapp.js?v=8","type":"script"},{"key":"joeshu.ncat","name":"网飞猫","api":"https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/ncat.js?v=6","type":"script"},{"key":"joeshu.happ","name":"好好看","api":"https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/happ.js?v=6","type":"script"},{"key":"joeshu.yqk","name":"一起看","api":"https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/yqk.js?v=4","type":"script"},{"key":"joeshu.qntv","name":"青柠 TV","api":"https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/qntv.js?v=3","type":"script"},{"key":"joeshu.dyls","name":"电影猎手","api":"https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/dyls.js?v=4","type":"script"},{"key":"joeshu.souju","name":"搜剧 AI","api":"https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/souju.js?v=3","type":"script"},{"key":"joeshu.kanju","name":"看剧 AI","api":"https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/kanju.js?v=3","type":"script"}],"lives":[]}
+{
+  "name": "For-ADM CCTVHost 影视资源合集",
+  "sites": [
+    {
+      "key": "joeshu.kkapp",
+      "name": "[影] 可可影视",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/kkapp.js?v=8",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.ncat",
+      "name": "[影] 网飞猫",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/ncat.js?v=6",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.happ",
+      "name": "[影] 好好看",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/happ.js?v=6",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.yqk",
+      "name": "[影] 一起看",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/yqk.js?v=4",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.qntv",
+      "name": "[影] 青柠 TV",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/qntv.js?v=3",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.dyls",
+      "name": "[影] 电影猎手",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/dyls.js?v=4",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.souju",
+      "name": "[影] 搜剧 AI",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/souju.js?v=3",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.kanju",
+      "name": "[影] 看剧 AI",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/kanju.js?v=3",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.nongmin",
+      "name": "[影] 农民影视",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/nongmin.js?v=1",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.yingxiang",
+      "name": "[影] 映像星球",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/yingxiang.js?v=1",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.jianpian",
+      "name": "[影] 荐片",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jianpian.js?v=1",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.luoxue",
+      "name": "[影] 洛雪TV",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/luoxue.js?v=1",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.dongpian",
+      "name": "[影] 懂片帝（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/dongpian.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.jili",
+      "name": "[漫] 吉里动漫",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jili.js?v=1",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.juquan99",
+      "name": "[剧] 剧圈99",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/juquan99.js?v=2",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.banri99",
+      "name": "[剧] 半日99",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/banri99.js?v=2",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.weiguan",
+      "name": "[剧] 围观短剧",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/weiguan.js?v=1",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hema",
+      "name": "[剧] 河马短剧",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/hema.js?v=1",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.douhua",
+      "name": "[影] 豆花影视（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/douhua.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.nunu",
+      "name": "[影] 努努影院（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/nunu.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.aigua",
+      "name": "[影] 爱瓜TV（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/aigua.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.bubuzhuiju",
+      "name": "[剧] 布布追剧（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/bubuzhuiju.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.qixing",
+      "name": "[剧] 七星短剧（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/qixing.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.qimao",
+      "name": "[剧] 七猫短剧（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/qimao.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.shijietingshu",
+      "name": "[书] 世界听书（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/shijietingshu.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.yangkuyun",
+      "name": "[影] 央库云（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/yangkuyun.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.yangshi",
+      "name": "[影] 央视（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/yangshi.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.yangshiyingshi",
+      "name": "[影] 央视影视（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/yangshiyingshi.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.miaokan",
+      "name": "[影] 妙看（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/miaokan.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.xingya",
+      "name": "[剧] 星芽短剧（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/xingya.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.1234yingshi",
+      "name": "[影] 1234影视（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/1234yingshi.py?v=2",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.99yingshitv261030",
+      "name": "[影] 99影視TV261030（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/99yingshitv261030.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.bajieyingshi",
+      "name": "[影] 八戒影视（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/bajieyingshi.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.cat3movie",
+      "name": "[影] cat3movie（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/cat3movie.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.daishuyingshi",
+      "name": "[影] 袋鼠影视（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/daishuyingshi.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.dianyingtiantang",
+      "name": "[影] 电影天堂（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/dianyingtiantang.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.diekayingshi",
+      "name": "[影] 蝶卡影视（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/diekayingshi.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.duboku",
+      "name": "[影] 独播库（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/duboku.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.elaopingguo",
+      "name": "[影] E佬苹果（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/elaopingguo.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.feikuaitv",
+      "name": "[影] 飞快TV（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/feikuaitv.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.guoguoduanju",
+      "name": "[剧] 果果短剧（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/guoguoduanju.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.hemaduanju",
+      "name": "[剧] 河马短剧（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/hemaduanju.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.hemajuchang",
+      "name": "[剧] 河马剧场1（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/hemajuchang.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.hemajuchang2",
+      "name": "[剧] 河马剧场2（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/hemajuchang2.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.hudieyingyuan",
+      "name": "[影] 蝴蝶影院（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/hudieyingyuan.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.hudieyingyuanneizhiquguanggaoanzhuobanben",
+      "name": "[影] 蝴蝶影院（内置去广告）安卓版本（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/hudieyingyuanneizhiquguanggaoanzhuobanben.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.hudieyingyuanv3",
+      "name": "[影] 蝴蝶影院 v3（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/hudieyingyuan-v3.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.jinpaiapp",
+      "name": "[原] 金牌APP（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/jinpaiapp.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.jinpaiapphuashiyingyuan",
+      "name": "[原] 金牌APP-华视影院（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/jinpaiapphuashiyingyuan.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.dashixiong",
+      "name": "[原] 大师兄V7（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/dashixiong.py?v=2",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.jinpaiyingyuan",
+      "name": "[影] 金牌影院（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/jinpaiyingyuan.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.kafeizhibo",
+      "name": "[播] 咖啡直播（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/kafeizhibo.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.kaiduanyingshi",
+      "name": "[影] 开端影视（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/kaiduanyingshi.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.kanjuai",
+      "name": "[影] 看剧AI（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/kanjuai.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.kanjuai19",
+      "name": "[影] 看剧AI19（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/kanjuai19.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.kanjuai2",
+      "name": "[影] 看剧AI2（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/kanjuai2.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.kanxiyingshi",
+      "name": "[影] 看戏影视（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/kanxiyingshi.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.keke",
+      "name": "[影] 可可（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/keke.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.kekeyingshi",
+      "name": "[影] 可可影视（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/kekeyingshi.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.maiduidui",
+      "name": "[影] 埋堆堆（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/maiduidui.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.mifan",
+      "name": "[影] 米饭（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/mifan.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.mofayingshi",
+      "name": "[影] 魔法影视（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/mofayingshi.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.nongminyingshi",
+      "name": "[影] 农民影视（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/nongminyingshi.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.qingtingfm",
+      "name": "[书] 蜻蜓 FM（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/qingtingfm.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.tmdbduoxianyingshi",
+      "name": "[聚] TMDB多线影视（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/tmdbduoxianyingshi.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.wushengduanju",
+      "name": "[剧] 悟圣短剧（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/wushengduanju.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.xianyuyingshi",
+      "name": "[影] 咸鱼影视（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/xianyuyingshi.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.xiaopingguo",
+      "name": "[影] 小苹果（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/xiaopingguo.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.xifuduanju",
+      "name": "[剧] 喜福短剧（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/xifuduanju.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.yeguoduanju",
+      "name": "[剧] 野果短剧（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/yeguoduanju.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.yiqishua",
+      "name": "[影] 一起刷（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/yiqishua.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.zhibo",
+      "name": "[播] 直播（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/zhibo.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.zhuijudaren",
+      "name": "[剧] 追剧达人（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/zhuijudaren.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.zip0yingshi",
+      "name": "[影] ZIP0影视（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/zip0yingshi.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.youkutengxunmangguo",
+      "name": "[聚] 优酷·腾讯·芒果三擎聚合（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/youkutengxunmangguo.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.hongguo",
+      "name": "[剧] 红果短剧（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/hongguo.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.bocaiyuan",
+      "name": "[影] 菠菜园（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/bocaiyuan.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.jar.ningmeng",
+      "name": "[J] 💡柠檬｜影视（JAR）",
+      "api": "csp_Nmvod",
+      "type": 3,
+      "ext": "7lj763gg402i7942503g839jg74h8h88highi40799jh6i6k454419l0l5184k0g549h0kg2i01i838i2h42g891lgg1",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/fix250711.jar;md5;54418536dc2a40da4e94437397895d01"
+    },
+    {
+      "key": "joeshu.jar.kexing",
+      "name": "[J] 客星┃App（JAR）",
+      "api": "csp_Xdai",
+      "type": 3,
+      "ext": "7lj763gg0939790i413gi486k509jgi3ggk6j244j6j36j76041707h0lk124l0l0h867j83h576h3j66h4lk89lh5lh1jl3l170647kj09lklji74j56lg673li1h16",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/fix250711.jar;md5;54418536dc2a40da4e94437397895d01"
+    },
+    {
+      "key": "joeshu.hawk.juping",
+      "name": "[剧] 剧评（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/juping.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.douban-index",
+      "name": "[聚] 豆瓣片名索引（跨源搜索）",
+      "api": "csp_DouDou",
+      "type": 3
+    },
+    {
+      "key": "joeshu.hawk.taiqi",
+      "name": "[原] 太奇V7（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/taiqi.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.anich",
+      "name": "[漫] AniCh（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/anich.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.dmghg",
+      "name": "[漫] 动漫共和国（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/dmghg.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.mino",
+      "name": "[4] 米诺（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/mino.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.bililive",
+      "name": "[播] 哔哩直播（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/bililive.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.live2vod",
+      "name": "[播] 直播聚合（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/live2vod.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.xiaolu",
+      "name": "[4] 小鹿（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/xiaolu.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.juzhi",
+      "name": "[4] 橘汁（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/juzhi.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.kafeitiyu",
+      "name": "[播] 咖啡体育（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/chuyi-kafeitiyu.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.yangweishipin",
+      "name": "[播] 央卫视频（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/chuyi-yangweishipin.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.jar.chuyi.hellosht",
+      "name": "[影] K1影视（JAR）",
+      "api": "csp_Hellosht",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.mino",
+      "name": "[4] MiNO4K（JAR）",
+      "api": "csp_MiNO",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.pomo4k",
+      "name": "[4] Pomo4K（JAR）",
+      "api": "csp_Pomo4K",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.juquanquan",
+      "name": "[影] 剧圈圈（JAR）",
+      "api": "csp_JuQuanQuan",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.gulu",
+      "name": "[4] 咕噜4K（JAR）",
+      "api": "csp_Gulu",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.duoduo",
+      "name": "[4] 多多4K（JAR）",
+      "api": "csp_DuoDuo",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.damixingqiu",
+      "name": "[影] 大米星球（JAR）",
+      "api": "csp_DaMiXingQiu",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.bubu4k",
+      "name": "[4] 布布4K（JAR）",
+      "api": "csp_BuBu4K",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.dushe",
+      "name": "[影] 毒舌电影（JAR）",
+      "api": "csp_DuShe",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.hetun",
+      "name": "[4] 河豚4K（JAR）",
+      "api": "csp_Hetun",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.piandi",
+      "name": "[4] 片帝4K（JAR）",
+      "api": "csp_Piandi",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.jianpian",
+      "name": "[影] 荐片影视（JAR）",
+      "api": "csp_JianPian",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.hudieyingshi",
+      "name": "[影] 蝴蝶影视（JAR）",
+      "api": "csp_HuDieYingShi",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.douban",
+      "name": "[影] 豆瓣荐片（JAR）",
+      "api": "csp_Douban",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.jbd",
+      "name": "[影] 金牌影视（JAR）",
+      "api": "csp_JBD",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.saohuo",
+      "name": "[影] 骚火影视（JAR）",
+      "api": "csp_SaoHuo",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.fourkmp",
+      "name": "[4] 4KMP（JAR）",
+      "api": "csp_FourKMP",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.y5",
+      "name": "[影] Y5影视（JAR）",
+      "api": "csp_Y5",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.dongmanbashi",
+      "name": "[漫] 动漫巴士（JAR）",
+      "api": "csp_DongManBaShi",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.kuaiyingpan",
+      "name": "[影] 快映（JAR）",
+      "api": "csp_KuaiYingPan",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.rejutv",
+      "name": "[影] 热剧TV（JAR）",
+      "api": "csp_ReJuTV",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.tiantang",
+      "name": "[4] 天堂4K（JAR）",
+      "api": "csp_Tiantang",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.huayi4k",
+      "name": "[4] 华谊4K（JAR）",
+      "api": "csp_HuaYi4K",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.xpg",
+      "name": "[影] 小苹果（JAR）",
+      "api": "csp_Xpg",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.dbku",
+      "name": "[影] 独播库（JAR）",
+      "api": "csp_Dbku",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.huasu",
+      "name": "[影] 华数（JAR）",
+      "api": "csp_Huasu",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.freeok",
+      "name": "[影] FreeOK（JAR）",
+      "api": "csp_FreeOK",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.kankanya",
+      "name": "[影] 看看鸭（JAR）",
+      "api": "csp_KanKanYa",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.jar.chuyi.moviehunter",
+      "name": "[影] 电影猎手（JAR）",
+      "api": "csp_MovieHunter",
+      "type": 3,
+      "ext": "",
+      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
+    },
+    {
+      "key": "joeshu.tangxin",
+      "name": "[成] 糖心Vlog",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/tangxin.js?v=1",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.dsxyuansheng",
+      "name": "[原] 大师兄原生（PY）",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/dsxyuansheng.py",
+      "type": "script"
+    },
+    {
+      "key": "joeshu.hawk.maomao",
+      "name": "[影] 猫猫影视（PY）",
+      "type": "movie",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/maomao.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    }
+  ],
+  "lives": []
+}

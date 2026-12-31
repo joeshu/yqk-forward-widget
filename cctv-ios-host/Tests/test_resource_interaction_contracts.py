@@ -1541,13 +1541,19 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertEqual(len(lytvs['sites']), 324)
         self.assertEqual(len(lytvs['lives']), 40)
         self.assertEqual(for_adm['name'], 'For-ADM CCTVHost 影视资源合集')
-        self.assertEqual(len(for_adm['sites']), 8)
+        # 快照与远端 For-ADM.json 对齐：123 条（90 脚本 + 32 JAR + 1 movie），不再只有 8 条脚本入口
+        self.assertGreaterEqual(len(for_adm['sites']), 120)
         self.assertEqual(len(for_adm['lives']), 0)
-        self.assertTrue(all(site.get('type') == 'script' and site.get('api', '').lower().split('?', 1)[0].endswith('.js') for site in for_adm['sites']))
-        self.assertTrue(all(site['api'].startswith('https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/') for site in for_adm['sites']))
+        scripts = [site for site in for_adm['sites'] if site.get('type') == 'script']
+        self.assertGreaterEqual(len(scripts), 90)
+        self.assertGreaterEqual(len([s for s in scripts if s['api'].lower().split('?', 1)[0].endswith('.js')]), 8)
+        self.assertGreaterEqual(len([s for s in scripts if s['api'].lower().split('?', 1)[0].endswith('.py')]), 70)
+        self.assertTrue(all(site['api'].startswith('https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/') for site in scripts))
         expected_versions={'kkapp':'8','ncat':'6','happ':'6','yqk':'4','qntv':'3','dyls':'4','souju':'3','kanju':'3'}
-        self.assertTrue(all(site['api'].endswith('?v='+expected_versions[site['key'].split('.')[-1]]) for site in for_adm['sites']))
-        self.assertEqual(len({site['key'] for site in for_adm['sites']}), 8)
+        by_key = {site['key']: site for site in scripts}
+        for source, version in expected_versions.items():
+            self.assertTrue(by_key['joeshu.'+source]['api'].endswith('?v='+version), source)
+        self.assertEqual(len({site['key'] for site in for_adm['sites']}), len(for_adm['sites']))
         for builtin, example in (
             (resources / 'hongguo-python.py', ROOT / 'Examples/hgtv-python/hgtv_public_1_0_5.py'),
             (resources / 'hongguo-node.js', ROOT / 'Examples/hgtv-node/hgtv.js'),
@@ -1565,6 +1571,12 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertIn('/For-ADM/master/CCTVHost/', self.root)
         self.assertIn('forADMVersions', self.root)
         self.assertIn('forADMRepairedSites', self.root)
+        # 老安装按包内完整快照补齐站点，并在启动时后台自动同步远端合集（12h 节流）
+        self.assertIn('forADMStored', self.root)
+        self.assertIn('packedSites.count>storedSites.count', self.root)
+        self.assertIn('autoRefreshBundledForADMCatalog', self.root)
+        self.assertIn('cctv.forADMCatalogAutoSyncAt', self.root)
+        self.assertIn('builtin-for-adm', self.root)
         self.assertIn('cctv.bundledMediaResources.v5', self.root)
         self.assertIn('builtin-hongguo-python', self.root)
         self.assertIn('builtin-hongguo-node', self.root)

@@ -327,6 +327,16 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
             }else [forADMRepairedSites addObject:site];
         }
         if(forADMSitesChanged){NSMutableDictionary *repaired=[storedForADM mutableCopy];repaired[@"sites"]=forADMRepairedSites;[TVBoxCatalogStore saveCatalog:repaired];changed=YES;}
+        // 内置快照早年只带 8 条脚本入口，完整目录在远端 For-ADM.json 里（现为 123 条）。老安装不重导，直接按包内新快照补齐站点。
+        NSDictionary *forADMStored=[TVBoxCatalogStore catalogForID:@"builtin-for-adm"];
+        if(forADMStored){
+            NSString *packPath=[NSBundle.mainBundle pathForResource:@"for-adm" ofType:@"json" inDirectory:@"BuiltinMedia"];
+            NSData *packData=packPath?[NSData dataWithContentsOfFile:packPath options:NSDataReadingMappedIfSafe error:NULL]:nil;
+            NSDictionary *packed=packData?[TVBoxCatalogStore parseData:packData sourceURL:nil error:NULL]:nil;
+            NSArray *packedSites=[packed[@"sites"] isKindOfClass:NSArray.class]?packed[@"sites"]:@[];
+            NSArray *storedSites=[forADMStored[@"sites"] isKindOfClass:NSArray.class]?forADMStored[@"sites"]:@[];
+            if(packedSites.count>storedSites.count){NSMutableDictionary *filled=[forADMStored mutableCopy];filled[@"sites"]=packedSites;[TVBoxCatalogStore saveCatalog:filled];changed=YES;}
+        }
         if(!alreadySeeded){
             for(NSString *retiredID in @[@"builtin-haoliang-live",@"builtin-haoliang-py",@"builtin-haoliang-tvbox"]){if([TVBoxCatalogStore catalogForID:retiredID]){[TVBoxCatalogStore removeCatalog:retiredID];changed=YES;}}
             for(NSDictionary *spec in catalogSpecs){
@@ -418,6 +428,9 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
             if(weboxComplete)[preferences setBool:YES forKey:weboxSeedKey];
         }
         dispatch_async(dispatch_get_main_queue(),^{self.bundledMediaSeedInProgress=NO;if(changed){[self refreshConfigurationPage];MediaBrowserViewController *browser=[self.tabPages[@2] isKindOfClass:MediaBrowserViewController.class]?self.tabPages[@2]:nil;[browser refreshSources];}if(!complete)[self log:@"内置影视资源注册未完成；下次启动会继续检查缺少的资源"];
+            // 启动时后台同步一次内置 For-ADM 合集（12 小时内只同步一次），快照过期不必靠手动「刷新合集」。
+            NSString *forADSyncKey=@"cctv.forADMCatalogAutoSyncAt";NSTimeInterval forADNow=NSDate.date.timeIntervalSince1970;NSTimeInterval forADLast=[preferences doubleForKey:forADSyncKey];
+            if(forADLast<=0||forADNow-forADLast>=12*3600)[self autoRefreshBundledForADMCatalog];
         });
     });
 }
