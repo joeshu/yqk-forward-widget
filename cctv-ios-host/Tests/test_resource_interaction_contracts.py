@@ -1541,15 +1541,15 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertEqual(len(lytvs['sites']), 324)
         self.assertEqual(len(lytvs['lives']), 40)
         self.assertEqual(for_adm['name'], 'For-ADM CCTVHost 影视资源合集')
-        # 快照与远端 For-ADM.json 对齐：123 条（90 脚本 + 32 JAR + 1 movie），不再只有 8 条脚本入口
+        # 快照与远端 For-ADM.json 对齐：121 条（89 脚本 + 31 JAR + 1 movie，荐片 JS/JAR 已因上游停服与 CNCERT 恶意软件通报下架），不再只有 8 条脚本入口
         self.assertGreaterEqual(len(for_adm['sites']), 120)
         self.assertEqual(len(for_adm['lives']), 0)
         scripts = [site for site in for_adm['sites'] if site.get('type') == 'script']
-        self.assertGreaterEqual(len(scripts), 90)
+        self.assertGreaterEqual(len(scripts), 85)
         self.assertGreaterEqual(len([s for s in scripts if s['api'].lower().split('?', 1)[0].endswith('.js')]), 8)
         self.assertGreaterEqual(len([s for s in scripts if s['api'].lower().split('?', 1)[0].endswith('.py')]), 70)
         self.assertTrue(all(site['api'].startswith('https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/') for site in scripts))
-        expected_versions={'kkapp':'8','ncat':'6','happ':'6','yqk':'4','qntv':'3','dyls':'4','souju':'3','kanju':'3'}
+        expected_versions={'kkapp':'8','ncat':'6','happ':'6','yqk':'4','qntv':'3','dyls':'5','souju':'3','kanju':'3'}
         by_key = {site['key']: site for site in scripts}
         for source, version in expected_versions.items():
             self.assertTrue(by_key['joeshu.'+source]['api'].endswith('?v='+version), source)

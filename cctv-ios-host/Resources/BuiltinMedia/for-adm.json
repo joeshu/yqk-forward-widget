@@ -34,7 +34,7 @@
     {
       "key": "joeshu.dyls",
       "name": "[影] 电影猎手",
-      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/dyls.js?v=4",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/dyls.js?v=5",
       "type": "script"
     },
     {
@@ -58,13 +58,7 @@
     {
       "key": "joeshu.yingxiang",
       "name": "[影] 映像星球",
-      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/yingxiang.js?v=1",
-      "type": "script"
-    },
-    {
-      "key": "joeshu.jianpian",
-      "name": "[影] 荐片",
-      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jianpian.js?v=1",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/yingxiang.js?v=2",
       "type": "script"
     },
     {
@@ -635,14 +629,6 @@
       "key": "joeshu.jar.chuyi.piandi",
       "name": "[4] 片帝4K（JAR）",
       "api": "csp_Piandi",
-      "type": 3,
-      "ext": "",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
-    },
-    {
-      "key": "joeshu.jar.chuyi.jianpian",
-      "name": "[影] 荐片影视（JAR）",
-      "api": "csp_JianPian",
       "type": 3,
       "ext": "",
       "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
