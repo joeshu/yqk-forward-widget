@@ -356,6 +356,15 @@ const fn = {fn_code};
         ep_src = (ROOT / "Sources/MediaEpisodeSelectionViewController.m").read_text(encoding="utf-8")
         self.assertIn("scrollRectToVisible:[activeChip convertRect:activeChip.bounds toView:owner.quickEpisodeScroll]", ep_src)
 
+    def test_11_webox_script_alias_and_wbxjs1_guard(self):
+        downloader = (ROOT / "Sources/MediaPackageDownloader.m").read_text(encoding="utf-8")
+        self.assertIn('@"guazi.webox.js":@"webox-guazi"', downloader)
+        self.assertIn("PackageLooksLikeWeBoxEncrypted", downloader)
+        self.assertIn("WBXJS1.", downloader)
+        self.assertIn("该 WeBox 脚本已改为 WBXJS1 加密格式", downloader)
+        workflow = (ROOT / "Sources/ResourceImportWorkflowViewController.m").read_text(encoding="utf-8")
+        self.assertIn('@"guazi.webox.js":@"webox-guazi"', workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

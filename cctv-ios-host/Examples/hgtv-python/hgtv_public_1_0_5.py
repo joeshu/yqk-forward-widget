@@ -4,6 +4,7 @@ import argparse
 import ast
 import copy
 import email.utils
+import http.client
 import http.cookiejar
 import json
 import math
@@ -22,7 +23,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, parse_qs, urlencode
 from urllib.request import Request, build_opener, HTTPCookieProcessor, HTTPRedirectHandler
 
-VERSION = '1.0.5-cctvhost-r10'
+VERSION = '1.0.5-cctvhost-r11'  # r11: opt1 下一集后台预取（翻集秒开）+ 单槽守卫 + 异常静默
 ORIGIN = 'https://hongguoduanju.com'
 COMPAT_PATH = '/api/video/protected/fallback-play-info'
 UA_WEB = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -153,7 +154,10 @@ class _CheckedRedirect(HTTPRedirectHandler):
         return super().redirect_request(request, fp, code, message, headers, newurl)
 
 class PublicHTTP:
-    def __init__(self, cache=None, timeout=6, retry_budget=18, attempts=2):
+    def __init__(self, cache=None, timeout=6, retry_budget=30, attempts=5):
+        # attempts=5 / budget=30s: 出口代理常把详情页分块响应拦腰截断
+        # (IncompleteRead), 单次请求成功率在恶化窗口只有 ~1/3, 2-3 次重试
+        # 仍常全灭。重试只在失败时触发, 正常网络不受影响。
         self.cache = cache or BoundedCache()
         self.timeout, self.retry_budget, self.attempts = timeout, retry_budget, attempts
         self.local = threading.local()
@@ -179,7 +183,7 @@ class PublicHTTP:
         if u.netloc == 'hongguoduanju.com':
             if method == 'POST':
                 return u.path == COMPAT_PATH and not u.query
-            return method == 'GET' and (u.path in ('/', '/detail') or bool(re.fullmatch(r'/category/[a-z0-9/-]{1,180}|/player/[0-9/]{1,60}|/video/public/[0-9]{1,24}/360p\.mp4', u.path)))
+            return method == 'GET' and (u.path in ('/', '/detail') or bool(re.fullmatch(r'/category/[a-z0-9/-]{1,180}|/player/[0-9]{1,24}/(?:[0-9]{1,24}|v1_[A-Za-z0-9_-]{1,64})|/video/public/(?:[0-9]{1,24}|v1_[A-Za-z0-9_-]{1,64})/360p\.mp4', u.path)))
         return method == 'GET' and bool(re.fullmatch(r'v[0-9]+-(?:reading|hgweb)\.qznovelvod\.com', u.netloc, re.I))
 
     def _once(self, url, method, headers, payload, limit, require_range, deadline):
@@ -264,7 +268,9 @@ class PublicHTTP:
                         raise last
             except (ssl.SSLError, SourceError):
                 raise
-            except (URLError, socket.timeout, OSError) as error:
+            except (URLError, socket.timeout, OSError, http.client.IncompleteRead) as error:
+                # 出口代理常把分块响应拦腰截断 (IncompleteRead): 这是瞬时抖动,
+                # 按网络错误重试, 而不是直接判详情失败。
                 if isinstance(getattr(error, 'reason', None), ssl.SSLError):
                     raise SourceError('TLS 证书校验失败', code='tls_error')
                 last = SourceError('网络连接失败，请稍后重试', code='network_error', retryable=True)
@@ -568,6 +574,12 @@ MAX_ROUTER_BYTES = 2_500_000
 MAX_JSON_DEPTH = 128
 MAX_PAGES = 10_000
 _ID_RE = re.compile(r"[0-9]{1,24}\Z")
+# Episode IDs are numeric for most series, but current catalogue entries
+# (e.g. 漫剧 series whose vid_list carries Douyin-style IDs such as
+# v1_RkFJ7cllMOwtidYodqvp-3gAmY8) use v1_ IDs. Those resolve to real MP4s
+# via the compat fallback API, so the episode gate must accept both forms.
+# Series IDs stay numeric-only (_identifier).
+_EPISODE_ID_RE = re.compile(r"(?:[0-9]{1,24}|v1_[A-Za-z0-9_-]{1,64})\Z")
 _SLUG_RE = re.compile(r"[a-z0-9-]{1,80}\Z", re.ASCII)
 _ASSIGN_RE = re.compile(r"(?:(?:window|globalThis)\s*\.\s*)?_ROUTER_DATA\s*=")
 _CATEGORIES = (
@@ -752,6 +764,14 @@ def _identifier(value):
         return ""
     text = str(value)
     return text if _ID_RE.fullmatch(text) else ""
+
+
+def _episode_id(value):
+    """Episode vid: numeric, or a v1_ Douyin-style id (see _EPISODE_ID_RE)."""
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return ""
+    text = str(value)
+    return text if _EPISODE_ID_RE.fullmatch(text) else ""
 
 
 def _text(value, limit=500):
@@ -965,7 +985,7 @@ class Catalog:
         episodes, seen, invalid, duplicates = [], set(), 0, 0
         for item in _array(series, "vid_list", "video_list", "videoList", "episodes"):
             raw_id = _first(item, "vid", "video_id", "videoId", "item_id", "id") if isinstance(item, dict) else item
-            video_id = _identifier(raw_id)
+            video_id = _episode_id(raw_id)
             if not video_id:
                 invalid += 1
                 continue
@@ -976,14 +996,6 @@ class Catalog:
             number = len(episodes) + 1
             title = _text(_first(item, "title", "name")) if isinstance(item, dict) else ""
             episodes.append({"id": video_id, "title": title or "第%d集" % number, "number": number})
-        if not episodes and invalid > 0:
-            try:
-                v5_eps = _v5_directory_episodes(series_id)
-                if v5_eps:
-                    episodes = v5_eps
-                    invalid = 0
-            except Exception:
-                pass
         if not episodes:
             raise CatalogError("detail contains no valid episode IDs")
         expected = movie["count"]
@@ -2342,57 +2354,6 @@ def _video_tab_v5_model(vid, device=None, base=_VIDEO_TAB_V5_URL_B):
     return _parse_video_model_response(j, vid)
 
 
-_V5_DIRECTORY_APIS = (
-    "https://reading.snssdk.com/reading/bookapi/directory/all_items/v/",
-    "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/directory/all_items/v/",
-)
-
-
-def _v5_directory_episodes(series_id, device=None):
-    dev = device if _valid_device_identity(device) else _ensure_device(False)
-    for base in _V5_DIRECTORY_APIS:
-        try:
-            values = {
-                "aid": "8662", "app_name": "novelread", "version_code": "74732",
-                "version_name": "7.4.7.32", "channel": "update_64",
-                "device_platform": "android", "device_type": "25053RT47C",
-                "device_brand": "Redmi", "os_version": "16", "os_api": "36",
-                "ac": "wifi", "language": "zh", "host_abi": "arm64-v8a",
-                "manifest_version_code": "74732", "update_version_code": "74732",
-                "os": "android", "ssmix": "a",
-                "iid": str(dev["iid"]), "cdid": str(dev["cdid"]), "device_id": str(dev["device_id"]),
-                "book_id": str(series_id), "need_version": "true", "is_first_enter": "true",
-            }
-            url, headers, ticket = _sign_playback_v5(base, values, None, int(_time.time() * 1000))
-            req_headers = dict(headers)
-            req_headers["x-ss-req-ticket"] = str(ticket)
-            req_headers["User-Agent"] = _VIDEO_UA_TMPL % "73932"
-            req_headers["Accept"] = "application/json"
-            raw = _get_bytes(url, req_headers, 12)
-            if not raw:
-                continue
-            j = _json.loads(raw.decode("utf-8", "replace"))
-            data = j.get("data") if isinstance(j, dict) and isinstance(j.get("data"), dict) else {}
-            rows = data.get("item_data_list") or data.get("item_list") or []
-            if not isinstance(rows, list):
-                continue
-            episodes, seen = [], set()
-            for row in rows:
-                raw_id = _first(row, "item_id", "vid", "video_id", "id") if isinstance(row, dict) else row
-                video_id = _identifier(raw_id)
-                if not video_id or video_id in seen:
-                    continue
-                seen.add(video_id)
-                number = len(episodes) + 1
-                title = _text(_first(row, "title", "name")) if isinstance(row, dict) else ""
-                episodes.append({"id": video_id, "title": title or "第%d集" % number, "number": number})
-            if episodes:
-                return episodes
-        except Exception:
-            continue
-    return []
-
-
 # r10（2026-12-27）：r9 的 74532 画像 + medusa f21=312 已被服务端丢弃
 #（preload / video_tab / player/v1 / video_model/v1 全回 HTTP 200 空体）。
 # 上游 jackotom/hongguo-drama 0.16.30 现行打法（MobilePlayback.ladder，
@@ -2672,7 +2633,7 @@ def _get_bytes(url, headers, timeout, max_bytes=8 * 1024 * 1024):
             raw = r.read(max_bytes + 1)
             encoding = str(r.headers.get("Content-Encoding", "") or "").strip().lower()
     except Exception:
-        _ctx = ssl._create_unverified_context()
+        _ctx = ssl.create_default_context()
         with _ureq.urlopen(req, timeout=timeout, context=_ctx) as r:
             raw = r.read(max_bytes + 1)
             encoding = str(r.headers.get("Content-Encoding", "") or "").strip().lower()
@@ -2720,7 +2681,7 @@ def _post_bytes(url, body, headers, timeout, max_bytes=8 * 1024 * 1024):
             raw = r.read(max_bytes + 1)
             encoding = str(r.headers.get("Content-Encoding", "") or "").strip().lower()
     except Exception:
-        _ctx = ssl._create_unverified_context()
+        _ctx = ssl.create_default_context()
         with _ureq.urlopen(req, timeout=timeout, context=_ctx) as r:
             raw = r.read(max_bytes + 1)
             encoding = str(r.headers.get("Content-Encoding", "") or "").strip().lower()
@@ -2854,7 +2815,7 @@ def _fetch_fallback_video_model(fb_url, seed_hint=""):
         with _ureq.urlopen(req, timeout=15) as r:
             raw = r.read(4 * 1024 * 1024)
     except Exception:
-        with _ureq.urlopen(req, timeout=15, context=ssl._create_unverified_context()) as r:
+        with _ureq.urlopen(req, timeout=15, context=ssl.create_default_context()) as r:
             raw = r.read(4 * 1024 * 1024)
     if raw[:2] == b"\x1f\x8b":
         try:
@@ -3947,7 +3908,7 @@ def _decrypt_to_file_impl(vid, want):
             try:
                 resp_cm = _ureq.urlopen(req, timeout=60)
             except Exception:
-                resp_cm = _ureq.urlopen(req, timeout=60, context=ssl._create_unverified_context())
+                resp_cm = _ureq.urlopen(req, timeout=60, context=ssl.create_default_context())
             with resp_cm as r, open(tmp, "wb") as f:
                 _total_dl = 0
                 while True:
@@ -4148,13 +4109,15 @@ def resolve_signed(sid, vid, preview=False, host_proxy=False, want=None):
 ########## 签名取流 END ##########
 
 
-class Spider:
+class Spider(object):
     def __init__(self, http=None):
         self.http = http or _SHARED_HTTP
         self.catalog = Catalog(self.http)
         self.cache = self.http.cache
         self.extend = ''
         self._warm_key = object()
+        self._prefetch_lock = threading.Lock()
+        self._prefetch_busy = False
 
     def init(self, extend=''):
         self.extend = extend or ''
@@ -4169,6 +4132,58 @@ class Spider:
             self.cache.clear()
         except Exception:
             pass
+
+    def _prefetch_next_episode(self, sid, vid):
+        """opt1: 后台预取下一集播放地址，写入缓存，翻集秒开。单槽守卫，异常静默。"""
+        if not sid or not vid:
+            return
+        with self._prefetch_lock:
+            if self._prefetch_busy:
+                return
+            self._prefetch_busy = True
+        def worker():
+            try:
+                data = self.catalog.detail(sid)
+                episodes = data.get('episodes') or []
+                at = -1
+                for i, ep in enumerate(episodes):
+                    if str(ep.get('id')) == str(vid):
+                        at = i
+                        break
+                if at < 0 or at + 1 >= len(episodes):
+                    return
+                next_ep = episodes[at + 1]
+                next_vid = _episode_id(next_ep.get('id'))
+                if not next_vid or str(next_vid) == str(vid):
+                    return
+                cache_key = ('play', False, sid, next_vid)
+                # 检查是否已缓存且未过期
+                now = self.cache.clock()
+                with self.cache.lock:
+                    self.cache._purge()
+                    if cache_key in self.cache.entries:
+                        _, expiry, _ = self.cache.entries[cache_key]
+                        if expiry > now:
+                            return
+                def resolve():
+                    url, referer, expiry = resolve_signed(sid, next_vid, False,
+                        host_proxy=bool(getattr(self, '_cctvhost_proxy_url', '')))
+                    playback_headers = ({} if url.startswith('cenc://') else
+                        {'User-Agent': UA_WEB, 'Referer': referer, 'Accept': '*/*', 'Accept-Encoding': 'identity'})
+                    result = {'parse': 0, 'url': url, 'header': playback_headers, 'format': 'video/mp4',
+                              'contentType': 'video/mp4', 'status': 200, 'series_id': sid, 'episode_id': next_vid,
+                              'expires_at': expiry, 'source_version': VERSION}
+                    return result
+                ttl = lambda r: max(0, min(10, r.get('expires_at', 0) - time.time() - 2)) if r.get('expires_at') else 0
+                self.cache.load(cache_key, resolve, ttl, wait_timeout=30)
+                _trace('hgtv_prefetch_done', series_id=sid, episode_id=next_vid)
+            except Exception:
+                pass
+            finally:
+                with self._prefetch_lock:
+                    self._prefetch_busy = False
+        t = threading.Thread(target=worker, daemon=True)
+        t.start()
         try:
             _SIGN_CACHE.clear()
         except Exception:
@@ -4323,7 +4338,7 @@ class Spider:
                 if not _identifier(sid): raise SourceError('剧 ID 无效', stage='validate_input', code='invalid_series_id')
             else:
                 raise SourceError('选集 ID 无效', stage='validate_input', code='invalid_episode_id')
-            if not _identifier(vid): raise SourceError('选集 ID 无效', stage='validate_input', code='invalid_episode_id')
+            if not _episode_id(vid): raise SourceError('选集 ID 无效', stage='validate_input', code='invalid_episode_id')
             _trace('hgtv_play_start', series_id=sid, episode_id=vid, preview=preview)
             def resolve_public():
                 if preview:
@@ -4401,10 +4416,16 @@ class Spider:
             _trace('hgtv_play_resolved', series_id=sid, episode_id=vid, preview=preview,
                    status=200, failure_stage='', error_code='', retryable=False,
                    elapsed_ms=round((time.monotonic() - started) * 1000))
+            # opt1: 播放成功后后台预热下一集
+            if not preview and result.get('url'):
+                try:
+                    self._prefetch_next_episode(sid, vid)
+                except Exception:
+                    pass
             return result
         except Exception as error:
-            error = _stage_error(error, 'validate_input' if not _identifier(vid) else 'playback', 'playback_failed')
-            safe_sid, safe_vid = _identifier(sid) or '', _identifier(vid) or ''
+            error = _stage_error(error, 'validate_input' if not _episode_id(vid) else 'playback', 'playback_failed')
+            safe_sid, safe_vid = _identifier(sid) or '', _episode_id(vid) or ''
             # The actual host reads msg but discards extra error fields. Include
             # essential context there as well as in structured, URL-free logs.
             context = 'HGTV %s · %s · 剧 %s · 集 %s · HTTP %s' % (

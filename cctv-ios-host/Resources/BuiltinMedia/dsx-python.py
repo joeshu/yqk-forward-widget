@@ -1,245 +1,290 @@
 # -*- coding: utf-8 -*-
-"""大师兄原生 CCTVHost 单文件站源，Python 3.8+。
-只需此文件，无同目录模块、无 pip 依赖；base.spider 由宿主提供。
-内嵌 AES-128-CBC / PKCS7、原生接口和配置响应解码。
-保留原生播放源，内置 RSA 解析、备用解析和按需媒体头验证。
-响应封装偏移已验证至49项，未知范围明确报错。
+"""大师兄 V7 秒播 · 原生单文件站源（CCTVHost / Python 3.8+）。
+
+按参考包 appv7dashixiong（AppV7Dsx）的 V7 秒播模块重写请求层：
+  * 配置、请求加密、响应解密、解析结果解密全部由 wex 站的
+    appv7/crypto.php 服务端完成，本地不再维护 AES 密钥/前缀偏移；
+  * 业务接口走 {config.host}/v7/logs（config.host 形如
+    http://appp.dsx.ac/ndsx.php），csrf 必须是当前毫秒时间戳；
+  * video_detail 必须携带 config 里的 sign_md5 / apk_path / apk_length，
+    否则服务端返回 code 666「检测到破解版本」；
+  * 解析接口返回的非 JSON 文本用 crypto.php?action=parse_decrypt 解码。
+仅此一个文件，无同目录模块、无 pip 依赖；base.spider 由宿主提供。
 """
 import base64
+import gzip
 import hashlib
 import html
 import json
-import os
 import re
 import time
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 
 try:
     from base.spider import Spider as BaseSpider
 except ImportError:
     BaseSpider = object
 
-# Current public DSX iOS client request identity, refreshed from the Dec 12 2026 API client.
-DEFAULT_BUILD = '1791855838435'
-DEFAULT_PACKAGE = 'com.zyx.cheyong'
-DEFAULT_VERSION = '2.0.0'
-DEFAULT_VERSION_NUMBER = '220'
-DEFAULT_PLATFORM_VERSION = 'Version 27.2 (Build 24B5110a)'
-DEFAULT_BASE = 'http://app2.dsx.ac'
-_PREFIX_MASK = (11,3,11,4,11,2,11,3,11,4,11,3,11,3,11,4,11,3,11,3,11,4,11,3,
-                11,2,11,4,11,3,11,3,11,4,11,2,11,3,11,4,11,3,11,3,11,4,11,3,11)
+CONFIG_KEY = 'AppV7Dsx'
+# 参考包实测可用的 wex 站（crypto.php 就在其下）；可被 extend 覆盖。
+WEX_SITES = ('http://103.36.222.35:9595/wexfnwshinidie',)
+DEFAULT_UA = 'Dart/3.11 (dart:io)'
+MAX_BODY = 16 * 1024 * 1024
 
 
-def _gmul(a, b):
-    p = 0
-    for _ in range(8):
-        if b & 1: p ^= a
-        a = ((a << 1) ^ (0x11b if a & 128 else 0)) & 255
-        b >>= 1
-    return p
+class V7Error(RuntimeError):
+    pass
 
 
-def _make_tables():
-    sb = []
-    for n in range(256):
-        # Multiplicative inverse in GF(2^8), with 0 mapped to 0.
-        v, a, e = 1, n, 254
-        if n:
-            while e:
-                if e & 1: v = _gmul(v, a)
-                a = _gmul(a, a)
-                e >>= 1
-        else: v = 0
-        x = v
-        for r in (1, 2, 3, 4): x ^= ((v << r) | (v >> (8-r))) & 255
-        sb.append(x ^ 0x63)
-    inv = [0]*256
-    for i, v in enumerate(sb): inv[v] = i
-    return sb, inv, {n: [_gmul(v, n) for v in range(256)] for n in (2,3,9,11,13,14)}
+def _no_constant(value):
+    raise ValueError('Invalid JSON constant: ' + value)
 
 
-_SBOX, _INVBOX, _MUL = _make_tables()
+def _json(text):
+    return json.loads(text, parse_constant=_no_constant)
 
 
-def _expand(key):
-    if len(key) != 16: raise ValueError('AES-128 key must be 16 bytes')
-    out = list(key)
-    rc = 1
-    while len(out) < 176:
-        t = out[-4:]
-        if len(out) % 16 == 0:
-            t = [_SBOX[t[1]] ^ rc, _SBOX[t[2]], _SBOX[t[3]], _SBOX[t[0]]]
-            rc = _gmul(rc, 2)
-        for v in t: out.append(out[-16] ^ v)
-    return out
+def _json_or_none(text):
+    try:
+        obj = _json(text)
+    except (ValueError, TypeError):
+        return None
+    return obj if isinstance(obj, dict) else None
 
 
-def _shift(s, inverse=False):
-    direction = -1 if inverse else 1
-    return [s[4*((c+direction*r) % 4)+r] for c in range(4) for r in range(4)]
-
-
-def _mix(s, inverse=False):
-    matrix = ((14,11,13,9),(9,14,11,13),(13,9,14,11),(11,13,9,14)) if inverse else ((2,3,1,1),(1,2,3,1),(1,1,2,3),(3,1,1,2))
-    out = []
-    for c in range(4):
-        for row in matrix:
-            v = 0
-            for j, factor in enumerate(row):
-                b = s[c*4+j]
-                v ^= b if factor == 1 else _MUL[factor][b]
-            out.append(v)
-    return out
-
-
-def _block(block, keys, inverse=False):
-    if len(block) != 16: raise ValueError('AES block must be 16 bytes')
-    if inverse:
-        s = [v ^ keys[160+i] for i,v in enumerate(block)]
-        for rnd in range(9, -1, -1):
-            s = [_INVBOX[v] for v in _shift(s, True)]
-            s = [v ^ keys[16*rnd+i] for i,v in enumerate(s)]
-            if rnd: s = _mix(s, True)
-    else:
-        s = [v ^ keys[i] for i,v in enumerate(block)]
-        for rnd in range(1, 11):
-            s = _shift([_SBOX[v] for v in s])
-            if rnd != 10: s = _mix(s)
-            s = [v ^ keys[16*rnd+i] for i,v in enumerate(s)]
-    return bytes(s)
-
-
-def _cbc_encrypt(plain, key, iv):
-    n = 16 - len(plain) % 16
-    plain += bytes([n])*n
-    keys, prev, out = _expand(key), iv, bytearray()
-    for i in range(0, len(plain), 16):
-        prev = _block(bytes(a ^ b for a,b in zip(plain[i:i+16], prev)), keys)
-        out.extend(prev)
-    return bytes(out)
-
-
-def _cbc_decrypt(raw, key):
-    if len(raw) < 32 or len(raw) % 16: raise ValueError('Invalid IV/ciphertext length')
-    keys, prev, out = _expand(key), raw[:16], bytearray()
-    for i in range(16, len(raw), 16):
-        current = raw[i:i+16]
-        out.extend(a ^ b for a,b in zip(_block(current, keys, True), prev))
-        prev = current
-    n = out[-1]
-    if not 1 <= n <= 16 or out[-n:] != bytes([n])*n: raise ValueError('Invalid PKCS7 padding')
-    return bytes(out[:-n])
-
-
-def derive_key(build_time=DEFAULT_BUILD, package=DEFAULT_PACKAGE):
-    return hashlib.md5((str(build_time)+'^~!@#[-'+package).encode('utf-8')).digest()
-
-
-def _no_constant(value): raise ValueError('Invalid JSON constant: '+value)
-
-
-def _json(text): return json.loads(text, parse_constant=_no_constant)
-
-
-def encrypt_request(method, data=None, csrf=None, iv=None, build_time=DEFAULT_BUILD, package=DEFAULT_PACKAGE):
-    if not isinstance(method,str) or not method: raise ValueError('Invalid method')
-    if data is not None and not isinstance(data,dict): raise ValueError('data must be an object')
-    if csrf is None: csrf = time.time_ns() // 1000000
-    if type(csrf) is not int or csrf < 0: raise ValueError('Invalid csrf')
-    iv = os.urandom(16) if iv is None else iv
-    if not isinstance(iv,bytes) or len(iv) != 16: raise ValueError('Invalid IV')
-    params = dict(data or {})
-    params.setdefault('token','')
-    plain = json.dumps({'method':method,'data':params,'csrf':csrf},ensure_ascii=False,separators=(',',':'),allow_nan=False).encode('utf-8')
-    return base64.urlsafe_b64encode(iv+_cbc_encrypt(plain,derive_key(build_time,package),iv)).decode('ascii').rstrip('=')
-
-
-def decrypt_request(body, build_time=DEFAULT_BUILD, package=DEFAULT_PACKAGE):
-    if isinstance(body,bytes): body = body.decode('ascii')
-    if not isinstance(body,str) or not re.fullmatch(r'[A-Za-z0-9_-]+={0,2}',body): raise ValueError('Invalid Base64url')
-    bare = body.rstrip('=')
-    if len(bare)%4 == 1: raise ValueError('Invalid Base64url length')
-    canonical = bare+'='*(-len(bare)%4)
-    if '=' in body and body != canonical: raise ValueError('Invalid Base64 padding')
-    raw = base64.b64decode(canonical,altchars=b'-_',validate=True)
-    if base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=') != bare: raise ValueError('Noncanonical Base64')
-    payload = _json(_cbc_decrypt(raw,derive_key(build_time,package)).decode('utf-8'))
-    if not isinstance(payload,dict) or not isinstance(payload.get('method'),str) or not payload['method'] or not isinstance(payload.get('data'),dict) or type(payload.get('csrf')) is not int or payload['csrf']<0: raise ValueError('Invalid request JSON')
-    return payload
-
-
-def decode_response(text, key):
-    if not isinstance(text,str): raise ValueError('Response must be text')
-    text = text.lstrip('\ufeff').strip()
-    try: obj = _json(text)
-    except ValueError:
-        marker = base64.b64encode(b'xddappsecretkey').decode('ascii')
-        pos = text.rfind(marker)
-        if pos < 0: raise ValueError('Unknown response encoding')
-        trailer = base64.b64decode(text[pos:],validate=True)
-        if not re.fullmatch(rb'xddappsecretkey[0-9]+',trailer): raise ValueError('Invalid response marker')
-        split = int(trailer[15:])
-        if split <= 0 or split % 4 or split >= pos: raise ValueError('Invalid response boundary')
-        table = base64.b64decode(text[:split],validate=True).decode('ascii')
-        if not re.fullmatch(r'(?:0x[0-9]+)+',table): raise ValueError('Invalid response table')
-        ns = [int(x,10) for x in table.split('0x')[1:]][::-1]
-        if len(ns) > len(_PREFIX_MASK): raise ValueError('Unknown response prefix: >49 items')
-        values = [n-_PREFIX_MASK[i] for i,n in enumerate(ns)]
-        if any(n < 0 or n > 255 for n in values): raise ValueError('Invalid response prefix')
-        raw = bytes(values)+base64.b64decode(text[split:pos],validate=True)
-        obj = _json(_cbc_decrypt(raw,key).decode('utf-8'))
-    if not isinstance(obj,dict): raise ValueError('Response JSON must be object')
-    return obj
-
-
-def request_headers():
-    return {'User-Agent':'Dart/3.13 (dart:io)','Content-Type':'text/plain',
-            'version':DEFAULT_VERSION,'version-number':DEFAULT_VERSION_NUMBER,'pk-id':DEFAULT_PACKAGE,
-            'build-time':DEFAULT_BUILD,'platform':'ios',
-            'platform-version':DEFAULT_PLATFORM_VERSION,'Accept-Encoding':'identity'}
-
-
-class NativeAPIError(RuntimeError): pass
+def _decode_body(raw, encoding):
+    if isinstance(raw, str):
+        return raw
+    low = (encoding or '').lower()
+    if raw[:2] == b'\x1f\x8b' or 'gzip' in low:
+        try:
+            raw = gzip.decompress(raw)
+        except OSError:
+            pass
+    elif 'deflate' in low:
+        try:
+            raw = zlib.decompress(raw)
+        except zlib.error:
+            try:
+                raw = zlib.decompress(raw, -zlib.MAX_WBITS)
+            except zlib.error:
+                pass
+    return raw.decode('utf-8-sig', 'replace')
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self,req,fp,code,msg,headers,newurl): return None
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
-class NativeClient:
-    def __init__(self, base_url=DEFAULT_BASE, timeout=12):
-        self.base_url, self.timeout = base_url.rstrip('/'), timeout
-    def call(self, method, data=None, timeout=None):
-        req = urllib.request.Request(self.base_url+'/ndsx.php/v7/logs',
-              data=encrypt_request(method,data).encode('ascii'),headers=request_headers(),method='POST')
+def _http_text(url, data=None, headers=None, timeout=12, limit=MAX_BODY, follow=True):
+    """GET/POST 返回文本；HTTP 错误转成 V7Error 带短摘要。"""
+    req = urllib.request.Request(url, data=data, headers=headers or {},
+                                 method='POST' if data is not None else 'GET')
+    opener = urllib.request.build_opener() if follow else urllib.request.build_opener(_NoRedirect())
+    try:
+        with opener.open(req, timeout=max(0.1, timeout)) as response:
+            raw = response.read(limit + 1)
+            encoding = response.headers.get('Content-Encoding', '')
+    except urllib.error.HTTPError as exc:
+        detail = ''
         try:
-            with urllib.request.build_opener(_NoRedirect()).open(req,timeout=min(self.timeout, timeout) if timeout is not None else self.timeout) as r:
-                raw = r.read(32*1024*1024+1)
-            if len(raw)>32*1024*1024: raise ValueError('Response too large')
-            obj = decode_response(raw.decode('utf-8-sig'),derive_key())
-        except urllib.error.HTTPError as e:
-            detail = ''
+            body = exc.read(512)
+            detail = _decode_body(body, exc.headers.get('Content-Encoding', ''))
+            detail = html.unescape(re.sub(r'<[^>]*>', ' ', detail))
+            detail = re.sub(r'\s+', ' ', detail).strip()[:120]
+        except Exception:
+            pass
+        raise V7Error('HTTP %s %s%s' % (exc.code, exc.reason,
+                                        (': ' + detail) if detail else '')) from exc
+    except (OSError, ValueError) as exc:
+        raise V7Error(str(exc)) from exc
+    if len(raw) > limit:
+        raise V7Error('响应超过 %d 字节' % limit)
+    return _decode_body(raw, encoding)
+
+
+def _config_from(data):
+    """把 crypto.php 的 data 整理成请求所需的配置。"""
+    def s(key, default=''):
+        value = data.get(key)
+        return default if value is None else str(value)
+
+    cfg = {
+        'key': s('key', CONFIG_KEY),
+        'name': s('name'),
+        'home_url': s('home_url'),
+        'host': s('host').rstrip('/'),
+        'version': s('version'),
+        'version_number': s('version_number'),
+        'pk_id': s('pk_id'),
+        'build_time': s('build_time'),
+        'sign_md5': s('sign_md5'),
+        'apk_length': s('apk_length', '0'),
+        'parse_key': s('parse_key'),
+        'platform': s('platform', 'android'),
+        'platform_version': s('platform_version', 'TP1A.220624.014'),
+        'user_agent': s('user_agent', DEFAULT_UA),
+    }
+    cfg['headers'] = {
+        'user-agent': cfg['user_agent'],
+        'version': cfg['version'],
+        'accept-encoding': 'gzip',
+        'version-number': cfg['version_number'],
+        'content-type': 'text/plain',
+        'pk-id': cfg['pk_id'],
+        'build-time': cfg['build_time'],
+        'platform': cfg['platform'],
+        'platform-version': cfg['platform_version'],
+    }
+    # 参考包里的 Android 安装路径：host 端做完整性校验用，不校验就判破解版。
+    cfg['apk_path'] = ('/data/app/~~mLGfF_Nezy4R4TqUevJVlg==/%s-NlNuzFF6p4657CBJv-ue4Q==/base.apk'
+                       % cfg['pk_id'])
+    return cfg
+
+
+class V7Client:
+    """AppV7（师兄|秒播）客户端：配置 + crypto.php 中转的加密接口。"""
+
+    def __init__(self, wex_sites=None, config_key=CONFIG_KEY, timeout=12):
+        self.wex_sites = [x.rstrip('/') for x in (wex_sites or WEX_SITES) if isinstance(x, str) and x.strip()]
+        self.config_key = config_key or CONFIG_KEY
+        self.timeout = timeout
+        self.config = None
+        self.wex = ''
+        self.crypto_url = ''
+        self._last_error = None
+
+    # ---- 初始化 -------------------------------------------------
+    def ensure(self):
+        if self.config:
+            return self.config
+        errors = []
+        for site in self.wex_sites:
             try:
-                body = e.read(512).decode('utf-8','replace')
-                detail = html.unescape(re.sub(r'<[^>]*>', ' ', body))
-                detail = re.sub(r'\s+', ' ', detail).strip()[:120]
-            except Exception:
-                pass
-            suffix = ': '+detail if detail else ''
-            raise NativeAPIError('HTTP %s %s%s'%(e.code,e.reason,suffix)) from e
-        except (OSError,ValueError,UnicodeError) as e: raise NativeAPIError(str(e)) from e
-        if str(obj.get('code')) != '1': raise NativeAPIError('API %s: %s'%(obj.get('code'),obj.get('msg','')))
+                url = site + '/appv7/crypto.php'
+                text = _http_text(url + '?action=config&key=' + urllib.parse.quote(self.config_key, safe=''),
+                                  headers={'user-agent': DEFAULT_UA, 'accept': 'application/json'},
+                                  timeout=self.timeout)
+                obj = _json_or_none(text) or {}
+                if obj.get('error'):
+                    raise V7Error(str(obj['error']))
+                data = obj.get('data')
+                if not isinstance(data, dict) or not str(data.get('host') or '').strip():
+                    raise V7Error('配置为空')
+                cfg = _config_from(data)
+                self.config, self.wex, self.crypto_url = cfg, site, url
+                self._last_error = None
+                return cfg
+            except Exception as exc:
+                errors.append('%s: %s' % (site, exc))
+        self._last_error = '；'.join(errors[:4]) or '未配置 wex 站点'
+        raise V7Error('V7 配置获取失败：' + self._last_error)
+
+    def host(self):
+        return self.ensure()['host']
+
+    def key(self):
+        return self.ensure()['key']
+
+    def logs_url(self):
+        return self.ensure()['host'] + '/v7/logs'
+
+    # ---- crypto.php ---------------------------------------------
+    def crypto(self, action, raw):
+        self.ensure()
+        if not self.crypto_url:
+            raise V7Error('crypto 地址缺失')
+        url = self.crypto_url + '?action=' + urllib.parse.quote(action, safe='')
+        body = json.dumps({'key': self.config['key'], 'raw': '' if raw is None else str(raw)},
+                          ensure_ascii=False).encode('utf-8')
+        text = _http_text(url, body, {'content-type': 'application/json',
+                                      'accept': 'application/json',
+                                      'user-agent': DEFAULT_UA},
+                          timeout=max(self.timeout, 20))
+        obj = _json_or_none(text)
+        if obj is None:
+            raise V7Error('crypto %s 响应不是 JSON' % action)
+        if obj.get('error'):
+            raise V7Error('crypto %s: %s' % (action, obj['error']))
         return obj
-    def nav(self): return self.call('nav')
-    def home(self): return self.call('index_recommend')
-    def search(self, text, page=1): return self.call('search',{'text':text,'pg':int(page)})
+
+    # ---- 业务接口 -------------------------------------------------
+    def call(self, method, data=None):
+        cfg = self.ensure()
+        payload = json.dumps({'method': method,
+                              'data': data if isinstance(data, dict) else {'token': ''},
+                              'csrf': int(time.time() * 1000)},
+                             ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+        encrypted = str(self.crypto('encrypt', payload).get('body') or '')
+        if not encrypted:
+            raise V7Error('crypto encrypt 未返回 body')
+        url = self.logs_url()
+        headers = dict(cfg['headers'])
+        headers['host'] = urllib.parse.urlsplit(url).netloc
+        headers['content-length'] = str(len(encrypted.encode('utf-8')))
+        text = _http_text(url, encrypted.encode('utf-8'), headers, timeout=self.timeout, follow=False)
+        obj = _json_or_none(text)
+        if obj:
+            self._ok(obj, method)
+            return obj
+        dec = self.crypto('decrypt', text)
+        data = dec.get('data')
+        if isinstance(data, (dict, list)):
+            if isinstance(data, dict):
+                self._ok(data, method)
+            return data
+        inner = _json_or_none(dec.get('text') or '')
+        if inner:
+            self._ok(inner, method)
+            return inner
+        raise V7Error('响应解密失败（method=%s）' % method)
+
+    @staticmethod
+    def _ok(obj, method):
+        if 'code' in obj and str(obj.get('code')) != '1':
+            raise V7Error('V7 接口 %s（%s）: %s' % (obj.get('code'), method, obj.get('msg') or ''))
+        return True
+
+    def parse_decrypt(self, text):
+        obj = self.crypto('parse_decrypt', text)
+        return obj
+
+    def nav(self):
+        return self.call('nav')
+
+    def home(self):
+        return self.call('index_recommend')
+
+    def search(self, text, page=1):
+        return self.call('search', {'token': '', 'text': str(text), 'pg': int(page)})
+
     def video_list(self, tid, page=1, **filters):
-        data = {'pg':int(page),'tid':int(tid),'class':'','area':'','lang':'','year':'','order':'最新'}
-        data.update(filters)
-        return self.call('video_list',data)
-    def detail(self, vod_id): return self.call('video_detail',{'id':int(vod_id),'sign_md5':'','apk_path':'','apk_length':0})
+        data = {'token': '', 'pg': int(page), 'tid': int(tid), 'class': '', 'area': '',
+                'lang': '', 'year': '', 'order': '最新'}
+        for key, value in filters.items():
+            if key in ('class', 'area', 'lang', 'year', 'order') and value is not None:
+                data[key] = str(value)
+        return self.call('video_list', data)
+
+    def detail(self, vod_id):
+        cfg = self.ensure()
+        try:
+            apk_length = int(cfg.get('apk_length') or 0)
+        except ValueError:
+            apk_length = 0
+        return self.call('video_detail', {'token': '', 'id': int(vod_id),
+                                          'sign_md5': cfg.get('sign_md5', ''),
+                                          'apk_path': cfg.get('apk_path', ''),
+                                          'apk_length': apk_length})
+
+    def secret_parse_api_url(self, url, player_code=''):
+        return self.call('secret_parse_api_url', {'token': '', 'url': str(url),
+                                                  'player_code': str(player_code or '')})
 
 
 def _direct_url(url):
@@ -383,12 +428,29 @@ def _rsa_decode(text):
     return out.decode('utf-8')
 
 
-def _parser_reply(text, target=''):
+def _parser_reply(text, target='', client=None):
     text = text.lstrip('\ufeff').strip()
     try: return _json(text)
     except ValueError: pass
     if _http_url(text): return {'code':200,'url':text}
     if text.startswith('#EXTM3U') and _http_url(target): return {'code':200,'url':target,'type':'m3u8'}
+    if client is not None:
+        # V7 服务端解：解析器返回 base64(RSA) 时交给 crypto.php?action=parse_decrypt
+        try:
+            obj = client.parse_decrypt(text)
+            inner = obj.get('text') if isinstance(obj,dict) else None
+            if isinstance(inner,str) and inner.strip():
+                try: return _json(inner)
+                except ValueError:
+                    if _http_url(inner.strip()): return {'code':200,'url':inner.strip()}
+            data = obj.get('data') if isinstance(obj,dict) else None
+            if isinstance(data,dict): return data
+            if isinstance(data,str):
+                try: return _json(data)
+                except ValueError:
+                    if _http_url(data.strip()): return {'code':200,'url':data.strip()}
+        except Exception:
+            pass
     return _json(_rsa_decode(text))
 
 
@@ -460,10 +522,28 @@ def _probe_media(url, headers, timeout=4):
 
 
 class Spider(BaseSpider):
-    def getName(self): return '大师兄原生（单文件）'
-    def init(self, extend=''): self.client = NativeClient()
+    def getName(self): return '大师兄V7秒播'
+    def init(self, extend=''):
+        wex, key = [], CONFIG_KEY
+        if isinstance(extend, dict):
+            value = extend.get('wex') or extend.get('wexSiteUrl') or extend.get('wex_url')
+            if isinstance(value, str): wex = [value]
+            elif isinstance(value, (list, tuple)): wex = [x for x in value if isinstance(x, str)]
+            key = str(extend.get('config') or extend.get('key') or CONFIG_KEY)
+        elif isinstance(extend, str) and extend.strip():
+            try:
+                obj = _json(extend)
+            except ValueError:
+                obj = None
+            if isinstance(obj, dict):
+                value = obj.get('wex') or obj.get('wexSiteUrl') or obj.get('wex_url')
+                if isinstance(value, str): wex = [value]
+                key = str(obj.get('config') or obj.get('key') or CONFIG_KEY)
+            else:
+                key = extend.strip()
+        self.client = V7Client(wex or WEX_SITES, key)
     def _api(self):
-        if not hasattr(self,'client'): self.client = NativeClient()
+        if not hasattr(self,'client'): self.client = V7Client()
         return self.client
     def _catalog_cached(self, key, loader, ttl=300):
         cache = self.__dict__.setdefault('_catalog_cache', {})
@@ -549,7 +629,8 @@ class Spider(BaseSpider):
                 filters.append({'key':field, 'name':label,
                                 'value':[{'n':'全部','v':''}]+values})
         # Only publish order values established by the native request captures.
-        filters.append({'key':'order','name':'排序','value':[{'n':'最新','v':'最新'}]})
+        filters.append({'key':'order','name':'排序',
+                        'value':[{'n':o,'v':o} for o in ('最新','最热','评分')]})
         return filters
     def homeContent(self, filter=False):
         categories, filters, seen = [], {}, set()
@@ -632,6 +713,7 @@ class Spider(BaseSpider):
         origin = meta['u']
         headers = _merge_headers({'User-Agent':'Dart/3.13 (dart:io)'},meta.get('h'))
         failures = []
+        candidate = None
         def verified(play):
             remaining = deadline-time.monotonic()
             if remaining<=0: raise ValueError('解析达到总时限')
@@ -643,10 +725,7 @@ class Spider(BaseSpider):
             except Exception as exc: failures.append(str(exc))
         if _is_true(meta.get('s')):
             try:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0: raise ValueError('解析达到总时限')
-                reply = self._api().call('secret_parse_api_url',{'url':origin,'player_code':meta.get('c','')},
-                                         timeout=min(8, remaining))
+                reply = self._api().call('secret_parse_api_url',{'url':origin,'player_code':meta.get('c','')})
                 play = _play_data(reply)
                 if play: return verified(play)
                 failures.append('原生解析未返回有效媒体地址')
@@ -657,8 +736,9 @@ class Spider(BaseSpider):
             try:
                 target = _parser_target(api,origin)
                 _,_,body,_ = _read_url(target,headers,min(8,remaining))
-                play = _play_data(_parser_reply(body.decode('utf-8-sig'),target))
+                play = _play_data(_parser_reply(body.decode('utf-8-sig'),target,self._api()))
                 if not play: raise ValueError('解析未返回有效媒体地址')
+                if not candidate: candidate = play
                 return verified(play)
             except Exception as exc: failures.append(str(exc))
         if meta.get('m')=='parse' and _direct_url(origin):
@@ -666,20 +746,40 @@ class Spider(BaseSpider):
             except Exception as exc: failures.append(str(exc))
         if not meta.get('p') and not _is_true(meta.get('s')) and _http_url(origin) and not _direct_url(origin):
             return {'parse':1,'playUrl':'','url':origin,'header':headers}
+        if candidate and _http_url(candidate.get('url')):
+            # 探测失败但确实拿到了播放地址：交给客户端直接尝试（如字节云仅认终端 IP）。
+            return {'parse':1,'playUrl':'','url':candidate['url'],
+                    'header':_merge_headers(headers,candidate.get('header'))}
         raise ValueError('该线路当前未取得可验证的媒体，可切换其他线路。'+(' 最后错误：'+failures[-1][:160] if failures else ''))
     def playerContent(self, flag, pid, vipFlags=None):
         if not isinstance(pid,str) or not pid.startswith(_PLAY_PREFIX):
             if not _direct_url(pid): raise ValueError('播放地址无效')
             return {'parse':0,'playUrl':'','url':pid,'header':{'User-Agent':'Dart/3.13 (dart:io)'}}
-        meta = _unpack_play(pid)
-        cache = self.__dict__.setdefault('_play_cache',{})
         key = hashlib.sha256(pid.encode()).hexdigest()
-        saved = cache.get(key)
-        if saved and time.monotonic()-saved[0]<60: return dict(saved[1],header=dict(saved[1]['header']))
-        result = self._resolve_play(meta)
-        if len(cache)>=128: cache.clear()
-        cache[key] = (time.monotonic(),dict(result,header=dict(result['header'])))
-        return result
+        guard = self.__dict__.setdefault('_play_guard', threading.Lock())
+        with guard:
+            cache = self.__dict__.setdefault('_play_cache', {})
+            flights = self.__dict__.setdefault('_play_flights', {})
+            flight = flights.setdefault(key, [threading.Lock(), 0])
+            flight[1] += 1
+        try:
+            with flight[0]:
+                with guard:
+                    saved = cache.get(key)
+                if saved and time.monotonic() - saved[0] < 60:
+                    return dict(saved[1], header=dict(saved[1]['header']))
+                result = self._resolve_play(_unpack_play(pid))
+                with guard:
+                    cache.pop(key, None)
+                    if len(cache) >= 128:
+                        cache.pop(next(iter(cache)))
+                    cache[key] = (time.monotonic(), dict(result, header=dict(result['header'])))
+                return result
+        finally:
+            with guard:
+                flight[1] -= 1
+                if not flight[1]:
+                    flights.pop(key, None)
     def isVideoFormat(self,url): return isinstance(url,str) and (url.startswith(_PLAY_PREFIX) or _direct_url(url))
     def manualVideoCheck(self): return False
     def localProxy(self,param): return None

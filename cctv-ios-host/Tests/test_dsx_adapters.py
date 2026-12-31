@@ -1,3 +1,5 @@
+import base64
+import json
 import importlib.util
 from pathlib import Path
 import sys
@@ -20,6 +22,7 @@ class DSXPlaybackTests(unittest.TestCase):
             meta = {'v': 1, 'u': 'https://fixture.test/stream?sig=a%2Bb', 'p': [],
                     'h': {'Referer': 'https://fixture.test/'}, 's': False, 'c': '', 'm': 'auto'}
             token = dsx._pack_play(meta)
+            self.assertTrue(token.startswith('dsxplay:'))
             with mock.patch.object(sys.modules[engine.spider.__class__.__module__], '_probe_media',
                                    return_value=(meta['u'], 'm3u8')):
                 result = media.playback(engine.call('play', {'id': token}))
@@ -33,10 +36,32 @@ class DSXPlaybackTests(unittest.TestCase):
     def test_verified_media_rejects_error_body(self):
         self.assertEqual(dsx._sniff_media(b'<html>denied</html>'), '')
         self.assertEqual(dsx._sniff_media(b'#EXTM3U\n#EXTINF:6,\nsegment.ts'), 'm3u8')
+        self.assertEqual(dsx._sniff_media(b'\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom'), 'mp4')
 
-    def test_native_request_roundtrip_preserves_unicode(self):
-        body = dsx.encrypt_request('search', {'text': '电影', 'pg': 2}, csrf=123, iv=bytes(16))
-        self.assertEqual(dsx.decrypt_request(body)['data']['text'], '电影')
+    def test_play_descriptor_roundtrip_preserves_unicode_and_rejects_tampering(self):
+        meta = {'v': 1, 'u': 'https://fixture.test/剧集/ep1.m3u8?签名=a%2Bb', 'p': [],
+                'h': {'Referer': 'https://fixture.test/'}, 's': False, 'c': '', 'm': 'auto'}
+        token = dsx._pack_play(meta)
+        unpacked = dsx._unpack_play(token)
+        self.assertEqual(unpacked['u'], meta['u'])
+        self.assertEqual(unpacked['h']['Referer'], 'https://fixture.test/')
+        self.assertEqual(unpacked['p'], [])
+        bad_scheme = 'dsxplay:' + base64.urlsafe_b64encode(
+            json.dumps({'v': 1, 'u': ''}).encode()).decode().rstrip('=')
+        with self.assertRaises(ValueError):
+            dsx._unpack_play(bad_scheme)
+        with self.assertRaises(ValueError):
+            dsx._unpack_play('dsxplay:%%%not-base64%%%')
+        too_long = 'dsxplay:' + base64.urlsafe_b64encode(
+            json.dumps({'v': 1, 'u': 'https://fixture.test/x'}).encode()).decode().rstrip('=') + 'A' * 60000
+        with self.assertRaises(ValueError):
+            dsx._unpack_play(too_long)
+
+    def test_v7_client_normalizes_wex_sites_and_keeps_config_key(self):
+        client = dsx.V7Client(['http://fixture.test/wex/'], 'AppV7Dsx')
+        self.assertEqual(client.wex_sites, ['http://fixture.test/wex'])
+        self.assertEqual(client.config_key, 'AppV7Dsx')
+        self.assertIsNone(client.config)
 
     def test_hls_relay_preserves_signed_segment_and_local_extension(self):
         relay = MediaRelay()
@@ -58,9 +83,11 @@ class DSXPlaybackTests(unittest.TestCase):
         spider = dsx.Spider()
         spider.client = mock.Mock()
         spider.client.call.side_effect = TimeoutError()
-        meta = {'u':'https://fixture.test/watch', 's':True, 'p':['https://fixture.test/parser?url=']}
-        with mock.patch.object(dsx, '_read_url', return_value=(None,None,b'{"url":"https://fixture.test/video"}',None)), \
-             mock.patch.object(dsx, '_probe_media', return_value=('https://fixture.test/video','mp4')):
+        spider.client.parse_decrypt.side_effect = TimeoutError()
+        meta = {'u': 'https://fixture.test/watch', 's': True, 'p': ['https://fixture.test/parser?url=']}
+        with mock.patch.object(dsx, '_read_url', return_value=(200, {}, b'{"url":"https://fixture.test/video"}', None)), \
+             mock.patch.object(dsx, '_probe_media', return_value=('https://fixture.test/video', 'mp4')):
             result = spider._resolve_play(meta)
-        self.assertEqual(spider.client.call.call_args.kwargs['timeout'], 8)
+        self.assertEqual(result['url'], 'https://fixture.test/video')
         self.assertEqual(result['format'], 'mp4')
+        self.assertEqual(spider.client.call.call_args[0][0], 'secret_parse_api_url')

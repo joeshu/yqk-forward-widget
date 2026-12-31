@@ -109,6 +109,7 @@ static NSData *ResourceImportBundledFallbackForURL(NSURL *url) {
         @"4k影视.webox.js":@"webox-4kvm",
         @"hstream.webox.js":@"webox-hstream",
         @"瓜子.webox.js":@"webox-guazi",
+        @"guazi.webox.js":@"webox-guazi",
         @"肉.webox.js":@"webox-rou",
         @"one一个.webox.js":@"webox-one",
     };

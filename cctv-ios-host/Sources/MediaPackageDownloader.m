@@ -34,6 +34,7 @@ static NSData *PackageBundledWeBoxScriptForURL(NSURL *sourceURL) {
         @"4k影视.webox.js":@"webox-4kvm",
         @"hstream.webox.js":@"webox-hstream",
         @"瓜子.webox.js":@"webox-guazi",
+        @"guazi.webox.js":@"webox-guazi",
         @"肉.webox.js":@"webox-rou",
         @"one一个.webox.js":@"webox-one",
     };
@@ -46,6 +47,13 @@ static NSData *PackageFallbackScriptForFailedURL(NSURL *sourceURL) {
     // 仅对内置打包的 5 个 WeBox 资源提供离线包映射；
     // 严禁对 lytvs.top / cnb.cool / ghfast.top 等外部站点生成伪造的统一 CMS 兜底脚本，确保真实反馈每个站点的实际响应。
     return PackageBundledWeBoxScriptForURL(sourceURL);
+}
+static BOOL PackageLooksLikeWeBoxEncrypted(NSData *data) {
+    // WeBox 官方目录自 2026-12 起把部分脚本换成 WBXJS1 加密容器（ddgksf2013.top/webox/scripts/*.webox.js|.enc）。
+    // CCTVHost 没有对应密钥；内置明文快照可兜底的走 PackageBundledWeBoxScriptForURL，其余必须显式报错而不是当 JS 落盘。
+    static NSData *prefix=nil;static dispatch_once_t onceToken;
+    dispatch_once(&onceToken,^{prefix=[@"WBXJS1." dataUsingEncoding:NSUTF8StringEncoding];});
+    return data.length>=prefix.length&&[[data subdataWithRange:NSMakeRange(0,prefix.length)] isEqualToData:prefix];
 }
 static BOOL PackageIsForADMYqkSourceURL(NSURL *sourceURL) {
     return [sourceURL.host.lowercaseString isEqual:@"raw.githubusercontent.com"]&&[sourceURL.path.lowercaseString isEqual:@"/joeshu/for-adm/master/cctvhost/yqk.js"];
@@ -100,6 +108,10 @@ static NSData *PackageAdaptForADMYqkSource(NSData *data,NSError **error) {
 static NSData *PackageAdaptForADMSignedSource(NSData *data,NSURL *sourceURL,NSError **error) {
     NSData *bundledWeBox=PackageBundledWeBoxScriptForURL(sourceURL);
     if(bundledWeBox.length)return bundledWeBox;
+    if(PackageLooksLikeWeBoxEncrypted(data)){
+        if(error)*error=[NSError errorWithDomain:@"CCTVHostImport" code:33 userInfo:@{NSLocalizedDescriptionKey:@"该 WeBox 脚本已改为 WBXJS1 加密格式，当前版本无法解密；请改用内置 WeBox 源（瓜子 / 4K影视 / HStream / 肉 / ONE）"}];
+        return nil;
+    }
     if(![sourceURL.host.lowercaseString isEqual:@"raw.githubusercontent.com"])return data;
     if(PackageIsForADMYqkSourceURL(sourceURL))return PackageAdaptForADMYqkSource(data,error);
     if([sourceURL.path.lowercaseString isEqual:@"/joeshu/for-adm/master/cctvhost/dyls.js"]){
