@@ -1541,8 +1541,10 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertEqual(len(lytvs['sites']), 324)
         self.assertEqual(len(lytvs['lives']), 40)
         self.assertEqual(for_adm['name'], 'For-ADM CCTVHost 影视资源合集')
-        # 快照与远端 For-ADM.json 对齐：121 条（89 脚本 + 31 JAR + 1 movie，荐片 JS/JAR 已因上游停服与 CNCERT 恶意软件通报下架），不再只有 8 条脚本入口
-        self.assertGreaterEqual(len(for_adm['sites']), 120)
+        # 快照与远端 For-ADM.json 对齐：105 条（89 脚本 + 15 JAR + 1 movie）。已下架：荐片 JS/JAR（上游停服 + CNCERT 恶意软件通报）、
+        # 12 条本机实测不可播/待复测 JAR（MiNO/华谊4K/热剧TV/多多4K/布布4K/快映/Pomo4K/客星/豆瓣荐片/金牌/4KMP/华数），
+        # 以及 4 条有条件可播但用户要求剔除的 JAR（骚火/咕噜4K/蝴蝶影视/柠檬）
+        self.assertGreaterEqual(len(for_adm['sites']), 100)
         self.assertEqual(len(for_adm['lives']), 0)
         scripts = [site for site in for_adm['sites'] if site.get('type') == 'script']
         self.assertGreaterEqual(len(scripts), 85)

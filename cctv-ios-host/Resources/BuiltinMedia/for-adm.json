@@ -458,22 +458,6 @@
       "type": "script"
     },
     {
-      "key": "joeshu.jar.ningmeng",
-      "name": "[J] 💡柠檬｜影视（JAR）",
-      "api": "csp_Nmvod",
-      "type": 3,
-      "ext": "7lj763gg402i7942503g839jg74h8h88highi40799jh6i6k454419l0l5184k0g549h0kg2i01i838i2h42g891lgg1",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/fix250711.jar;md5;54418536dc2a40da4e94437397895d01"
-    },
-    {
-      "key": "joeshu.jar.kexing",
-      "name": "[J] 客星┃App（JAR）",
-      "api": "csp_Xdai",
-      "type": 3,
-      "ext": "7lj763gg0939790i413gi486k509jgi3ggk6j244j6j36j76041707h0lk124l0l0h867j83h576h3j66h4lk89lh5lh1jl3l170647kj09lklji74j56lg673li1h16",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/fix250711.jar;md5;54418536dc2a40da4e94437397895d01"
-    },
-    {
       "key": "joeshu.hawk.juping",
       "name": "[剧] 剧评（PY）",
       "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/juping.py",
@@ -554,22 +538,6 @@
       "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
     },
     {
-      "key": "joeshu.jar.chuyi.mino",
-      "name": "[4] MiNO4K（JAR）",
-      "api": "csp_MiNO",
-      "type": 3,
-      "ext": "",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
-    },
-    {
-      "key": "joeshu.jar.chuyi.pomo4k",
-      "name": "[4] Pomo4K（JAR）",
-      "api": "csp_Pomo4K",
-      "type": 3,
-      "ext": "",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
-    },
-    {
       "key": "joeshu.jar.chuyi.juquanquan",
       "name": "[影] 剧圈圈（JAR）",
       "api": "csp_JuQuanQuan",
@@ -578,33 +546,9 @@
       "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
     },
     {
-      "key": "joeshu.jar.chuyi.gulu",
-      "name": "[4] 咕噜4K（JAR）",
-      "api": "csp_Gulu",
-      "type": 3,
-      "ext": "",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
-    },
-    {
-      "key": "joeshu.jar.chuyi.duoduo",
-      "name": "[4] 多多4K（JAR）",
-      "api": "csp_DuoDuo",
-      "type": 3,
-      "ext": "",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
-    },
-    {
       "key": "joeshu.jar.chuyi.damixingqiu",
       "name": "[影] 大米星球（JAR）",
       "api": "csp_DaMiXingQiu",
-      "type": 3,
-      "ext": "",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
-    },
-    {
-      "key": "joeshu.jar.chuyi.bubu4k",
-      "name": "[4] 布布4K（JAR）",
-      "api": "csp_BuBu4K",
       "type": 3,
       "ext": "",
       "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
@@ -634,46 +578,6 @@
       "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
     },
     {
-      "key": "joeshu.jar.chuyi.hudieyingshi",
-      "name": "[影] 蝴蝶影视（JAR）",
-      "api": "csp_HuDieYingShi",
-      "type": 3,
-      "ext": "",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
-    },
-    {
-      "key": "joeshu.jar.chuyi.douban",
-      "name": "[影] 豆瓣荐片（JAR）",
-      "api": "csp_Douban",
-      "type": 3,
-      "ext": "",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
-    },
-    {
-      "key": "joeshu.jar.chuyi.jbd",
-      "name": "[影] 金牌影视（JAR）",
-      "api": "csp_JBD",
-      "type": 3,
-      "ext": "",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
-    },
-    {
-      "key": "joeshu.jar.chuyi.saohuo",
-      "name": "[影] 骚火影视（JAR）",
-      "api": "csp_SaoHuo",
-      "type": 3,
-      "ext": "",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
-    },
-    {
-      "key": "joeshu.jar.chuyi.fourkmp",
-      "name": "[4] 4KMP（JAR）",
-      "api": "csp_FourKMP",
-      "type": 3,
-      "ext": "",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
-    },
-    {
       "key": "joeshu.jar.chuyi.y5",
       "name": "[影] Y5影视（JAR）",
       "api": "csp_Y5",
@@ -690,33 +594,9 @@
       "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
     },
     {
-      "key": "joeshu.jar.chuyi.kuaiyingpan",
-      "name": "[影] 快映（JAR）",
-      "api": "csp_KuaiYingPan",
-      "type": 3,
-      "ext": "",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
-    },
-    {
-      "key": "joeshu.jar.chuyi.rejutv",
-      "name": "[影] 热剧TV（JAR）",
-      "api": "csp_ReJuTV",
-      "type": 3,
-      "ext": "",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
-    },
-    {
       "key": "joeshu.jar.chuyi.tiantang",
       "name": "[4] 天堂4K（JAR）",
       "api": "csp_Tiantang",
-      "type": 3,
-      "ext": "",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
-    },
-    {
-      "key": "joeshu.jar.chuyi.huayi4k",
-      "name": "[4] 华谊4K（JAR）",
-      "api": "csp_HuaYi4K",
       "type": 3,
       "ext": "",
       "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
@@ -733,14 +613,6 @@
       "key": "joeshu.jar.chuyi.dbku",
       "name": "[影] 独播库（JAR）",
       "api": "csp_Dbku",
-      "type": 3,
-      "ext": "",
-      "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
-    },
-    {
-      "key": "joeshu.jar.chuyi.huasu",
-      "name": "[影] 华数（JAR）",
-      "api": "csp_Huasu",
       "type": 3,
       "ext": "",
       "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
