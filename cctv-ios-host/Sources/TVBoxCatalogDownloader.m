@@ -23,9 +23,7 @@ static NSData *TVBoxBundledWeBoxIndexForURL(NSString *sourceURL) {
     if(![sourceURL isKindOfClass:NSString.class]||!sourceURL.length)return nil;
     NSString *lower=(sourceURL.stringByRemovingPercentEncoding?:sourceURL).lowercaseString;
     NSString *resName=nil;
-    if([lower containsString:@"ddgksf2013.top/webox/index.json"]||[lower hasSuffix:@"/webox/index.json"]){
-        resName=@"webox-index";
-    }else if([lower containsString:@"gitee.com/cycod/tvbox"]||[lower containsString:@"cycod/tvbox/raw/master/api.json"]){
+    if([lower containsString:@"gitee.com/cycod/tvbox"]||[lower containsString:@"cycod/tvbox/raw/master/api.json"]){
         resName=@"cycod-tvbox";
     }else if([lower containsString:@"cttv.vip/app/json/ctys.json"]||[lower containsString:@"cttv.vip/ys/json/ctys.json"]||[lower hasSuffix:@"/ctys.json"]){
         resName=@"cttv-ctys";

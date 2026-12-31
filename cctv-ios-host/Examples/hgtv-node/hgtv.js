@@ -27,7 +27,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 
 // ---------------- 配置 ----------------
-const VERSION = '1.0.5-cctvhost-r10';
+const VERSION = '1.0.5-cctvhost-r11';
 const SITE = 'https://hongguoduanju.com';
 const DEVICE_REGISTER_API = 'https://log5-applog-lf.fqnovel.com/service/2/device_register/?tt_data=a&cronet_version=8d40f833_2026-03-03&ttnet_version=4.2.243.31-douyin&use_store_region_cookie=1';
 const VIDEO_MODEL_API = 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/v1/';
@@ -1559,6 +1559,51 @@ function routerData(html) {
   return null;
 }
 
+// 2026-12 目录页改版：HTML class 变成哈希名（pc-xxxx），cardsFrom 抓不到标题。
+// 页面仍内嵌 _ROUTER_DATA.loaderData（与官方站点渲染同源），首页/分类改从 loaderData 取数；
+// 搜索接口被 CDN 拦截（HTTP 444）时退回进程内目录索引。
+function loaderPage(html, keys) {
+  const router = routerData(html);
+  if (!router || !router.loaderData || typeof router.loaderData !== 'object') return null;
+  for (const key of keys) {
+    const page = router.loaderData[key];
+    if (page && typeof page === 'object' && !Array.isArray(page)) {
+      if (page.isSuccess === false) throw Error('site returned an unsuccessful ' + keys[0] + ' page');
+      return page;
+    }
+  }
+  return null;
+}
+
+function siteMovie(row) {
+  if (!row || typeof row !== 'object') return null;
+  const rawId = row.series_id !== undefined && row.series_id !== null ? row.series_id
+    : row.seriesId !== undefined && row.seriesId !== null ? row.seriesId
+      : row.id !== undefined && row.id !== null ? row.id : '';
+  const sid = String(rawId);
+  const name = stripTags(String(row.series_name ?? row.seriesName ?? row.series_title ?? row.title ?? '')).trim();
+  if (!/^\d{1,24}$/.test(sid) || !name) return null;
+  const cover = String(row.series_cover ?? row.cover ?? row.image ?? row.cover_url ?? '');
+  const count = Number(row.episode_cnt ?? row.episodeCount ?? row.episode_count);
+  return {
+    vod_id: sid,
+    vod_name: name,
+    vod_pic: /^https?:\/\//i.test(cover) ? cover : '',
+    vod_remarks: Number.isFinite(count) && count > 0 ? ('全' + count + '集') : '',
+  };
+}
+
+function siteMovies(rows) {
+  const out = [], seen = new Set();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const item = siteMovie(row);
+    if (!item || seen.has(item.vod_id)) continue;
+    seen.add(item.vod_id);
+    out.push(item);
+  }
+  return out;
+}
+
 function detailSeries(html, sid) {
   const router = routerData(html);
   for (const key of ['detail_page', 'detail_$']) {
@@ -2335,6 +2380,16 @@ const CATS = [
   { type_id: 'real-drama/urban', type_name: '都市' },
   { type_id: 'real-drama/romance', type_name: '甜宠' },
 ];
+// 进程内目录索引（上限 2000 条）：官网搜索接口被 WAF 拦（HTTP 444）时作为搜索兜底。
+const catalogIndex = new Map();
+function rememberCatalog(items) {
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!item || !item.vod_id) continue;
+    if (catalogIndex.has(item.vod_id)) catalogIndex.delete(item.vod_id);
+    catalogIndex.set(item.vod_id, item);
+    while (catalogIndex.size > 2000) catalogIndex.delete(catalogIndex.keys().next().value);
+  }
+}
 
 const site = {
   init(ext) {
@@ -2347,7 +2402,30 @@ const site = {
   async home(filter) {
     try {
       const html = await siteHtml('/');
-      return { class: CATS, list: cardsFrom(html) };
+      const page = loaderPage(html, ['page']);
+      let list = [];
+      if (page) {
+        const out = [], seen = new Set();
+        const push = rows => {
+          for (const item of siteMovies(rows)) {
+            if (seen.has(item.vod_id)) continue;
+            seen.add(item.vod_id);
+            out.push(item);
+          }
+        };
+        push(page.mBannerList || page.bannerList || page.banner_list);
+        const sections = Array.isArray(page.homeSections) ? page.homeSections
+          : Array.isArray(page.home_sections) ? page.home_sections
+            : Array.isArray(page.sections) ? page.sections : [];
+        for (const section of sections) {
+          if (section && typeof section === 'object') push(section.video_list || section.videoList || section.list);
+        }
+        list = out;
+      } else {
+        list = cardsFrom(html);
+      }
+      rememberCatalog(list);
+      return { class: CATS, list };
     } catch (e) {
       return { class: CATS, list: [] };
     }
@@ -2355,8 +2433,8 @@ const site = {
 
   async homeVod() {
     try {
-      const html = await siteHtml('/');
-      return { list: cardsFrom(html) };
+      const result = await site.home(false);
+      return { list: result.list || [] };
     } catch (e) {
       return { list: [] };
     }
@@ -2365,25 +2443,41 @@ const site = {
   async category(tid, pg, filter, extend) {
     const page = Math.max(1, parseInt(pg || '1', 10));
     const slug = String(tid).replace(/^\/+|\/+$/g, '');
+    const fetchCategory = async s => {
+      const html = await siteHtml(`/category/${s}?page=${page}`);
+      const data = loaderPage(html, ['category_$', 'category_page']);
+      if (data) {
+        const list = siteMovies(data.recommendList || data.video_list || data.videoList || data.list);
+        const pagination = data.pagination && typeof data.pagination === 'object' ? data.pagination : {};
+        const pages = Number(pagination.totalPages ?? pagination.total_pages ?? pagination.pageCount ?? pagination.page_count);
+        const total = Number(pagination.total ?? pagination.totalCount ?? pagination.total_count);
+        return { list, pages, total };
+      }
+      return { list: cardsFrom(html), pages: NaN, total: NaN };
+    };
     try {
-      let list = [];
+      let result = null;
       try {
-        const html = await siteHtml(`/category/${slug}?page=${page}`);
-        list = cardsFrom(html);
+        result = await fetchCategory(slug);
       } catch (err) {
         if (slug !== 'comic') throw err;
       }
       if (slug === 'comic') {
         try {
-          const cdHtml = await siteHtml(`/category/comic-drama?page=${page}`);
-          const cdList = cardsFrom(cdHtml);
-          if (cdList.length) {
-            const seen = new Set(cdList.map(it => it.vod_id));
-            list = cdList.concat(list.filter(it => !seen.has(it.vod_id)));
+          const cd = await fetchCategory('comic-drama');
+          if (cd.list.length) {
+            const seen = new Set(cd.list.map(it => it.vod_id));
+            result = { list: cd.list.concat(((result && result.list) || []).filter(it => !seen.has(it.vod_id))), pages: cd.pages, total: cd.total };
+          } else if (!result) {
+            result = cd;
           }
         } catch (err) {}
       }
-      return { list, page, pagecount: 99, limit: 24, total: 9999 };
+      const list = (result && result.list) || [];
+      rememberCatalog(list);
+      const pagecount = result && Number.isFinite(result.pages) && result.pages > 0 ? result.pages : 99;
+      const total = result && Number.isFinite(result.total) && result.total >= 0 ? result.total : 9999;
+      return { list, page, pagecount, limit: 24, total };
     } catch (e) {
       return { list: [], page, pagecount: page, limit: 24, total: 0 };
     }
@@ -2391,13 +2485,14 @@ const site = {
 
   async search(key, quick, pg) {
     const page = Math.max(1, parseInt(pg || '1', 10));
+    let list = [];
     try {
       const r = await httpText(`${SITE}/api/search/result?query=${encodeURIComponent(key)}&page=${page}`, {
         headers: { 'User-Agent': UA_WEB, 'Accept': 'application/json' },
       });
+      if (r.status !== 200) throw Error('search HTTP ' + r.status);
       const j = JSON.parse(r.body.toString('utf8'));
       const rows = j.searchList || j.data || [];
-      const list = [];
       for (const it of rows) {
         const vd = it.video_data || {};
         const sid = String(vd.series_id || it.keyword || '');
@@ -2411,9 +2506,17 @@ const site = {
           vod_remarks: vd.episode_cnt ? ('全' + vd.episode_cnt + '集') : '',
         });
       }
+      rememberCatalog(list);
       return { list, page, pagecount: 99, limit: 24, total: 9999 };
     } catch (e) {
-      return { list: [], page, pagecount: page, limit: 24, total: 0 };
+      // 官网搜索接口被 WAF 拦截（HTTP 444）时，退回进程内已抓取目录的标题匹配（与 Python 版一致）。
+      const query = String(key || '').trim().toLowerCase();
+      const all = [];
+      if (query) for (const item of catalogIndex.values()) {
+        if (String(item.vod_name || '').toLowerCase().includes(query)) all.push(item);
+      }
+      const size = 24, offset = (page - 1) * size;
+      return { list: all.slice(offset, offset + size), page, pagecount: Math.max(1, Math.ceil(all.length / size)), limit: size, total: all.length };
     }
   },
 

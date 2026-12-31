@@ -212,7 +212,7 @@ static NSCache<NSString *,NSDictionary *> *ServiceEntryAnalysisCache(void){
         NSString *entry=service[@"manifest"][@"entry"];if(!ServiceRelativePath(entry))return nil;
         NSString *target=[service[@"packageRoot"] stringByAppendingPathComponent:entry];
         NSString *bundledID=[service[@"bundledResourceID"] isKindOfClass:NSString.class]?service[@"bundledResourceID"]:@"";
-        NSDictionary *bundleMap=@{@"builtin-dsx-python":@[@"dsx-python",@"py"],@"builtin-dsx-drpy":@[@"dsx-drpy",@"js"],@"builtin-hongguo-python":@[@"hongguo-python",@"py"],@"builtin-hongguo-node":@[@"hongguo-node",@"js"],@"builtin-webox-4kvm":@[@"webox-4kvm",@"js"],@"builtin-webox-hstream":@[@"webox-hstream",@"js"],@"builtin-webox-guazi":@[@"webox-guazi",@"js"],@"builtin-webox-rou":@[@"webox-rou",@"js"],@"builtin-webox-one":@[@"webox-one",@"js"]};
+        NSDictionary *bundleMap=@{@"builtin-dsx-python":@[@"dsx-python",@"py"],@"builtin-dsx-drpy":@[@"dsx-drpy",@"js"],@"builtin-hongguo-python":@[@"hongguo-python",@"py"],@"builtin-hongguo-node":@[@"hongguo-node",@"js"],@"builtin-webox-4kvm":@[@"webox-4kvm",@"js"],@"builtin-webox-guazi":@[@"webox-guazi",@"js"]};
         NSArray *bundleSpec=bundleMap[bundledID];
         if(bundleSpec.count==2&&target.length){
             static NSMutableSet<NSString *> *syncedTargets;
@@ -664,10 +664,7 @@ static id ServiceStorePlistSafeValue(id v) {
         @"builtin-hongguo-python": @[@"hongguo-python", @"py"],
         @"builtin-hongguo-node": @[@"hongguo-node", @"js"],
         @"builtin-webox-4kvm": @[@"webox-4kvm", @"js"],
-        @"builtin-webox-hstream": @[@"webox-hstream", @"js"],
-        @"builtin-webox-guazi": @[@"webox-guazi", @"js"],
-        @"builtin-webox-rou": @[@"webox-rou", @"js"],
-        @"builtin-webox-one": @[@"webox-one", @"js"]
+        @"builtin-webox-guazi": @[@"webox-guazi", @"js"]
     };
     NSArray *spec = bundleMap[bundledID];
     if (spec.count == 2) {

@@ -316,7 +316,7 @@ static NSTimeInterval const JSIdleEvictionSeconds = 120.0;
         // 避免用户在代码编辑器中修改并保存的 WeBox 脚本在运行时被 BuiltinMedia 静默覆盖。
         BOOL legacyUnadaptedWasm = [text containsString:@"KVM_WASM_BASE64"] && ![text containsString:@"generatePlayUrlPureJS"];
         if (legacyUnadaptedWasm) {
-            NSDictionary *weboxBuiltinMap=@{@"user.4kvm":@"webox-4kvm",@"moe.hstream.webox":@"webox-hstream",@"dev.webox.native.guazi":@"webox-guazi",@"video.rou.webox":@"webox-rou"};
+            NSDictionary *weboxBuiltinMap=@{@"user.4kvm":@"webox-4kvm",@"dev.webox.native.guazi":@"webox-guazi"};
             for(NSString *marker in weboxBuiltinMap){
                 if([text containsString:marker]){
                     NSString *bPath=[NSBundle.mainBundle pathForResource:weboxBuiltinMap[marker] ofType:@"js" inDirectory:@"BuiltinMedia"];

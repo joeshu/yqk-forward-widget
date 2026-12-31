@@ -89,11 +89,6 @@ static NSArray<NSString *> *ResourceImportExtractURLStrings(NSString *text) {
 static NSData *ResourceImportBundledFallbackForURL(NSURL *url) {
     if(!url)return nil;
     NSString *abs=(url.absoluteString.stringByRemovingPercentEncoding?:url.absoluteString).lowercaseString;
-    if([abs containsString:@"ddgksf2013.top/webox/index.json"]||[abs hasSuffix:@"/webox/index.json"]){
-        NSString *p=[NSBundle.mainBundle pathForResource:@"webox-index" ofType:@"json" inDirectory:@"BuiltinMedia"];
-        if(p.length)return [NSData dataWithContentsOfFile:p options:NSDataReadingMappedIfSafe error:NULL];
-        if([NSFileManager.defaultManager fileExistsAtPath:@"Resources/BuiltinMedia/webox-index.json"])return [NSData dataWithContentsOfFile:@"Resources/BuiltinMedia/webox-index.json" options:NSDataReadingMappedIfSafe error:NULL];
-    }
     if([abs containsString:@"gitee.com/cycod/tvbox"]||[abs containsString:@"cycod/tvbox/raw/master/api.json"]){
         NSString *p=[NSBundle.mainBundle pathForResource:@"cycod-tvbox" ofType:@"json" inDirectory:@"BuiltinMedia"];
         if(p.length)return [NSData dataWithContentsOfFile:p options:NSDataReadingMappedIfSafe error:NULL];
@@ -107,11 +102,8 @@ static NSData *ResourceImportBundledFallbackForURL(NSURL *url) {
     NSString *last=(url.lastPathComponent.stringByRemovingPercentEncoding?:url.lastPathComponent).lowercaseString;
     NSDictionary<NSString *,NSString *> *weboxScripts=@{
         @"4k影视.webox.js":@"webox-4kvm",
-        @"hstream.webox.js":@"webox-hstream",
         @"瓜子.webox.js":@"webox-guazi",
         @"guazi.webox.js":@"webox-guazi",
-        @"肉.webox.js":@"webox-rou",
-        @"one一个.webox.js":@"webox-one",
     };
     NSString *res=weboxScripts[last];
     if(res.length){
@@ -352,11 +344,8 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
         @{@"title":@"🍉 吃瓜专区",@"url":@"https://sub.lytvs.top/hamo/chigua_tk_95f9cbf6.hawk"},
         @{@"title":@"🌸 初忆合集",@"url":@"https://gitee.com/cycod/tvbox/raw/master/api.json"},
         @{@"title":@"🏮 刺桐影视",@"url":@"https://www.cttv.vip/app/json/ctys.json"},
-        @{@"title":@"⚡ WeBox 合集",@"url":@"https://ddgksf2013.top/webox/index.json"},
         @{@"title":@"🎬 4K影视",@"url":@"https://ddgksf2013.top/webox/js/4k%E5%BD%B1%E8%A7%86.webox.js"},
-        @{@"title":@"📺 瓜子影视",@"url":@"https://ddgksf2013.top/webox/js/%E7%93%9C%E5%AD%90.webox.js"},
-        @{@"title":@"🎞️ HStream",@"url":@"https://ddgksf2013.top/webox/js/HStream.webox.js"},
-        @{@"title":@"📖 ONE一个",@"url":@"https://ddgksf2013.top/webox/js/one%E4%B8%80%E4%B8%AA.webox.js"}
+        @{@"title":@"📺 瓜子影视",@"url":@"https://ddgksf2013.top/webox/js/%E7%93%9C%E5%AD%90.webox.js"}
     ]];
     NSArray *recents=[NSUserDefaults.standardUserDefaults arrayForKey:ResourceImportRecentURLsPreferenceKey];
     if([recents isKindOfClass:NSArray.class]){

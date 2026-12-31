@@ -389,27 +389,25 @@ NSCache<NSString *,UIImage *> *CCTVSharedChannelLogoCache(void) {
             service[@"name"]=spec[@"name"];service[@"bundledResourceID"]=identifier;service[@"capabilities"]=capabilities;manifest[@"name"]=spec[@"name"];manifest[@"capabilities"]=capabilities;manifest[@"options"]=options;service[@"manifest"]=manifest;[ServiceStore save:service];changed=YES;
         }
         if(complete&&!alreadySeeded)[preferences setBool:YES forKey:seedKey];
-        NSString *weboxSeedKey=@"cctv.bundledWeBoxResources.v1";
+        // WeBox 内置源收紧为 4k影视 / 瓜子：下线 ONE一个、肉、HStream，并撤掉 WeBox 总目录合集；已装设备就地清理。
+        NSArray *retiredWebox=@[
+            @{@"id":@"builtin-webox-hstream",@"url":@"https://ddgksf2013.top/webox/HStream.webox.js"},
+            @{@"id":@"builtin-webox-rou",@"url":@"https://ddgksf2013.top/webox/%E8%82%89.webox.js"},
+            @{@"id":@"builtin-webox-one",@"url":@"https://ddgksf2013.top/webox/one%E4%B8%80%E4%B8%AA.webox.js"}
+        ];
+        for(NSDictionary *retired in retiredWebox){
+            for(NSDictionary *svc in [ServiceStore services]){
+                if([svc[@"bundledResourceID"] isEqual:retired[@"id"]]||[svc[@"url"] isEqual:retired[@"url"]]){[ServiceStore remove:svc[@"id"]];changed=YES;}
+            }
+        }
+        if([TVBoxCatalogStore catalogForID:@"builtin-webox-index"]){[TVBoxCatalogStore removeCatalog:@"builtin-webox-index"];changed=YES;}
+        NSString *weboxSeedKey=@"cctv.bundledWeBoxResources.v2";
         BOOL weboxAlreadySeeded=[preferences boolForKey:weboxSeedKey];
         if(!weboxAlreadySeeded){
             BOOL weboxComplete=YES;
-            NSString *weboxCatalogID=@"builtin-webox-index";
-            NSString *weboxCatalogURL=@"https://ddgksf2013.top/webox/index.json";
-            if(![TVBoxCatalogStore catalogForID:weboxCatalogID]){
-                NSString *wPath=[NSBundle.mainBundle pathForResource:@"webox-index" ofType:@"json" inDirectory:@"BuiltinMedia"];
-                NSData *wData=wPath?[NSData dataWithContentsOfFile:wPath options:NSDataReadingMappedIfSafe error:NULL]:nil;
-                NSError *wErr=nil;NSDictionary *wParsed=wData?[TVBoxCatalogStore parseData:wData sourceURL:weboxCatalogURL error:&wErr]:nil;
-                if(wParsed){
-                    NSMutableDictionary *wCat=[wParsed mutableCopy];wCat[@"id"]=weboxCatalogID;wCat[@"name"]=@"WeBox 影视源合集";wCat[@"catalogKind"]=@"tvbox";wCat[@"bundledResourceID"]=weboxCatalogID;wCat[@"url"]=weboxCatalogURL;
-                    [TVBoxCatalogStore saveCatalog:wCat];changed=YES;
-                }else weboxComplete=NO;
-            }
             NSArray *weboxSpecs=@[
                 @{@"file":@"webox-4kvm",@"id":@"builtin-webox-4kvm",@"name":@"4k影视",@"url":@"https://ddgksf2013.top/webox/4k%E5%BD%B1%E8%A7%86.webox.js",@"siteKey":@"webox-4kvm"},
-                @{@"file":@"webox-hstream",@"id":@"builtin-webox-hstream",@"name":@"HStream",@"url":@"https://ddgksf2013.top/webox/HStream.webox.js",@"siteKey":@"webox-hstream"},
-                @{@"file":@"webox-guazi",@"id":@"builtin-webox-guazi",@"name":@"瓜子",@"url":@"https://ddgksf2013.top/webox/%E7%93%9C%E5%AD%90.webox.js",@"siteKey":@"webox-guazi"},
-                @{@"file":@"webox-rou",@"id":@"builtin-webox-rou",@"name":@"肉視頻",@"url":@"https://ddgksf2013.top/webox/%E8%82%89.webox.js",@"siteKey":@"webox-rou"},
-                @{@"file":@"webox-one",@"id":@"builtin-webox-one",@"name":@"ONE · 一个",@"url":@"https://ddgksf2013.top/webox/one%E4%B8%80%E4%B8%AA.webox.js",@"siteKey":@"webox-one"}
+                @{@"file":@"webox-guazi",@"id":@"builtin-webox-guazi",@"name":@"瓜子",@"url":@"https://ddgksf2013.top/webox/%E7%93%9C%E5%AD%90.webox.js",@"siteKey":@"webox-guazi"}
             ];
             NSArray *weboxCaps=@[@"home",@"category",@"search",@"detail",@"play"];
             for(NSDictionary *wSpec in weboxSpecs){

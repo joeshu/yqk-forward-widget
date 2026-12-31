@@ -414,5 +414,30 @@ const assert = require('node:assert/strict');
         """, enc_fixture, plain.hex(), offset)
 
 
+    def test_r11_router_loader_catalogue_and_local_search_fallback(self):
+        self.node('''
+          const assert=require('node:assert/strict');
+          const loader=obj=>'<script>_ROUTER_DATA = '+JSON.stringify(obj)+'</script>';
+          api.setHtml(async path=>{
+            if(path==='/')return loader({loaderData:{page:{isSuccess:true,mBannerList:[{series_id:'111',series_name:'横幅剧',series_cover:'https://img.invalid/a.jpg'}],homeSections:[{tab_name:'热播',video_list:[{series_id:'222',series_title:'热播剧',episode_cnt:12,series_cover:'https://img.invalid/b.jpg'}]}]}}});
+            if(String(path).startsWith('/category/'))return loader({loaderData:{'category_$':{isSuccess:true,recommendList:[{series_id:'333',series_name:'分类剧',series_cover:'https://img.invalid/c.jpg'}],pagination:{total:48,totalPages:2}}}});
+            throw Error('unexpected path '+path);
+          });
+          const home=await api.site.home();
+          assert.equal(home.list.length,2);
+          assert.equal(home.list[0].vod_name,'横幅剧');
+          assert.equal(home.list[1].vod_remarks,'全12集');
+          const cat=await api.site.category('real-drama','1');
+          assert.equal(cat.list.length,1);
+          assert.equal(cat.list[0].vod_name,'分类剧');
+          assert.equal(cat.pagecount,2);
+          assert.equal(cat.total,48);
+          api.setHttp(async ()=>({status:444,body:Buffer.from('')}));
+          const got=await api.site.search('分类','',1);
+          assert.equal(got.list.length,1);
+          assert.equal(got.list[0].vod_id,'333');
+        ''')
+
+
 if __name__ == '__main__':
     unittest.main()

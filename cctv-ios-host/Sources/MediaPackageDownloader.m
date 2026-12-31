@@ -32,11 +32,8 @@ static NSData *PackageBundledWeBoxScriptForURL(NSURL *sourceURL) {
     NSString *lower=last.lowercaseString;
     NSDictionary<NSString *,NSString *> *map=@{
         @"4k影视.webox.js":@"webox-4kvm",
-        @"hstream.webox.js":@"webox-hstream",
         @"瓜子.webox.js":@"webox-guazi",
         @"guazi.webox.js":@"webox-guazi",
-        @"肉.webox.js":@"webox-rou",
-        @"one一个.webox.js":@"webox-one",
     };
     NSString *resource=map[lower]?:map[last];
     if(!resource.length)return nil;
@@ -44,7 +41,7 @@ static NSData *PackageBundledWeBoxScriptForURL(NSURL *sourceURL) {
     return bundlePath.length?[NSData dataWithContentsOfFile:bundlePath options:NSDataReadingMappedIfSafe error:NULL]:nil;
 }
 static NSData *PackageFallbackScriptForFailedURL(NSURL *sourceURL) {
-    // 仅对内置打包的 5 个 WeBox 资源提供离线包映射；
+    // 仅对内置打包的 2 个 WeBox 资源（4k影视 / 瓜子）提供离线包映射；
     // 严禁对 lytvs.top / cnb.cool / ghfast.top 等外部站点生成伪造的统一 CMS 兜底脚本，确保真实反馈每个站点的实际响应。
     return PackageBundledWeBoxScriptForURL(sourceURL);
 }
@@ -109,7 +106,7 @@ static NSData *PackageAdaptForADMSignedSource(NSData *data,NSURL *sourceURL,NSEr
     NSData *bundledWeBox=PackageBundledWeBoxScriptForURL(sourceURL);
     if(bundledWeBox.length)return bundledWeBox;
     if(PackageLooksLikeWeBoxEncrypted(data)){
-        if(error)*error=[NSError errorWithDomain:@"CCTVHostImport" code:33 userInfo:@{NSLocalizedDescriptionKey:@"该 WeBox 脚本已改为 WBXJS1 加密格式，当前版本无法解密；请改用内置 WeBox 源（瓜子 / 4K影视 / HStream / 肉 / ONE）"}];
+        if(error)*error=[NSError errorWithDomain:@"CCTVHostImport" code:33 userInfo:@{NSLocalizedDescriptionKey:@"该 WeBox 脚本已改为 WBXJS1 加密格式，当前版本无法解密；请改用内置 WeBox 源（瓜子 / 4K影视）"}];
         return nil;
     }
     if(![sourceURL.host.lowercaseString isEqual:@"raw.githubusercontent.com"])return data;

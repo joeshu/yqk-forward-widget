@@ -21,23 +21,27 @@ HOST = ROOT / "Plugins" / "node-plugin-host.cjs"
 
 
 class WeBoxAndYqkAdaptationTests(unittest.TestCase):
-    def test_01_builtin_webox_scripts_and_index_exist_and_parse(self):
+    def test_01_builtin_webox_scripts_exist_and_retired_ones_removed(self):
         builtin_dir = ROOT / "Resources" / "BuiltinMedia"
-        index_path = builtin_dir / "webox-index.json"
-        self.assertTrue(index_path.is_file())
-        index_data = json.loads(index_path.read_text(encoding="utf-8"))
-        sources = index_data.get("sources")
-        self.assertIsInstance(sources, list)
-        self.assertEqual(len(sources), 10)
-        self.assertEqual(
-            {source.get("type") for source in sources},
-            {"json", "js", "vod", "xml"},
-        )
-        for fname in ("webox-4kvm.js", "webox-hstream.js", "webox-guazi.js", "webox-rou.js", "webox-one.js"):
+        self.assertFalse((builtin_dir / "webox-index.json").exists(), "WeBox 总目录合集已下线")
+        for retired in ("webox-hstream.js", "webox-rou.js", "webox-one.js"):
+            self.assertFalse((builtin_dir / retired).exists(), f"{retired} 应已下线")
+        for fname in ("webox-4kvm.js", "webox-guazi.js"):
             p = builtin_dir / fname
             self.assertTrue(p.is_file(), f"Missing {fname}")
             text = p.read_text(encoding="utf-8")
             self.assertIn("WeBox.define(", text)
+        root = (ROOT / "Sources" / "RootViewController.m").read_text(encoding="utf-8")
+        self.assertIn("retiredWebox", root)
+        self.assertIn('removeCatalog:@"builtin-webox-index"', root)
+        for ident in ('@"builtin-webox-hstream"', '@"builtin-webox-rou"', '@"builtin-webox-one"'):
+            self.assertIn(ident, root)
+        self.assertNotIn("webox-index.json", root)
+        downloader = (ROOT / "Sources" / "MediaPackageDownloader.m").read_text(encoding="utf-8")
+        workflow = (ROOT / "Sources" / "ResourceImportWorkflowViewController.m").read_text(encoding="utf-8")
+        for gone in ("hstream.webox.js", "肉.webox.js", "one一个.webox.js", "webox-hstream", "webox-rou", "webox-one"):
+            self.assertNotIn(gone, downloader, gone)
+            self.assertNotIn(gone, workflow, gone)
 
     @unittest.skipUnless(shutil.which("node"), "requires Node")
     def test_02_4kvm_pure_js_wasm_fallback_matches_wasm_and_works_in_jitless(self):
@@ -72,7 +76,7 @@ const fn = {fn_code};
         )
 
     @unittest.skipUnless(shutil.which("node"), "requires Node")
-    def test_03_all_five_webox_plugins_load_in_node_host_jitless(self):
+    def test_03_builtin_webox_plugins_load_in_node_host_jitless(self):
         builtin_dir = ROOT / "Resources" / "BuiltinMedia"
         node = shutil.which("node")
         with tempfile.TemporaryDirectory(dir=str(ROOT.parent)) as tmp:
@@ -109,7 +113,7 @@ const fn = {fn_code};
                     finally:
                         conn.close()
 
-                for idx, fname in enumerate(("webox-4kvm.js", "webox-hstream.js", "webox-guazi.js", "webox-rou.js", "webox-one.js")):
+                for idx, fname in enumerate(("webox-4kvm.js", "webox-guazi.js")):
                     with self.subTest(script=fname):
                         pkg_dir = packages / f"pkg_{idx}"
                         pkg_dir.mkdir(exist_ok=True)
