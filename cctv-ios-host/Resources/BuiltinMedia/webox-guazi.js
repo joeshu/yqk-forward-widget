@@ -1,5 +1,6 @@
+// aiwex.json 的「瓜子┃秒播」，沿用原 WeBox 源的收藏和选集标识。
 WeBox.define({
- api:"1.1",id:"dev.webox.native.guazi",name:"瓜子",version:"1.0.3",allowHttp:true,requires:["crypto"],
+ api:"1.5",id:"dev.webox.native.guazi",name:"瓜子",version:"1.0.7",allowHttp:true,requires:["crypto"],
  cache:{list:120,detail:30,filters:3600},
  async filters(ctx,req){return guaziFilters();},
  async list(ctx,req){return guaziClient(ctx).list(req);},
@@ -7,17 +8,25 @@ WeBox.define({
  async detail(ctx,req){return guaziClient(ctx).detail(req);},
  async play(ctx,req){return guaziClient(ctx).play(req);}
 });
-let guaziSession;
-function guaziClient(ctx){
- const key=JSON.stringify(ctx.settings);
- if(!guaziSession||guaziSession.key!==key)guaziSession={key,client:createGuazi(ctx)};
- return guaziSession.client;
+function guaziClient(ctx) {
+  // 登录态由源私有存储共享；请求和取消必须使用这次调用的 ctx。
+  return createGuazi(ctx);
 }
+
+class GuaziError extends Error {
+  constructor(code, message, details, flags) {
+    super(message);
+    this.code = code;
+    this.details = details;
+    Object.assign(this, flags);
+  }
+}
+
 function createGuazi(ctx){
  function parseJson(v){return typeof v==='string'?JSON.parse(v):v;}
  async function guaziPost(url,text,options={}){
   ctx.signal.throwIfAborted();
-  const r=await ctx.http.post(url,{text,headers:options.headers||{},responseType:'text',timeoutMs:options.timeoutMs||18000});
+   const r=await ctx.http.post(url,{text,headers:options.headers||{},responseType:'text',timeoutMs:options.timeoutMs||5000});
   return r;
  }
 const API_UA = 'okhttp/3.12.0';
@@ -27,6 +36,10 @@ const MEDIA_REFERER = 'http://WJiZxLXA2.com/';
 const FALLBACK_HOSTS = [
   'https://api.anctjd.com',
   'https://apinew.uozvr.com',
+  'https://api.h27sq4f.com',
+  'https://api.wbhxjjv.com',
+  'https://sdapi.e2wu4ht.com',
+  'https://sdapi.7wstgq6.com',
   'https://api.w32z7vtd.com',
   'https://api.6a7nnf7.com',
   'https://api.umygrx3.com',
@@ -66,6 +79,7 @@ t5lYKfpe8k83ZA==
 -----END PRIVATE KEY-----`;
 
 const CACHE_KEY = 'guazi_new_auth_v3';
+const AUTH_PROFILE = 'GZ0313/3.0.6.4';
 
 const state = {
   hosts: FALLBACK_HOSTS.slice(),
@@ -74,7 +88,8 @@ const state = {
   deviceKey: '',
   token: '',
   tokenId: '',
-  registered: false
+  refreshedAt: 0,
+  profile: ''
 };
 
 function pad4(num) {
@@ -88,10 +103,31 @@ function apiJsonStringify(obj) {
 function md5Upper(str){return ctx.crypto.md5(str).toUpperCase();}
 
 function base64DecodeToStr(s){try{return ctx.crypto.base64Decode(s);}catch(e){return '';}}
-function aesEncryptHex(s){return ctx.crypto.aesEncrypt(s,AES_KEY,AES_IV,{inputEncoding:'utf8',outputEncoding:'hex'}).toUpperCase();}
+function aesEncryptHex(s, key, iv) {
+  return ctx.crypto.aesEncrypt(s, key, iv, { outputEncoding: 'hex' }).toUpperCase();
+}
 function aesDecryptHex(s,key,iv){return ctx.crypto.aesDecrypt(s,key,iv,{inputEncoding:'hex',outputEncoding:'utf8'});}
 function rsaEncryptText(s){return ctx.crypto.rsaEncrypt(s,RSA_PUBLIC_KEY);}
-function rsaDecryptText(s){return ctx.crypto.rsaDecrypt(s,RSA_PRIVATE_KEY);}
+function rsaDecryptText(ciphertext) {
+  const bytes = typeof atob === 'function' ? atob(ciphertext) : null;
+  if (!bytes || bytes.length <= 128) return ctx.crypto.rsaDecrypt(ciphertext, RSA_PRIVATE_KEY);
+  const parts = [];
+  // 瓜子的 RSA 响应可能由多个 1024-bit 密文块组成。
+  for (let offset = 0; offset < bytes.length; offset += 128) {
+    parts.push(ctx.crypto.rsaDecrypt(btoa(bytes.slice(offset, offset + 128)), RSA_PRIVATE_KEY));
+  }
+  return parts.join('');
+}
+
+function requestCipher() {
+  // 老版本兼容桥只暴露 ctx.crypto。现版宿主为每个请求单独生成 AES 参数。
+  if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') {
+    return { key: AES_KEY, iv: AES_IV };
+  }
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  return { key: hex.slice(0, 16), iv: hex.slice(16) };
+}
 function currentHost() {
   return state.hosts[state.hostIndex];
 }
@@ -103,15 +139,15 @@ function rotateHost() {
 function buildHeaders() {
   return {
     'User-Agent': API_UA,
-    'code': 'GZ0055',
+    'code': 'GZ0313',
     'deviceId': state.deviceId,
     'lang': 'zh_cn',
     'Cache-Control': 'no-cache',
     'Content-Type': 'application/x-www-form-urlencoded',
-    'Version': '2608011',
-    'PackageName': 'com.xf4a1daee2.g3520dce0d.f8a8ed889d20260813',
-    'Ver': '3.0.5.2',
-    'api-ver': '3.0.5.2',
+    'Version': '2610029',
+    'PackageName': 'com.ffa50da8a6.uf5ae0671c.p1bea7eaa820261203',
+    'Ver': '3.0.6.4',
+    'api-ver': '3.0.6.4',
     'Referer': currentHost()
   };
 }
@@ -132,15 +168,34 @@ function initDevice() {
   state.deviceKey = deviceKey;
 }
 
-async function loadAuth(){
- const saved=await ctx.store.get(CACHE_KEY);
- if(saved && typeof saved==='object'){
-  for(const key of ['deviceId','deviceKey','token','tokenId'])if(typeof saved[key]==='string')state[key]=saved[key];
-  state.registered=!!saved.registered;
- }
- if(!state.deviceId||!state.deviceKey)initDevice();
+async function loadAuth() {
+  const saved = await ctx.store.get(CACHE_KEY);
+  if (saved && typeof saved === 'object') {
+    for (const key of ['deviceId', 'deviceKey', 'token', 'tokenId']) {
+      if (typeof saved[key] === 'string') state[key] = saved[key];
+    }
+    state.refreshedAt = Number(saved.refreshedAt) || 0;
+    state.profile = typeof saved.profile === 'string' ? saved.profile : '';
+  }
+  if (!state.deviceId || !state.deviceKey) {
+    initDevice();
+    state.token = '';
+    state.tokenId = '';
+    state.refreshedAt = 0;
+    await saveAuth();
+  }
 }
-async function saveAuth(){await ctx.store.set(CACHE_KEY,{deviceId:state.deviceId,deviceKey:state.deviceKey,token:state.token,tokenId:state.tokenId,registered:state.registered});}
+
+async function saveAuth() {
+  await ctx.store.set(CACHE_KEY, {
+    deviceId: state.deviceId,
+    deviceKey: state.deviceKey,
+    token: state.token,
+    tokenId: state.tokenId,
+    refreshedAt: state.refreshedAt,
+    profile: state.profile
+  });
+}
 async function fetchLatestHosts() {
   for (const controlUrl of CONTROL_URLS) {
     ctx.signal.throwIfAborted();
@@ -156,25 +211,23 @@ async function fetchLatestHosts() {
         }
       );
 
+      if (resp.status !== 200) continue;
       const body = typeof resp.data === 'string' ? parseJson(resp.data) : resp.data;
       if (!body || Number(body.code) !== 200 || !body.data) continue;
 
-      let decodedStr = base64DecodeToStr(String(body.data));
-      if (!decodedStr) {
+      // An AES ciphertext also decodes as Base64, but its bytes are not JSON.
+      // Try AES after JSON parsing fails, rather than only after an empty decode.
+      let parsedData = null;
+      for (const decode of [
+        () => base64DecodeToStr(String(body.data)),
+        () => ctx.crypto.aesDecrypt(String(body.data),AES_KEY,AES_IV,{inputEncoding:'base64',outputEncoding:'utf8'})
+      ]) {
         try {
-          const decrypted=ctx.crypto.aesDecrypt(String(body.data),AES_KEY,AES_IV,{inputEncoding:'base64',outputEncoding:'utf8'});
-          if (decrypted) decodedStr = decrypted;
+          const value = JSON.parse(decode());
+          if (value && typeof value === 'object') { parsedData = value; break; }
         } catch (e) {ctx.signal.throwIfAborted();}
       }
-
-      if (!decodedStr) continue;
-
-      let parsedData;
-      try {
-        parsedData = JSON.parse(decodedStr);
-      } catch (e) {
-        continue;
-      }
+      if (!parsedData) continue;
 
       let rawHosts = null;
       if (Array.isArray(parsedData) && parsedData.length) {
@@ -190,11 +243,11 @@ async function fetchLatestHosts() {
 
       if (rawHosts) {
         const validHosts = rawHosts
-          .map((item) => String(item).trim())
-          .filter((item) => /^https?:\/\//.test(item));
+          .map(item => typeof item === 'string' ? item.trim().replace(/\/+$/, '') : '')
+          .filter(item => /^https:\/\/[\w.-]+(?::\d+)?$/i.test(item));
 
         if (validHosts.length) {
-          state.hosts = validHosts;
+          state.hosts = [...new Set([...validHosts, ...FALLBACK_HOSTS])];
           state.hostIndex = 0;
           return;
         }
@@ -214,11 +267,17 @@ async function preferKnownHost(){
 }
 async function ensureHosts() {
   if (hostsReady) return;
-  const saved=await ctx.store.get('guazi_hosts_v1');
-  if(saved&&saved.until>Date.now()&&Array.isArray(saved.hosts)&&saved.hosts.length&&saved.hosts.every(h=>typeof h==='string'&&/^https?:\/\//.test(h))){state.hosts=saved.hosts;await preferKnownHost();hostsReady=true;return;}
+  const saved=await ctx.store.get('guazi_hosts_v2');
+  if (saved && saved.until > Date.now() && Array.isArray(saved.hosts) && saved.hosts.length &&
+      saved.hosts.every(host => typeof host === 'string' && /^https:\/\/[\w.-]+(?::\d+)?$/i.test(host))) {
+    state.hosts = saved.hosts;
+    await preferKnownHost();
+    hostsReady = true;
+    return;
+  }
   try {
     await fetchLatestHosts();
-    await ctx.store.set('guazi_hosts_v1',{hosts:state.hosts,until:Date.now()+6*3600000});
+    await ctx.store.set('guazi_hosts_v2',{hosts:state.hosts,until:Date.now()+6*3600000});
   } catch (e) {ctx.signal.throwIfAborted();}
   await preferKnownHost();
   hostsReady = true;
@@ -226,12 +285,14 @@ async function ensureHosts() {
 
 async function applyAuth(authData) {
   const token = String((authData && authData.token) || '');
-  if (!token) throw new Error('auth response has no token');
+  if (!token) ctx.fail('INVALID_RESPONSE', '瓜子认证响应未返回会话', { stage: 'auth' });
   state.token = token;
 
   const tokenId = String(authData.app_user_id || authData.token_id || '');
   if (tokenId) state.tokenId = tokenId;
 
+  state.refreshedAt = Date.now();
+  state.profile = AUTH_PROFILE;
   await saveAuth();
 }
 
@@ -241,14 +302,11 @@ async function signUp() {
     {
       new_key: state.deviceKey,
       old_key: DEVICE_OLD_KEY,
-      phone_type: 1,
-      code: ''
+      recommend_id: ''
     },
     { isAuth: true }
   );
   await applyAuth(data);
-  state.registered = true;
-  await saveAuth();
 }
 
 async function signIn() {
@@ -258,11 +316,9 @@ async function signIn() {
       new_key: state.deviceKey,
       old_key: DEVICE_OLD_KEY
     },
-    { isAuth: true }
+    { isAuth: true, anonymous: true }
   );
   await applyAuth(data);
-  state.registered = true;
-  await saveAuth();
 }
 
 async function refreshToken() {
@@ -274,31 +330,29 @@ async function refreshToken() {
   await applyAuth(data);
 }
 
-let tokenReady = false;
 async function ensureToken(force) {
-  if (!force && tokenReady && state.token) return;
-
-  await loadAuth();
-  if(!force&&state.token){tokenReady=true;return;}
+  if (!state.deviceId) await loadAuth();
+  const age = Date.now() - state.refreshedAt;
+  if (!force && state.token && state.profile === AUTH_PROFILE && age >= 0 && age < 30 * 60 * 1000) return;
 
   if (!state.token) {
     try {
       await signUp();
     } catch (e) {
       ctx.signal.throwIfAborted();
+      if (!e?.canSignIn) throw e;
       await signIn();
     }
-    tokenReady=true;return;
+    return;
   }
 
   try {
     await refreshToken();
   } catch (e) {
-    if (!state.registered) throw e;
+    ctx.signal.throwIfAborted();
+    if (!e?.authRejected) throw e;
     await signIn();
   }
-
-  tokenReady = true;
 }
 
 function dictToURI(dict) {
@@ -310,120 +364,102 @@ function dictToURI(dict) {
 }
 
 async function rawApiRequest(path, params = {}, options = {}) {
-  const isAuth = !!options.isAuth;
-  if (!isAuth) {
-    await ensureToken(false);
-  }
+  ctx.signal.throwIfAborted();
+  const stage = options.isAuth ? 'auth' : path.split('/').pop();
+  if (!options.isAuth) await ensureToken(false);
   await ensureHosts();
 
   const payload = Object.assign({}, params);
   if (payload.token !== undefined) payload.token = state.token;
   if (payload.token_id !== undefined) payload.token_id = state.tokenId;
+  const { key, iv } = requestCipher();
+  const form = {
+    token_id: '', token: options.anonymous ? '' : state.token, phone_type: '1',
+    request_key: aesEncryptHex(apiJsonStringify(payload), key, iv), app_id: '1',
+    time: String(Math.floor(Date.now() / 1000)), keys: rsaEncryptText(JSON.stringify({ iv, key }))
+  };
+  const signatureInput = Object.entries(form).map(([name, value]) => name + '=' + value).join(',');
+  form.signature = md5Upper(signatureInput + '*&zvdvdvddbfikkkumtmdwqppp?|4Y!s!2br');
+  form.phone_model = 'xiaomi-25031|Android13|1080x2400';
+  form.ad_version = '1';
+  const body = dictToURI(form);
 
-  const requestKey = aesEncryptHex(apiJsonStringify(payload));
-  if (!requestKey) throw new Error('request encrypt failed');
-
-  const encryptedKeys = rsaEncryptText(
-    JSON.stringify({
-      iv: AES_IV,
-      key: AES_KEY
-    })
-  );
-
-  const timestamp = Math.floor(Date.now() / 1000).toString();
-  const signRaw =
-    'token_id=' + state.tokenId +
-    ',token=' + state.token +
-    ',phone_type=1,request_key=' + requestKey +
-    ',app_id=1,time=' + timestamp +
-    ',keys=' + encryptedKeys +
-    '*&zvdvdvddbfikkkumtmdwqppp?|4Y!s!2br';
-  const signature = md5Upper(signRaw);
-
-  const formBody = dictToURI({
-    token: state.token,
-    token_id: state.tokenId,
-    phone_type: '1',
-    time: timestamp,
-    phone_model: 'xiaomi-25031',
-    keys: encryptedKeys,
-    request_key: requestKey,
-    signature: signature,
-    app_id: '1',
-    ad_version: '1'
-  });
-
-  let attempt = 0;
-  for (;;) {
-    let respData = '';
-    let statusCode = 0;
-    let reqError = null;
-
-    ctx.signal.throwIfAborted();
+  let failure;
+  for (let attempt = 0; attempt < Math.min(3, state.hosts.length); attempt++) {
+    let response;
     try {
-      const resp = await guaziPost(currentHost() + path, formBody, {
-        headers: buildHeaders()
-      });
-      statusCode = resp.status;
-      respData = resp.data;
-      JSON.parse(respData);
-    } catch (e) {
-      reqError = e;
-    }
-
-    if (reqError || statusCode >= 400) {
+      response = await guaziPost(currentHost() + path, body, { headers: buildHeaders() });
+    } catch (_) {
+      ctx.signal.throwIfAborted();
+      failure = new GuaziError('NETWORK', '瓜子接口连接失败', { stage, recoverable: true });
       rotateHost();
-      attempt++;
-      if (attempt < state.hosts.length) continue;
-      throw new Error(
-        'all hosts failed for ' +
-          path +
-          (reqError ? ': ' + (reqError.message || reqError) : ' (HTTP ' + statusCode + ')')
+      continue;
+    }
+    const status = response.status;
+    if (status === 429) throw new GuaziError('RATE_LIMITED', '瓜子接口请求过于频繁', { stage, httpStatus: status });
+    if (status === 401 && !options.isAuth && !options.authRetried) {
+      await ensureToken(true);
+      return rawApiRequest(path, params, { ...options, authRetried: true });
+    }
+    if (status === 401 || status === 403) {
+      throw new GuaziError('AUTH_REQUIRED', '瓜子接口拒绝了当前会话', { stage, httpStatus: status }, { authRejected: status === 401 });
+    }
+    if (status < 200 || status >= 300) {
+      failure = new GuaziError('NETWORK', '瓜子接口请求失败', { stage, httpStatus: status, recoverable: true });
+      rotateHost();
+      continue;
+    }
+
+    let envelope;
+    try {
+      envelope = parseJson(response.data);
+    } catch (_) {
+      failure = new GuaziError('INVALID_RESPONSE', '瓜子接口未返回有效 JSON', { stage });
+      rotateHost();
+      continue;
+    }
+    if (!envelope || typeof envelope !== 'object') {
+      throw new GuaziError('INVALID_RESPONSE', '瓜子接口返回格式异常', { stage });
+    }
+    if (envelope.code != null && Number(envelope.code) !== 200) {
+      const message = String(envelope.msg || envelope.message || '');
+      const code = Number(envelope.code);
+      const authRejected = code === 401 || /token|会话失效|登录过期|未登录|未认证/i.test(message);
+      if (authRejected && !options.isAuth && !options.authRetried) {
+        await ensureToken(true);
+        return rawApiRequest(path, params, { ...options, authRetried: true });
+      }
+      if (code === 429 || /频繁|限流/.test(message)) {
+        throw new GuaziError('RATE_LIMITED', '瓜子接口请求过于频繁', { stage });
+      }
+      const unavailableCloud = path === '/App/Resource/Vurl/show' && /(?:当前|该)?线路(?:暂时|暂)?未(?:开放|开通|启用)/.test(message);
+      const notFound = code === 404 || /未找到|不存在|暂无/.test(message) || unavailableCloud;
+      throw new GuaziError(
+        authRejected || code === 403 ? 'AUTH_REQUIRED' : notFound ? 'NOT_FOUND' : 'INVALID_RESPONSE',
+        '瓜子接口未返回可用数据', { stage },
+        { authRejected, canSignIn: /用户已(?:经)?存在|设备号登入|设备已注册/.test(message) }
       );
     }
 
-    const parsedResp = typeof respData === 'string' ? parseJson(respData) : respData;
-    if (parsedResp.code != null && Number(parsedResp.code) !== 200) {
-      if (!isAuth && !options.authRetried) {
-        options.authRetried = true;
-        tokenReady = false;
-        try {
-          await ensureToken(true);
-        } catch (e) {ctx.signal.throwIfAborted();}
-        return rawApiRequest(path, params, options);
-      }
-      throw new Error(
-        'code ' +
-          parsedResp.code +
-          ': ' +
-          (parsedResp.msg || parsedResp.message || '') +
-          ' @ ' +
-          path
-      );
+    const data = envelope.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new GuaziError('INVALID_RESPONSE', '瓜子接口响应缺少数据', { stage });
     }
-
-    const dataObj = parsedResp.data || {};
-    if (!dataObj.response_key) {
-      if (dataObj.list || dataObj.vodInfo) return await rememberHost(dataObj);
-      throw new Error('response missing response_key @ ' + path);
+    if (!data.response_key) return rememberHost(data);
+    let decoded;
+    try {
+      const responseCipher = data.keys ? parseJson(rsaDecryptText(data.keys)) : { key, iv };
+      decoded = parseJson(aesDecryptHex(data.response_key, responseCipher.key, responseCipher.iv));
+    } catch (_) {
+      ctx.signal.throwIfAborted();
+      throw new GuaziError('INVALID_RESPONSE', '瓜子接口响应解码失败', { stage });
     }
-
-    let aesKey = AES_KEY;
-    let aesIv = AES_IV;
-    if (dataObj.keys) {
-      const decryptedKeyJson = rsaDecryptText(dataObj.keys);
-      if (decryptedKeyJson) {
-        try {
-          const keyObj = parseJson(decryptedKeyJson);
-          if (keyObj.key) aesKey = keyObj.key;
-          if (keyObj.iv) aesIv = keyObj.iv;
-        } catch (e) {ctx.signal.throwIfAborted();}
-      }
+    if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) {
+      throw new GuaziError('INVALID_RESPONSE', '瓜子接口解码后格式异常', { stage });
     }
-
-    const decryptedPayload = aesDecryptHex(dataObj.response_key, aesKey, aesIv);
-    return await rememberHost(JSON.parse(decryptedPayload));
+    return rememberHost(decoded);
   }
+  throw failure || new GuaziError('NETWORK', '瓜子接口无法连接', { stage });
 }
 
 
@@ -432,14 +468,36 @@ async function rawApiRequest(path, params = {}, options = {}) {
   if(typeof cursor!=="string"||!/^([1-9]\d*)$/.test(cursor)||!Number.isSafeInteger(Number(cursor)))ctx.fail("INVALID_RESPONSE","分页游标无效");
   return Number(cursor);
  }
- function card(item){
-  if(item.vod_id==null||!item.vod_name)ctx.fail("INVALID_RESPONSE","目录格式无效");
-  return {id:String(item.vod_id),title:String(item.vod_name),poster:item.vod_pic||"",subtitle:item.new_continue||"",kind:"unknown"};
+ function httpUrl(value) {
+  if (typeof value !== 'string') return '';
+  const url = value.trim();
+  return /^https?:\/\/[^\s/@]+(?:[/?#][^\s]*)?$/i.test(url) ? url : '';
  }
- function page(res,n,size){
-  if(!Array.isArray(res.list))ctx.fail("INVALID_RESPONSE","列表格式无效");
-  const total=Number(res.total),hasTotal=res.total!=null&&res.total!==''&&Number.isFinite(total)&&total>=0;
-  return {items:res.list.map(card),nextCursor:(hasTotal?n*size<total:res.list.length>=size)?String(n+1):null};
+ function displayText(...values) {
+  for (const value of values) {
+    const text = String(value ?? '').trim();
+    if (text && text !== '0') return text;
+  }
+  return '';
+ }
+ function card(item) {
+  const id = String(item?.vod_id ?? '').trim();
+  const title = String(item?.vod_name ?? '').trim();
+  if (!id || !title) ctx.fail('INVALID_RESPONSE', '瓜子目录条目缺少片名或编号');
+  const poster = httpUrl(item.vod_pic);
+  const subtitle = displayText(item.new_continue, item.vod_continu);
+  return {
+    id, title: title.slice(0, 240), kind: 'unknown',
+    ...(poster ? { poster } : {}),
+    ...(subtitle ? { subtitle: subtitle.slice(0, 1024) } : {})
+  };
+ }
+ function page(res, n, size) {
+  if (!Array.isArray(res.list)) ctx.fail('INVALID_RESPONSE', '瓜子列表格式无效');
+  const total = Number(res.total);
+  const hasTotal = res.total != null && res.total !== '' && Number.isFinite(total) && total >= 0;
+  const more = res.list.length > 0 && (hasTotal ? n * size < total : res.list.length >= size);
+  return { items: res.list.map(card), nextCursor: more ? String(n + 1) : null };
  }
  async function list(req){
   const f=req.filters||{},category=f.category||'hot',n=number(req.cursor);
@@ -451,40 +509,162 @@ async function rawApiRequest(path, params = {}, options = {}) {
  }
  async function search(req){
   const query=String(req.query||'').trim();if(!query)return {items:[],nextCursor:null};
-  const n=number(req.cursor),res=await rawApiRequest('/App/Index/findMoreVod',{keywords:query,order_val:'1',page:String(n)});
-  // Upstream search does not declare page size. An extra empty-page request is preferable to losing results.
+  let n,previous='';
+  const cursor=typeof req.cursor==='string'&&/^g1:([1-9]\d*):([0-9A-F]{32}):([0-9A-F]{32})$/.exec(req.cursor);
+  if(cursor){
+   n=number(cursor[1]);
+   if(cursor[2]!==md5Upper(query))ctx.fail('INVALID_RESPONSE','搜索分页与关键词不匹配');
+   previous=cursor[3];
+  }else n=number(req.cursor);
+  const res=await rawApiRequest('/App/Index/findMoreVod',{keywords:query,order_val:'1',page:String(n)});
   if(!Array.isArray(res.list))ctx.fail("INVALID_RESPONSE","搜索格式无效");
-  return {items:res.list.map(card),nextCursor:res.list.length?String(n+1):null};
+  const items=res.list.map(card),fingerprint=md5Upper(JSON.stringify(items.map(item=>item.id).sort()));
+  // Some current backends ignore page and return the same 99 hits forever.
+  // Carry the preceding ID-set digest across runtimes and stop exact repeats.
+  if(previous&&previous===fingerprint)return {items:[],nextCursor:null};
+  return {items,nextCursor:items.length?'g1:'+String(n+1)+':'+md5Upper(query)+':'+fingerprint:null};
  }
- async function tracks(id){
-  if(typeof id!=='string'||!/^\d+$/.test(id))ctx.fail('NOT_FOUND','影片标识无效');
-  const result=await rawApiRequest('/App/Resource/Vurl/show',{vurl_cloud_id:'2',vod_d_id:id});
-  if(!Array.isArray(result.list))ctx.fail('INVALID_RESPONSE','选集格式无效');return result;
- }
- function episodeRows(items){
-  const seen=new Set();return items.map(x=>{const id=String(x.title||'').trim();if(!id||seen.has(id))ctx.fail('INVALID_RESPONSE','源站选集标识缺失或重复');seen.add(id);return {id,name:id};});
- }
- async function detail(req){
-  const result=await tracks(req.id),info=result.vodInfo||{};
-  return {id:req.id,...(typeof info.vod_name==='string'&&info.vod_name.trim()?{title:info.vod_name.trim()}:{}),kind:'unknown',poster:info.vod_pic||'',summary:info.vod_content||'',
-   groups:[{id:'main',name:'默认线路',episodes:episodeRows(result.list)}]};
- }
- async function play(req){
-  if(req.groupId!=='main'||typeof req.episodeId!=='string'||!req.episodeId)ctx.fail('NOT_FOUND','选集无效');
-  const result=await tracks(req.contentId),episode=result.list.find(x=>String(x.title)===req.episodeId);
-  episodeRows(result.list);
-  if(!episode||!episode.play)ctx.fail('NOT_FOUND','选集已变化');
-  const qualities=['8k','4k','2160','1440','1080','720','480'],play=episode.play;
-  const quality=qualities.find(k=>play[k])||Object.keys(play)[0];
-  if(!quality)return {sources:[]};
-  const params=Object.create(null),raw=String(play[quality].param||'');
-  for(const pair of raw.split('&')){const i=pair.indexOf('=');if(i>0){const k=pair.slice(0,i);if(!['__proto__','prototype','constructor'].includes(k))params[k]=pair.slice(i+1);}}
-  params.resolution=quality;
-  const data=await rawApiRequest('/App/Resource/VurlDetail/showOne',params);
-  if(!data.url)ctx.fail('INVALID_RESPONSE','播放地址缺失');
-  return {sources:[{id:'main',name:'默认线路',url:String(data.url).trim(),headers:{'User-Agent':MEDIA_UA,'Referer':MEDIA_REFERER}}]};
- }
- return {list,search,detail,play};
+  async function tracks(id) {
+    if (typeof id !== 'string' || !/^\d+$/.test(id)) ctx.fail('NOT_FOUND', '影片标识无效');
+    let fallback = { list: [] };
+    for (const cloud of ['2', '1', '3']) {
+      try {
+        const result = await rawApiRequest('/App/Resource/Vurl/show', { vurl_cloud_id: cloud, vod_d_id: id });
+        if (!Array.isArray(result.list)) ctx.fail('INVALID_RESPONSE', '瓜子选集格式无效');
+        if (result.list.length) return result;
+        if (result.vodInfo) fallback = result;
+      } catch (error) {
+        ctx.signal.throwIfAborted();
+        if (!(error instanceof GuaziError) || error.code !== 'NOT_FOUND') throw error;
+      }
+    }
+    return fallback;
+  }
+
+  function episodeRows(items) {
+    const seen = new Set();
+    return items.map(item => {
+      const id = String(item?.title || '').trim();
+      if (!id || id.length > 1024 || seen.has(id)) ctx.fail('INVALID_RESPONSE', '源站选集标识缺失或重复');
+      seen.add(id);
+      return { id, name: id.slice(0, 240) };
+    });
+  }
+
+  async function detail(req) {
+    const result = await tracks(req.id);
+    let info = result.vodInfo || {};
+    if (!String(info.vod_name || '').trim()) {
+      try {
+        const data = await rawApiRequest('/App/IndexPlay/playInfo', {
+          token_id: '', vod_id: req.id, mobile_time: Math.floor(Date.now() / 1000), token: ''
+        });
+        info = data.vodInfo || info;
+      } catch (error) {
+        ctx.signal.throwIfAborted();
+        if (!(error instanceof GuaziError) || !['NOT_FOUND', 'INVALID_RESPONSE'].includes(error.code)) throw error;
+        // Supplemental metadata must not hide the valid directory already loaded.
+        if (!result.list.length) throw error;
+      }
+    }
+    const title = String(info.vod_name || '').trim();
+    const poster = httpUrl(info.vod_pic);
+    const summary = String(info.vod_use_content || info.vod_content || '').trim();
+    const subtitle = displayText(info.new_continue, info.vod_year);
+    const episodes = episodeRows(result.list);
+    return {
+      id: req.id, kind: episodes.length > 1 ? 'series' : 'unknown',
+      ...(title ? { title: title.slice(0, 240) } : {}),
+      ...(poster ? { poster } : {}),
+      ...(subtitle ? { subtitle: subtitle.slice(0, 1024) } : {}),
+      ...(summary ? { summary: summary.slice(0, 65536) } : {}),
+      groups: episodes.length ? [{ id: 'main', name: '瓜子专线', episodes }] : []
+    };
+  }
+
+  function playbackParams(raw, quality) {
+    const params = Object.create(null);
+    // 源站参数可能已经编码。按原字节签名，不用 URLSearchParams 二次解码。
+    for (const part of raw.split('&')) {
+      const separator = part.indexOf('=');
+      if (separator <= 0) continue;
+      const name = part.slice(0, separator);
+      if (!['__proto__', 'prototype', 'constructor'].includes(name)) {
+        params[name] = part.slice(separator + 1);
+      }
+    }
+    delete params._client_ts;
+    if (params.vod_d_id && params.vurl_id) {
+      params.vod_id = params.vod_d_id;
+      delete params.vod_d_id;
+      params.type = 'play';
+    }
+    params.resolution = quality;
+    return params;
+  }
+
+  async function play(req) {
+    if (req.groupId !== 'main' || typeof req.episodeId !== 'string' || !req.episodeId) {
+      ctx.fail('NOT_FOUND', '选集无效');
+    }
+    if (req.refresh) await ensureToken(true);
+    const result = await tracks(req.contentId);
+    const rows = episodeRows(result.list);
+    const index = rows.findIndex(item => item.id === req.episodeId);
+    if (index < 0) ctx.fail('NOT_FOUND', '选集已变化，请重新打开详情');
+    const choices = result.list[index].play;
+    if (!choices || typeof choices !== 'object') return { sources: [] };
+
+    const order = ['8k', '4k', '3840', '2160', '1440', '1080', '720', '480', '360', '240'];
+    const qualities = [...new Set([...order, ...Object.keys(choices)])]
+      .filter(quality => typeof choices[quality]?.param === 'string' && choices[quality].param.trim());
+    if (!qualities.length) return { sources: [] };
+    let referer = MEDIA_REFERER;
+    if (playbackParams(choices[qualities[0]].param, qualities[0]).type === 'play') {
+      try {
+        const profile = await rawApiRequest('/App/UserInfo/getUserInfo');
+        referer = httpUrl(profile.playRef) || MEDIA_REFERER;
+      } catch (error) {
+        ctx.signal.throwIfAborted();
+        if (!(error instanceof GuaziError) || !['NOT_FOUND', 'INVALID_RESPONSE'].includes(error.code)) throw error;
+      }
+    }
+
+    for (const quality of qualities.slice(0, 3)) {
+      const params = playbackParams(choices[quality].param, quality);
+      try {
+        const data = await rawApiRequest('/App/Resource/VurlDetail/showOne', params);
+        const url = httpUrl(data.url || data.play_url || data.m3u8_url);
+        if (!url) continue;
+        const mime = /\.m3u8(?:[?#]|$)/i.test(url) ? 'application/vnd.apple.mpegurl'
+          : /\.mp4(?:[?#]|$)/i.test(url) ? 'video/mp4' : '';
+        return { sources: [{
+          id: 'main', name: '瓜子专线', url,
+          ...(mime ? { mime } : {}),
+          headers: { 'User-Agent': MEDIA_UA, Referer: referer, Origin: ctx.url.origin(referer) }
+        }] };
+      } catch (error) {
+        ctx.signal.throwIfAborted();
+        if (!(error instanceof GuaziError) || error.code !== 'NOT_FOUND') throw error;
+      }
+    }
+    ctx.fail('INVALID_RESPONSE', '瓜子没有返回可用的播放地址', { stage: 'play' });
+  }
+
+  function operation(run) {
+    return async req => {
+      ctx.signal.throwIfAborted();
+      try {
+        return await run(req);
+      } catch (error) {
+        ctx.signal.throwIfAborted();
+        if (error instanceof GuaziError) ctx.fail(error.code, error.message, error.details);
+        throw error;
+      }
+    };
+  }
+
+  return { list: operation(list), search: operation(search), detail: operation(detail), play: operation(play) };
 }
 function makeYearFilter() {
   const values = [{ n: '全部', v: '0' }];
@@ -549,10 +729,6 @@ const TYPE_FILTERS = {
 };
 
 const TAB_IDS = ['hot', '1', '2', '4', '3', '64', '74', '33'];
-const filterList = {};
-TAB_IDS.forEach((tabId) => {
-  filterList[tabId] = [...(TYPE_FILTERS[tabId] ? [TYPE_FILTERS[tabId]] : []), AREA_FILTER, makeYearFilter(), SORT_FILTER];
-});
 
 
 function guaziFilters(){

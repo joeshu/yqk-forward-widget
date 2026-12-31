@@ -365,6 +365,32 @@ const fn = {fn_code};
         workflow = (ROOT / "Sources/ResourceImportWorkflowViewController.m").read_text(encoding="utf-8")
         self.assertIn('@"guazi.webox.js":@"webox-guazi"', workflow)
 
+    def test_12_webox_wbxjs1_decryptor_and_guazi_upgrade(self):
+        import base64
+        import importlib.util
+        script = ROOT / "Scripts" / "webox_decrypt.py"
+        self.assertTrue(script.is_file(), "missing Scripts/webox_decrypt.py")
+        spec = importlib.util.spec_from_file_location("webox_decrypt", script)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        key = base64.b64decode(mod.KEY_TABLE[1])
+        from Crypto.Cipher import AES
+        nonce = bytes(range(12))
+        cipher = AES.new(key, AES.MODE_GCM, nonce=nonce)
+        cipher.update(b"WBXJS1." + b"\x01")
+        ct, tag = cipher.encrypt_and_digest(b"WeBox.define({});")
+        token = base64.urlsafe_b64encode(b"\x01" + nonce + ct + tag).decode().rstrip("=")
+        self.assertEqual(mod.decrypt_payload(("WBXJS1." + token).encode()), b"WeBox.define({});")
+        with self.assertRaises(Exception):
+            mod.decrypt_payload(("WBXJS1." + token).encode()[:-2] + "AA")
+        with self.assertRaises(Exception):
+            mod.decrypt_payload(
+                ("WBXJS1." + base64.urlsafe_b64encode(b"\x02" + nonce + ct + tag).decode().rstrip("=")).encode())
+        guazi = (ROOT / "Resources" / "BuiltinMedia" / "webox-guazi.js").read_text(encoding="utf-8")
+        self.assertIn('version:"1.0.7"', guazi)
+        self.assertIn('api:"1.5"', guazi)
+        self.assertNotIn("WBXJS1.", guazi)
+
 
 if __name__ == "__main__":
     unittest.main()
