@@ -338,15 +338,8 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
 - (NSString *)taskSummary {if(!self.candidates.count&&!self.restoredAddress.length&&([self.stage isEqual:@"粘贴地址，或选择本地文件"]||!self.stage.length))return nil;return self.stage?:@"添加资源";}
 
 - (NSArray<NSDictionary *> *)quickPresetDefinitions {
-    NSMutableArray<NSDictionary *> *items=[NSMutableArray arrayWithArray:@[
-        @{@"title":@"🦋 蝴蝶影视",@"url":@"https://sub.lytvs.top/hamo/tk_95f9cbf6.hawk"},
-        @{@"title":@"🎭 短剧专区",@"url":@"https://sub.lytvs.top/hamo/duanju_tk_95f9cbf6.hawk"},
-        @{@"title":@"🍉 吃瓜专区",@"url":@"https://sub.lytvs.top/hamo/chigua_tk_95f9cbf6.hawk"},
-        @{@"title":@"🌸 初忆合集",@"url":@"https://gitee.com/cycod/tvbox/raw/master/api.json"},
-        @{@"title":@"🏮 刺桐影视",@"url":@"https://www.cttv.vip/app/json/ctys.json"},
-        @{@"title":@"🎬 4K影视",@"url":@"https://ddgksf2013.top/webox/js/4k%E5%BD%B1%E8%A7%86.webox.js"},
-        @{@"title":@"📺 瓜子影视",@"url":@"https://ddgksf2013.top/webox/js/%E7%93%9C%E5%AD%90.webox.js"}
-    ]];
+    // 快捷订阅不再内置任何站点（内置入口已全部清空），只展示用户自己用过的历史链接。
+    NSMutableArray<NSDictionary *> *items=[NSMutableArray array];
     NSArray *recents=[NSUserDefaults.standardUserDefaults arrayForKey:ResourceImportRecentURLsPreferenceKey];
     if([recents isKindOfClass:NSArray.class]){
         for(id raw in recents){
@@ -373,6 +366,7 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
         [sub removeFromSuperview];
     }
     NSArray<NSDictionary *> *presets=[self quickPresetDefinitions];
+    self.quickPresetsScroll.hidden=presets.count==0;
     for(NSUInteger idx=0;idx<presets.count;idx++){
         NSDictionary *preset=presets[idx];
         UIButton *pill=[UIButton buttonWithType:UIButtonTypeSystem];
@@ -1052,9 +1046,16 @@ static NSDictionary *ResourceCatalogDiff(NSArray *oldRows,NSArray *newRows,NSArr
 - (void)importLocalFolder {if(!self.busy)[self pickFiles:YES];}
 - (void)showAllImportPresets {
     if(self.busy)return;
+    NSArray<NSDictionary *> *presets=[self quickPresetDefinitions];
+    if(!presets.count){
+        UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"快捷订阅" message:@"还没有可用的快捷订阅：内置入口已清空，导入过的地址会出现在这里。" preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
     __weak typeof(self) weakSelf=self;
     NSMutableArray *actions=[NSMutableArray array];
-    for(NSDictionary *preset in [self quickPresetDefinitions]){
+    for(NSDictionary *preset in presets){
         [actions addObject:[HostGlassSheetAction actionWithTitle:preset[@"title"] subtitle:nil value:nil icon:@"link.badge.plus" tint:HostAccent() destructive:NO selected:NO handler:^{
             ResourceImportWorkflowViewController *owner=weakSelf;
             if(!owner||owner.busy)return;

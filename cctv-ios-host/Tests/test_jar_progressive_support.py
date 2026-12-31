@@ -598,9 +598,9 @@ class AndroidJARProgressiveSupportTests(unittest.TestCase):
         import re
         workflow_code = (SOURCES / 'ResourceImportWorkflowViewController.m').read_text(encoding='utf-8')
         self.assertIn('json|hawk|js|hjs|mjs|cjs|py', workflow_code)
-        self.assertIn('https://sub.lytvs.top/hamo/tk_95f9cbf6.hawk', workflow_code)
-        self.assertIn('https://sub.lytvs.top/hamo/duanju_tk_95f9cbf6.hawk', workflow_code)
-        self.assertIn('https://sub.lytvs.top/hamo/chigua_tk_95f9cbf6.hawk', workflow_code)
+        # 快捷订阅内置入口已清空：示例 .hawk URL 不再内置在源码里，仅保留历史记录动态生成
+        self.assertNotIn('https://sub.lytvs.top/hamo/', workflow_code)
+        self.assertIn('NSMutableArray<NSDictionary *> *items=[NSMutableArray array];', workflow_code)
 
         # Verify the regex splits the exact user-pasted concatenated string into 3 URLs
         raw_input = 'Https://sub.lytvs.top/hamo/tk_95f9cbf6.hawkhttps://sub.lytvs.top/hamo/chigua_tk_95f9cbf6.hawkhttps://sub.lytvs.top/hamo/duanju_tk_95f9cbf6.hawk'
@@ -953,8 +953,11 @@ class AndroidJARProgressiveSupportTests(unittest.TestCase):
         self.assertIn("@\"cttv-ctys\"", dl_m)
 
         wf_m = (SOURCES / "ResourceImportWorkflowViewController.m").read_text(encoding="utf-8")
-        self.assertIn("https://gitee.com/cycod/tvbox/raw/master/api.json", wf_m)
-        self.assertIn("https://www.cttv.vip/app/json/ctys.json", wf_m)
+        # 初忆/刺桐等内置快捷订阅已清空：内置兜底映射保留，但不再内置订阅入口 URL
+        self.assertIn('containsString:@"cycod/tvbox/raw/master/api.json"', wf_m)
+        self.assertIn('containsString:@"cttv.vip/app/json/ctys.json"', wf_m)
+        self.assertNotIn('https://gitee.com/cycod/tvbox/raw/master/api.json"', wf_m)
+        self.assertNotIn('https://www.cttv.vip/app/json/ctys.json', wf_m)
         self.assertIn("[TVBoxCatalogStore parseBundleDirectoryAtURL:root error:&bundleErr]", wf_m)
 
         mon_h = (SOURCES / "MediaAdaptationMonitor.h").read_text(encoding="utf-8")

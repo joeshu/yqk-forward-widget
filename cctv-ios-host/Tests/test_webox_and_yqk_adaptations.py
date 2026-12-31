@@ -185,6 +185,11 @@ const fn = {fn_code};
         self.assertIn("pasteAndRecognizeButton", wf)
         self.assertIn("ResourceImportNormalizedURL", wf)
         self.assertIn("discardUncommittedCandidatesForFreshRecognition", wf)
+        # 快捷订阅只保留用户历史链接：内置入口全部清空，空列表隐藏条栏
+        self.assertIn("NSMutableArray<NSDictionary *> *items=[NSMutableArray array];", wf)
+        self.assertNotIn("tk_95f9cbf6.hawk", wf)
+        self.assertNotIn("ddgksf2013.top/webox/js/", wf)
+        self.assertIn("self.quickPresetsScroll.hidden=presets.count==0;", wf)
 
 
 
