@@ -1541,10 +1541,11 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertEqual(len(lytvs['sites']), 324)
         self.assertEqual(len(lytvs['lives']), 40)
         self.assertEqual(for_adm['name'], 'For-ADM CCTVHost 影视资源合集')
-        # 快照与远端 For-ADM.json 对齐：106 条（91 脚本 + 15 JAR）。已下架：荐片 JS/JAR（上游停服 + CNCERT 恶意软件通报）、
+        # 快照与远端 For-ADM.json 对齐：108 条（93 脚本 + 15 JAR）。已下架：荐片 JS/JAR（上游停服 + CNCERT 恶意软件通报）、
         # 12 条本机实测不可播/待复测 JAR（MiNO/华谊4K/热剧TV/多多4K/布布4K/快映/Pomo4K/客星/豆瓣荐片/金牌/4KMP/华数）、
         # 以及 4 条有条件可播但用户要求剔除的 JAR（骚火/咕噜4K/蝴蝶影视/柠檬）；
-        # 本轮回补并增强 PY 源：酷客影院（8886m/ kukedy6-8 镜像热切换），猫猫影视类型修正为 script 并补搜索翻页
+        # 本轮回补并增强 PY 源：酷客影院（8886m/ kukedy6-8 镜像热切换），猫猫影视类型修正为 script 并补搜索翻页；
+        # 新增 WeBox 解密源：黄果短剧 huangguo.js（订阅名 [剧] Huangguo，WeBox.define → cctvhost.media/1 导入）
         self.assertGreaterEqual(len(for_adm['sites']), 100)
         self.assertEqual(len(for_adm['lives']), 0)
         scripts = [site for site in for_adm['sites'] if site.get('type') == 'script']
@@ -1560,6 +1561,9 @@ class ResourceInteractionContracts(unittest.TestCase):
         self.assertTrue(by_key['joeshu.hawk.kuke']['api'].endswith('python-spiders/kuke.py'))
         self.assertEqual(by_key['joeshu.hawk.maomao']['type'], 'script')
         self.assertTrue(by_key['joeshu.hawk.maomao']['api'].endswith('python-spiders/maomao.py'))
+        self.assertIn('joeshu.huangguo', by_key)
+        self.assertTrue(by_key['joeshu.huangguo']['api'].endswith('CCTVHost/huangguo.js'))
+        self.assertEqual(by_key['joeshu.huangguo']['type'], 'script')
         self.assertEqual(len({site['key'] for site in for_adm['sites']}), len(for_adm['sites']))
         for builtin, example in (
             (resources / 'hongguo-python.py', ROOT / 'Examples/hgtv-python/hgtv_public_1_0_5.py'),

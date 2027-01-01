@@ -642,6 +642,12 @@
       "jar": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/jar/chuyi-1214.jar;md5;0af9a49351b087e671e6726f7e7f9fa4"
     },
     {
+      "key": "joeshu.huangguo",
+      "name": "[剧] Huangguo",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/huangguo.js",
+      "type": "script"
+    },
+    {
       "key": "joeshu.tangxin",
       "name": "[成] 糖心Vlog",
       "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/tangxin.js?v=1",
@@ -667,6 +673,15 @@
       "name": "[影] 酷客影院（PY）",
       "type": "script",
       "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/kuke.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "joeshu.hawk.guazi",
+      "name": "[影] 瓜子影视（PY）",
+      "type": "script",
+      "api": "https://raw.githubusercontent.com/joeshu/For-ADM/data/CCTVHost/python-spiders/guazi.py",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
