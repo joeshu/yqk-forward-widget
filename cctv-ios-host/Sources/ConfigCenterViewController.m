@@ -10,6 +10,10 @@
 #import "MediaAdaptationMonitor.h"
 #import "PyHost.h"
 #import "HostPublicDestination.h"
+#import "ResourcePlayabilityStore.h"
+#import "ResourcePlayabilityProber.h"
+#import "TVBoxCatalogStore.h"
+#import "ServiceStore.h"
 #import <math.h>
 
 static NSString *CCTVResourceDisplayEndpoint(NSString *value) {
@@ -435,6 +439,8 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSString *> *detailSummaryCache;
 @property(nonatomic,strong) NSCache<NSString *,NSNumber *> *rowHeightCache;
 @property(nonatomic) BOOL probingResources;
+@property(nonatomic,strong) ResourcePlayabilityProber *playabilityProber;
+@property(nonatomic,strong) NSMutableSet<NSString *> *probingPlayabilitySources;
 @property(nonatomic,strong) UIButton *importTaskButton;
 @property(nonatomic,strong) UIButton *importTaskToggleButton;
 @property(nonatomic,strong) UILabel *importTaskDetailLabel;
@@ -482,6 +488,10 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
 - (BOOL)textFieldShouldReturn:(UITextField *)textField;
 - (void)refreshHomeContent;
 - (void)probeResources;
+- (void)probeAllPlayability;
+- (void)runPlayabilityProbeQueue:(NSArray<NSDictionary *> *)targets index:(NSUInteger)idx generation:(NSUInteger)gen;
+- (void)probePlayabilityForProfile:(NSDictionary *)profile;
+- (void)handlePlayabilityUpdated:(NSNotification *)notification;
 - (void)retryFailedResources;
 - (NSString *)latencyTextForProfile:(NSDictionary *)profile color:(UIColor * __autoreleasing *)color;
 - (void)updateKindFilters;
@@ -533,7 +543,7 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
     NSArray *actions=@[@{ @"icon":@"plus", @"label":@"添加资源", @"selector":NSStringFromSelector(@selector(add)) }];
     for(NSDictionary *item in actions){UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];button.translatesAutoresizingMaskIntoConstraints=NO;button.accessibilityLabel=item[@"label"];button.accessibilityIdentifier=[@"resource-action." stringByAppendingString:item[@"label"]];UIButtonConfiguration *config=[UIButtonConfiguration plainButtonConfiguration];config.image=[UIImage systemImageNamed:item[@"icon"]];config.baseForegroundColor=HostAccent();config.contentInsets=NSDirectionalEdgeInsetsMake(8,8,8,8);button.configuration=config;HostInstallPressFeedback(button);SEL selector=NSSelectorFromString(item[@"selector"]);[button addTarget:self action:selector forControlEvents:UIControlEventTouchUpInside];[self.topActionsStack addArrangedSubview:button];[button.widthAnchor constraintEqualToConstant:44].active=YES;[button.heightAnchor constraintEqualToConstant:44].active=YES;}
     UIView *topActionsDivider=[UIView new];topActionsDivider.translatesAutoresizingMaskIntoConstraints=NO;topActionsDivider.backgroundColor=HostSeparator();topActionsDivider.userInteractionEnabled=NO;topActionsDivider.accessibilityIdentifier=@"resource-action.divider";[self.topActionsStack addArrangedSubview:topActionsDivider];[topActionsDivider.widthAnchor constraintEqualToConstant:0.5].active=YES;[topActionsDivider.heightAnchor constraintEqualToConstant:20].active=YES;
-    UIButton *moreButton=[UIButton buttonWithType:UIButtonTypeSystem];moreButton.translatesAutoresizingMaskIntoConstraints=NO;moreButton.accessibilityLabel=@"更多资源操作";moreButton.accessibilityIdentifier=@"resource-action.more";UIButtonConfiguration *moreConfig=[UIButtonConfiguration plainButtonConfiguration];moreConfig.image=[UIImage systemImageNamed:@"ellipsis"];moreConfig.baseForegroundColor=HostText();moreConfig.contentInsets=NSDirectionalEdgeInsetsMake(8,8,8,8);moreButton.configuration=moreConfig;HostInstallPressFeedback(moreButton);[moreButton.widthAnchor constraintEqualToConstant:44].active=YES;[moreButton.heightAnchor constraintEqualToConstant:44].active=YES;__weak typeof(self) weakSelf=self;UIAction *servicesAction=[UIAction actionWithTitle:@"脚本与服务" image:[UIImage systemImageNamed:@"slider.horizontal.3"] identifier:nil handler:^(UIAction *action){[weakSelf openServices];}];UIAction *filterAction=[UIAction actionWithTitle:@"筛选与排序" image:[UIImage systemImageNamed:@"line.3.horizontal.decrease"] identifier:nil handler:^(UIAction *action){[weakSelf showResourceFilters];}];UIAction *probeAction=[UIAction actionWithTitle:@"检查全部资源连接" image:[UIImage systemImageNamed:@"network"] identifier:nil handler:^(UIAction *action){[weakSelf probeResources];}];UIAction *monitorAction=[UIAction actionWithTitle:@"站点与播放适配监测" image:[UIImage systemImageNamed:@"waveform.path.ecg"] identifier:nil handler:^(UIAction *action){[weakSelf openAdaptationMonitor];}];moreButton.menu=[UIMenu menuWithChildren:@[filterAction,probeAction,monitorAction,servicesAction]];moreButton.showsMenuAsPrimaryAction=YES;[self.topActionsStack addArrangedSubview:moreButton];
+    UIButton *moreButton=[UIButton buttonWithType:UIButtonTypeSystem];moreButton.translatesAutoresizingMaskIntoConstraints=NO;moreButton.accessibilityLabel=@"更多资源操作";moreButton.accessibilityIdentifier=@"resource-action.more";UIButtonConfiguration *moreConfig=[UIButtonConfiguration plainButtonConfiguration];moreConfig.image=[UIImage systemImageNamed:@"ellipsis"];moreConfig.baseForegroundColor=HostText();moreConfig.contentInsets=NSDirectionalEdgeInsetsMake(8,8,8,8);moreButton.configuration=moreConfig;HostInstallPressFeedback(moreButton);[moreButton.widthAnchor constraintEqualToConstant:44].active=YES;[moreButton.heightAnchor constraintEqualToConstant:44].active=YES;__weak typeof(self) weakSelf=self;UIAction *servicesAction=[UIAction actionWithTitle:@"脚本与服务" image:[UIImage systemImageNamed:@"slider.horizontal.3"] identifier:nil handler:^(UIAction *action){[weakSelf openServices];}];UIAction *filterAction=[UIAction actionWithTitle:@"筛选与排序" image:[UIImage systemImageNamed:@"line.3.horizontal.decrease"] identifier:nil handler:^(UIAction *action){[weakSelf showResourceFilters];}];UIAction *probeAction=[UIAction actionWithTitle:@"检查全部资源连接" image:[UIImage systemImageNamed:@"network"] identifier:nil handler:^(UIAction *action){[weakSelf probeResources];}];UIAction *playabilityAction=[UIAction actionWithTitle:@"探测全部资源可播放性" image:[UIImage systemImageNamed:@"play.circle"] identifier:nil handler:^(UIAction *action){[weakSelf probeAllPlayability];}];UIAction *monitorAction=[UIAction actionWithTitle:@"站点与播放适配监测" image:[UIImage systemImageNamed:@"waveform.path.ecg"] identifier:nil handler:^(UIAction *action){[weakSelf openAdaptationMonitor];}];moreButton.menu=[UIMenu menuWithChildren:@[filterAction,playabilityAction,probeAction,monitorAction,servicesAction]];moreButton.showsMenuAsPrimaryAction=YES;[self.topActionsStack addArrangedSubview:moreButton];
 
     self.resourceTitleLabel=[UILabel new];self.resourceTitleLabel.translatesAutoresizingMaskIntoConstraints=NO;self.resourceTitleLabel.text=@"资源";self.resourceTitleLabel.textColor=HostText();self.resourceTitleLabel.font=HostRoundedFont(34,UIFontWeightBold,UIFontTextStyleLargeTitle);self.resourceTitleLabel.adjustsFontForContentSizeCategory=YES;[self.resourceHeader addSubview:self.resourceTitleLabel];
     self.resourceSearchField=[UITextField new];self.resourceSearchField.translatesAutoresizingMaskIntoConstraints=NO;self.resourceSearchField.accessibilityIdentifier=@"resource-search-field";self.resourceSearchField.accessibilityLabel=@"搜索资源";self.resourceSearchField.placeholder=@"搜索资源";self.resourceSearchField.clearButtonMode=UITextFieldViewModeAlways;self.resourceSearchField.autocorrectionType=UITextAutocorrectionTypeNo;self.resourceSearchField.autocapitalizationType=UITextAutocapitalizationTypeNone;self.resourceSearchField.returnKeyType=UIReturnKeySearch;self.resourceSearchField.delegate=self;self.resourceSearchField.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];self.resourceSearchField.adjustsFontForContentSizeCategory=YES;self.resourceSearchField.textColor=HostText();self.resourceSearchField.tintColor=HostAccent();self.resourceSearchField.backgroundColor=HostRaisedSurface();self.resourceSearchField.layer.cornerRadius=12;self.resourceSearchField.layer.cornerCurve=kCACornerCurveContinuous;self.resourceSearchField.layer.borderWidth=0.65;HostSetLayerBorderColor(self.resourceSearchField,HostBorder());self.resourceSearchField.leftViewMode=UITextFieldViewModeAlways;UIView *searchIconContainer=[[UIView alloc] initWithFrame:CGRectMake(0,0,38,44)];UIImageView *searchIcon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];searchIcon.tintColor=HostMutedText();searchIcon.frame=CGRectMake(12,13,18,18);searchIconContainer.userInteractionEnabled=NO;[searchIconContainer addSubview:searchIcon];self.resourceSearchField.leftView=searchIconContainer;
@@ -748,9 +758,22 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
     [self updateResourceHeaderLayoutReattaching:YES];
     [NSNotificationCenter.defaultCenter removeObserver:self name:PyHostRuntimeStateDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(runtimeStateDidChange) name:PyHostRuntimeStateDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter removeObserver:self name:ResourcePlayabilityDidUpdateNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handlePlayabilityUpdated:) name:ResourcePlayabilityDidUpdateNotification object:nil];
 }
-- (void)viewDidDisappear:(BOOL)animated {[super viewDidDisappear:animated];[NSNotificationCenter.defaultCenter removeObserver:self name:PyHostRuntimeStateDidChangeNotification object:nil];}
-- (void)dealloc {for(ResourceHeaderProbe *probe in _activeChecks.allValues)[probe cancel];[NSNotificationCenter.defaultCenter removeObserver:self];}
+- (void)viewDidDisappear:(BOOL)animated {[super viewDidDisappear:animated];[NSNotificationCenter.defaultCenter removeObserver:self name:PyHostRuntimeStateDidChangeNotification object:nil];[NSNotificationCenter.defaultCenter removeObserver:self name:ResourcePlayabilityDidUpdateNotification object:nil];}
+- (void)dealloc {for(ResourceHeaderProbe *probe in _activeChecks.allValues)[probe cancel];[_playabilityProber cancel];[NSNotificationCenter.defaultCenter removeObserver:self];}
+- (void)handlePlayabilityUpdated:(NSNotification *)notification {
+    (void)notification;
+    if(!self.isViewLoaded)return;
+    [self.detailSummaryCache removeAllObjects];
+    [self updateDashboardCard];
+    if([self.selectedKind isEqual:@"playable"]||[self.selectedKind isEqual:@"unplayable"]){
+        [self applyResourceFilters];
+    }else{
+        [self.tableView reloadData];
+    }
+}
 - (void)runtimeStateDidChange {if(!NSThread.isMainThread){__weak typeof(self) weakSelf=self;dispatch_async(dispatch_get_main_queue(),^{[weakSelf runtimeStateDidChange];});return;}if(!self.isViewLoaded)return;[self reloadProfiles];}
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
@@ -856,6 +879,19 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
     if([kind isEqual:@"script"])return [profile[@"type"] isEqual:@"plugin"];
     if([kind isEqual:@"enabled"])return [profile[@"enabled"] boolValue];
     if([kind isEqual:@"attention"])return pending;
+    if([kind isEqual:@"playable"]||[kind isEqual:@"unplayable"]){
+        if([profile[@"type"] isEqual:@"tvbox"]){
+            NSString *src=[profile[@"source"] isKindOfClass:NSString.class]?profile[@"source"]:@"";
+            NSString *catID=[src hasPrefix:@"tvbox:"]?[src substringFromIndex:6]:@"";
+            NSDictionary *cat=catID.length?[TVBoxCatalogStore catalogForID:catID]:nil;
+            NSDictionary *sum=cat?[[ResourcePlayabilityStore shared] summaryForCatalog:cat]:@{};
+            if([kind isEqual:@"playable"])return [sum[@"playableCount"] unsignedIntegerValue]>0;
+            return [sum[@"unplayableCount"] unsignedIntegerValue]>0;
+        }
+        NSString *pKey=[ResourcePlayabilityStore keyForConfigProfile:profile];
+        ResourcePlayabilityState st=pKey.length?[[ResourcePlayabilityStore shared] stateForKey:pKey]:ResourcePlayabilityStateUnknown;
+        return [kind isEqual:@"playable"]?(st==ResourcePlayabilityStatePlayable):(st==ResourcePlayabilityStateUnplayable);
+    }
     if([kind hasPrefix:@"domain:"]){NSArray *parts=[[kind substringFromIndex:7] componentsSeparatedByString:@"|"];NSString *expectedHost=parts.firstObject?:@"",*expectedKind=parts.count>1?parts[1]:@"";NSString *raw=[profile[@"url"] isKindOfClass:NSString.class]?profile[@"url"]:@"";if(!raw.length)raw=[profile[@"source"] isKindOfClass:NSString.class]?profile[@"source"]:@"";NSString *host=[NSURLComponents componentsWithString:raw].host.lowercaseString?:@"";if(![host isEqual:expectedHost])return NO;if([expectedKind isEqual:@"live"])return [resourceKind isEqual:@"live"]||[resourceKind isEqual:@"both"];if([expectedKind isEqual:@"vod"])return [resourceKind isEqual:@"vod"]||[resourceKind isEqual:@"both"]||[profile[@"type"] isEqual:@"tvbox"];return YES;}
     return YES;
 }
@@ -870,6 +906,8 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
     NSArray *domainEntries=[domains.allValues sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){return [a[@"host"] localizedStandardCompare:b[@"host"]];}];
     if([self.selectedKind isEqual:@"script"])[definitions addObject:@{@"id":@"script",@"name":@"脚本"}];
     if([self.selectedKind isEqual:@"enabled"])[definitions addObject:@{@"id":@"enabled",@"name":@"已启用"}];
+    if([self.selectedKind isEqual:@"playable"])[definitions addObject:@{@"id":@"playable",@"name":@"已验证可播"}];
+    if([self.selectedKind isEqual:@"unplayable"])[definitions addObject:@{@"id":@"unplayable",@"name":@"不可播"}];
     for(NSDictionary *entry in domainEntries)if([entry[@"id"] isEqual:self.selectedKind]){[definitions addObject:@{@"id":entry[@"id"],@"name":entry[@"host"],@"fixedCount":entry[@"count"]}];break;}
     if([self.selectedKind hasPrefix:@"domain:"]&&![self.selectedKind containsString:@"|"])[definitions addObject:@{@"id":self.selectedKind,@"name":[self.selectedKind substringFromIndex:7]}];
     BOOL selectionExists=NO;for(NSDictionary *definition in definitions)if([definition[@"id"] isEqual:self.selectedKind]){selectionExists=YES;break;}if(!selectionExists)self.selectedKind=@"all";
@@ -1500,7 +1538,7 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
             owner.sortMode=identifier;[NSUserDefaults.standardUserDefaults setObject:identifier forKey:@"resourceListSortMode"];[owner applyResourceFilters];
         }]];
     }
-    NSMutableArray *options=[NSMutableArray arrayWithArray:@[@{@"id":@"all",@"name":@"全部来源",@"icon":@"tray.full"},@{@"id":@"enabled",@"name":@"仅已启用资源",@"icon":@"checkmark.circle"},@{@"id":@"script",@"name":@"脚本资源",@"icon":@"terminal"}]];
+    NSMutableArray *options=[NSMutableArray arrayWithArray:@[@{@"id":@"all",@"name":@"全部来源",@"icon":@"tray.full"},@{@"id":@"playable",@"name":@"仅看已验证可播",@"icon":@"play.circle.fill"},@{@"id":@"unplayable",@"name":@"仅看不可播",@"icon":@"xmark.octagon"},@{@"id":@"enabled",@"name":@"仅已启用资源",@"icon":@"checkmark.circle"},@{@"id":@"script",@"name":@"脚本资源",@"icon":@"terminal"}]];
     NSMutableSet *seen=[NSMutableSet set];for(NSDictionary *profile in self.allProfiles){NSString *domain=[self resourceDomainForProfile:profile];if(!domain.length||[seen containsObject:domain])continue;[seen addObject:domain];[options addObject:@{@"id":[@"domain:" stringByAppendingString:domain],@"name":domain,@"icon":@"globe"}];}
     NSMutableArray<HostGlassSheetAction *> *sourceActions=[NSMutableArray array];
     for(NSDictionary *option in options){
@@ -1800,20 +1838,154 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
 - (void)toggleImportTaskExpanded {self.importTaskExpanded=!self.importTaskExpanded;[self reloadProfiles];}
 - (NSString *)latencyTextForProfile:(NSDictionary *)profile color:(UIColor * __autoreleasing *)colorOut {
     NSString *source=[profile[@"source"] isKindOfClass:NSString.class]?profile[@"source"]:@"";NSDictionary *result=self.latencyResults[source];UIColor *color=HostSecondaryText();NSString *text=@"未检测";
-    if([result[@"probing"] boolValue]){text=@"检测中…";color=UIColor.systemOrangeColor;}
-    else if([result[@"notProbeable"] boolValue])text=@"本机";
+    if([result[@"probing"] boolValue] || (source.length && [self.probingPlayabilitySources containsObject:source])){text=@"检测中…";color=UIColor.systemOrangeColor;if(colorOut)*colorOut=color;return text;}
+    if([profile[@"type"] isEqual:@"tvbox"] && [source hasPrefix:@"tvbox:"]){
+        NSString *catID=[source substringFromIndex:6];
+        NSDictionary *cat=catID.length?[TVBoxCatalogStore catalogForID:catID]:nil;
+        NSDictionary *sum=cat?[[ResourcePlayabilityStore shared] summaryForCatalog:cat]:nil;
+        NSUInteger probed=[sum[@"probedCount"] unsignedIntegerValue];
+        NSUInteger total=[sum[@"totalCount"] unsignedIntegerValue];
+        if(probed>0 && total>0){
+            NSUInteger playable=[sum[@"playableCount"] unsignedIntegerValue];
+            NSUInteger unplayable=[sum[@"unplayableCount"] unsignedIntegerValue];
+            text=[NSString stringWithFormat:@"可播 %lu/%lu",(unsigned long)playable,(unsigned long)total];
+            color=playable>0?[UIColor colorWithRed:.19 green:.82 blue:.35 alpha:1]:(unplayable>0?[UIColor colorWithRed:1 green:.27 blue:.23 alpha:1]:UIColor.systemOrangeColor);
+            if(colorOut)*colorOut=color;return text;
+        }
+    }else{
+        NSString *pKey=[ResourcePlayabilityStore keyForConfigProfile:profile];
+        NSDictionary *rec=pKey.length?[[ResourcePlayabilityStore shared] recordForKey:pKey]:nil;
+        if(rec){
+            ResourcePlayabilityState st=[ResourcePlayabilityStore stateFromName:rec[@"state"]];
+            if(st!=ResourcePlayabilityStateUnknown){
+                text=[ResourcePlayabilityStore badgeTextForRecord:rec];
+                if(st==ResourcePlayabilityStatePlayable)color=[UIColor colorWithRed:.19 green:.82 blue:.35 alpha:1];
+                else if(st==ResourcePlayabilityStateUnplayable)color=[UIColor colorWithRed:1 green:.27 blue:.23 alpha:1];
+                else if(st==ResourcePlayabilityStateContentReady)color=[UIColor colorWithRed:1 green:.62 blue:.04 alpha:1];
+                else color=HostSecondaryText();
+                if(colorOut)*colorOut=color;return text;
+            }
+        }
+    }
+    if([result[@"notProbeable"] boolValue])text=@"本机";
     else if(result){if(![result[@"ok"] boolValue]){NSInteger status=[result[@"status"] integerValue];text=(status==401||status==403)?@"需授权":(status==405?@"不支持检测":status==429?@"请求过频":status>=500?@"服务异常":[result[@"error"] integerValue]==NSURLErrorTimedOut?@"超时":[result[@"error"] integerValue]==NSURLErrorNotConnectedToInternet?@"网络离线":@"连接失败");color=status==405?HostSecondaryText():((status==401||status==403)?UIColor.systemOrangeColor:[UIColor colorWithRed:1 green:.27 blue:.23 alpha:1]);}else{double ms=[result[@"milliseconds"] doubleValue];text=ms>=1000?[NSString stringWithFormat:@"%.1fs",ms/1000.0]:[NSString stringWithFormat:@"%.0fms",ms];color=ms<300?[UIColor colorWithRed:.19 green:.82 blue:.35 alpha:1]:(ms<1000?[UIColor colorWithRed:1 green:.62 blue:.04 alpha:1]:[UIColor colorWithRed:1 green:.27 blue:.23 alpha:1]);}}
     if(colorOut)*colorOut=color;return text;
 }
 - (NSURL *)probeURLForProfile:(NSDictionary *)profile {
     NSString *raw=[profile[@"url"] isKindOfClass:NSString.class]?profile[@"url"]:@"";if(![ProfileStore isHTTP:raw])raw=[profile[@"source"] isKindOfClass:NSString.class]?profile[@"source"]:@"";if(![ProfileStore isHTTP:raw])return nil;NSURLComponents *parts=[NSURLComponents componentsWithString:raw];if(!parts||parts.user.length||parts.password.length)return nil;return parts.URL;
 }
+- (void)probePlayabilityForProfile:(NSDictionary *)profile {
+    NSString *source=[profile[@"source"] isKindOfClass:NSString.class]?profile[@"source"]:@"";
+    if(!source.length)return;
+    if(!self.playabilityProber)self.playabilityProber=[ResourcePlayabilityProber new];
+    if(!self.probingPlayabilitySources)self.probingPlayabilitySources=[NSMutableSet set];
+    if([self.probingPlayabilitySources containsObject:source])return;
+    [self.probingPlayabilitySources addObject:source];
+    [self reloadVisibleRowForSource:source];
+    __weak typeof(self) weakSelf=self;
+    void (^finishSource)(NSString *) = ^(NSString *toast){
+        ConfigCenterViewController *owner=weakSelf;if(!owner)return;
+        [owner.probingPlayabilitySources removeObject:source];
+        [owner reloadVisibleRowForSource:source];
+        [owner updateDashboardCard];
+        if(toast.length)[owner showResourceToast:toast];
+    };
+    if([profile[@"type"] isEqual:@"tvbox"] && [source hasPrefix:@"tvbox:"]){
+        NSString *catID=[source substringFromIndex:6];
+        NSDictionary *cat=[TVBoxCatalogStore catalogForID:catID];
+        if(!cat){finishSource(@"未找到该资源合集");return;}
+        [self.playabilityProber probeCatalog:cat includeDeepJAR:NO playbackBusy:self.playbackBusy progress:nil completion:^(NSDictionary<NSString *,id> *summary){
+            finishSource([NSString stringWithFormat:@"%@：可播 %lu/%lu",profile[@"name"]?:@"合集",(unsigned long)[summary[@"playableCount"] unsignedIntegerValue],(unsigned long)[summary[@"totalCount"] unsignedIntegerValue]]);
+        }];
+        return;
+    }
+    if([profile[@"type"] isEqual:@"plugin"] && [source hasPrefix:@"plugin:"]){
+        NSString *sid=[source substringFromIndex:7];
+        NSDictionary *svc=nil;
+        for(NSDictionary *s in [ServiceStore services])if([s[@"id"] isEqual:sid]){svc=s;break;}
+        if(!svc){finishSource(@"未找到本机服务");return;}
+        [self.playabilityProber probePluginService:svc completion:^(NSDictionary<NSString *,id> *rec){
+            finishSource([NSString stringWithFormat:@"%@：%@",profile[@"name"]?:@"插件",[ResourcePlayabilityStore badgeTextForRecord:rec]]);
+        }];
+        return;
+    }
+    if([ProfileStore isHTTP:source]){
+        [self.playabilityProber probeSubscriptionURL:source completion:^(NSDictionary<NSString *,id> *rec){
+            finishSource([NSString stringWithFormat:@"%@：%@",profile[@"name"]?:@"订阅",[ResourcePlayabilityStore badgeTextForRecord:rec]]);
+        }];
+        return;
+    }
+    finishSource(@"此资源无需网络探测");
+}
+- (void)probeAllPlayability {
+    if(self.playabilityProber.isRunning){
+        [self.playabilityProber cancel];
+        [self.probingPlayabilitySources removeAllObjects];
+        self.probingResources=NO;
+        [self updateDashboardCard];
+        [self.tableView reloadData];
+        [self showResourceToast:@"已停止可播放性探测"];
+        return;
+    }
+    NSArray<NSDictionary *> *targets=[self.profiles copy];
+    if(!targets.count){[self showResourceToast:@"当前没有可探测的资源"];return;}
+    if(!self.playabilityProber)self.playabilityProber=[ResourcePlayabilityProber new];
+    if(!self.probingPlayabilitySources)self.probingPlayabilitySources=[NSMutableSet set];
+    self.probeGeneration++;
+    NSUInteger gen=self.probeGeneration;
+    self.probingResources=YES;
+    [self updateDashboardCard];
+    [self showResourceToast:[NSString stringWithFormat:@"开始探测 %lu 项资源可播放性…",(unsigned long)targets.count]];
+    [self runPlayabilityProbeQueue:targets index:0 generation:gen];
+}
+- (void)runPlayabilityProbeQueue:(NSArray<NSDictionary *> *)targets index:(NSUInteger)idx generation:(NSUInteger)gen {
+    if(self.probeGeneration!=gen)return;
+    if(idx>=targets.count){
+        [self.probingPlayabilitySources removeAllObjects];
+        self.probingResources=NO;
+        [self updateDashboardCard];
+        [self.tableView reloadData];
+        [self showResourceToast:@"全部资源可播放性探测完成"];
+        return;
+    }
+    NSDictionary *p=targets[idx];
+    NSString *source=[p[@"source"] isKindOfClass:NSString.class]?p[@"source"]:@"";
+    if(!source.length){[self runPlayabilityProbeQueue:targets index:idx+1 generation:gen];return;}
+    [self.probingPlayabilitySources addObject:source];
+    [self reloadVisibleRowForSource:source];
+    __weak typeof(self) weakSelf=self;
+    void (^stepDone)(void) = ^{
+        ConfigCenterViewController *strong=weakSelf;
+        if(!strong || strong.probeGeneration!=gen)return;
+        [strong.probingPlayabilitySources removeObject:source];
+        [strong reloadVisibleRowForSource:source];
+        [strong updateDashboardCard];
+        [strong runPlayabilityProbeQueue:targets index:idx+1 generation:gen];
+    };
+    if([p[@"type"] isEqual:@"tvbox"] && [source hasPrefix:@"tvbox:"]){
+        NSDictionary *cat=[TVBoxCatalogStore catalogForID:[source substringFromIndex:6]];
+        if(cat){[self.playabilityProber probeCatalog:cat includeDeepJAR:NO playbackBusy:self.playbackBusy progress:nil completion:^(__unused NSDictionary *s){stepDone();}];return;}
+    }else if([p[@"type"] isEqual:@"plugin"] && [source hasPrefix:@"plugin:"]){
+        NSString *sid=[source substringFromIndex:7];
+        NSDictionary *svc=nil;
+        for(NSDictionary *s in [ServiceStore services])if([s[@"id"] isEqual:sid]){svc=s;break;}
+        if(svc){[self.playabilityProber probePluginService:svc completion:^(__unused NSDictionary *r){stepDone();}];return;}
+    }else if([ProfileStore isHTTP:source]){
+        [self.playabilityProber probeSubscriptionURL:source completion:^(__unused NSDictionary *r){stepDone();}];return;
+    }
+    stepDone();
+}
 - (void)probeSingleProfile:(NSString *)source {
     if(!source.length)return;
     if([self.latencyResults[source][@"probing"] boolValue])return;
+    if([self.probingPlayabilitySources containsObject:source])return;
     NSDictionary *targetProfile=nil;
     for(NSDictionary *p in self.allProfiles)if([p[@"source"] isEqual:source]){targetProfile=p;break;}
     if(!targetProfile)return;
+    if([targetProfile[@"type"] isEqual:@"tvbox"] || [targetProfile[@"type"] isEqual:@"plugin"] || [ProfileStore isHTTP:source]){
+        [self probePlayabilityForProfile:targetProfile];
+        return;
+    }
     [self startChecks:@[targetProfile]];
 }
 - (void)openAdaptationMonitor {
@@ -1855,6 +2027,8 @@ static BOOL ResourceHeaderProbeIsLoopbackURL(NSURL *u) {
     for(ResourceHeaderProbe *probe in self.activeChecks.allValues)[probe cancel];
     [self.activeChecks removeAllObjects];
     [self.pendingChecks removeAllObjects];
+    [self.playabilityProber cancel];
+    [self.probingPlayabilitySources removeAllObjects];
     for(NSString *key in self.latencyResults.allKeys){
         NSDictionary *r=self.latencyResults[key];
         if([r[@"probing"] boolValue])self.latencyResults[key]=r[@"previous"];

@@ -40,6 +40,7 @@
 #import "MediaPlaybackStateStore.h"
 #import "MediaPlaybackSettingsCoordinator.h"
 #import "MediaSourceHealthStore.h"
+#import "ResourcePlayabilityStore.h"
 #import "MediaAdaptationMonitor.h"
 #import "TVBoxCatalogStore.h"
 #import "PyHost.h"
@@ -1276,7 +1277,9 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
     HostPlaybackProgressSample(&_progressEvidence,CACurrentMediaTime(),CMTimeGetSeconds(item.currentTime),self.player.rate,0);
     self.status.text=self.player.timeControlStatus==AVPlayerTimeControlStatusPlaying?[self avPlayerPlayingStatusText]:(self.player.timeControlStatus==AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate?@"视频首帧已就绪 · 正在缓冲 · 等待 AVPlayer":@"视频首帧已就绪 · 等待播放");self.status.accessibilityLabel=self.status.text;
     NSMutableDictionary *fields=[@{@"player":@"AVPlayer", @"playback_attempt_id":self.playbackAttemptID?:@"", @"elapsed_ms":@(MAX(0,(NSInteger)((CACurrentMediaTime()-self.playbackStartedAt)*1000))), @"line_index":@(self.lineIndex), @"episode_index":@(self.episodeIndex), @"correlation_id":self.diagnosticTraceID?:@""} mutableCopy];[fields addEntriesFromDictionary:MediaPlaybackDiagnosticSourceFields(MediaPlaybackOriginalSourceURL(self.result))];MediaPlaybackAddAccessLogFields(fields,item);[RuntimeDiagnostics.shared recordEvent:@"playback_first_frame_ready" category:@"playback" fields:fields];[self recordPlaybackAttemptOutcome:@"first_frame_ready" failureKind:nil httpStatus:0 terminal:NO];
-    [MediaAdaptationMonitor.shared recordPlaybackAdaptationWithSource:self.context[@"source"] provider:self.context[@"provider"] mediaName:self.context[@"detail"][@"name"]?:self.title episodeName:self.context[@"episodeName"] lineName:self.lineIndex>=0&&self.lineIndex<self.lines.count?self.lines[self.lineIndex][@"name"]:@"" streamURL:self.result[@"url"] originalURL:self.result[@"originalURL"] playerEngine:@"AVPlayer" routeKind:self.result[@"proxy"]?@"local-proxy":@"direct" containerFormat:self.result[@"format"]?:self.result[@"contentType"] videoCodec:[self.result[@"videoCodec"] isKindOfClass:NSString.class]?self.result[@"videoCodec"]:@"" headers:self.basePlaybackHeaders startupMs:MAX(0,(NSInteger)((CACurrentMediaTime()-self.playbackStartedAt)*1000)) success:YES failureStage:@"" errorMessage:@""];
+    NSInteger firstFrameMs=MAX(0,(NSInteger)((CACurrentMediaTime()-self.playbackStartedAt)*1000));
+    [MediaAdaptationMonitor.shared recordPlaybackAdaptationWithSource:self.context[@"source"] provider:self.context[@"provider"] mediaName:self.context[@"detail"][@"name"]?:self.title episodeName:self.context[@"episodeName"] lineName:self.lineIndex>=0&&self.lineIndex<self.lines.count?self.lines[self.lineIndex][@"name"]:@"" streamURL:self.result[@"url"] originalURL:self.result[@"originalURL"] playerEngine:@"AVPlayer" routeKind:self.result[@"proxy"]?@"local-proxy":@"direct" containerFormat:self.result[@"format"]?:self.result[@"contentType"] videoCodec:[self.result[@"videoCodec"] isKindOfClass:NSString.class]?self.result[@"videoCodec"]:@"" headers:self.basePlaybackHeaders startupMs:firstFrameMs success:YES failureStage:@"" errorMessage:@""];
+    if([self.context[@"source"] isKindOfClass:NSDictionary.class])[[ResourcePlayabilityStore shared] recordPlaybackFirstFrameForSource:self.context[@"source"] latencyMs:firstFrameMs];
 }
 - (void)recordPlaybackAttemptOutcome:(NSString *)outcome failureKind:(NSString *)failureKind httpStatus:(NSInteger)httpStatus terminal:(BOOL)terminal {
     if(!self.playbackAttemptID.length||!outcome.length)return;
@@ -1289,6 +1292,7 @@ static NSData *MediaPlaybackNormalizedAES128KeyData(NSData *rawData, NSString *f
         BOOL isMPV=[self.cicadaAdapter isKindOfClass:MediaPlaybackMPVAdapter.class];
         NSString *engineName=self.cicadaAdapter?(isMPV?(self.cicadaAdapterSoftwareDecodeFallbackAttempted?@"MPV(软解)":@"MPV Universal"):(self.cicadaAdapterSoftwareDecodeFallbackAttempted?@"CicadaPlayer(软解)":@"CicadaPlayer")):@"AVPlayer";
         [MediaAdaptationMonitor.shared recordPlaybackAdaptationWithSource:self.context[@"source"] provider:self.context[@"provider"] mediaName:self.context[@"detail"][@"name"]?:self.title episodeName:self.context[@"episodeName"] lineName:self.lineIndex>=0&&self.lineIndex<self.lines.count?self.lines[self.lineIndex][@"name"]:@"" streamURL:self.result[@"url"] originalURL:self.result[@"originalURL"] playerEngine:engineName routeKind:self.result[@"proxy"]?@"local-proxy":@"direct" containerFormat:self.result[@"format"]?:self.result[@"contentType"] videoCodec:[self.result[@"videoCodec"] isKindOfClass:NSString.class]?self.result[@"videoCodec"]:@"" headers:self.basePlaybackHeaders startupMs:MAX(0,(NSInteger)((CACurrentMediaTime()-self.playbackStartedAt)*1000)) success:NO failureStage:failureKind errorMessage:self.status.text];
+        if([self.context[@"source"] isKindOfClass:NSDictionary.class])[[ResourcePlayabilityStore shared] recordPlaybackTerminalFailureForSource:self.context[@"source"] failureKind:failureKind];
     }
 }
 - (void)buildLines {
@@ -2331,6 +2335,7 @@ static void MediaPlaybackResolveVIPNativeStream(NSString *watchURL, NSString *vo
         [RuntimeDiagnostics.shared recordEvent:@"mpv_load_timing" category:@"playback" fields:timingEvent];
     }
     [RuntimeDiagnostics.shared recordEvent:@"media_first_frame_ready" category:@"playback" fields:fields];
+    if([self.context[@"source"] isKindOfClass:NSDictionary.class])[[ResourcePlayabilityStore shared] recordPlaybackFirstFrameForSource:self.context[@"source"] latencyMs:MAX(0,(NSInteger)((CACurrentMediaTime()-self.playbackStartedAt)*1000))];
 }
 - (void)advanceFromCicadaFailureWithError:(NSError *)error {
     MediaPlaybackCicadaAdapter *adapter=self.cicadaAdapter;

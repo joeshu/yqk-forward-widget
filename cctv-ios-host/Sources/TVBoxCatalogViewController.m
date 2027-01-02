@@ -6,6 +6,8 @@
 #import "HostLogRedactor.h"
 #import "HostToolbar.h"
 #import "PyHost.h"
+#import "ResourcePlayabilityStore.h"
+#import "ResourcePlayabilityProber.h"
 
 @interface TVBoxCatalogViewController () <UISearchResultsUpdating>
 @property(nonatomic,strong) UISearchController *searchController;
@@ -13,11 +15,20 @@
 @property(nonatomic,strong) UISegmentedControl *contentFilter;
 @property(nonatomic,strong) UIView *headerCardView;
 @property(nonatomic,strong) UILabel *summaryLabel;
+@property(nonatomic,strong) UIButton *probeCatalogButton;
+@property(nonatomic,strong) UIButton *playabilityFilterButton;
+@property(nonatomic,strong) ResourcePlayabilityProber *playabilityProber;
+@property(nonatomic,assign) NSInteger playabilityFilterMode; // 0=全部 1=仅可播 2=不可播 3=未测
 - (void)pullRefreshCatalog:(UIRefreshControl *)sender;
 - (void)updateHeaderLayoutIfNeeded;
+- (void)toggleCatalogPlayabilityProbe;
+- (void)startCatalogPlayabilityProbeIncludeDeepJAR:(BOOL)includeDeepJAR;
+- (void)updatePlayabilityControls;
+- (void)handlePlayabilityUpdated:(NSNotification *)notification;
 @property(nonatomic,copy) NSArray *cachedFilteredSites;
 @property(nonatomic,copy) NSArray *cachedFilteredLives;
 @property(nonatomic,assign) NSInteger cachedFilterScope;
+@property(nonatomic,assign) NSInteger cachedPlayabilityMode;
 @property(nonatomic,copy) NSString *cachedFilterQuery;
 @property(nonatomic) NSUInteger alertPresentationGeneration;
 @property(nonatomic,copy) dispatch_block_t pendingAlertRetry;
@@ -36,6 +47,10 @@ static BOOL TVBoxCatalogSiteIsNativeAPI(NSDictionary *row) {
 
 @implementation TVBoxCatalogViewController
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    [_playabilityProber cancel];
+}
 - (void)setCatalog:(NSDictionary *)catalog {
     _catalog=[catalog copy];
     self.cachedFilteredSites=nil;
@@ -58,13 +73,29 @@ static BOOL TVBoxCatalogSiteIsNativeAPI(NSDictionary *row) {
     for(id item in raw)if([item isKindOfClass:NSDictionary.class])[clean addObject:item];
     return clean;
 }
+- (NSString *)playabilityKeyForRow:(NSDictionary *)row section:(NSInteger)section {
+    NSString *catalogID=[self.catalog[@"id"] isKindOfClass:NSString.class]?self.catalog[@"id"]:@"";
+    if(section==0)return [ResourcePlayabilityStore keyForCatalogID:catalogID siteKey:row[@"key"]?:@""];
+    return [ResourcePlayabilityStore keyForCatalogID:catalogID liveURL:row[@"url"]?:@""];
+}
 - (void)rebuildFilteredCatalogCache {
     NSString *query=[[self.searchText stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString]?:@"";
     NSInteger scope=self.contentFilter?self.contentFilter.selectedSegmentIndex:0;
+    NSInteger playMode=self.playabilityFilterMode;
     NSArray *(^filterSection)(NSArray *, NSInteger) = ^NSArray *(NSArray *rows, NSInteger section){
         if((scope==1&&section==1)||(scope==2&&section==0))return @[];
         NSArray *cur=rows;
         if(scope==3)cur=[cur filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *row,NSDictionary *bindings){return ![row[@"supported"] boolValue];}]];
+        if(playMode>0){
+            cur=[cur filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *row,NSDictionary *bindings){
+                NSString *key=[self playabilityKeyForRow:row section:section];
+                ResourcePlayabilityState st=[[ResourcePlayabilityStore shared] stateForKey:key];
+                if(st==ResourcePlayabilityStateUnknown&&section==0&&[row[@"apiKind"] isEqual:@"douban-index"])st=ResourcePlayabilityStateIndexOnly;
+                if(playMode==1)return st==ResourcePlayabilityStatePlayable;
+                if(playMode==2)return st==ResourcePlayabilityStateUnplayable;
+                return st==ResourcePlayabilityStateUnknown;
+            }]];
+        }
         if(!query.length)return cur;
         NSArray *keys=section==0?@[@"name",@"status",@"api",@"key",@"type",@"group"]:@[@"name",@"url",@"group",@"type"];
         return [cur filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *row,NSDictionary *bindings){
@@ -75,12 +106,13 @@ static BOOL TVBoxCatalogSiteIsNativeAPI(NSDictionary *row) {
     self.cachedFilteredSites=filterSection(self.sites,0);
     self.cachedFilteredLives=filterSection(self.lives,1);
     self.cachedFilterScope=scope;
+    self.cachedPlayabilityMode=playMode;
     self.cachedFilterQuery=query;
 }
 - (NSArray *)filteredRowsForSection:(NSInteger)section {
     NSString *query=[[self.searchText stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString]?:@"";
     NSInteger scope=self.contentFilter?self.contentFilter.selectedSegmentIndex:0;
-    if(!self.cachedFilteredSites||self.cachedFilterScope!=scope||![self.cachedFilterQuery isEqualToString:query])[self rebuildFilteredCatalogCache];
+    if(!self.cachedFilteredSites||self.cachedFilterScope!=scope||self.cachedPlayabilityMode!=self.playabilityFilterMode||![self.cachedFilterQuery isEqualToString:query])[self rebuildFilteredCatalogCache];
     return section==0?(self.cachedFilteredSites?:@[]):(self.cachedFilteredLives?:@[]);
 }
 - (void)showTransientPrompt:(NSString *)prompt {
@@ -108,7 +140,16 @@ static BOOL TVBoxCatalogSiteIsNativeAPI(NSDictionary *row) {
         }
     }
     for(NSDictionary *live in self.lives)if([live[@"supported"] boolValue])supportedLives++;
-    self.summaryLabel.text=[NSString stringWithFormat:@"共 %lu 个影视站点（%lu 个原生直连 · %lu 个脚本） · %lu 个直播列表",(unsigned long)supportedSites,(unsigned long)nativeSites,(unsigned long)scriptSites,(unsigned long)supportedLives];
+    NSDictionary *ps=[[ResourcePlayabilityStore shared] summaryForCatalog:self.catalog];
+    NSUInteger probed=[ps[@"probedCount"] unsignedIntegerValue];
+    NSUInteger playable=[ps[@"playableCount"] unsignedIntegerValue];
+    NSUInteger unplayable=[ps[@"unplayableCount"] unsignedIntegerValue];
+    NSString *base=[NSString stringWithFormat:@"共 %lu 个影视站点（%lu 个原生直连 · %lu 个脚本） · %lu 个直播列表",(unsigned long)supportedSites,(unsigned long)nativeSites,(unsigned long)scriptSites,(unsigned long)supportedLives];
+    if(probed>0){
+        self.summaryLabel.text=[NSString stringWithFormat:@"%@\n可播放性：可播 %lu · 不可播 %lu · 已测 %lu/%lu",base,(unsigned long)playable,(unsigned long)unplayable,(unsigned long)probed,(unsigned long)[ps[@"totalCount"] unsignedIntegerValue]];
+    }else{
+        self.summaryLabel.text=base;
+    }
 }
 - (void)updateEmptyState {
     NSUInteger total=[self filteredRowsForSection:0].count+[self filteredRowsForSection:1].count;
@@ -187,12 +228,39 @@ static BOOL TVBoxCatalogSiteIsNativeAPI(NSDictionary *row) {
         [exportChildren addObject:copyCatalogURL];
     }
     UIMenu *exportGroup=[UIMenu menuWithTitle:@"导出与复制" image:nil identifier:@"tvbox.catalog.menu.export" options:UIMenuOptionsDisplayInline children:exportChildren];
-    UIMenu *advGroup=[UIMenu menuWithTitle:@"高级操作" image:nil identifier:@"tvbox.catalog.menu.advanced" options:UIMenuOptionsDisplayInline children:@[bulk]];
+    UIAction *deepProbeAction=[UIAction actionWithTitle:@"深度探测全部（含 JAR）" image:[UIImage systemImageNamed:@"waveform.path.ecg"] identifier:nil handler:^(__unused UIAction *a){[weakSelf startCatalogPlayabilityProbeIncludeDeepJAR:YES];}];
+    deepProbeAction.subtitle=@"对 JAR 站点也执行首页→详情→流抽样（较慢）";
+    UIMenu *advGroup=[UIMenu menuWithTitle:@"高级操作" image:nil identifier:@"tvbox.catalog.menu.advanced" options:UIMenuOptionsDisplayInline children:@[deepProbeAction,bulk]];
     UIMenu *dangerGroup=[UIMenu menuWithTitle:@"" image:nil identifier:@"tvbox.catalog.menu.danger" options:UIMenuOptionsDisplayInline children:@[remove]];
     UIBarButtonItem *more=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis.circle"] style:UIBarButtonItemStylePlain target:nil action:nil];
     more.accessibilityLabel=@"合集操作";more.accessibilityHint=@"导出、导入或移除本资源合集";more.menu=[UIMenu menuWithChildren:@[exportGroup,advGroup,dangerGroup]];self.navigationItem.rightBarButtonItem=more;
     self.contentFilter=[[UISegmentedControl alloc] initWithItems:@[@"全部",@"影视",@"直播",@"不支持"]];self.contentFilter.selectedSegmentIndex=0;self.contentFilter.selectedSegmentTintColor=HostAccent();self.contentFilter.accessibilityLabel=@"资源分类筛选";self.contentFilter.accessibilityHint=@"筛选全部、影视、直播或不支持的资源";[self.contentFilter setTitleTextAttributes:@{NSForegroundColorAttributeName:HostText(),NSFontAttributeName:[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1]} forState:UIControlStateNormal];[self.contentFilter setTitleTextAttributes:@{NSForegroundColorAttributeName:HostOnAccent(),NSFontAttributeName:[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1]} forState:UIControlStateSelected];[self.contentFilter addTarget:self action:@selector(filterChanged) forControlEvents:UIControlEventValueChanged];
-    UIView *header=[[UIView alloc] initWithFrame:CGRectMake(0,0,MAX(320,self.tableView.bounds.size.width),96)];
+    self.probeCatalogButton=[UIButton buttonWithType:UIButtonTypeSystem];
+    self.probeCatalogButton.translatesAutoresizingMaskIntoConstraints=NO;
+    self.probeCatalogButton.accessibilityIdentifier=@"tvbox.catalog.probe";
+    self.probeCatalogButton.titleLabel.font=HostRoundedFont(12.5,UIFontWeightSemibold,UIFontTextStyleCaption1);
+    self.probeCatalogButton.titleLabel.adjustsFontForContentSizeCategory=YES;
+    self.probeCatalogButton.contentEdgeInsets=UIEdgeInsetsMake(6,12,6,12);
+    HostStylePillButton(self.probeCatalogButton,YES);
+    HostInstallPressFeedback(self.probeCatalogButton);
+    [self.probeCatalogButton addTarget:self action:@selector(toggleCatalogPlayabilityProbe) forControlEvents:UIControlEventTouchUpInside];
+
+    self.playabilityFilterButton=[UIButton buttonWithType:UIButtonTypeSystem];
+    self.playabilityFilterButton.translatesAutoresizingMaskIntoConstraints=NO;
+    self.playabilityFilterButton.accessibilityIdentifier=@"tvbox.catalog.playability-filter";
+    self.playabilityFilterButton.titleLabel.font=HostRoundedFont(12.5,UIFontWeightSemibold,UIFontTextStyleCaption1);
+    self.playabilityFilterButton.titleLabel.adjustsFontForContentSizeCategory=YES;
+    self.playabilityFilterButton.contentEdgeInsets=UIEdgeInsetsMake(6,12,6,12);
+    HostStylePillButton(self.playabilityFilterButton,NO);
+    self.playabilityFilterButton.showsMenuAsPrimaryAction=YES;
+
+    UIStackView *probeRow=[[UIStackView alloc] initWithArrangedSubviews:@[self.probeCatalogButton,self.playabilityFilterButton]];
+    probeRow.translatesAutoresizingMaskIntoConstraints=NO;
+    probeRow.axis=UILayoutConstraintAxisHorizontal;
+    probeRow.spacing=8;
+    probeRow.distribution=UIStackViewDistributionFillEqually;
+
+    UIView *header=[[UIView alloc] initWithFrame:CGRectMake(0,0,MAX(320,self.tableView.bounds.size.width),144)];
     UIView *headerCard=[UIView new];
     headerCard.translatesAutoresizingMaskIntoConstraints=NO;
     HostStyleGlassCard(headerCard,16);
@@ -208,6 +276,7 @@ static BOOL TVBoxCatalogSiteIsNativeAPI(NSDictionary *row) {
     [headerCard addSubview:self.summaryLabel];
     self.contentFilter.translatesAutoresizingMaskIntoConstraints=NO;
     [headerCard addSubview:self.contentFilter];
+    [headerCard addSubview:probeRow];
     [NSLayoutConstraint activateConstraints:@[
         [headerCard.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
         [headerCard.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
@@ -220,7 +289,11 @@ static BOOL TVBoxCatalogSiteIsNativeAPI(NSDictionary *row) {
         [self.contentFilter.trailingAnchor constraintEqualToAnchor:headerCard.trailingAnchor constant:-10],
         [self.contentFilter.topAnchor constraintEqualToAnchor:self.summaryLabel.bottomAnchor constant:8],
         [self.contentFilter.heightAnchor constraintGreaterThanOrEqualToConstant:36],
-        [self.contentFilter.bottomAnchor constraintEqualToAnchor:headerCard.bottomAnchor constant:-10]
+        [probeRow.leadingAnchor constraintEqualToAnchor:headerCard.leadingAnchor constant:10],
+        [probeRow.trailingAnchor constraintEqualToAnchor:headerCard.trailingAnchor constant:-10],
+        [probeRow.topAnchor constraintEqualToAnchor:self.contentFilter.bottomAnchor constant:8],
+        [probeRow.heightAnchor constraintGreaterThanOrEqualToConstant:36],
+        [probeRow.bottomAnchor constraintEqualToAnchor:headerCard.bottomAnchor constant:-10]
     ]];
     self.tableView.tableHeaderView=header;
     UIRefreshControl *rc=[UIRefreshControl new];
@@ -228,8 +301,75 @@ static BOOL TVBoxCatalogSiteIsNativeAPI(NSDictionary *row) {
     rc.attributedTitle=[[NSAttributedString alloc] initWithString:@"下拉重新显示本地合集；远程更新请在资源页选择“刷新合集”"];
     [rc addTarget:self action:@selector(pullRefreshCatalog:) forControlEvents:UIControlEventValueChanged];
     self.refreshControl=rc;
+    self.playabilityProber=[ResourcePlayabilityProber new];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handlePlayabilityUpdated:) name:ResourcePlayabilityDidUpdateNotification object:nil];
+    [self updatePlayabilityControls];
     [self updateCatalogSummary];
     [self updateHeaderLayoutIfNeeded];
+    [self updateEmptyState];
+}
+- (void)updatePlayabilityControls {
+    BOOL running=self.playabilityProber.isRunning;
+    if(!running)[self.probeCatalogButton setTitle:@"探测可播放性" forState:UIControlStateNormal];
+    HostStylePillButton(self.probeCatalogButton,!running);
+    NSArray<NSString *> *labels=@[@"可播: 全部 ▾",@"仅看可播 ▾",@"仅看不可播 ▾",@"仅看未测 ▾"];
+    NSInteger mode=MAX(0,MIN(3,self.playabilityFilterMode));
+    [self.playabilityFilterButton setTitle:labels[(NSUInteger)mode] forState:UIControlStateNormal];
+    HostStylePillButton(self.playabilityFilterButton,mode>0);
+    __weak typeof(self) weakSelf=self;
+    NSArray<NSString *> *menuTitles=@[@"全部状态",@"仅看已验证可播",@"仅看不可播",@"仅看未检测"];
+    NSMutableArray<UIAction *> *items=[NSMutableArray arrayWithCapacity:menuTitles.count];
+    for(NSInteger idx=0;idx<(NSInteger)menuTitles.count;idx++){
+        UIAction *act=[UIAction actionWithTitle:menuTitles[(NSUInteger)idx] image:nil identifier:nil handler:^(__unused UIAction *a){
+            TVBoxCatalogViewController *owner=weakSelf;if(!owner)return;
+            owner.playabilityFilterMode=idx;
+            [owner updatePlayabilityControls];
+            [owner rebuildFilteredCatalogCache];
+            [owner.tableView reloadData];
+            [owner updateEmptyState];
+        }];
+        act.state=(idx==mode)?UIMenuElementStateOn:UIMenuElementStateOff;
+        [items addObject:act];
+    }
+    self.playabilityFilterButton.menu=[UIMenu menuWithTitle:@"按可播放性筛选" children:items];
+}
+- (void)toggleCatalogPlayabilityProbe {
+    if(self.playabilityProber.isRunning){
+        [self.playabilityProber cancel];
+        [self updatePlayabilityControls];
+        [self showTransientPrompt:@"已停止合集可播放性探测"];
+        return;
+    }
+    [self startCatalogPlayabilityProbeIncludeDeepJAR:NO];
+}
+- (void)startCatalogPlayabilityProbeIncludeDeepJAR:(BOOL)includeDeepJAR {
+    if(!self.playabilityProber)self.playabilityProber=[ResourcePlayabilityProber new];
+    __weak typeof(self) weakSelf=self;
+    [self.probeCatalogButton setTitle:@"停止探测…" forState:UIControlStateNormal];
+    [self showTransientPrompt:includeDeepJAR?@"正在深度探测合集（含 JAR）…":@"正在探测合集可播放性…"];
+    [self.playabilityProber probeCatalog:self.catalog includeDeepJAR:includeDeepJAR playbackBusy:nil progress:^(NSUInteger completed, NSUInteger total) {
+        TVBoxCatalogViewController *owner=weakSelf;if(!owner)return;
+        [owner.probeCatalogButton setTitle:[NSString stringWithFormat:@"停止 (%lu/%lu)",(unsigned long)completed,(unsigned long)total] forState:UIControlStateNormal];
+    } completion:^(NSDictionary<NSString *,id> *summary) {
+        TVBoxCatalogViewController *owner=weakSelf;if(!owner)return;
+        [owner updatePlayabilityControls];
+        [owner updateCatalogSummary];
+        [owner updateHeaderLayoutIfNeeded];
+        [owner rebuildFilteredCatalogCache];
+        [owner.tableView reloadData];
+        [owner updateEmptyState];
+        [owner showTransientPrompt:[NSString stringWithFormat:@"探测完成：可播 %lu · 不可播 %lu",(unsigned long)[summary[@"playableCount"] unsignedIntegerValue],(unsigned long)[summary[@"unplayableCount"] unsignedIntegerValue]]];
+    }];
+    [self updatePlayabilityControls];
+}
+- (void)handlePlayabilityUpdated:(NSNotification *)notification {
+    NSString *updatedCat=notification.userInfo[@"catalogID"];
+    NSString *myCat=[self.catalog[@"id"] isKindOfClass:NSString.class]?self.catalog[@"id"]:@"";
+    if(![notification.userInfo[@"bulk"] boolValue]&&updatedCat.length&&myCat.length&&![updatedCat isEqualToString:myCat])return;
+    [self updateCatalogSummary];
+    [self updateHeaderLayoutIfNeeded];
+    if(self.playabilityFilterMode>0)[self rebuildFilteredCatalogCache];
+    [self.tableView reloadData];
     [self updateEmptyState];
 }
 - (void)viewDidLayoutSubviews {
@@ -268,6 +408,7 @@ static BOOL TVBoxCatalogSiteIsNativeAPI(NSDictionary *row) {
     self.contentFilter.selectedSegmentTintColor=HostAccent();
     [self.contentFilter setTitleTextAttributes:@{NSForegroundColorAttributeName:HostText(),NSFontAttributeName:[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1]} forState:UIControlStateNormal];
     [self.contentFilter setTitleTextAttributes:@{NSForegroundColorAttributeName:HostOnAccent(),NSFontAttributeName:[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1]} forState:UIControlStateSelected];
+    [self updatePlayabilityControls];
     [self updateEmptyState];
     [self.tableView reloadData];
 }
@@ -295,16 +436,28 @@ static BOOL TVBoxCatalogSiteIsNativeAPI(NSDictionary *row) {
     cell.textLabel.adjustsFontForContentSizeCategory=YES;
     cell.detailTextLabel.font=HostMonospacedDigitFont(12,UIFontWeightRegular,UIFontTextStyleCaption1);
     cell.detailTextLabel.adjustsFontForContentSizeCategory=YES;
-    BOOL supported=[row[@"supported"] boolValue];NSDictionary *service=ip.section==0&&self.serviceForSite?self.serviceForSite(row):nil;BOOL serviceRunning=service&&[PyHost isRunningServiceIdentifier:service[@"id"]];NSString *status=[row[@"status"] description]?:@"";if(service)status=serviceRunning?@"服务运行中 · 点按打开资源":@"服务已导入 · 点按启动并打开资源";if([row[@"adult"] boolValue])status=[NSString stringWithFormat:@"🔞 成人内容 · %@",status.length?status:@"按需导入并校验 SHA-256"];cell.detailTextLabel.text=ip.section==0?[NSString stringWithFormat:@"%@\n%@",status,[HostLogRedactor redactText:[row[@"api"] description]?:@""]]:[NSString stringWithFormat:@"%@\n%@",status,[HostLogRedactor redactText:[row[@"url"] description]?:@""]];
+    BOOL supported=[row[@"supported"] boolValue];NSDictionary *service=ip.section==0&&self.serviceForSite?self.serviceForSite(row):nil;BOOL serviceRunning=service&&[PyHost isRunningServiceIdentifier:service[@"id"]];NSString *status=[row[@"status"] description]?:@"";if(service)status=serviceRunning?@"服务运行中 · 点按打开资源":@"服务已导入 · 点按启动并打开资源";if([row[@"adult"] boolValue])status=[NSString stringWithFormat:@"🔞 成人内容 · %@",status.length?status:@"按需导入并校验 SHA-256"];
+    NSString *playKey=[self playabilityKeyForRow:row section:ip.section];
+    NSDictionary *playRec=playKey.length?[[ResourcePlayabilityStore shared] recordForKey:playKey]:nil;
+    ResourcePlayabilityState playState=playRec?[ResourcePlayabilityStore stateFromName:playRec[@"state"]]:ResourcePlayabilityStateUnknown;
+    if(playState==ResourcePlayabilityStateUnknown&&ip.section==0&&[row[@"apiKind"] isEqual:@"douban-index"])playState=ResourcePlayabilityStateIndexOnly;
+    NSString *playBadge=playRec?[ResourcePlayabilityStore badgeTextForRecord:playRec]:(playState==ResourcePlayabilityStateIndexOnly?@"仅索引":@"");
+    if(playBadge.length)status=[NSString stringWithFormat:@"[%@] %@",playBadge,status];
+    cell.detailTextLabel.text=ip.section==0?[NSString stringWithFormat:@"%@\n%@",status,[HostLogRedactor redactText:[row[@"api"] description]?:@""]]:[NSString stringWithFormat:@"%@\n%@",status,[HostLogRedactor redactText:[row[@"url"] description]?:@""]];
     if(cell.detailTextLabel.text.length){NSMutableParagraphStyle *pStyle=[NSMutableParagraphStyle new];pStyle.lineSpacing=3.0;pStyle.paragraphSpacing=1.5;pStyle.lineBreakMode=NSLineBreakByCharWrapping;cell.detailTextLabel.attributedText=[[NSAttributedString alloc] initWithString:cell.detailTextLabel.text attributes:@{NSFontAttributeName:cell.detailTextLabel.font,NSForegroundColorAttributeName:HostSecondaryText(),NSParagraphStyleAttributeName:pStyle}];}else{cell.detailTextLabel.attributedText=nil;}
     NSString *apiKind=row[@"apiKind"]?:@"";NSString *iconName=ip.section==0?([@[@"script",@"idj-plugin",@"iplayr-rule"] containsObject:apiKind]?@"terminal":@"bolt.horizontal.circle"):@"dot.radiowaves.left.and.right";
     cell.imageView.image=[UIImage systemImageNamed:iconName];
-    cell.imageView.tintColor=supported?(serviceRunning?UIColor.systemGreenColor:HostAccent()):HostMutedText();
+    UIColor *stateTint=supported?(serviceRunning?UIColor.systemGreenColor:HostAccent()):HostMutedText();
+    if(playState==ResourcePlayabilityStatePlayable)stateTint=UIColor.systemGreenColor;
+    else if(playState==ResourcePlayabilityStateUnplayable)stateTint=UIColor.systemRedColor;
+    else if(playState==ResourcePlayabilityStateContentReady)stateTint=UIColor.systemOrangeColor;
+    else if(playState==ResourcePlayabilityStateIndexOnly)stateTint=HostSecondaryText();
+    cell.imageView.tintColor=stateTint;
     if(serviceRunning){cell.layer.borderWidth=1.05;HostSetLayerBorderColor(cell,HostAccent());}
     UIView *accentBar=[cell.contentView viewWithTag:9201];
     if(!accentBar){accentBar=[[UIView alloc] initWithFrame:CGRectMake(2,10,3,MAX(0,CGRectGetHeight(cell.contentView.bounds)-20))];accentBar.tag=9201;accentBar.autoresizingMask=UIViewAutoresizingFlexibleHeight|UIViewAutoresizingFlexibleRightMargin;accentBar.layer.cornerRadius=1.5;accentBar.userInteractionEnabled=NO;[cell.contentView addSubview:accentBar];}
     accentBar.frame=CGRectMake(2,10,3,MAX(0,CGRectGetHeight(cell.contentView.bounds)-20));
-    accentBar.backgroundColor=serviceRunning?UIColor.systemGreenColor:(supported?HostAccent():[HostMutedText() colorWithAlphaComponent:0.35]);
+    accentBar.backgroundColor=supported?stateTint:[HostMutedText() colorWithAlphaComponent:0.35];
     cell.accessoryType=supported?UITableViewCellAccessoryDisclosureIndicator:UITableViewCellAccessoryNone;cell.selectionStyle=supported?UITableViewCellSelectionStyleDefault:UITableViewCellSelectionStyleNone;cell.textLabel.textColor=supported?HostText():HostMutedText();
     // VoiceOver：可点按的资源行补按钮特征与提示，不支持项保持静态文本。
     if(supported){
@@ -325,6 +478,19 @@ static BOOL TVBoxCatalogSiteIsNativeAPI(NSDictionary *row) {
         if(supported){
             UIAction *open=[UIAction actionWithTitle:ip.section==0?@"打开或导入此站点":@"加载此直播清单" image:[UIImage systemImageNamed:@"play.circle"] identifier:nil handler:^(__unused UIAction *action){[weakSelf tableView:tableView didSelectRowAtIndexPath:ip];}];
             [children addObject:open];
+            UIAction *probeOne=[UIAction actionWithTitle:ip.section==0?@"深度探测可播放性":@"探测直播清单可播放性" image:[UIImage systemImageNamed:@"waveform.path.ecg"] identifier:nil handler:^(__unused UIAction *action){
+                TVBoxCatalogViewController *owner=weakSelf;if(!owner)return;
+                if(!owner.playabilityProber)owner.playabilityProber=[ResourcePlayabilityProber new];
+                [owner showTransientPrompt:[NSString stringWithFormat:@"正在探测「%@」可播放性…",title]];
+                void (^done)(NSDictionary *) = ^(NSDictionary *rec){
+                    TVBoxCatalogViewController *strong=weakSelf;if(!strong)return;
+                    NSString *badge=[ResourcePlayabilityStore badgeTextForRecord:rec];
+                    [strong showTransientPrompt:[NSString stringWithFormat:@"%@：%@",title,badge]];
+                };
+                if(ip.section==0)[owner.playabilityProber probeCatalogSite:row catalog:owner.catalog deep:YES completion:done];
+                else [owner.playabilityProber probeCatalogLive:row catalog:owner.catalog completion:done];
+            }];
+            [children addObject:probeOne];
         }
         UIAction *export=[UIAction actionWithTitle:[NSString stringWithFormat:@"导出 %@ JSON",title] image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *action){if(weakSelf.onExportSingleResource)weakSelf.onExportSingleResource(row,kind,index);}];
         [children addObject:export];
