@@ -62,7 +62,7 @@ static void checkSessionTaskIsolation(void) {
     [client URLSession:play dataTask:current didReceiveData:[@"ready" dataUsingEncoding:NSUTF8StringEncoding]];
     [client URLSession:play task:current didCompleteWithError:nil];
     check(newCalls==1&&[contexts objectForKey:current]==nil,@"play completion is delivered once after a browse/play session switch");
-    [browse invalidateAndCancel];[play invalidateAndCancel];
+    // browse and play belong to the shared MediaAPIClient session pool; do not invalidate them mid-process.
 }
 static id call(MediaAPIClient *client,NSString *operation,NSDictionary *arguments,NSError **error){
     __block BOOL done=NO;__block id result=nil;__block NSError *failure=nil;

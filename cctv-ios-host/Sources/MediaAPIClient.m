@@ -716,18 +716,11 @@ static NSDictionary *MediaParserCleanHeaders(id value,NSURL *mediaURL,NSURL *par
 }
 - (NSURLSessionDataTask *)dataTaskForOperation:(NSString *)operation request:(NSURLRequest *)request {
     MediaAPISessionDelegateProxy *pool=[MediaAPISessionDelegateProxy sharedPool];
+    BOOL isPlay=[operation isEqual:@"play"];
+    NSURLSession *active=[pool sessionForTimeout:isPlay?120:self.requestTimeout isPlay:isPlay];
+    if(isPlay)self.playSession=active;else self.session=active;
     NSURLSession *session=[self sessionForOperation:operation];
-    NSURLSessionDataTask *task=nil;
-    @try {
-        task=[session dataTaskWithRequest:request];
-    } @catch (NSException *exception) {
-        (void)exception;
-        [pool evictSession:session];
-        BOOL isPlay=[operation isEqual:@"play"];
-        NSURLSession *fresh=[pool sessionForTimeout:isPlay?120:self.requestTimeout isPlay:isPlay];
-        if(isPlay)self.playSession=fresh;else self.session=fresh;
-        task=[fresh dataTaskWithRequest:request];
-    }
+    NSURLSessionDataTask *task=[session dataTaskWithRequest:request];
     [pool registerTask:task owner:self];
     return task;
 }
