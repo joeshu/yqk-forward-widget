@@ -35,6 +35,11 @@ FOUNDATION_EXPORT NSUInteger MediaSourceConnectionRevision(NSDictionary * _Nulla
          forSource:(NSDictionary *)source
          operation:(NSString *)operation
          arguments:(NSDictionary *)arguments;
+/// Asynchronously serialize, sanitize and persist browse metadata off the main thread.
+- (void)storeResultAsync:(id)result
+              forSource:(NSDictionary *)source
+              operation:(NSString *)operation
+              arguments:(NSDictionary *)arguments;
 - (void)removeResultForSource:(NSDictionary *)source
                     operation:(NSString *)operation
                     arguments:(NSDictionary *)arguments;

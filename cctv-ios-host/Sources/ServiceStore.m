@@ -136,28 +136,38 @@ static NSCache<NSString *,NSDictionary *> *ServiceEntryAnalysisCache(void){
     }
     return resolved;
 }
+static NSArray<NSDictionary *> *gCachedServices = nil;
+static NSArray *gCachedRawServices = nil;
+static BOOL gLegacyPlaceholderCleanupDone = NO;
+
 + (NSArray<NSDictionary *> *)services {
     @synchronized(self){
     NSArray *stored=[NSUserDefaults.standardUserDefaults arrayForKey:@"pythonServices"]?:@[];
+    if(gCachedServices && gCachedRawServices && (gCachedRawServices==stored || [gCachedRawServices isEqualToArray:stored])){
+        return gCachedServices;
+    }
     NSMutableArray *rows=[NSMutableArray array];
     for(id row in stored)if([row isKindOfClass:NSDictionary.class]&&ServiceRelativePath(row[@"id"])&&[row[@"id"] pathComponents].count==1)[rows addObject:row];
     BOOL pathsChanged=NO;
     NSMutableSet *usedPorts=[NSMutableSet setWithObjects:@8767,@18770,nil];
-    for(NSInteger index=(NSInteger)rows.count-1;index>=0;index--){
-        NSDictionary *row=rows[(NSUInteger)index];if(![row isKindOfClass:NSDictionary.class])continue;
-        if(![row[@"builtin"] boolValue]){
-            NSString *entryPath=[self codePath:row];
-            NSDictionary *attrs=entryPath.length?[NSFileManager.defaultManager attributesOfItemAtPath:entryPath error:NULL]:nil;
-            if(attrs&&[attrs[NSFileSize] unsignedLongLongValue]>0&&[attrs[NSFileSize] unsignedLongLongValue]<=4096){
-                NSData *entryData=[NSData dataWithContentsOfFile:entryPath options:NSDataReadingMappedIfSafe error:NULL];
-                NSString *entryText=entryData?[[NSString alloc] initWithData:entryData encoding:NSUTF8StringEncoding]:nil;
-                if([entryText containsString:@"self._engine = csp_adapter.AppVideoEngine('"]||[entryText containsString:@"home: async function(){ return { categories: [{ id: '1', name: '精选' }], items: [] }; }"]){
-                    NSString *sid=[row[@"id"] isKindOfClass:NSString.class]?row[@"id"]:@"";
-                    if(ServiceRelativePath(sid)&&sid.pathComponents.count==1){
-                        [NSFileManager.defaultManager removeItemAtPath:[[self directory] stringByAppendingPathComponent:sid] error:NULL];
+    if(!gLegacyPlaceholderCleanupDone){
+        gLegacyPlaceholderCleanupDone=YES;
+        for(NSInteger index=(NSInteger)rows.count-1;index>=0;index--){
+            NSDictionary *row=rows[(NSUInteger)index];if(![row isKindOfClass:NSDictionary.class])continue;
+            if(![row[@"builtin"] boolValue]){
+                NSString *entryPath=[self codePath:row];
+                NSDictionary *attrs=entryPath.length?[NSFileManager.defaultManager attributesOfItemAtPath:entryPath error:NULL]:nil;
+                if(attrs&&[attrs[NSFileSize] unsignedLongLongValue]>0&&[attrs[NSFileSize] unsignedLongLongValue]<=4096){
+                    NSData *entryData=[NSData dataWithContentsOfFile:entryPath options:NSDataReadingMappedIfSafe error:NULL];
+                    NSString *entryText=entryData?[[NSString alloc] initWithData:entryData encoding:NSUTF8StringEncoding]:nil;
+                    if([entryText containsString:@"self._engine = csp_adapter.AppVideoEngine('"]||[entryText containsString:@"home: async function(){ return { categories: [{ id: '1', name: '精选' }], items: [] }; }"]){
+                        NSString *sid=[row[@"id"] isKindOfClass:NSString.class]?row[@"id"]:@"";
+                        if(ServiceRelativePath(sid)&&sid.pathComponents.count==1){
+                            [NSFileManager.defaultManager removeItemAtPath:[[self directory] stringByAppendingPathComponent:sid] error:NULL];
+                        }
+                        [rows removeObjectAtIndex:(NSUInteger)index];
+                        pathsChanged=YES;
                     }
-                    [rows removeObjectAtIndex:(NSUInteger)index];
-                    pathsChanged=YES;
                 }
             }
         }
@@ -193,7 +203,9 @@ static NSCache<NSString *,NSDictionary *> *ServiceEntryAnalysisCache(void){
     BOOL jsFound=NO;
     for(NSDictionary *s in rows)if([s[@"id"] isEqual:@"builtin-yangshipin-js"])jsFound=YES;
     if(!jsFound)[rows insertObject:@{@"id":@"builtin-yangshipin-js",@"name":@"央视频 JS",@"port":@18770,@"builtin":@YES,@"engine":@"javascript",@"arguments":@"",@"lan":@NO} atIndex:MIN((NSUInteger)1,rows.count)];
-    return rows;
+    gCachedRawServices=[NSUserDefaults.standardUserDefaults arrayForKey:@"pythonServices"]?:@[];
+    gCachedServices=[rows copy];
+    return gCachedServices;
 
     }
 }
@@ -554,6 +566,8 @@ static id ServiceStorePlistSafeValue(id v) {
     if (![safeService isKindOfClass:NSDictionary.class]) return;
     [rows addObject:safeService];
     [NSUserDefaults.standardUserDefaults setObject:rows forKey:@"pythonServices"];
+    gCachedServices = nil;
+    gCachedRawServices = nil;
 
     }
 }
@@ -564,7 +578,11 @@ static id ServiceStorePlistSafeValue(id v) {
     @synchronized(self){
     if(!identifier.length||![snapshot isKindOfClass:NSDictionary.class])return;NSMutableArray *rows=[[self services] mutableCopy];BOOL found=NO;
     for(NSUInteger i=0;i<rows.count;i++){NSDictionary *service=rows[i];if(![service[@"id"] isEqual:identifier])continue;NSMutableDictionary *updated=[service mutableCopy];NSMutableDictionary *clean=[NSMutableDictionary dictionary];for(NSString *key in @[@"status",@"result",@"httpStatus",@"channelCount",@"checkedAt",@"path"]){id value=snapshot[key];if(([value isKindOfClass:NSString.class]&&[value length]<=1024)||[value isKindOfClass:NSNumber.class])clean[key]=value;}updated[@"healthSnapshot"]=clean;rows[i]=updated;found=YES;break;}
-    if(found)[NSUserDefaults.standardUserDefaults setObject:rows forKey:@"pythonServices"];
+    if(found){
+        [NSUserDefaults.standardUserDefaults setObject:rows forKey:@"pythonServices"];
+        gCachedServices = nil;
+        gCachedRawServices = nil;
+    }
 
     }
 }
@@ -628,6 +646,8 @@ static id ServiceStorePlistSafeValue(id v) {
             return [s[@"id"] isEqualToString:identifier];
           }]];
     [NSUserDefaults.standardUserDefaults setObject:rows forKey:@"pythonServices"];
+    gCachedServices = nil;
+    gCachedRawServices = nil;
     [NSFileManager.defaultManager
         removeItemAtPath:[[self directory]
                              stringByAppendingPathComponent:[identifier stringByAppendingPathExtension:@"py"]]

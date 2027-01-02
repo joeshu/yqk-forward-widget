@@ -572,23 +572,96 @@ static NSDictionary *MediaParserCleanHeaders(id value,NSURL *mediaURL,NSURL *par
 
 @interface MediaAPISessionDelegateProxy : NSObject <NSURLSessionDataDelegate>
 @property(nonatomic,weak) MediaAPIClient *target;
+@property(nonatomic,strong) NSLock *poolLock;
+@property(nonatomic,strong) NSMapTable<NSURLSessionTask *,MediaAPIClient *> *taskOwners;
+@property(nonatomic,strong) NSMutableDictionary<NSNumber *,NSURLSession *> *pooledSessions;
+@property(nonatomic,strong) NSOperationQueue *poolDelegateQueue;
++ (instancetype)sharedPool;
+- (NSURLSession *)sessionForTimeout:(NSTimeInterval)timeout isPlay:(BOOL)isPlay;
+- (void)registerTask:(NSURLSessionTask *)task owner:(MediaAPIClient *)owner;
+- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request timeout:(NSTimeInterval)timeout isPlay:(BOOL)isPlay owner:(MediaAPIClient *)owner;
+- (void)unregisterTask:(NSURLSessionTask *)task;
 @end
 @implementation MediaAPISessionDelegateProxy
++ (instancetype)sharedPool {
+    static MediaAPISessionDelegateProxy *pool;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        pool=[MediaAPISessionDelegateProxy new];
+        pool.poolLock=[NSLock new];
+        pool.taskOwners=[NSMapTable strongToWeakObjectsMapTable];
+        pool.pooledSessions=[NSMutableDictionary dictionary];
+        pool.poolDelegateQueue=[NSOperationQueue new];
+        pool.poolDelegateQueue.name=@"com.cctvhost.media-api.pool";
+        pool.poolDelegateQueue.maxConcurrentOperationCount=1;
+    });
+    return pool;
+}
+- (NSURLSession *)sessionForTimeout:(NSTimeInterval)timeout isPlay:(BOOL)isPlay {
+    NSNumber *bucket=isPlay?@(-1):@((NSInteger)llround(MIN(40,MAX(5,timeout))));
+    [self.poolLock lock];
+    NSURLSession *existing=self.pooledSessions[bucket];
+    if(!existing){
+        NSURLSessionConfiguration *configuration=NSURLSessionConfiguration.ephemeralSessionConfiguration;
+        if(isPlay){
+            configuration.timeoutIntervalForRequest=120;
+            configuration.timeoutIntervalForResource=125;
+        }else{
+            NSTimeInterval clamped=MIN(40,MAX(5,timeout));
+            configuration.timeoutIntervalForRequest=clamped;
+            configuration.timeoutIntervalForResource=clamped+5;
+        }
+        configuration.URLCache=nil;
+        configuration.HTTPMaximumConnectionsPerHost=6;configuration.HTTPShouldUsePipelining=YES;
+        existing=[NSURLSession sessionWithConfiguration:configuration delegate:self delegateQueue:self.poolDelegateQueue];
+        self.pooledSessions[bucket]=existing;
+    }
+    [self.poolLock unlock];
+    return existing;
+}
+- (void)registerTask:(NSURLSessionTask *)task owner:(MediaAPIClient *)owner {
+    if(!task||!owner)return;
+    [self.poolLock lock];
+    [self.taskOwners setObject:owner forKey:task];
+    [self.poolLock unlock];
+}
+- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request timeout:(NSTimeInterval)timeout isPlay:(BOOL)isPlay owner:(MediaAPIClient *)owner {
+    NSURLSession *session=[self sessionForTimeout:timeout isPlay:isPlay];
+    NSURLSessionDataTask *task=[session dataTaskWithRequest:request];
+    [self registerTask:task owner:owner];
+    return task;
+}
+- (void)unregisterTask:(NSURLSessionTask *)task {
+    if(!task)return;
+    [self.poolLock lock];
+    [self.taskOwners removeObjectForKey:task];
+    [self.poolLock unlock];
+}
+- (MediaAPIClient *)ownerForTask:(NSURLSessionTask *)task {
+    if(self.target)return self.target;
+    if(!task)return nil;
+    [self.poolLock lock];
+    MediaAPIClient *owner=[self.taskOwners objectForKey:task];
+    [self.poolLock unlock];
+    return owner;
+}
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
-    MediaAPIClient *owner=self.target;
+    MediaAPIClient *owner=[self ownerForTask:dataTask];
     if(!owner){completionHandler(NSURLSessionResponseCancel);return;}
     [owner URLSession:session dataTask:dataTask didReceiveResponse:response completionHandler:completionHandler];
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveData:(NSData *)data {
-    [self.target URLSession:session dataTask:dataTask didReceiveData:data];
+    [[self ownerForTask:dataTask] URLSession:session dataTask:dataTask didReceiveData:data];
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
-    MediaAPIClient *owner=self.target;
+    MediaAPIClient *owner=[self ownerForTask:task];
     if(!owner){completionHandler(nil);return;}
     [owner URLSession:session task:task willPerformHTTPRedirection:response newRequest:request completionHandler:completionHandler];
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
-    [self.target URLSession:session task:task didCompleteWithError:error];
+    MediaAPIClient *owner=[self ownerForTask:task];
+    [self unregisterTask:task];
+    [owner URLSession:session task:task didCompleteWithError:error];
 }
 @end
 
@@ -601,18 +674,14 @@ static NSDictionary *MediaParserCleanHeaders(id value,NSURL *mediaURL,NSURL *par
 - (instancetype)initWithPort:(NSInteger)port requestTimeout:(NSTimeInterval)requestTimeout {
     if((self=[super init])){
         _port=port;
-        NSURLSessionConfiguration *configuration=NSURLSessionConfiguration.ephemeralSessionConfiguration;
         NSTimeInterval timeout=MIN(40,MAX(5,requestTimeout));
         _requestTimeout=timeout;
         _playTimeoutMilliseconds=15000;
-        configuration.timeoutIntervalForRequest=timeout;
-        configuration.timeoutIntervalForResource=timeout+5;
-        configuration.URLCache=nil;
-        configuration.HTTPMaximumConnectionsPerHost=6;configuration.HTTPShouldUsePipelining=YES;
         _delegateQueue=[NSOperationQueue new];_delegateQueue.name=@"com.cctvhost.media-api";_delegateQueue.maxConcurrentOperationCount=1;
         _contextLock=[NSLock new];_requestContexts=[NSMapTable strongToStrongObjectsMapTable];
-        MediaAPISessionDelegateProxy *proxy=[MediaAPISessionDelegateProxy new];proxy.target=self;_sessionDelegateProxy=proxy;
-        _session=[NSURLSession sessionWithConfiguration:configuration delegate:proxy delegateQueue:_delegateQueue];
+        MediaAPISessionDelegateProxy *pool=[MediaAPISessionDelegateProxy sharedPool];
+        _sessionDelegateProxy=pool;
+        _session=[pool sessionForTimeout:timeout isPlay:NO];
     }
     return self;
 }
@@ -626,14 +695,15 @@ static NSDictionary *MediaParserCleanHeaders(id value,NSURL *mediaURL,NSURL *par
 - (NSURLSession *)sessionForOperation:(NSString *)operation {
     if(![operation isEqual:@"play"])return self.session;
     if(!self.playSession){
-        NSURLSessionConfiguration *configuration=NSURLSessionConfiguration.ephemeralSessionConfiguration;
-        configuration.timeoutIntervalForRequest=120;
-        configuration.timeoutIntervalForResource=125;
-        configuration.URLCache=nil;
-        configuration.HTTPMaximumConnectionsPerHost=6;configuration.HTTPShouldUsePipelining=YES;
-        self.playSession=[NSURLSession sessionWithConfiguration:configuration delegate:self.sessionDelegateProxy delegateQueue:self.delegateQueue];
+        self.playSession=[[MediaAPISessionDelegateProxy sharedPool] sessionForTimeout:120 isPlay:YES];
     }
     return self.playSession;
+}
+- (NSURLSessionDataTask *)dataTaskForOperation:(NSString *)operation request:(NSURLRequest *)request {
+    NSURLSession *session=[self sessionForOperation:operation];
+    NSURLSessionDataTask *task=[session dataTaskWithRequest:request];
+    [[MediaAPISessionDelegateProxy sharedPool] registerTask:task owner:self];
+    return task;
 }
 - (instancetype)initWithTVBoxSource:(NSDictionary *)source {
     // TVBox/MacCMS 也走网络超时偏好（默认 20 秒，夹取 5–40 秒），不再写死 20 秒。
@@ -661,7 +731,8 @@ static NSDictionary *MediaParserCleanHeaders(id value,NSURL *mediaURL,NSURL *par
         [self.contextLock lock];
         for(NSURLSessionDataTask *t in tasks)[self.requestContexts removeObjectForKey:t];
         [self.contextLock unlock];
-        for(NSURLSessionDataTask *t in tasks)[t cancel];
+        MediaAPISessionDelegateProxy *pool=[MediaAPISessionDelegateProxy sharedPool];
+        for(NSURLSessionDataTask *t in tasks){[pool unregisterTask:t];[t cancel];}
     }
 }
 - (void)cancelWithReason:(NSString *)reason {
@@ -677,7 +748,10 @@ static NSDictionary *MediaParserCleanHeaders(id value,NSURL *mediaURL,NSURL *par
     self.generation++;
     self.parserCompletion=nil;self.parserFallbackResult=nil;self.parserWebFallbackResult=nil;self.parserAPIEntries=nil;self.parserCorrelationID=nil;self.selectedParserID=nil;
     [self cancelActiveParserTasks];
-    if(self.task){[self.contextLock lock];[self.requestContexts removeObjectForKey:self.task];[self.contextLock unlock];}
+    if(self.task){
+        [self.contextLock lock];[self.requestContexts removeObjectForKey:self.task];[self.contextLock unlock];
+        [[MediaAPISessionDelegateProxy sharedPool] unregisterTask:self.task];
+    }
     [self.task cancel];
     self.task=nil;
     self.activeRequestID=nil;
@@ -688,9 +762,8 @@ static NSDictionary *MediaParserCleanHeaders(id value,NSURL *mediaURL,NSURL *par
 - (void)dealloc {
     [self.jarRequest cancel];
     [self cancelActiveParserTasks];
+    if(self.task)[[MediaAPISessionDelegateProxy sharedPool] unregisterTask:self.task];
     [self.task cancel];
-    [self.session invalidateAndCancel];
-    [self.playSession invalidateAndCancel];
 }
 - (void)completeResult:(id)result error:(NSError *)error operation:(NSString *)operation generation:(NSUInteger)generation correlationID:(NSString *)correlationID completion:(void (^)(id,NSError *))completion {
     if(generation!=self.generation)return;
@@ -825,7 +898,7 @@ static void MediaParserRecordOutcome(NSDictionary *parser, BOOL succeeded) {
                     [owner launchNextParserTasks];
                     return;
                 }
-                NSURLSessionDataTask *task=[[owner sessionForOperation:@"play"] dataTaskWithRequest:request];
+                NSURLSessionDataTask *task=[owner dataTaskForOperation:@"play" request:request];
                 weakTask=task;
                 [owner.parserTasks addObject:task];
                 owner.task=task;
@@ -1718,7 +1791,7 @@ static id MediaJARBridgeNormalize(NSString *operation,NSDictionary *arguments,NS
                             if(inner&&inner.generation==generation)[inner call:operation arguments:nextArgs correlationID:correlationID completion:completion];
                         });
                     };
-                    owner.task=[[owner sessionForOperation:operation] dataTaskWithRequest:mirrorReq];
+                    owner.task=[owner dataTaskForOperation:operation request:mirrorReq];
                     [owner.contextLock lock];
                     [owner.requestContexts setObject:mirrorCtx forKey:owner.task];
                     [owner.contextLock unlock];
@@ -1891,7 +1964,7 @@ static id MediaJARBridgeNormalize(NSString *operation,NSDictionary *arguments,NS
                             [inner completeResult:merged.copy error:nil operation:operation generation:generation correlationID:correlationID completion:completion];
                         });
                     };
-                    client.task=[[client sessionForOperation:operation] dataTaskWithRequest:listReq];
+                    client.task=[client dataTaskForOperation:operation request:listReq];
                     [client.contextLock lock];[client.requestContexts setObject:listCtx forKey:client.task];[client.contextLock unlock];
                     [client.task resume];
                     return;
@@ -1916,14 +1989,14 @@ static id MediaJARBridgeNormalize(NSString *operation,NSDictionary *arguments,NS
                     if(completion)completion(nil,blockedError);
                     return;
                 }
-                owner.task=[[owner sessionForOperation:operation] dataTaskWithRequest:request];
+                owner.task=[owner dataTaskForOperation:operation request:request];
                 [owner.contextLock lock];[owner.requestContexts setObject:requestContext forKey:owner.task];[owner.contextLock unlock];
                 [owner.task resume];
             });
         }];
         return;
     }
-    self.task=[[self sessionForOperation:operation] dataTaskWithRequest:request];
+    self.task=[self dataTaskForOperation:operation request:request];
     [self.contextLock lock];[self.requestContexts setObject:requestContext forKey:self.task];[self.contextLock unlock];
     [self.task resume];
 }

@@ -135,6 +135,7 @@ static id MediaMetadataPersistentSafeValue(id value, NSString *key, NSUInteger d
 @property(nonatomic, strong) NSCache<NSString *, MediaMetadataCacheEntry *> *entries;
 @property(nonatomic, strong) dispatch_queue_t queue;
 @property(nonatomic, strong) dispatch_queue_t persistenceQueue;
+@property(nonatomic, strong) dispatch_queue_t storeQueue;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *order;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *persistentRecords;
 @property(nonatomic, copy) NSString *persistentPath;
@@ -158,6 +159,7 @@ static id MediaMetadataPersistentSafeValue(id value, NSString *key, NSUInteger d
         _entries=[NSCache new]; _entries.countLimit=MediaMetadataCacheEntryLimit; _entries.totalCostLimit=MediaMetadataCacheByteLimit;
         _queue=dispatch_queue_create("com.cctvhost.media-metadata-cache", DISPATCH_QUEUE_SERIAL);
         _persistenceQueue=dispatch_queue_create("com.cctvhost.media-metadata-cache.persistence", DISPATCH_QUEUE_SERIAL);
+        _storeQueue=dispatch_queue_create("com.cctvhost.media-metadata-cache.store", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
         _order=[NSMutableDictionary dictionary];
         _persistentRecords=[NSMutableDictionary dictionary];
         NSURL *support=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
@@ -228,7 +230,7 @@ static id MediaMetadataPersistentSafeValue(id value, NSString *key, NSUInteger d
     dispatch_async(self.persistenceQueue,^{
         if(self.persistenceWriteScheduled)return;
         self.persistenceWriteScheduled=YES;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,120*NSEC_PER_MSEC),self.persistenceQueue,^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,600*NSEC_PER_MSEC),self.persistenceQueue,^{
             __block NSDictionary *records=nil;dispatch_sync(self.queue,^{records=[self.persistentRecords copy];});
             NSDictionary *root=@{@"version":@1,@"records":records?:@{}};NSData *data=[NSJSONSerialization isValidJSONObject:root]?[NSJSONSerialization dataWithJSONObject:root options:0 error:NULL]:nil;
             if(data.length&&data.length<=MediaMetadataPersistentByteLimit+256*1024)[data writeToFile:self.persistentPath options:NSDataWritingAtomic error:NULL];
@@ -301,7 +303,20 @@ NSUInteger MediaSourceConnectionRevision(NSDictionary *source) {
         // T19/PERF-09：cost 未知的持久记录不再在同步块里序列化求 cost（调用线程
         // 等待），只返回结果、不提升进内存缓存；cost 总是由 store/load 路径写入，
         // 未知只出现在损坏记录上。order 只记已提升的条目。
-        if(entry){NSTimeInterval accessed=NSDate.date.timeIntervalSince1970;if([self.entries objectForKey:key])self.order[key]=@(accessed);NSMutableDictionary *record=[self.persistentRecords[key] mutableCopy];if(record){record[@"last_access"]=@(accessed);self.persistentRecords[key]=record;[self schedulePersistentWrite];}}
+        if(entry){
+            NSTimeInterval accessed=NSDate.date.timeIntervalSince1970;
+            if([self.entries objectForKey:key])self.order[key]=@(accessed);
+            NSDictionary *existingRecord=self.persistentRecords[key];
+            if(existingRecord){
+                NSTimeInterval prevAccess=[existingRecord[@"last_access"] respondsToSelector:@selector(doubleValue)]?[existingRecord[@"last_access"] doubleValue]:[existingRecord[@"stored_at"] doubleValue];
+                if(accessed-prevAccess>=60.0){
+                    NSMutableDictionary *record=[existingRecord mutableCopy];
+                    record[@"last_access"]=@(accessed);
+                    self.persistentRecords[key]=record;
+                    [self schedulePersistentWrite];
+                }
+            }
+        }
     });
     MediaMetadataRecordDiagnosticsEvent(@"media_metadata_cache_read", @{@"operation":operation?:@"",@"hit":@(entry!=nil),@"elapsed_ms":@((NSInteger)(MAX(0,CFAbsoluteTimeGetCurrent()-readStartedAt)*1000))});
     if(!entry)return nil;
@@ -329,7 +344,7 @@ NSUInteger MediaSourceConnectionRevision(NSDictionary *source) {
     CFTimeInterval storeStartedAt=CFAbsoluteTimeGetCurrent();
     NSData *data=[NSJSONSerialization isValidJSONObject:result]?[NSJSONSerialization dataWithJSONObject:result options:0 error:NULL]:nil;
     if(!data.length||data.length>MediaMetadataCacheSingleEntryLimit){
-        if([operation isEqual:@"detail"])dispatch_sync(self.queue,^{[self.entries removeObjectForKey:key];[self.order removeObjectForKey:key];});
+        dispatch_sync(self.queue,^{[self.entries removeObjectForKey:key];[self.order removeObjectForKey:key];});
         return;
     }
     MediaMetadataCacheEntry *entry=[MediaMetadataCacheEntry new];entry.result=result;entry.sourceID=[source[@"id"] isKindOfClass:NSString.class]?source[@"id"]:@"";entry.storedAt=NSDate.date.timeIntervalSince1970;entry.cost=data.length;
@@ -347,6 +362,39 @@ NSUInteger MediaSourceConnectionRevision(NSDictionary *source) {
     if(persistenceChanged)[self schedulePersistentWrite];
     // T19/PERF-09：先测——序列化 + 同步等待耗时（诊断开启时才记）。
     MediaMetadataRecordDiagnosticsEvent(@"media_metadata_cache_store", @{@"operation":operation?:@"",@"bytes":@(data.length),@"elapsed_ms":@((NSInteger)(MAX(0,CFAbsoluteTimeGetCurrent()-storeStartedAt)*1000))});
+}
+- (void)storeResultAsync:(id)result forSource:(NSDictionary *)source operation:(NSString *)operation arguments:(NSDictionary *)arguments {
+    if(!result||![@[@"home",@"category",@"search",@"detail"] containsObject:operation])return;
+    id resultSnapshot=[result respondsToSelector:@selector(copy)]?[result copy]:result;
+    NSDictionary *sourceSnapshot=[source copy];
+    NSString *operationSnapshot=[operation copy];
+    NSDictionary *argumentsSnapshot=[arguments copy];
+    __block NSUInteger capturedEpoch=0;
+    if(![operationSnapshot isEqual:@"detail"]){
+        NSString *key=[self keyForSource:sourceSnapshot operation:operationSnapshot arguments:argumentsSnapshot];
+        if(key.length){
+            MediaMetadataCacheEntry *fastEntry=[MediaMetadataCacheEntry new];
+            fastEntry.result=resultSnapshot;
+            fastEntry.sourceID=[sourceSnapshot[@"id"] isKindOfClass:NSString.class]?sourceSnapshot[@"id"]:@"";
+            fastEntry.storedAt=NSDate.date.timeIntervalSince1970;
+            fastEntry.cost=32*1024;
+            dispatch_sync(self.queue, ^{
+                capturedEpoch=self.clearEpoch;
+                [self.entries setObject:fastEntry forKey:key cost:fastEntry.cost];
+                self.order[key]=@(fastEntry.storedAt);
+            });
+        }else{
+            return;
+        }
+    }else{
+        dispatch_sync(self.queue, ^{ capturedEpoch=self.clearEpoch; });
+    }
+    dispatch_async(self.storeQueue, ^{
+        __block BOOL invalidated=NO;
+        dispatch_sync(self.queue, ^{ invalidated=(self.clearEpoch!=capturedEpoch); });
+        if(invalidated)return;
+        [self storeResult:resultSnapshot forSource:sourceSnapshot operation:operationSnapshot arguments:argumentsSnapshot];
+    });
 }
 - (NSTimeInterval)ageOfResultForSource:(NSDictionary *)source operation:(NSString *)operation arguments:(NSDictionary *)arguments {
     if([@[@"home",@"category"] containsObject:operation])[self waitForInitialLoad];
