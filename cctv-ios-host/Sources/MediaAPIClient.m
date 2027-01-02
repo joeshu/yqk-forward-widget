@@ -581,6 +581,7 @@ static NSDictionary *MediaParserCleanHeaders(id value,NSURL *mediaURL,NSURL *par
 - (void)registerTask:(NSURLSessionTask *)task owner:(MediaAPIClient *)owner;
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request timeout:(NSTimeInterval)timeout isPlay:(BOOL)isPlay owner:(MediaAPIClient *)owner;
 - (void)unregisterTask:(NSURLSessionTask *)task;
+- (void)evictSession:(NSURLSession *)session;
 @end
 @implementation MediaAPISessionDelegateProxy
 + (instancetype)sharedPool {
@@ -658,6 +659,20 @@ static NSDictionary *MediaParserCleanHeaders(id value,NSURL *mediaURL,NSURL *par
     if(!owner){completionHandler(nil);return;}
     [owner URLSession:session task:task willPerformHTTPRedirection:response newRequest:request completionHandler:completionHandler];
 }
+- (void)evictSession:(NSURLSession *)session {
+    if(!session)return;
+    [self.poolLock lock];
+    NSMutableArray<NSNumber *> *deadKeys=[NSMutableArray array];
+    for(NSNumber *key in self.pooledSessions){
+        if(self.pooledSessions[key]==session)[deadKeys addObject:key];
+    }
+    for(NSNumber *key in deadKeys)[self.pooledSessions removeObjectForKey:key];
+    [self.poolLock unlock];
+}
+- (void)URLSession:(NSURLSession *)session didBecomeInvalidWithError:(NSError *)error {
+    (void)error;
+    [self evictSession:session];
+}
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
     MediaAPIClient *owner=[self ownerForTask:task];
     [self unregisterTask:task];
@@ -700,9 +715,20 @@ static NSDictionary *MediaParserCleanHeaders(id value,NSURL *mediaURL,NSURL *par
     return self.playSession;
 }
 - (NSURLSessionDataTask *)dataTaskForOperation:(NSString *)operation request:(NSURLRequest *)request {
+    MediaAPISessionDelegateProxy *pool=[MediaAPISessionDelegateProxy sharedPool];
     NSURLSession *session=[self sessionForOperation:operation];
-    NSURLSessionDataTask *task=[session dataTaskWithRequest:request];
-    [[MediaAPISessionDelegateProxy sharedPool] registerTask:task owner:self];
+    NSURLSessionDataTask *task=nil;
+    @try {
+        task=[session dataTaskWithRequest:request];
+    } @catch (NSException *exception) {
+        (void)exception;
+        [pool evictSession:session];
+        BOOL isPlay=[operation isEqual:@"play"];
+        NSURLSession *fresh=[pool sessionForTimeout:isPlay?120:self.requestTimeout isPlay:isPlay];
+        if(isPlay)self.playSession=fresh;else self.session=fresh;
+        task=[fresh dataTaskWithRequest:request];
+    }
+    [pool registerTask:task owner:self];
     return task;
 }
 - (instancetype)initWithTVBoxSource:(NSDictionary *)source {

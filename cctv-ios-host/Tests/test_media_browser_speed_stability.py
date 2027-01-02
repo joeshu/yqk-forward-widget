@@ -34,6 +34,8 @@ class MediaBrowserSpeedStabilityContractTests(unittest.TestCase):
         self.assertIn("strongToWeakObjectsMapTable", api)
         self.assertIn("dataTaskForOperation:", api)
         self.assertIn("unregisterTask:", api)
+        self.assertIn("evictSession:", api)
+        self.assertIn("didBecomeInvalidWithError:", api)
         self.assertIn("pool.poolDelegateQueue.maxConcurrentOperationCount=1;", api)
         self.assertIn("configuration.HTTPMaximumConnectionsPerHost=6;", api)
         dealloc_start = api.index("- (void)dealloc {")
